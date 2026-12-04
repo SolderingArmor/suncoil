@@ -28,14 +28,20 @@ Read before working:
 
 ## Development
 - `uv sync`, then `uv run pytest` and `uv run mypy` (strict). Both must pass.
-- Compiler code: `src/suncoil/compiler/` (front end, IR, diagnostics, CLI).
-  The user-facing API is `src/suncoil/__init__.py`.
-- Every example in `examples/` has a golden IR file in
+  Tests in `tests/backend/` build programs with `cargo build-sbf` (skipped
+  if it is not installed) and run them in LiteSVM.
+- Compiler code: `src/suncoil/compiler/` (front end, IR, diagnostics, Rust
+  back end, CLI). The user-facing API is `src/suncoil/__init__.py`.
+- Runtime crate: `src/suncoil/runtime/` (`suncoil-rt`), copied into every
+  generated crate. Test it with `cargo test` there. Dependency changes
+  update its `Cargo.lock`, which pins every generated build.
+- Every example in `examples/` has golden IR and Rust files in
   `tests/compiler/golden/` and must pass `mypy --strict`.
 - Every diagnostic has a test in `tests/compiler/test_diagnostics.py`.
 
 ## Next step
-Roadmap step 3: back end v0. Generate Rust on Pinocchio from the IR
-(ADR 0001) for `examples/counter.py`, build it with `cargo build-sbf`, and
-run it in LiteSVM with tests modelled on `spikes/0001-backend/tests/`.
-Open question 6 (PDA and payer syntax) must be decided before step 4.
+Roadmap step 4. First decide open question 6 (PDA and payer syntax) in
+`docs/DESIGN.md`, then implement PDAs (canonical bump stored in the
+account), close and system transfers, with vault and escrow examples, and
+`suncoil test` with a Python client generated from the IR (prototype:
+`tests/backend/svm.py`).

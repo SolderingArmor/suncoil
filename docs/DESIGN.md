@@ -191,6 +191,34 @@ program.py ──parse──► AST ──resolve + type check──► typed IR
 - **Compiler language**: Python. **Decided**, see
   [ADR 0002](decisions/0002-compiler-language-python.md).
 
+**Back end v0** (implemented, `suncoil/compiler/rust.py`). Decisions:
+
+- **Output.** `suncoil emit` writes a self-contained Cargo crate (default
+  `target/suncoil/<program>/`): `src/lib.rs`, a copy of `suncoil-rt`
+  (`src/suncoil/runtime/`) and the shipped `Cargo.lock`. `suncoil build`
+  also runs `cargo build-sbf`. Files are rewritten only when they change, so
+  builds are incremental. The same program built in two different
+  directories gives a byte-identical `.so` (checked for the counter).
+- **Account copies.** Each program account is checked and decoded into a
+  struct; the body works on these copies, and writable accounts are written
+  back at the end, also after `return`. This is Anchor's model. Any error
+  aborts the whole transaction, so a partial write is never observed.
+- **Duplicate accounts.** Because of the copies, the same account passed to
+  two program-account parameters is rejected when either is writable
+  (Anchor `ConstraintDuplicateMutableAccount`, 2040).
+- **Errors.** Account and data errors use Anchor codes. Overflow, underflow
+  and division by zero return Solana's built-in `ArithmeticOverflow`, which
+  keeps them apart from user codes (6000 and up). Out-of-range conversions
+  return Anchor's `InvalidNumericConversion` (4102). A `bool` byte other than
+  0 or 1 is rejected (102 in instruction data, 3003 in an account).
+- **Exact sizes.** An account must have exactly its type's size (3003).
+  To be revisited when accounts can grow (realloc).
+- **`Init` (keypair).** The account must sign and be system-owned (3011).
+  As in Anchor, an address that already holds lamports is topped up,
+  allocated and assigned, so sending lamports to it cannot block creation.
+- **Messages.** `require` messages are not logged on chain in v0: the code
+  identifies the error, and the IDL (later) maps codes to messages.
+
 ---
 
 ## 5. Testing and developer experience
@@ -291,8 +319,10 @@ do.
    time. *Done:* [spike 0001](../spikes/0001-backend/README.md).
 2. **Front end v0** — parser, type checker, diagnostics for integers,
    `@account`, `@instruction`, `Signer`, `Mut`, `Init`, `require`. *Done.*
-3. **Back end v0** — counter program builds and runs in LiteSVM; `suncoil test`.
-4. **PDAs, close, system transfers, errors, events**; vault and escrow examples.
+3. **Back end v0** — counter program builds and runs in LiteSVM. *Done*
+   (`suncoil emit`, `suncoil build`); `suncoil test` moved to step 4.
+4. **PDAs, close, system transfers, errors, events**; vault and escrow
+   examples; `suncoil test` with a generated Python client.
 5. **CI matrix** on all three OSes across the supported toolchain range; canary toolchain check.
 6. **Rich types I** — methods, nested structs, enums, `Option`, `Array`.
 7. **Rich types II** — `str`, `bytes`, `Vec` with realloc, `Map` (both flavours).

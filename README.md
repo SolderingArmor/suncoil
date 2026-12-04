@@ -30,14 +30,18 @@ unchanged.
 
 ## Status
 
-Early development. The front end (parser, type checker, diagnostics) works
-for a first subset of the language; code generation is next. Not usable for
-real programs yet.
+Early development. A first subset of the language compiles end to end:
+type checking with diagnostics, then Rust on
+[Pinocchio](https://github.com/anza-xyz/pinocchio), built with
+`cargo build-sbf` and tested in LiteSVM. PDAs and a test command are next.
+Not usable for real programs yet.
 
 ```bash
 uv sync
 uv run suncoil check examples/counter.py   # type-check, report errors
 uv run suncoil ir examples/counter.py      # print the typed IR
+uv run suncoil emit examples/counter.py    # write the Rust crate to target/suncoil/counter
+uv run suncoil build examples/counter.py   # ... and build the .so (needs the Solana CLI)
 uv run pytest                              # run the tests
 ```
 
