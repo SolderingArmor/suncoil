@@ -1,0 +1,276 @@
+# Suncoil — Design
+
+**Suncoil** lets developers write Solana programs in typed Python and compile
+them to native Solana programs. The name: a snake (Python) coiled around the
+sun (Sol).
+
+This document records **what** we are building and **why**. Decisions are
+marked **Decided**; the rest are in [Open questions](#10-open-questions).
+Prior art and lessons from earlier projects are in
+[research/landscape-2026-12.md](research/landscape-2026-12.md).
+
+---
+
+## 1. Goals and non-goals
+
+### Goals
+- **Production-quality** Python framework for Solana programs, not a demo.
+- **Valid Python syntax.** A Suncoil program is a `.py` file that editors,
+  linters, `mypy`/`pyright` and CPython accept unchanged. No new keywords;
+  everything is expressed with type annotations, decorators and a small
+  library of types.
+- **A rich language**: classes with methods, strings, byte
+  strings, maps, growable data, enums, `Option`, comprehensions, ternaries.
+- **Safe by default**: the compiler generates every account check (signer,
+  writable, owner, type, size, PDA seeds) from type signatures.
+- **Best-in-class test loop**: `pytest` against a fast local Solana VM, plus
+  running the program as plain Python for step-through debugging.
+- **Works reliably everywhere**: Linux, macOS, Windows, across a tested
+  range of toolchain versions (see [Toolchain policy](#6-reliability)).
+- **Fits the existing ecosystem**: Anchor-compatible IDL and account layout,
+  so explorers, wallets and Anchor clients work with Suncoil programs.
+
+### Non-goals
+- Running real CPython on chain (too slow, non-deterministic, unmeterable).
+- Dynamic Python features: `eval`/`exec`, arbitrary imports, floats,
+  reflection, metaclasses.
+- Supporting chains other than Solana (for now).
+
+### Target users
+Python developers who want to build on Solana without learning Rust first,
+and Solana teams who want quick, readable programs and tests.
+
+---
+
+## 2. Programming model (Anchor-style, Solana account model)
+
+Solana programs are **stateless code**; state lives in **data accounts**
+owned by the program. Suncoil maps this directly:
+
+- `@account` classes define the layout of data accounts.
+- `@instruction` functions are the program's entry points. Their parameters
+  declare which accounts the instruction uses and how.
+
+```python
+from suncoil import account, instruction, Mut, Init, Signer, Pda, Address, u64, u8, require
+
+@account
+class Vault:
+    owner: Address
+    balance: u64
+    bump: u8
+
+    def deposit(self, amount: u64) -> None:        # methods are supported
+        self.balance += amount                     # overflow-checked
+
+@instruction
+def open_vault(owner: Signer, vault: Init[Pda[Vault, "vault", owner]]) -> None:
+    vault.owner = owner.key
+
+@instruction
+def deposit(owner: Signer, vault: Mut[Pda[Vault, "vault", owner]], amount: u64) -> None:
+    require(vault.owner == owner.key, "not your vault")
+    vault.deposit(amount)
+```
+
+### Account parameter types
+| Type | Meaning | Generated checks |
+|---|---|---|
+| `Vault` | read-only account of this program | owner == program, discriminator, size |
+| `Mut[Vault]` | writable | + writable flag |
+| `Init[Vault]` | create the account in this instruction | system-owned, uninitialized, rent paid |
+| `Pda[Vault, seeds...]` | account at a program-derived address | address == PDA(seeds), canonical bump |
+| `Signer` | must have signed the transaction | signer flag |
+| `Program[X]` | another program, for cross-program calls | executable, expected id |
+| `Close[Vault, to]` | close the account, refund rent to `to` | + destination writable |
+
+Regular parameters (`amount: u64`, `name: str`) are instruction data,
+deserialized with Borsh.
+
+### Errors and events
+- `require(cond, "message")` or `require(cond, MyError.Code)`; custom error
+  enums map to Anchor-compatible error codes.
+- `emit(Event(...))` for typed events (Anchor event format).
+
+---
+
+## 3. Language
+
+A statically typed subset of Python. Every function parameter, return and
+class field is annotated; local variables are inferred.
+
+### Types
+- **Integers**: `u8 … u128`, `i8 … i128`, all overflow-checked (overflow
+  aborts the transaction). Python `int` literals adapt to the target type.
+  No floats.
+- `bool`, `Address`, `bytes`, `str` (UTF-8).
+- `tuple[...]`, `Option[T]`, enums (unit and data variants).
+- **Containers**:
+  - `Array[T, N]` — fixed size.
+  - `Vec[T]` — growable; stored length-prefixed. Growing an account's data
+    uses Solana's account resize (`realloc`) with rent top-up.
+  - `Map[K, V]` — two flavours: small in-account maps (sorted, bounded) and
+    **PDA-backed maps** where each entry is its own account
+    (`seeds = [prefix, key]`). The latter is the idiomatic, parallel-friendly
+    Solana pattern and the docs should teach it.
+- User classes: plain data classes (nested structs) and `@account` classes,
+  both with methods. No inheritance initially.
+
+### Statements and expressions
+`if/elif/else`, ternary `a if c else b`, `for x in ...`, `while`,
+`break`/`continue`, `assert`, list/dict comprehensions over known-size or
+`Vec` data, f-strings for log messages, helper functions, and builtins
+`len`, `range`, `min`, `max`, `sum`, `abs`, `enumerate`, `zip`.
+
+### Not supported
+Floats, `eval`/`exec`, arbitrary imports (only `suncoil` and the program's
+own modules), `try/except` (failures abort the transaction), generators
+beyond comprehensions, closures capturing mutable state, inheritance (v1).
+
+---
+
+## 4. Compiler architecture
+
+```
+program.py ──parse──► AST ──resolve + type check──► typed IR ──lower──► back end ──► program.so
+                                                         │
+                                                         ├──► IDL (Anchor-compatible JSON)
+                                                         ├──► Python client (solders)
+                                                         └──► TypeScript client (later)
+```
+
+- **Parsing**: source must be valid Python, so the standard `ast` module (or
+  `ruff_python_parser` if the compiler is written in Rust) gives a complete
+  syntax tree for free.
+- **Front end** (name resolution, type checking, account-constraint analysis)
+  is independent of the back end.
+- **Diagnostics** always point to the Python file, line and column, with a
+  plain-English explanation and, where possible, a suggested fix.
+- **Back end**: generated Rust on Pinocchio, built with `cargo build-sbf`
+  and a pinned platform-tools version; generated code calls a small
+  `suncoil-rt` crate. **Decided**, see
+  [ADR 0001](decisions/0001-backend-rust-pinocchio.md).
+- **Compiler language**: Python. **Decided**, see
+  [ADR 0002](decisions/0002-compiler-language-python.md).
+
+---
+
+## 5. Testing and developer experience
+
+- `suncoil test` runs `pytest` against **LiteSVM** (an in-process Solana VM):
+  milliseconds per test, no validator.
+- **Python execution mode**: the same program runs under CPython with a
+  simulated account store, so developers can set breakpoints and step
+  through instructions in VS Code / PyCharm. A conformance test suite checks
+  that Python mode and the compiled program behave identically.
+- Fixtures for keypairs, airdrops, PDAs, clock manipulation.
+- **Toolchain check (canary)**: Suncoil checks that the toolchain **works**,
+  not only that the tools exist: it builds a small canary program and runs
+  it in LiteSVM, then reports versions as supported, untested (warning) or
+  known-bad (error with a fix). PythSol's `doctor` reported green on a
+  toolchain that produced crashing programs.
+  - **Automatic**: `suncoil build` and `suncoil test` run the check on first
+    use and whenever a toolchain version changes. The result is cached per
+    toolchain fingerprint (tool versions and paths), so normal builds pay
+    nothing. Users never need to remember to run it.
+  - **On demand**: `suncoil doctor` runs the full check and prints a report
+    for bug reports, CI logs and support; `--json` for machine-readable
+    output. The name follows the common CLI convention (`flutter doctor`,
+    `brew doctor`).
+- `suncoil init` templates: counter, vault, escrow, token, multisig, voting.
+- `suncoil build`, `deploy`, `idl`, `client`.
+
+---
+
+## 6. Reliability
+
+### Toolchain policy — **Decided** (2026-12-04)
+
+Flexible for users, pinned where it matters, verified by behaviour.
+
+- **User-facing tools use supported ranges**, not exact versions (e.g.
+  Python 3.11–3.14, a range of Solana CLI versions). CI tests the oldest and
+  newest of each range. Versions with known problems go on a known-bad list
+  that `doctor` reports with an upgrade hint.
+- **Suncoil pins its own build toolchain.** It asks for a specific,
+  known-good platform-tools version when it builds (with the Rust back end:
+  `cargo build-sbf --tools-version`, which installs into its own cache), so
+  the user's installed Solana CLI version does not change the compiled code.
+  Crates used by generated code are pinned by a lockfile Suncoil ships.
+- **Behaviour is the real check**: the canary check (see §5) builds and
+  runs a small program, automatically on first build and on toolchain
+  changes, or on demand via `suncoil doctor`. An untested version that
+  passes is allowed with a warning.
+- **Exact pins only for verifiable builds**: an opt-in `--verifiable` mode
+  pins everything so identical input gives a byte-identical `.so`.
+
+*Why:* requiring exact versions would make installation fragile and push
+away users who already have a Solana setup. PythSol showed the real risk is
+a toolchain that is installed but produces broken programs, which version
+checks alone do not catch; pinning the build toolchain and running a canary
+do.
+
+### Testing and builds
+
+- CI matrix: Linux, macOS, Windows × oldest/newest supported Python ×
+  oldest/newest supported Solana CLI, plus the pinned build toolchain.
+- Every example and template is built **and executed** in LiteSVM in CI, and
+  smoke-tested on devnet before releases.
+- Deterministic builds: identical input → identical `.so`, with hashes in a
+  build manifest; guaranteed byte-for-byte in `--verifiable` mode (enables
+  verified builds).
+
+---
+
+## 7. Security
+
+- All account checks generated from types; there is no way to access an
+  account without them.
+- Canonical PDA bumps only (no user-supplied bumps accepted unchecked).
+- Checked arithmetic everywhere; explicit `wrapping_*` helpers when needed.
+- Re-initialization, type-confusion (discriminator) and duplicate-mutable-
+  account checks.
+- A "common Solana exploits" test suite (missing signer, owner spoofing,
+  type confusion, PDA substitution, arbitrary CPI) that every release must
+  reject.
+
+---
+
+## 8. Ecosystem compatibility
+
+- Anchor-compatible discriminators, account layout (Borsh) and IDL, so
+  Anchor TypeScript clients, explorers and indexers work out of the box.
+- Cross-program calls to SPL Token, Token-2022, Associated Token Account and
+  System programs in v1; calls into arbitrary Anchor programs via their IDL
+  later.
+
+---
+
+## 9. Roadmap
+
+1. **Spike: back end decision** — compile a hand-written counter via each
+   candidate back end, run it in LiteSVM, compare effort/reliability/build
+   time. *Done:* [spike 0001](../spikes/0001-backend/README.md).
+2. **Front end v0** — parser, type checker, diagnostics for integers,
+   `@account`, `@instruction`, `Signer`, `Mut`, `Init`, `require`.
+3. **Back end v0** — counter program builds and runs in LiteSVM; `suncoil test`.
+4. **PDAs, close, system transfers, errors, events**; vault and escrow examples.
+5. **CI matrix** on all three OSes across the supported toolchain range; canary toolchain check.
+6. **Rich types I** — methods, nested structs, enums, `Option`, `Array`.
+7. **Rich types II** — `str`, `bytes`, `Vec` with realloc, `Map` (both flavours).
+8. **CPI** — SPL Token / Token-2022 / ATA; token example.
+9. **Python execution mode** + conformance suite.
+10. **IDL + clients** (Python, then TypeScript); devnet deploy.
+11. **Docs site + playground**, public 0.1 release.
+
+---
+
+## 10. Open questions
+
+1. ~~Back end~~ — **Decided**: generate Rust on Pinocchio
+   ([ADR 0001](decisions/0001-backend-rust-pinocchio.md)).
+2. ~~Compiler implementation language~~ — **Decided**: Python
+   ([ADR 0002](decisions/0002-compiler-language-python.md)).
+3. How far to go with Anchor compatibility vs a leaner own format.
+4. `Map` semantics and syntax for PDA-backed maps.
+5. License (Apache-2.0 vs MIT vs dual).

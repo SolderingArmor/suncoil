@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+
+# Rust
+target/
+
+# Build output of compiled programs
+*.so
+
+# Solana keypairs and local config: never commit
+*keypair*.json
+id.json
+.env*
+
+# Editors / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Private, personal notes and local Claude context: never commit
+raw/
+CLAUDE.local.md
+
+# Spike measurement logs (contain local paths)
+spikes/**/results/**/*.log

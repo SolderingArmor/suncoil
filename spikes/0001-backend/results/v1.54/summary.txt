@@ -1,0 +1,11 @@
+tools: v1.54
+rust: cold 1.46s, warm 0.48s, size 14880 bytes
+c:    build 0.11s, size 5936 bytes
+tests: 28 passed in 0.41s (exit 0)
+compute units:
+{
+  "c/increment": 2468,
+  "c/initialize": 7460,
+  "rust/increment": 299,
+  "rust/initialize": 5983
+}
