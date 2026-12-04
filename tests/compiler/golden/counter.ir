@@ -1,0 +1,23 @@
+program counter
+
+account Counter  # 48 bytes
+  [0..8] discriminator
+  [8..40] authority: Address
+  [40..48] count: u64
+
+instruction initialize
+  account authority: signer [signer, writable, payer]
+  account counter: Counter [signer, writable, init]
+  account system_program: system_program [implicit]
+  counter.authority = authority.key
+  counter.count = 0u64
+
+instruction increment
+  account authority: signer [signer]
+  account counter: Counter [writable]
+  arg amount: u64
+  require (counter.authority == authority.key) else error 6000
+  counter.count = (counter.count + arg.amount):u64
+
+errors
+  6000: 'only the authority can increment'

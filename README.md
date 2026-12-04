@@ -3,8 +3,47 @@
 Write Solana programs in typed Python, compiled to native Solana programs.
 A snake (Python) coiled around the sun (Sol).
 
-- Design: [docs/DESIGN.md](docs/DESIGN.md)
-- Prior art and lessons learned: [docs/research/landscape-2026-12.md](docs/research/landscape-2026-12.md)
+```python
+from suncoil import Address, Init, Mut, Signer, account, instruction, require, u64
 
-Status: design phase. Back-end spike done
-([spikes/0001-backend](spikes/0001-backend/README.md)); compiler not started.
+
+@account
+class Counter:
+    authority: Address
+    count: u64
+
+
+@instruction
+def initialize(authority: Signer, counter: Init[Counter]) -> None:
+    counter.authority = authority.key
+    counter.count = 0
+
+
+@instruction
+def increment(authority: Signer, counter: Mut[Counter], amount: u64) -> None:
+    require(counter.authority == authority.key, "only the authority can increment")
+    counter.count += amount
+```
+
+Programs are plain Python: editors, `mypy --strict` and CPython accept them
+unchanged.
+
+## Status
+
+Early development. The front end (parser, type checker, diagnostics) works
+for a first subset of the language; code generation is next. Not usable for
+real programs yet.
+
+```bash
+uv sync
+uv run suncoil check examples/counter.py   # type-check, report errors
+uv run suncoil ir examples/counter.py      # print the typed IR
+uv run pytest                              # run the tests
+```
+
+## Documentation
+
+- Design: [docs/DESIGN.md](docs/DESIGN.md)
+- Decisions: [docs/decisions/](docs/decisions/)
+- Prior art and lessons learned: [docs/research/landscape-2026-12.md](docs/research/landscape-2026-12.md)
+- Back-end spike: [spikes/0001-backend](spikes/0001-backend/README.md)

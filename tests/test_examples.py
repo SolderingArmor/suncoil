@@ -1,0 +1,48 @@
+"""Examples are valid Python: they import, run their definitions under
+CPython, and pass mypy --strict unchanged."""
+
+from __future__ import annotations
+
+import runpy
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from suncoil.compiler.cli import main
+
+ROOT = Path(__file__).resolve().parents[1]
+EXAMPLES = sorted((ROOT / "examples").glob("*.py"))
+
+
+@pytest.mark.parametrize("path", EXAMPLES, ids=[p.stem for p in EXAMPLES])
+def test_example_imports(path: Path) -> None:
+    runpy.run_path(str(path))
+
+
+def test_examples_pass_mypy_strict() -> None:
+    r = subprocess.run(
+        [sys.executable, "-m", "mypy", "--strict", *map(str, EXAMPLES)],
+        capture_output=True, text=True, cwd=ROOT,
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_cli_check_ok(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["check", str(ROOT / "examples/counter.py")]) == 0
+    assert "ok (2 instructions" in capsys.readouterr().out
+
+
+def test_cli_check_errors(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    bad = tmp_path / "bad.py"
+    bad.write_text("from suncoil import instruction, Signer\n@instruction\ndef f(s: Signer) -> None:\n    x = 5\n")
+    assert main(["check", str(bad)]) == 1
+    err = capsys.readouterr().err
+    assert "error[SC0307]: cannot infer the integer type of `x`" in err
+    assert "= help: annotate it, e.g. `x: u64 = 5`" in err
+    assert "1 error(s)" in err
+
+
+def test_cli_missing_file(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["check", "/nonexistent/x.py"]) == 2

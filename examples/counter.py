@@ -1,0 +1,21 @@
+"""A counter that only its authority can increment."""
+
+from suncoil import Address, Init, Mut, Signer, account, instruction, require, u64
+
+
+@account
+class Counter:
+    authority: Address
+    count: u64
+
+
+@instruction
+def initialize(authority: Signer, counter: Init[Counter]) -> None:
+    counter.authority = authority.key
+    counter.count = 0
+
+
+@instruction
+def increment(authority: Signer, counter: Mut[Counter], amount: u64) -> None:
+    require(counter.authority == authority.key, "only the authority can increment")
+    counter.count += amount

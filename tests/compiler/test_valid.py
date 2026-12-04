@@ -1,0 +1,183 @@
+"""Programs the front end accepts, and the IR it produces."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from suncoil.compiler import ir
+from suncoil.compiler.frontend import compile_file, compile_source
+from suncoil.compiler.irtext import format_program
+from suncoil.compiler.types import ADDRESS, BOOL, INT_TYPES
+
+ROOT = Path(__file__).resolve().parents[2]
+GOLDEN = Path(__file__).resolve().parent / "golden"
+EXAMPLES = sorted((ROOT / "examples").glob("*.py"))
+
+HEADER = "from suncoil import Address, Init, Mut, Signer, account, instruction, require, u8, u64, i64\n"
+
+
+def compile_body(body: str, params: str = "authority: Signer, counter: Mut[Counter], amount: u64") -> ir.Instruction:
+    src = HEADER + f"""
+@account
+class Counter:
+    authority: Address
+    count: u64
+    small: u8
+    delta: i64
+    flag: bool
+
+@instruction
+def run({params}) -> None:
+"""
+    src += "".join(f"    {line}\n" for line in body.strip("\n").splitlines())
+    return compile_source(src, "test.py").instructions[0]
+
+
+@pytest.mark.parametrize("path", EXAMPLES, ids=[p.stem for p in EXAMPLES])
+def test_examples_match_golden_ir(path: Path) -> None:
+    text = format_program(compile_file(path))
+    golden = GOLDEN / f"{path.stem}.ir"
+    assert golden.exists(), f"missing golden file; expected:\n{text}"
+    assert text == golden.read_text()
+
+
+def test_account_layout() -> None:
+    p = compile_source(HEADER + """
+@account
+class Vault:
+    owner: Address
+    balance: u64
+    open: bool
+    bump: u8
+
+@instruction
+def noop(a: Signer) -> None:
+    pass
+""")
+    v = p.accounts[0]
+    assert [(f.name, f.offset) for f in v.fields] == [("owner", 8), ("balance", 40), ("open", 48), ("bump", 49)]
+    assert v.size == 50
+
+
+def test_init_adds_payer_and_system_program() -> None:
+    i = compile_body("counter.count = 0", params="payer: Signer, counter: Init[Counter]")
+    names = [(a.name, a.signer, a.writable, a.init, a.payer, a.implicit) for a in i.accounts]
+    assert names == [
+        ("payer", True, True, False, True, False),
+        ("counter", True, True, True, False, False),
+        ("system_program", False, False, False, False, True),
+    ]
+
+
+def test_read_only_account_flags() -> None:
+    i = compile_body("require(counter.count > 0, 'empty')", params="counter: Counter")
+    (acc,) = i.accounts
+    assert (acc.signer, acc.writable, acc.init) == (False, False, False)
+
+
+def test_literal_adapts_to_context() -> None:
+    i = compile_body("counter.small = 255\ncounter.delta = -5")
+    a, b = i.body
+    assert isinstance(a, ir.AssignField) and a.value == ir.IntConst(255, INT_TYPES["u8"], a.value.span)
+    assert isinstance(b, ir.AssignField) and isinstance(b.value, ir.IntConst) and b.value.value == -5
+
+
+def test_literal_folding_uses_python_semantics() -> None:
+    i = compile_body("counter.delta = -7 // 2\ncounter.delta = -7 % 3")
+    values = [s.value.value for s in i.body if isinstance(s, ir.AssignField) and isinstance(s.value, ir.IntConst)]
+    assert values == [-4, 2]
+
+
+def test_aug_assign_is_checked_binop() -> None:
+    (s,) = compile_body("counter.count += amount").body
+    assert isinstance(s, ir.AssignField)
+    assert isinstance(s.value, ir.BinOp) and s.value.op is ir.BinOpKind.ADD
+    assert s.value.type == INT_TYPES["u64"]
+
+
+def test_locals_inferred_and_annotated() -> None:
+    body = compile_body("""
+total = counter.count + amount
+limit: u64 = 1000
+require(total <= limit, "too much")
+total = total * 2
+counter.count = total
+""").body
+    let_total, let_limit, req, assign, store = body
+    assert isinstance(let_total, ir.Let) and let_total.type == INT_TYPES["u64"]
+    assert isinstance(let_limit, ir.Let) and let_limit.type == INT_TYPES["u64"]
+    assert isinstance(req, ir.Require)
+    assert isinstance(assign, ir.AssignLocal)
+    assert isinstance(store, ir.AssignField) and isinstance(store.value, ir.Local)
+
+
+def test_conversion() -> None:
+    (s,) = compile_body("counter.count = counter.count + u64(counter.small)").body
+    assert isinstance(s, ir.AssignField) and isinstance(s.value, ir.BinOp)
+    conv = s.value.right
+    assert isinstance(conv, ir.Convert) and conv.type == INT_TYPES["u64"]
+
+
+def test_if_else_and_ternary_and_bool_ops() -> None:
+    body = compile_body("""
+if amount > 10 and not counter.flag:
+    counter.count += amount
+elif amount == 0:
+    return
+else:
+    counter.small = 1 if counter.flag else 2
+counter.flag = counter.authority == authority.key or amount != 3
+""").body
+    if_, assign = body
+    assert isinstance(if_, ir.If) and isinstance(if_.cond, ir.BoolOp)
+    assert isinstance(if_.else_[0], ir.If)
+    assert isinstance(if_.else_[0].then[0], ir.Return)
+    assert isinstance(if_.else_[0].else_[0], ir.AssignField)
+    assert isinstance(if_.else_[0].else_[0].value, ir.IfExpr)
+    assert isinstance(assign, ir.AssignField) and assign.value.type == BOOL
+
+
+def test_require_errors_numbered_and_deduplicated() -> None:
+    p = compile_source(HEADER + """
+@instruction
+def a(s: Signer, n: u64) -> None:
+    require(n > 0, "zero")
+    require(n < 10, "big")
+
+@instruction
+def b(s: Signer, n: u64) -> None:
+    require(n > 0, "zero")
+""")
+    assert [(e.code, e.message) for e in p.errors] == [(6000, "zero"), (6001, "big")]
+    req = p.instructions[1].body[0]
+    assert isinstance(req, ir.Require) and req.error.code == 6000
+
+
+def test_signer_key_and_address_args() -> None:
+    (s,) = compile_body("counter.authority = new_owner", params="counter: Mut[Counter], new_owner: Address").body
+    assert isinstance(s, ir.AssignField) and s.value.type == ADDRESS
+
+
+def test_import_aliases() -> None:
+    p = compile_source("""
+from suncoil import instruction as ix, Signer as S, u64 as U
+@ix
+def f(s: S, n: U) -> None:
+    pass
+""")
+    assert p.instructions[0].args[0].type == INT_TYPES["u64"]
+
+
+def test_docstrings_allowed() -> None:
+    compile_source('"""Module doc."""\n' + HEADER + '''
+@account
+class A:
+    """Account doc."""
+    x: u64
+
+@instruction
+def f(s: Signer) -> None:
+    """Instruction doc."""
+''')

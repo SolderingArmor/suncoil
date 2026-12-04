@@ -79,7 +79,7 @@ def deposit(owner: Signer, vault: Mut[Pda[Vault, "vault", owner]], amount: u64) 
 | `Vault` | read-only account of this program | owner == program, discriminator, size |
 | `Mut[Vault]` | writable | + writable flag |
 | `Init[Vault]` | create the account in this instruction | system-owned, uninitialized, rent paid |
-| `Pda[Vault, seeds...]` | account at a program-derived address | address == PDA(seeds), canonical bump |
+| `Pda[Vault, seeds...]` | account at a program-derived address (syntax not final, see open question 6) | address == PDA(seeds), canonical bump |
 | `Signer` | must have signed the transaction | signer flag |
 | `Program[X]` | another program, for cross-program calls | executable, expected id |
 | `Close[Vault, to]` | close the account, refund rent to `to` | + destination writable |
@@ -116,11 +116,42 @@ class field is annotated; local variables are inferred.
 - User classes: plain data classes (nested structs) and `@account` classes,
   both with methods. No inheritance initially.
 
+### Integer semantics — **Decided** (2026-12-04)
+- Mixing integer types is an error; conversions are explicit and checked
+  (`u64(x)`). Literals take the type of the other operand or the target and
+  must fit it.
+- `//` and `%` follow **Python** semantics (floor division; the remainder
+  has the sign of the divisor), not Rust's truncation, so a program behaves
+  the same compiled and as plain Python. `/` is rejected with a hint.
+- All arithmetic and conversions are checked; failures abort the transaction.
+
+### How programs stay valid for type checkers — **Decided** (2026-12-04)
+- `Mut[T]` and `Init[T]` are generic `Annotated[T, ...]` aliases, so mypy
+  and pyright see `Mut[Counter]` as `Counter` and still check field names
+  and types.
+- For type checkers the integer types are aliases of `int`, so ordinary
+  arithmetic type-checks; the Suncoil compiler enforces the stricter rules
+  (no mixing, ranges). At runtime they are distinct range-checked classes.
+- Every example is tested with `mypy --strict` in CI.
+- Consequence: type parameters must be types. `Pda[Vault, "vault", owner]`
+  does not type-check (`owner` is a variable), so PDA syntax needs a
+  different shape (open question 6).
+
 ### Statements and expressions
 `if/elif/else`, ternary `a if c else b`, `for x in ...`, `while`,
 `break`/`continue`, `assert`, list/dict comprehensions over known-size or
 `Vec` data, f-strings for log messages, helper functions, and builtins
 `len`, `range`, `min`, `max`, `sum`, `abs`, `enumerate`, `zip`.
+
+**Front end v0** (implemented) covers: integer types, `bool`, `Address`;
+`@account` classes with fields; `@instruction` with `Signer`, plain,
+`Mut[...]` and `Init[...]` accounts and data arguments; locals (inferred or
+annotated, block-scoped: a variable first assigned inside an `if` is not
+visible after it); `if/elif/else`; ternaries; `+ - * // %`, comparisons,
+`and/or/not`; checked conversions; `require(cond, "message")` with user
+error codes from 6000. In v0, `Init[T]` creates a new keypair account (it
+must sign) paid for by the first `Signer` parameter, and the System Program
+account is added implicitly.
 
 ### Not supported
 Floats, `eval`/`exec`, arbitrary imports (only `suncoil` and the program's
@@ -145,7 +176,14 @@ program.py ──parse──► AST ──resolve + type check──► typed IR
 - **Front end** (name resolution, type checking, account-constraint analysis)
   is independent of the back end.
 - **Diagnostics** always point to the Python file, line and column, with a
-  plain-English explanation and, where possible, a suggested fix.
+  plain-English explanation and, where possible, a suggested fix. Each has a
+  stable code: `SC01xx` syntax and unsupported features, `SC02xx` names and
+  imports, `SC03xx` types, `SC04xx` accounts and instructions. One run
+  reports as many errors as possible.
+- **Typed IR** (`suncoil/compiler/ir.py`) is the contract between front and
+  back end: every expression has a concrete type, every account parameter
+  lists the checks to generate, every node keeps its source span.
+  `suncoil ir file.py` prints it.
 - **Back end**: generated Rust on Pinocchio, built with `cargo build-sbf`
   and a pinned platform-tools version; generated code calls a small
   `suncoil-rt` crate. **Decided**, see
@@ -252,7 +290,7 @@ do.
    candidate back end, run it in LiteSVM, compare effort/reliability/build
    time. *Done:* [spike 0001](../spikes/0001-backend/README.md).
 2. **Front end v0** — parser, type checker, diagnostics for integers,
-   `@account`, `@instruction`, `Signer`, `Mut`, `Init`, `require`.
+   `@account`, `@instruction`, `Signer`, `Mut`, `Init`, `require`. *Done.*
 3. **Back end v0** — counter program builds and runs in LiteSVM; `suncoil test`.
 4. **PDAs, close, system transfers, errors, events**; vault and escrow examples.
 5. **CI matrix** on all three OSes across the supported toolchain range; canary toolchain check.
@@ -274,3 +312,11 @@ do.
 3. How far to go with Anchor compatibility vs a leaner own format.
 4. `Map` semantics and syntax for PDA-backed maps.
 5. License (Apache-2.0 vs MIT vs dual).
+6. **PDA and payer syntax.** `Pda[Vault, "vault", owner]` and
+   `Init[Vault, payer]` are not valid for type checkers, because type
+   parameters cannot refer to other parameters. Candidates:
+   `Annotated[Vault, Pda("vault", "owner")]` (verbose), a default value such
+   as `vault: Mut[Vault] = pda("vault", owner)` (not valid at runtime, since
+   `owner` is undefined when the function is defined), or seeds declared on
+   the `@account` class. Decide before roadmap step 4. Until then v0 uses
+   keypair accounts and the first `Signer` as payer.

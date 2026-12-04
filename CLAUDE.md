@@ -26,8 +26,16 @@ Read before working:
 - Third-party code (other projects, dependencies) is audited before it is
   installed or run locally; install into an isolated environment.
 
+## Development
+- `uv sync`, then `uv run pytest` and `uv run mypy` (strict). Both must pass.
+- Compiler code: `src/suncoil/compiler/` (front end, IR, diagnostics, CLI).
+  The user-facing API is `src/suncoil/__init__.py`.
+- Every example in `examples/` has a golden IR file in
+  `tests/compiler/golden/` and must pass `mypy --strict`.
+- Every diagnostic has a test in `tests/compiler/test_diagnostics.py`.
+
 ## Next step
-Roadmap step 2: front end v0 (parser, type checker, diagnostics) in Python,
-generating Rust on Pinocchio (ADR 0001, ADR 0002). The hand-written counter
-in `spikes/0001-backend/` is the target output and its tests the first
-conformance suite.
+Roadmap step 3: back end v0. Generate Rust on Pinocchio from the IR
+(ADR 0001) for `examples/counter.py`, build it with `cargo build-sbf`, and
+run it in LiteSVM with tests modelled on `spikes/0001-backend/tests/`.
+Open question 6 (PDA and payer syntax) must be decided before step 4.
