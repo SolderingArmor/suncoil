@@ -52,23 +52,25 @@ owned by the program. Suncoil maps this directly:
   declare which accounts the instruction uses and how.
 
 ```python
-from suncoil import account, instruction, Mut, Init, Signer, Pda, Address, u64, u8, require
+from suncoil import account, instruction, Mut, Init, Payer, Seed, Signer, Address, u64, require
 
 @account
 class Vault:
     owner: Address
     balance: u64
-    bump: u8
+
+    def seeds(self) -> tuple[Seed, ...]:           # every Vault lives at this PDA
+        return ("vault", self.owner)
 
     def deposit(self, amount: u64) -> None:        # methods are supported
         self.balance += amount                     # overflow-checked
 
 @instruction
-def open_vault(owner: Signer, vault: Init[Pda[Vault, "vault", owner]]) -> None:
+def open_vault(owner: Payer, vault: Init[Vault]) -> None:
     vault.owner = owner.key
 
 @instruction
-def deposit(owner: Signer, vault: Mut[Pda[Vault, "vault", owner]], amount: u64) -> None:
+def deposit(owner: Signer, vault: Mut[Vault], amount: u64) -> None:
     require(vault.owner == owner.key, "not your vault")
     vault.deposit(amount)
 ```
@@ -78,9 +80,10 @@ def deposit(owner: Signer, vault: Mut[Pda[Vault, "vault", owner]], amount: u64) 
 |---|---|---|
 | `Vault` | read-only account of this program | owner == program, discriminator, size |
 | `Mut[Vault]` | writable | + writable flag |
-| `Init[Vault]` | create the account in this instruction | system-owned, uninitialized, rent paid |
-| `Pda[Vault, seeds...]` | account at a program-derived address (syntax not final, see open question 6) | address == PDA(seeds), canonical bump |
+| `Init[Vault]` | create the account in this instruction | system-owned, uninitialized, rent paid by the `Payer` |
+| class with `seeds()` | every account of the type is at a program-derived address ([ADR 0003](decisions/0003-pda-seeds-and-payer.md)) | address == PDA(seeds), canonical bump (stored) |
 | `Signer` | must have signed the transaction | signer flag |
+| `Payer` | a `Signer` that pays for `Init` accounts | signer and writable flags |
 | `Program[X]` | another program, for cross-program calls | executable, expected id |
 | `Close[Vault, to]` | close the account, refund rent to `to` | + destination writable |
 
@@ -134,8 +137,9 @@ class field is annotated; local variables are inferred.
   (no mixing, ranges). At runtime they are distinct range-checked classes.
 - Every example is tested with `mypy --strict` in CI.
 - Consequence: type parameters must be types. `Pda[Vault, "vault", owner]`
-  does not type-check (`owner` is a variable), so PDA syntax needs a
-  different shape (open question 6).
+  does not type-check (`owner` is a variable), so PDA seeds are a
+  `seeds(self)` method on the account class and the payer is a `Payer`
+  parameter ([ADR 0003](decisions/0003-pda-seeds-and-payer.md)).
 
 ### Statements and expressions
 `if/elif/else`, ternary `a if c else b`, `for x in ...`, `while`,
@@ -151,7 +155,8 @@ visible after it); `if/elif/else`; ternaries; `+ - * // %`, comparisons,
 `and/or/not`; checked conversions; `require(cond, "message")` with user
 error codes from 6000. In v0, `Init[T]` creates a new keypair account (it
 must sign) paid for by the first `Signer` parameter, and the System Program
-account is added implicitly.
+account is added implicitly. Step 4 replaces the implicit payer with
+`Payer` and adds PDA types (ADR 0003).
 
 ### Not supported
 Floats, `eval`/`exec`, arbitrary imports (only `suncoil` and the program's
@@ -342,11 +347,6 @@ do.
 3. How far to go with Anchor compatibility vs a leaner own format.
 4. `Map` semantics and syntax for PDA-backed maps.
 5. License (Apache-2.0 vs MIT vs dual).
-6. **PDA and payer syntax.** `Pda[Vault, "vault", owner]` and
-   `Init[Vault, payer]` are not valid for type checkers, because type
-   parameters cannot refer to other parameters. Candidates:
-   `Annotated[Vault, Pda("vault", "owner")]` (verbose), a default value such
-   as `vault: Mut[Vault] = pda("vault", owner)` (not valid at runtime, since
-   `owner` is undefined when the function is defined), or seeds declared on
-   the `@account` class. Decide before roadmap step 4. Until then v0 uses
-   keypair accounts and the first `Signer` as payer.
+6. ~~PDA and payer syntax~~ — **Decided**: seeds are a `seeds(self)` method
+   on the `@account` class; rent is paid by an explicit `Payer` parameter
+   ([ADR 0003](decisions/0003-pda-seeds-and-payer.md)).
