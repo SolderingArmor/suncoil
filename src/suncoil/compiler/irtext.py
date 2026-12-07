@@ -8,10 +8,13 @@ from . import ir
 def format_program(p: ir.Program) -> str:
     out: list[str] = [f"program {p.name}"]
     for a in p.accounts:
-        out.append(f"\naccount {a.name}  # {a.size} bytes")
+        out.append(f"\naccount {a.name}  # {a.size} bytes{', PDA' if a.pda else ''}")
+        if a.seeds is not None:
+            out.append(f"  seeds ({', '.join(_seed(x) for x in a.seeds)})")
         out.append("  [0..8] discriminator")
         for f in a.fields:
-            out.append(f"  [{f.offset}..{f.offset + f.type.size}] {f.name}: {f.type}")
+            note = "  # implicit" if f.implicit else ""
+            out.append(f"  [{f.offset}..{f.offset + f.type.size}] {f.name}: {f.type}{note}")
     for i in p.instructions:
         out.append(f"\ninstruction {i.name}")
         for acc in i.accounts:
@@ -31,6 +34,14 @@ def format_program(p: ir.Program) -> str:
         for e in p.errors:
             out.append(f"  {e.code}: {e.message!r}")
     return "\n".join(out) + "\n"
+
+
+def _seed(s: ir.Seed) -> str:
+    match s:
+        case ir.SeedBytes():
+            return repr(s.value)
+        case ir.SeedField():
+            return f"self.{s.field.name}"
 
 
 def _block(stmts: list[ir.Stmt], ind: str) -> list[str]:

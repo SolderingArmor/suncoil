@@ -40,7 +40,7 @@ Read before working:
 - Every diagnostic has a test in `tests/compiler/test_diagnostics.py`.
 
 ## Next step
-Roadmap step 4. Implement ADR 0003 (`seeds()` on account classes, the
-stored bump, `Payer`), then close and system transfers, with vault and escrow examples, and
+Roadmap step 4, continued. ADR 0003 (PDAs, `Payer`) is implemented. Next:
+close and system transfers, with vault and escrow examples, then
 `suncoil test` with a Python client generated from the IR (prototype:
 `tests/backend/svm.py`).

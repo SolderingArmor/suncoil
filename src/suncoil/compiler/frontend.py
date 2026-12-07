@@ -16,7 +16,7 @@ from .diagnostics import CompileError, Diagnostics, Span
 from .types import ADDRESS, BOOL, INT_TYPES, AddressType, BoolType, IntType, ValueType
 
 SUNCOIL_NAMES = frozenset(
-    {*INT_TYPES, "Address", "Signer", "Mut", "Init", "account", "instruction", "require"}
+    {*INT_TYPES, "Address", "Signer", "Payer", "Seed", "Mut", "Init", "account", "instruction", "require"}
 )
 ACCOUNT_WRAPPERS = frozenset({"Mut", "Init"})
 RESERVED_FIELDS = frozenset({"key"})
@@ -232,6 +232,7 @@ class _Frontend:
             self.diag.error("SC0101", "account classes cannot inherit from other classes", cls.bases[0] if cls.bases else cls)
         fields: list[ir.Field] = []
         offset = ir.AccountDef.DISCRIMINATOR_SIZE
+        seeds_fn: ast.FunctionDef | None = None
         for i, stmt in enumerate(cls.body):
             if i == 0 and _is_docstring(stmt):
                 continue
@@ -252,13 +253,96 @@ class _Frontend:
                     offset += t.size
             elif isinstance(stmt, ast.Pass):
                 continue
+            elif isinstance(stmt, ast.FunctionDef) and stmt.name == "seeds":
+                if seeds_fn is not None:
+                    self.diag.error("SC0203", "`seeds` is defined more than once", stmt)
+                seeds_fn = stmt
             elif isinstance(stmt, ast.FunctionDef):
                 self.diag.error("SC0101", "methods on account classes are not supported yet", stmt,
-                                hint="planned in roadmap step 6; use an @instruction for now")
+                                hint="only `seeds(self)` is supported (it makes the account a PDA); "
+                                     "other methods are planned in roadmap step 6")
             else:
                 self.diag.error("SC0404", f"{_describe(stmt)} is not allowed in an account class", stmt,
                                 hint="an account class only declares fields, e.g. `count: u64`")
-        return ir.AccountDef(cls.name, fields, Span.of(cls))
+        if seeds_fn is None:
+            return ir.AccountDef(cls.name, fields, Span.of(cls))
+        seeds = self._seeds(cls.name, seeds_fn, fields)
+        bump = next((f for f in fields if f.name == ir.AccountDef.BUMP), None)
+        if bump is not None:
+            self.diag.error("SC0404", f"`{ir.AccountDef.BUMP}` is reserved in a PDA account class", bump.span,
+                            hint="the bump of a PDA is stored automatically in a field named `bump`")
+        else:
+            fields.append(ir.Field(ir.AccountDef.BUMP, INT_TYPES["u8"], offset, Span.of(seeds_fn), implicit=True))
+        return ir.AccountDef(cls.name, fields, Span.of(cls), seeds)
+
+    def _seeds(self, cls: str, fn: ast.FunctionDef, fields: list[ir.Field]) -> list[ir.Seed]:
+        """``def seeds(self) -> tuple[Seed, ...]: return (...)`` (ADR 0003)."""
+        a = fn.args
+        if (fn.decorator_list or [x.arg for x in a.args] != ["self"] or a.posonlyargs or a.kwonlyargs
+                or a.vararg or a.kwarg):
+            self.diag.error("SC0413", "`seeds` must be a plain method `def seeds(self) -> tuple[Seed, ...]`", fn)
+        ret = fn.returns
+        if not (isinstance(ret, ast.Subscript) and isinstance(ret.value, ast.Name) and ret.value.id == "tuple"
+                and isinstance(ret.slice, ast.Tuple) and len(ret.slice.elts) == 2
+                and self._resolve(ret.slice.elts[0]) == "Seed"
+                and isinstance(ret.slice.elts[1], ast.Constant) and ret.slice.elts[1].value is Ellipsis):
+            self.diag.error("SC0413", "`seeds` must be annotated `-> tuple[Seed, ...]`", ret or fn,
+                            hint="import `Seed` from suncoil")
+        body = fn.body[1:] if fn.body and _is_docstring(fn.body[0]) else fn.body
+        if len(body) != 1 or not isinstance(body[0], ast.Return) or not isinstance(body[0].value, ast.Tuple):
+            self.diag.error("SC0413", "`seeds` must contain a single `return (...)` of a tuple",
+                            body[0] if body else fn, hint='for example: return ("vault", self.owner)')
+            return []
+        elts = body[0].value.elts
+        if len(elts) > ir.MAX_SEEDS:
+            self.diag.error("SC0413", f"too many seeds: {len(elts)} (at most {ir.MAX_SEEDS})", body[0].value,
+                            hint="Solana allows 16 seeds per address, and the bump is one of them")
+        by_name = {f.name: f for f in fields}
+        seeds: list[ir.Seed] = []
+        for e in elts:
+            seed = self._seed(cls, e, by_name)
+            if seed is None:
+                continue
+            size = len(seed.value) if isinstance(seed, ir.SeedBytes) else seed.field.type.size
+            if size > ir.MAX_SEED_LEN:
+                self.diag.error("SC0413", f"a seed can be at most {ir.MAX_SEED_LEN} bytes; this one is {size}", e)
+                continue
+            seeds.append(seed)
+        return seeds
+
+    def _seed(self, cls: str, e: ast.expr, fields: dict[str, ir.Field]) -> ir.Seed | None:
+        span = Span.of(e)
+        if isinstance(e, ast.Constant) and isinstance(e.value, str):
+            return ir.SeedBytes(e.value.encode(), span)
+        if isinstance(e, ast.Constant) and isinstance(e.value, bytes):
+            return ir.SeedBytes(e.value, span)
+        if isinstance(e, ast.Constant) and isinstance(e.value, int) and not isinstance(e.value, bool):
+            self.diag.error("SC0413", "an integer seed needs a type", e,
+                            hint=f"give its width, e.g. `u8({e.value})`; its little-endian bytes are the seed")
+            return None
+        type_name = self._resolve(e.func) if isinstance(e, ast.Call) else None
+        if isinstance(e, ast.Call) and type_name in INT_TYPES and len(e.args) == 1 and not e.keywords:
+            t = INT_TYPES[type_name]
+            arg = e.args[0]
+            neg = isinstance(arg, ast.UnaryOp) and isinstance(arg.op, ast.USub)
+            lit = arg.operand if isinstance(arg, ast.UnaryOp) and neg else arg
+            if isinstance(lit, ast.Constant) and type(lit.value) is int:
+                v = -lit.value if neg else lit.value
+                if not t.fits(v):
+                    self.diag.error("SC0306", f"{v} does not fit in {t} ({t.min}..={t.max})", arg)
+                    return None
+                return ir.SeedBytes(v.to_bytes(t.size, "little", signed=t.signed), span)
+        if isinstance(e, ast.Attribute) and isinstance(e.value, ast.Name) and e.value.id == "self":
+            f = fields.get(e.attr)
+            if f is None:
+                names = ", ".join(fields) or "none"
+                self.diag.error("SC0303", f"`{cls}` has no field `{e.attr}`", e, hint=f"fields: {names}")
+                return None
+            return ir.SeedField(f, span)
+        self.diag.error("SC0413", f"`{ast.unparse(e)}` cannot be a seed", e,
+                        hint='a seed is a string or bytes literal, a typed constant such as `u8(1)`, '
+                             'or a field of the account, e.g. `self.owner`')
+        return None
 
     def _value_type(self, node: ast.expr) -> ValueType | None:
         """A type usable for fields, arguments and locals."""
@@ -315,13 +399,13 @@ class _Frontend:
 
         inits = [p for p in accounts if p.init]
         if inits:
-            signers = [p for p in accounts if p.kind is ir.AccountKind.SIGNER]
-            if not signers:
-                self.diag.error("SC0407", f"`{inits[0].name}` is created here, but no signer pays for it",
-                                inits[0].span, hint="add a parameter such as `payer: Signer`")
-            else:
-                signers[0].payer = True
-                signers[0].writable = True
+            payers = [p for p in accounts if p.payer]
+            if not payers:
+                self.diag.error("SC0407", f"`{inits[0].name}` is created here, but no `Payer` pays for it",
+                                inits[0].span, hint="add a parameter such as `payer: Payer`")
+            for extra_payer in payers[1:]:
+                self.diag.error("SC0407", "an instruction that creates accounts has exactly one `Payer`",
+                                extra_payer.span, hint=f"`{payers[0].name}` already pays; declare this one as `Signer`")
             accounts.append(ir.AccountParam(
                 "system_program", ir.AccountKind.SYSTEM_PROGRAM, None,
                 signer=False, writable=False, init=False, payer=False, implicit=True, span=Span.of(fn),
@@ -345,21 +429,24 @@ class _Frontend:
                                 hint=f"for example: {wrapper}[Counter]")
                 return None
 
-        if isinstance(inner, ast.Name) and self._resolve(inner) == "Signer":
+        signer_kind = self._resolve(inner) if isinstance(inner, ast.Name) else None
+        if signer_kind in ("Signer", "Payer"):
             if wrapper is not None:
-                self.diag.error("SC0408", f"`{wrapper}[Signer]` is not supported", ann,
-                                hint="a signer that pays for created accounts is made writable automatically")
+                self.diag.error("SC0408", f"`{wrapper}[{signer_kind}]` is not supported", ann,
+                                hint="a signer that pays for created accounts is declared as `Payer`")
                 return None
-            return ir.AccountParam(arg.arg, ir.AccountKind.SIGNER, None, signer=True, writable=False,
-                                   init=False, payer=False, implicit=False, span=span)
+            payer = signer_kind == "Payer"
+            return ir.AccountParam(arg.arg, ir.AccountKind.SIGNER, None, signer=True, writable=payer,
+                                   init=False, payer=payer, implicit=False, span=span)
 
         if isinstance(inner, ast.Name) and inner.id in self.accounts:
             acct = self.accounts[inner.id]
             init = wrapper == "Init"
             return ir.AccountParam(
                 arg.arg, ir.AccountKind.PROGRAM_ACCOUNT, acct,
-                # Init (v0): a new keypair account, so it must sign its creation.
-                signer=init, writable=wrapper is not None, init=init, payer=False, implicit=False, span=span,
+                # A new keypair account signs its creation; a PDA is signed for by the program.
+                signer=init and not acct.pda, writable=wrapper is not None, init=init, payer=False,
+                implicit=False, span=span,
             )
 
         if wrapper is not None:
@@ -577,10 +664,19 @@ class _BodyChecker:
             self.diag.error("SC0411", f"`{ast.unparse(target)}` cannot be assigned", target)
             return None
         acct = ref.account
+        assert acct.account is not None
         if not acct.writable:
-            assert acct.account is not None
             self.diag.error("SC0411", f"cannot write to `{acct.name}`: it is read-only", target,
                             hint=f"declare the parameter as `{acct.name}: Mut[{acct.account.name}]`")
+            return None
+        if ref.field.implicit:
+            self.diag.error("SC0411", f"`{ast.unparse(target)}` cannot be assigned", target,
+                            hint="the bump of a PDA is set automatically when the account is created")
+            return None
+        if ref.field.name in acct.account.seed_fields() and not acct.init:
+            self.diag.error("SC0414", f"cannot change `{ast.unparse(target)}`: it is a seed of the account's address",
+                            target, hint=f"seed fields are set when the account is created (`Init[{acct.account.name}]`) "
+                                         "and never change")
             return None
         return acct, ref.field
 
@@ -693,7 +789,7 @@ class _BodyChecker:
         if p.kind is ir.AccountKind.SIGNER:
             if node.attr == "key":
                 return ir.KeyRef(p, span)
-            self.diag.error("SC0303", f"a Signer has no attribute `{node.attr}`", node,
+            self.diag.error("SC0303", f"a {self.signer_word(p)} has no attribute `{node.attr}`", node,
                             hint=f"use `{p.name}.key` for its address")
             return None
         assert p.account is not None
@@ -707,6 +803,10 @@ class _BodyChecker:
                                 hint=f"fields: {names}")
             return None
         return ir.FieldRef(p, fld, span)
+
+    @staticmethod
+    def signer_word(p: ir.AccountParam) -> str:
+        return "Payer" if p.payer else "Signer"
 
     def unify_ints(self, a: _Typed, b: _Typed, node: ast.AST, what: str, na: ast.expr, nb: ast.expr) -> tuple[ir.Expr, ir.Expr] | None:
         """Bring two operands to one type; a literal adapts to the other side."""

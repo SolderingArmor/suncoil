@@ -4,7 +4,7 @@ Write Solana programs in typed Python, compiled to native Solana programs.
 A snake (Python) coiled around the sun (Sol).
 
 ```python
-from suncoil import Address, Init, Mut, Signer, account, instruction, require, u64
+from suncoil import Address, Init, Mut, Payer, Signer, account, instruction, require, u64
 
 
 @account
@@ -14,7 +14,7 @@ class Counter:
 
 
 @instruction
-def initialize(authority: Signer, counter: Init[Counter]) -> None:
+def initialize(authority: Payer, counter: Init[Counter]) -> None:
     counter.authority = authority.key
     counter.count = 0
 
@@ -33,7 +33,8 @@ unchanged.
 Early development. A first subset of the language compiles end to end:
 type checking with diagnostics, then Rust on
 [Pinocchio](https://github.com/anza-xyz/pinocchio), built with
-`cargo build-sbf` and tested in LiteSVM. PDAs and a test command are next.
+`cargo build-sbf` and tested in LiteSVM, including PDA accounts. Closing
+accounts, system transfers and a test command are next.
 Not usable for real programs yet.
 
 ```bash

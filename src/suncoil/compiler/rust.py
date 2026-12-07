@@ -9,11 +9,14 @@ Code shape, per instruction (Anchor order: arguments, then accounts):
 1. decode the Borsh arguments (exact length);
 2. check each account in transaction order: signer and writable flags;
    program accounts are loaded (owner, exact size, discriminator) into a
-   struct copy; ``Init`` accounts must be system-owned;
+   struct copy, and PDA accounts are re-derived from their seeds and stored
+   bump; ``Init`` accounts must be system-owned;
 3. reject the same program account passed twice when one copy is writable;
-4. create ``Init`` accounts (paid by the payer);
+4. create keypair ``Init`` accounts (paid by the ``Payer``);
 5. run the body on the copies (labelled block, so ``return`` still stores);
-6. write writable accounts back.
+6. create PDA ``Init`` accounts: their address depends on the seed fields
+   the body wrote (ADR 0003), and the canonical bump is stored;
+7. write writable accounts back.
 
 Names are prefixed by kind (``a_`` account view, ``d_`` account data,
 ``arg_`` argument, ``l_`` local), so Python names never clash with each
@@ -237,8 +240,36 @@ class _Generator:
             for f in a.fields:
                 self.emit(f"suncoil_rt::put(d, {f.offset}, self.{ident(f.name)});", 3)
             self.emit("}", 2)
+            if a.seeds is not None:
+                self.seeds(a, a.seeds)
             self.emit("}", 1)
         self.emit("}")
+
+    def seeds(self, a: ir.AccountDef, seeds: list[ir.Seed]) -> None:
+        """``with_seeds`` passes the seeds (without the bump) to a closure, so
+        the bytes of integer fields live on the stack only while it runs."""
+        self.emit()
+        self.emit(f"/// Calls `f` with the PDA seeds of this account (`{a.name}.seeds()`, without the bump).", 2)
+        self.emit("#[inline(always)]", 2)
+        self.emit(f"pub fn with_seeds<R>(&self, f: impl FnOnce(&[&[u8]; {len(seeds)}]) -> R) -> R {{", 2)
+        parts: list[str] = []
+        for i, sd in enumerate(seeds):
+            match sd:
+                case ir.SeedBytes():
+                    parts.append(f'b"{_byte_string(sd.value)}".as_slice()')
+                case ir.SeedField():
+                    name = f"self.{ident(sd.field.name)}"
+                    match sd.field.type:
+                        case AddressType():
+                            parts.append(f"{name}.as_ref()")
+                        case IntType():
+                            self.emit(f"let s{i} = {name}.to_le_bytes();", 3)
+                            parts.append(f"&s{i}")
+                        case BoolType():
+                            self.emit(f"let s{i} = [{name} as u8];", 3)
+                            parts.append(f"&s{i}")
+        self.emit(f"f(&[{', '.join(parts)}])", 3)
+        self.emit("}", 2)
 
     def dispatch(self) -> None:
         self.emit()
@@ -283,17 +314,25 @@ class _Generator:
             self.emit("// The same account must not be passed twice when one of them is written.", 1)
             for x, y in pairs:
                 self.emit(f"rt::check_distinct(a_{x.name}, a_{y.name})?;", 1)
-        # 4. create Init accounts
+        # 4. create keypair Init accounts
         payer = next((a for a in ix.accounts if a.payer), None)
-        for a in ix.accounts:
-            if a.init and a.account is not None and payer is not None:
-                t = f"accounts::{ident(a.account.name)}"
+        inits = [(a, a.account) for a in ix.accounts if a.init and a.account is not None]
+        for a, acct in inits:
+            if payer is not None and not acct.pda:
+                t = f"accounts::{ident(acct.name)}"
                 self.emit(f"rt::create_account(a_{payer.name}, a_{a.name}, {t}::SIZE, program_id)?;", 1)
         # 5. body
         self.emit("'body: {", 1)
         self.block(ix.body, 2)
         self.emit("}", 1)
-        # 6. store
+        # 6. create PDA Init accounts at the address of the seeds the body wrote
+        for a, acct in inits:
+            if payer is not None and acct.pda:
+                t = f"accounts::{ident(acct.name)}"
+                self.emit(f"// {a.name}: created at the PDA of `{acct.name}.seeds()`", 1)
+                self.emit(f"d_{a.name}.{ir.AccountDef.BUMP} = d_{a.name}.with_seeds(|s| "
+                          f"rt::create_pda(a_{payer.name}, a_{a.name}, {t}::SIZE, program_id, s))?;", 1)
+        # 7. store
         for a in ix.accounts:
             if a.writable and a.account is not None:
                 self.emit(f"rt::store(a_{a.name}, |d| d_{a.name}.encode(d))?;", 1)
@@ -322,15 +361,17 @@ class _Generator:
                 f"let mut d_{a.name} = rt::load(a_{a.name}, program_id, &{t}::DISCRIMINATOR, {t}::SIZE, {t}::decode)?;",
                 1,
             )
+            if a.account.pda:
+                self.emit(f"d_{a.name}.with_seeds(|s| rt::check_pda(a_{a.name}, program_id, s, "
+                          f"d_{a.name}.{ir.AccountDef.BUMP}))?;", 1)
 
     def source_param(self, a: ir.AccountParam) -> str:
-        what = a.account.name if a.account else "Signer"
+        what = a.account.name if a.account else ("Payer" if a.payer else "Signer")
         if a.init:
             what = f"Init[{what}]"
         elif a.writable and a.account is not None:
             what = f"Mut[{what}]"
-        role = " (pays for new accounts)" if a.payer else ""
-        return f"{a.name}: {what}{role}"
+        return f"{a.name}: {what}"
 
     # ---- statements --------------------------------------------------------
 
@@ -444,6 +485,11 @@ def _balanced(text: str) -> bool:
         if depth == 0 and i != len(text) - 1:
             return False
     return True
+
+
+def _byte_string(b: bytes) -> str:
+    """The inside of a Rust byte string literal."""
+    return "".join(chr(c) if 0x20 <= c < 0x7F and chr(c) not in '"\\' else f"\\x{c:02x}" for c in b)
 
 
 def _int(value: int, t: IntType) -> str:

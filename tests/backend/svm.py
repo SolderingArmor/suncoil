@@ -77,6 +77,15 @@ class Program:
         assert len(data) == a.size
         return {f.name: decode(f.type, data[f.offset:f.offset + f.type.size]) for f in a.fields}
 
+    def pda(self, account: str, **values: Any) -> tuple[Pubkey, int]:
+        """The address and canonical bump of a PDA account, from its seeds in
+        the IR and the given field values."""
+        a = self.account_def(account)
+        assert a.seeds is not None, f"{account} is not a PDA type"
+        seeds = [s.value if isinstance(s, ir.SeedBytes) else encode(s.field.type, values[s.field.name])
+                 for s in a.seeds]
+        return Pubkey.find_program_address(seeds, self.program_id)
+
     def raw(self, account: str, **values: Any) -> bytes:
         a = self.account_def(account)
         return discriminator("account", account) + b"".join(encode(f.type, values.get(f.name, 0)) for f in a.fields)

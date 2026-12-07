@@ -30,18 +30,56 @@ class Field:
     type: ValueType
     offset: int
     span: Span
+    implicit: bool = False  # added by the compiler (the PDA bump)
+
+
+@dataclass
+class SeedBytes:
+    """A constant seed: a string or bytes literal, or a typed integer
+    constant such as ``u8(1)`` (little-endian)."""
+
+    value: bytes
+    span: Span
+
+
+@dataclass
+class SeedField:
+    """A seed read from a field of the account itself: ``self.owner``.
+    Addresses give 32 bytes, integers their little-endian bytes, bools 1 byte."""
+
+    field: Field
+    span: Span
+
+
+Seed = SeedBytes | SeedField
+
+MAX_SEEDS = 15  # Solana allows 16 seeds; the bump is the 16th
+MAX_SEED_LEN = 32
 
 
 @dataclass
 class AccountDef:
     """Data layout of an ``@account`` class (Anchor-compatible: 8-byte
-    discriminator ``sha256("account:<Name>")[:8]``, then Borsh fields)."""
+    discriminator ``sha256("account:<Name>")[:8]``, then Borsh fields).
+
+    A class with a ``seeds()`` method is a PDA type (ADR 0003): every account
+    of the type lives at the canonical PDA of its seeds, and the canonical
+    bump is stored in an implicit trailing ``bump: u8`` field."""
 
     name: str
     fields: list[Field]
     span: Span
+    seeds: list[Seed] | None = None
 
     DISCRIMINATOR_SIZE = 8
+    BUMP = "bump"
+
+    @property
+    def pda(self) -> bool:
+        return self.seeds is not None
+
+    def seed_fields(self) -> set[str]:
+        return {s.field.name for s in self.seeds or [] if isinstance(s, SeedField)}
 
     @property
     def size(self) -> int:
@@ -52,7 +90,7 @@ class AccountDef:
 
 
 class AccountKind(Enum):
-    SIGNER = "signer"  # a transaction signer, no data
+    SIGNER = "signer"  # a transaction signer, no data (``Signer`` or ``Payer``)
     PROGRAM_ACCOUNT = "account"  # an account of one of this program's @account types
     SYSTEM_PROGRAM = "system_program"  # implicit, added for Init
 
@@ -65,10 +103,10 @@ class AccountParam:
     name: str
     kind: AccountKind
     account: AccountDef | None  # for PROGRAM_ACCOUNT
-    signer: bool
+    signer: bool  # keypair Init accounts sign their creation; PDA Init accounts do not
     writable: bool
     init: bool  # created by this instruction (must be system-owned and empty)
-    payer: bool  # pays rent for Init accounts
+    payer: bool  # a ``Payer``: a writable signer that pays rent for Init accounts
     implicit: bool  # added by the compiler, not written by the user
     span: Span
 

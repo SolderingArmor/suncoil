@@ -1,0 +1,50 @@
+program pdas
+
+account Vault  # 57 bytes, PDA
+  seeds (b'vault', self.owner, self.id)
+  [0..8] discriminator
+  [8..40] owner: Address
+  [40..48] id: u64
+  [48..56] balance: u64
+  [56..57] bump: u8  # implicit
+
+account Config  # 18 bytes, PDA
+  seeds (b'config\x00', b'\x01', self.flag)
+  [0..8] discriminator
+  [8..9] flag: bool
+  [9..17] value: u64
+  [17..18] bump: u8  # implicit
+
+instruction open_vault
+  account owner: signer [signer, writable, payer]
+  account vault: Vault [writable, init]
+  account system_program: system_program [implicit]
+  arg id: u64
+  vault.owner = owner.key
+  vault.id = arg.id
+
+instruction deposit
+  account owner: signer [signer]
+  account vault: Vault [writable]
+  arg amount: u64
+  require (vault.owner == owner.key) else error 6000
+  vault.balance = (vault.balance + arg.amount):u64
+
+instruction init_config
+  account payer: signer [signer, writable, payer]
+  account config: Config [writable, init]
+  account system_program: system_program [implicit]
+  arg flag: bool
+  arg value: u64
+  config.flag = arg.flag
+  if (not arg.flag):
+    return
+  config.value = arg.value
+
+instruction mirror
+  account vault: Vault []
+  account config: Config [writable]
+  config.value = vault.balance
+
+errors
+  6000: 'not your vault'

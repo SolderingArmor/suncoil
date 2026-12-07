@@ -13,6 +13,7 @@
 
 pub use pinocchio::{self, address::Address, error::ProgramError, AccountView, ProgramResult};
 
+use pinocchio::cpi::{Seed, Signer};
 use pinocchio::sysvars::{rent::Rent, Sysvar};
 use pinocchio_system::instructions::{Allocate, Assign, CreateAccount, Transfer};
 
@@ -24,6 +25,7 @@ pub mod code {
     pub const INSTRUCTION_DID_NOT_DESERIALIZE: u32 = 102;
     pub const CONSTRAINT_MUT: u32 = 2000;
     pub const CONSTRAINT_SIGNER: u32 = 2002;
+    pub const CONSTRAINT_SEEDS: u32 = 2006;
     pub const CONSTRAINT_DUPLICATE_MUTABLE_ACCOUNT: u32 = 2040;
     pub const ACCOUNT_DISCRIMINATOR_MISMATCH: u32 = 3002;
     pub const ACCOUNT_DID_NOT_DESERIALIZE: u32 = 3003;
@@ -116,16 +118,57 @@ pub fn store(a: &mut AccountView, encode: impl FnOnce(&mut [u8])) -> ProgramResu
 /// allocated and assigned instead of failing.
 #[inline(always)]
 pub fn create_account(payer: &AccountView, account: &AccountView, space: usize, owner: &Address) -> ProgramResult {
+    create(payer, account, space, owner, &[])
+}
+
+#[inline(always)]
+fn create(payer: &AccountView, account: &AccountView, space: usize, owner: &Address, signers: &[Signer]) -> ProgramResult {
     let rent = Rent::get()?.try_minimum_balance(space)?;
     let current = account.lamports();
     if current == 0 {
-        return CreateAccount { from: payer, to: account, lamports: rent, space: space as u64, owner }.invoke();
+        return CreateAccount { from: payer, to: account, lamports: rent, space: space as u64, owner }
+            .invoke_signed(signers);
     }
     if rent > current {
         Transfer { from: payer, to: account, lamports: rent - current }.invoke()?;
     }
-    Allocate { account, space: space as u64 }.invoke()?;
-    Assign { account, owner }.invoke()
+    Allocate { account, space: space as u64 }.invoke_signed(signers)?;
+    Assign { account, owner }.invoke_signed(signers)
+}
+
+// ---- Program-derived addresses (ADR 0003) ------------------------------------
+
+/// Creates a PDA account: `account` must be the canonical PDA of `seeds`
+/// (`ConstraintSeeds` otherwise). The program signs the creation with the
+/// seeds and the bump. Returns the bump, which the caller stores.
+///
+/// The bump search uses SHA-256 and an on-curve check per candidate, which is
+/// cheaper than the `find_program_address` syscall (1500 CU per candidate).
+#[inline(always)]
+pub fn create_pda<const N: usize>(
+    payer: &AccountView,
+    account: &AccountView,
+    space: usize,
+    program_id: &Address,
+    seeds: &[&[u8]; N],
+) -> Result<u8, ProgramError> {
+    let (address, bump) = Address::derive_program_address(seeds, program_id).ok_or(err(code::CONSTRAINT_SEEDS))?;
+    require(account.address() == &address, code::CONSTRAINT_SEEDS)?;
+    let bump_seed = [bump];
+    let signer_seeds: [Seed; 16] =
+        core::array::from_fn(|i| if i < N { Seed::from(seeds[i]) } else { Seed::from(&bump_seed[..]) });
+    let signer = Signer::from(&signer_seeds[..=N]);
+    create(payer, account, space, program_id, &[signer])?;
+    Ok(bump)
+}
+
+/// Checks that `account` is the PDA of `seeds` with the stored `bump`: one
+/// SHA-256, no bump search (`ConstraintSeeds` otherwise).
+#[inline(always)]
+pub fn check_pda<const N: usize>(account: &AccountView, program_id: &Address, seeds: &[&[u8]; N], bump: u8) -> ProgramResult {
+    let address =
+        Address::try_derive_address(seeds, Some(bump), program_id).map_err(|_| err(code::CONSTRAINT_SEEDS))?;
+    require(account.address() == &address, code::CONSTRAINT_SEEDS)
 }
 
 // ---- Values (Borsh encoding) -----------------------------------------------

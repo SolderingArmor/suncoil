@@ -153,10 +153,11 @@ class field is annotated; local variables are inferred.
 annotated, block-scoped: a variable first assigned inside an `if` is not
 visible after it); `if/elif/else`; ternaries; `+ - * // %`, comparisons,
 `and/or/not`; checked conversions; `require(cond, "message")` with user
-error codes from 6000. In v0, `Init[T]` creates a new keypair account (it
-must sign) paid for by the first `Signer` parameter, and the System Program
-account is added implicitly. Step 4 replaces the implicit payer with
-`Payer` and adds PDA types (ADR 0003).
+error codes from 6000. `Init[T]` creates the account, paid for by the
+instruction's `Payer`, and the System Program account is added implicitly.
+For a class without `seeds()` the new account is a keypair account and must
+sign. Classes with `seeds()` are PDA types (ADR 0003, implemented in step 4):
+the account is created at the PDA of the seeds and its bump is stored.
 
 ### Not supported
 Floats, `eval`/`exec`, arbitrary imports (only `suncoil` and the program's
@@ -221,6 +222,14 @@ program.py ──parse──► AST ──resolve + type check──► typed IR
 - **`Init` (keypair).** The account must sign and be system-owned (3011).
   As in Anchor, an address that already holds lamports is topped up,
   allocated and assigned, so sending lamports to it cannot block creation.
+- **`Init` (PDA).** After the body, the seeds are computed from the new
+  account's fields; the address must be their canonical PDA (2006). The
+  program then creates the account, signing with the seeds and the bump,
+  and stores the bump. The bump search uses SHA-256 and an on-curve check
+  per candidate (`derive_program_address`) rather than the
+  `find_program_address` syscall, which costs 1500 CU per candidate. Every
+  later load re-derives the address from the seeds and the stored bump
+  with one SHA-256 (2006).
 - **Messages.** `require` messages are not logged on chain in v0: the code
   identifies the error, and the IDL (later) maps codes to messages.
 
@@ -327,7 +336,8 @@ do.
 3. **Back end v0** — counter program builds and runs in LiteSVM. *Done*
    (`suncoil emit`, `suncoil build`); `suncoil test` moved to step 4.
 4. **PDAs, close, system transfers, errors, events**; vault and escrow
-   examples; `suncoil test` with a generated Python client.
+   examples; `suncoil test` with a generated Python client. PDAs and
+   `Payer` (ADR 0003): *done.*
 5. **CI matrix** on all three OSes across the supported toolchain range; canary toolchain check.
 6. **Rich types I** — methods, nested structs, enums, `Option`, `Array`.
 7. **Rich types II** — `str`, `bytes`, `Vec` with realloc, `Map` (both flavours).

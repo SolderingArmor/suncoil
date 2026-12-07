@@ -1,6 +1,6 @@
 """A counter that only its authority can increment."""
 
-from suncoil import Address, Init, Mut, Signer, account, instruction, require, u64
+from suncoil import Address, Init, Mut, Payer, Signer, account, instruction, require, u64
 
 
 @account
@@ -10,7 +10,7 @@ class Counter:
 
 
 @instruction
-def initialize(authority: Signer, counter: Init[Counter]) -> None:
+def initialize(authority: Payer, counter: Init[Counter]) -> None:
     counter.authority = authority.key
     counter.count = 0
 

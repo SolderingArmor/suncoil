@@ -1,6 +1,6 @@
 """Test program: Python names that are Rust keywords or primitive types."""
 
-from suncoil import Init, Mut, Signer, account, instruction, u64
+from suncoil import Init, Mut, Payer, Signer, account, instruction, u64
 
 
 @account
@@ -11,7 +11,7 @@ class type:
 
 
 @instruction
-def new(self: Signer, impl: Init[type]) -> None:
+def new(self: Payer, impl: Init[type]) -> None:
     impl.loop = True
 
 

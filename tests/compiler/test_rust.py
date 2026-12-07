@@ -15,6 +15,8 @@ from suncoil.compiler.rust import RUNTIME_DIR, crate_name, discriminator, genera
 ROOT = Path(__file__).resolve().parents[2]
 GOLDEN = Path(__file__).resolve().parent / "golden"
 EXAMPLES = sorted((ROOT / "examples").glob("*.py"))
+# Examples, plus test programs whose generated code is worth reviewing in a diff.
+EXAMPLES += [ROOT / "tests/backend/programs/pdas.py"]
 
 
 @pytest.mark.parametrize("path", EXAMPLES, ids=[p.stem for p in EXAMPLES])
@@ -127,3 +129,22 @@ def test_cli_build_without_toolchain(tmp_path: Path, capsys: pytest.CaptureFixtu
     err = capsys.readouterr().err
     assert "cargo-build-sbf not found" in err
     assert (tmp_path / "out/src/lib.rs").exists()  # the crate is still generated
+
+
+def test_seed_byte_strings_are_escaped() -> None:
+    p = compile_source('''
+from suncoil import Payer, Init, Seed, account, instruction, u64
+
+@account
+class A:
+    n: u64
+
+    def seeds(self) -> tuple[Seed, ...]:
+        return ('a"b\\\\c', "é", self.n)
+
+@instruction
+def f(p: Payer, a: Init[A]) -> None:
+    a.n = 1
+''', "s.py")
+    lib = generate(p).files["src/lib.rs"]
+    assert 'f(&[b"a\\x22b\\x5cc".as_slice(), b"\\xc3\\xa9".as_slice(), &s2])' in lib

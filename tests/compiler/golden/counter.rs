@@ -59,7 +59,7 @@ pub fn process_instruction(program_id: &Address, accounts: &mut [AccountView], d
     }
 }
 
-// ---- def initialize(authority: Signer, counter: Init[Counter]) -> None: ----
+// ---- def initialize(authority: Payer, counter: Init[Counter]) -> None: ----
 
 #[inline(never)]
 fn ix_initialize(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
@@ -68,7 +68,7 @@ fn ix_initialize(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     let [a_authority, a_counter, a_system_program, ..] = accounts else {
         return Err(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS));
     };
-    // authority: Signer (pays for new accounts)
+    // authority: Payer
     rt::check_signer(a_authority)?;
     rt::check_writable(a_authority)?;
     // counter: Init[Counter]

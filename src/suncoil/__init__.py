@@ -11,12 +11,14 @@ rules (no mixing of integer types, overflow checks).
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated, Callable, TypeVar
+from typing import TYPE_CHECKING, Annotated, Callable, TypeVar, Union
 
 __all__ = [
     "Address",
     "Init",
     "Mut",
+    "Payer",
+    "Seed",
     "Signer",
     "account",
     "i8",
@@ -85,6 +87,17 @@ class Signer:
     key: Address
 
 
+class Payer(Signer):
+    """A signer that pays for the accounts an instruction creates (``Init``).
+    It is writable: its lamports pay the rent."""
+
+
+Seed = Union[str, bytes, int]
+"""One element of an account's ``seeds()``: a string or bytes literal, a
+typed integer constant such as ``u8(1)``, or a field of the account
+(``Address`` is ``bytes``; integer and bool fields are ``int``)."""
+
+
 class _Marker:
     def __init__(self, name: str) -> None:
         self.name = name
@@ -102,7 +115,11 @@ Init = Annotated[T, _Marker("Init")]
 
 
 def account(cls: type[T]) -> type[T]:
-    """Mark a class as the data layout of an account owned by this program."""
+    """Mark a class as the data layout of an account owned by this program.
+
+    A class may define ``seeds(self) -> tuple[Seed, ...]``; every account of
+    the class then lives at the program-derived address (PDA) of those seeds
+    (ADR 0003)."""
     return cls
 
 

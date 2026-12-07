@@ -1,5 +1,5 @@
-"""Examples are valid Python: they import, run their definitions under
-CPython, and pass mypy --strict unchanged."""
+"""Examples and test programs are valid Python: they import, run their
+definitions under CPython, and pass mypy --strict unchanged."""
 
 from __future__ import annotations
 
@@ -14,16 +14,25 @@ from suncoil.compiler.cli import main
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = sorted((ROOT / "examples").glob("*.py"))
+PROGRAMS = EXAMPLES + sorted((ROOT / "tests/backend/programs").glob("*.py"))
 
 
-@pytest.mark.parametrize("path", EXAMPLES, ids=[p.stem for p in EXAMPLES])
+@pytest.mark.parametrize("path", PROGRAMS, ids=[p.stem for p in PROGRAMS])
 def test_example_imports(path: Path) -> None:
     runpy.run_path(str(path))
 
 
+def test_seeds_run_in_cpython() -> None:
+    # ADR 0003: seeds() is ordinary Python, so clients can compute addresses with it.
+    ns = runpy.run_path(str(ROOT / "tests/backend/programs/pdas.py"))
+    vault = object.__new__(ns["Vault"])
+    vault.owner, vault.id = b"\x01" * 32, 7
+    assert vault.seeds() == ("vault", b"\x01" * 32, 7)
+
+
 def test_examples_pass_mypy_strict() -> None:
     r = subprocess.run(
-        [sys.executable, "-m", "mypy", "--strict", *map(str, EXAMPLES)],
+        [sys.executable, "-m", "mypy", "--strict", *map(str, PROGRAMS)],
         capture_output=True, text=True, cwd=ROOT,
     )
     assert r.returncode == 0, r.stdout + r.stderr

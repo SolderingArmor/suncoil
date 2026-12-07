@@ -8,7 +8,8 @@ import pytest
 from suncoil.compiler.diagnostics import CompileError, Diagnostic
 from suncoil.compiler.frontend import compile_source
 
-HEADER = "from suncoil import Address, Init, Mut, Signer, account, instruction, require, u8, u64, i64\n"
+HEADER = ("from suncoil import Address, Init, Mut, Payer, Seed, Signer, account, instruction, require, "
+          "u8, u64, i64\n")
 ACCOUNT = """
 @account
 class Counter:
@@ -133,7 +134,13 @@ MODULE_CASES = [
     ("@instruction\ndef f(s) -> None:\n    pass\n", "SC0301", "needs a type annotation"),
     ("@instruction\ndef f(s: Signer, n: u64 = 1) -> None:\n    pass\n", "SC0405", "cannot have default values"),
     ("@instruction\ndef f(*args: u64) -> None:\n    pass\n", "SC0405", "only plain parameters"),
-    ("@account\nclass A:\n    x: u64\n@instruction\ndef f(a: Init[A]) -> None:\n    pass\n", "SC0407", "no signer pays for it"),
+    ("@account\nclass A:\n    x: u64\n@instruction\ndef f(a: Init[A]) -> None:\n    pass\n", "SC0407",
+     "no `Payer` pays for it"),
+    ("@account\nclass A:\n    x: u64\n@instruction\ndef f(s: Signer, a: Init[A]) -> None:\n    pass\n", "SC0407",
+     "no `Payer` pays for it"),
+    ("@account\nclass A:\n    x: u64\n@instruction\ndef f(p: Payer, q: Payer, a: Init[A]) -> None:\n    pass\n",
+     "SC0407", "exactly one `Payer`"),
+    ("@instruction\ndef f(s: Mut[Payer]) -> None:\n    pass\n", "SC0408", "`Mut[Payer]` is not supported"),
     ("@instruction\ndef f(s: Mut[Signer]) -> None:\n    pass\n", "SC0408", "`Mut[Signer]` is not supported"),
     ("@instruction\ndef f(s: Mut[u64]) -> None:\n    pass\n", "SC0408", "is not an @account class"),
     ("@instruction\ndef f(s: Signer) -> None:\n    pass\n@instruction\ndef f(s: Signer) -> None:\n    pass\n",
@@ -141,6 +148,60 @@ MODULE_CASES = [
     ("@account\nclass A:\n    x: u64\n", "SC0401", "has no instructions"),
     ("@instruction\ndef f(s: Signer) -> None:\n    return 1\n", "SC0406", "do not return values"),
 ]
+
+
+def pda(seeds: str, extra: str = "", ret: str = "tuple[Seed, ...]") -> str:
+    """A PDA account class with the given ``seeds()`` body, and an instruction."""
+    return (f"@account\nclass V:\n    owner: Address\n    n: u64\n{extra}"
+            f"    def seeds(self) -> {ret}:\n" + "".join(f"        {line}\n" for line in seeds.splitlines())
+            + "@instruction\ndef f(s: Signer) -> None:\n    pass\n")
+
+
+SEED_CASES = [
+    (pda("return ('v', 1)"), "SC0413", "an integer seed needs a type"),
+    (pda("return ('v', self.ownr)"), "SC0303", "`V` has no field `ownr`"),
+    (pda("return ('v', self.n + 1)"), "SC0413", "cannot be a seed"),
+    (pda("return ('v', u8(300))"), "SC0306", "300 does not fit in u8"),
+    (pda("return ('x' * 1,)"), "SC0413", "cannot be a seed"),
+    (pda("return ('" + "x" * 33 + "',)"), "SC0413", "at most 32 bytes; this one is 33"),
+    (pda("return (" + "'a', " * 16 + ")"), "SC0413", "too many seeds: 16 (at most 15)"),
+    (pda("x = 1\nreturn ('v',)"), "SC0413", "a single `return (...)`"),
+    (pda("return 'v'"), "SC0413", "a single `return (...)`"),
+    (pda("return ('v',)", ret="tuple[bytes, ...]"), "SC0413", "annotated `-> tuple[Seed, ...]`"),
+    (pda("return ('v',)", extra="    bump: u8\n"), "SC0404", "`bump` is reserved in a PDA account class"),
+    (pda("return ('v',)", extra="    def seeds(self) -> tuple[Seed, ...]:\n        return ('w',)\n"),
+     "SC0203", "`seeds` is defined more than once"),
+    (pda("return ('v',)").replace("def seeds(self)", "def seeds(self, k: u64)"), "SC0413", "plain method"),
+]
+
+
+@pytest.mark.parametrize(("src", "code", "fragment"), SEED_CASES, ids=[c[2] for c in SEED_CASES])
+def test_seed_diagnostics(src: str, code: str, fragment: str) -> None:
+    d = one(errors(HEADER + src))
+    assert d.code == code
+    assert fragment in d.message
+
+
+def test_integer_seed_hint() -> None:
+    d = one(errors(HEADER + pda("return ('v', 1)")))
+    assert d.hint is not None and "u8(1)" in d.hint
+
+
+PDA_ACCOUNT = pda("return ('v', self.owner, self.n)").split("@instruction")[0]
+
+
+@pytest.mark.parametrize(("body", "params", "code", "fragment"), [
+    ("v.owner = s.key", "s: Signer, v: Mut[V]", "SC0414", "cannot change `v.owner`: it is a seed"),
+    ("v.n += 1", "s: Signer, v: Mut[V]", "SC0414", "cannot change `v.n`: it is a seed"),
+    ("v.bump = 1", "s: Signer, v: Mut[V]", "SC0411", "`v.bump` cannot be assigned"),
+    ("v.bump = 1", "s: Payer, v: Init[V]", "SC0411", "`v.bump` cannot be assigned"),
+    ("x = s.name", "s: Payer", "SC0303", "a Payer has no attribute `name`"),
+])
+def test_pda_body_diagnostics(body: str, params: str, code: str, fragment: str) -> None:
+    src = HEADER + PDA_ACCOUNT + f"@instruction\ndef f({params}) -> None:\n    {body}\n"
+    d = one(errors(src))
+    assert d.code == code
+    assert fragment in d.message
 
 
 @pytest.mark.parametrize(("src", "code", "fragment"), MODULE_CASES, ids=[c[0].split("\n")[0] + c[1] for c in MODULE_CASES])

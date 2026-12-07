@@ -1,6 +1,6 @@
 """Test program: language semantics checked against Python in LiteSVM."""
 
-from suncoil import Address, Init, Mut, Signer, account, instruction, require, i8, i64, u8, u64
+from suncoil import Address, Init, Mut, Payer, Signer, account, instruction, require, i8, i64, u8, u64
 
 
 @account
@@ -14,7 +14,7 @@ class Results:
 
 
 @instruction
-def create(owner: Signer, results: Init[Results]) -> None:
+def create(owner: Payer, results: Init[Results]) -> None:
     results.owner = owner.key
 
 

@@ -14,8 +14,10 @@ from suncoil.compiler.types import ADDRESS, BOOL, INT_TYPES
 ROOT = Path(__file__).resolve().parents[2]
 GOLDEN = Path(__file__).resolve().parent / "golden"
 EXAMPLES = sorted((ROOT / "examples").glob("*.py"))
+# Examples, plus test programs whose generated code is worth reviewing in a diff.
+EXAMPLES += [ROOT / "tests/backend/programs/pdas.py"]
 
-HEADER = "from suncoil import Address, Init, Mut, Signer, account, instruction, require, u8, u64, i64\n"
+HEADER = "from suncoil import Address, Init, Mut, Payer, Seed, Signer, account, instruction, require, u8, u64, i64\n"
 
 
 def compile_body(body: str, params: str = "authority: Signer, counter: Mut[Counter], amount: u64") -> ir.Instruction:
@@ -62,7 +64,7 @@ def noop(a: Signer) -> None:
 
 
 def test_init_adds_payer_and_system_program() -> None:
-    i = compile_body("counter.count = 0", params="payer: Signer, counter: Init[Counter]")
+    i = compile_body("counter.count = 0", params="payer: Payer, counter: Init[Counter]")
     names = [(a.name, a.signer, a.writable, a.init, a.payer, a.implicit) for a in i.accounts]
     assert names == [
         ("payer", True, True, False, True, False),
@@ -181,3 +183,54 @@ class A:
 def f(s: Signer) -> None:
     """Instruction doc."""
 ''')
+
+
+PDA_SRC = HEADER + """
+@account
+class Vault:
+    owner: Address
+    id: u64
+    open: bool
+
+    def seeds(self) -> tuple[Seed, ...]:
+        \"\"\"The vault of an owner.\"\"\"
+        return ("vault", b"\\x00", u8(1), i64(-1), self.owner, self.id, self.open)
+
+@instruction
+def create(payer: Payer, vault: Init[Vault], id: u64) -> None:
+    vault.owner = payer.key
+    vault.id = id
+    vault.open = True
+
+@instruction
+def close(owner: Signer, vault: Mut[Vault]) -> None:
+    require(vault.owner == owner.key and vault.bump > 0, "no")
+"""
+
+
+def test_pda_account() -> None:
+    p = compile_source(PDA_SRC, "test.py")
+    (v,) = p.accounts
+    assert v.pda
+    assert [(f.name, f.offset, f.implicit) for f in v.fields] == [
+        ("owner", 8, False), ("id", 40, False), ("open", 48, False), ("bump", 49, True)]
+    assert v.seeds is not None
+    consts = [s.value for s in v.seeds if isinstance(s, ir.SeedBytes)]
+    assert consts == [b"vault", b"\x00", b"\x01", b"\xff" * 8]
+    assert [s.field.name for s in v.seeds if isinstance(s, ir.SeedField)] == ["owner", "id", "open"]
+    assert v.seed_fields() == {"owner", "id", "open"}
+
+
+def test_pda_init_does_not_sign_and_payer_is_writable() -> None:
+    create, close = compile_source(PDA_SRC, "test.py").instructions
+    flags = [(a.name, a.signer, a.writable, a.init, a.payer) for a in create.accounts]
+    assert flags[:2] == [("payer", True, True, False, True), ("vault", False, True, True, False)]
+    # Seed fields can be written when the account is created; the bump can be read.
+    assert [s.field.name for s in create.body if isinstance(s, ir.AssignField)] == ["owner", "id", "open"]
+    assert len(close.body) == 1
+
+
+def test_payer_without_init() -> None:
+    i = compile_body("require(payer.key == counter.authority, 'x')", params="payer: Payer, counter: Counter")
+    assert [(a.name, a.signer, a.writable, a.payer) for a in i.accounts] == [
+        ("payer", True, True, True), ("counter", False, False, False)]

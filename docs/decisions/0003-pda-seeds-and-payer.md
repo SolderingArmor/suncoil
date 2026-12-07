@@ -1,6 +1,6 @@
 # ADR 0003 — PDA seeds on the account class, explicit `Payer`
 
-- Status: accepted
+- Status: accepted; implemented (roadmap step 4)
 - Date: 2026-12-07
 - Resolves: DESIGN.md open question 6
 
