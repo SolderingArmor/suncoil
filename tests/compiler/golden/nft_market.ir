@@ -1,0 +1,137 @@
+program nft_market
+
+struct Creator
+  address: Address
+  share: u16
+
+account Royalty  # 215 bytes, PDA
+  seeds (b'royalty', self.mint)
+  [0..8] discriminator
+  [8..40] mint: Address
+  [40..] creators: list[Creator] (at most 5)
+  [after] bump: u8  # implicit
+
+account Listing  # 105 bytes, PDA
+  seeds (b'listing', self.mint)
+  [0..8] discriminator
+  [8..40] seller: Address
+  [40..72] mint: Address
+  [72..80] first_price: u64
+  [80..88] last_price: u64
+  [88..96] starts_at: i64
+  [96..104] ends_at: i64
+  [104..105] bump: u8  # implicit
+
+method Listing.price
+  account self: Listing []
+  returns u64
+  if (now() >= self.ends_at):
+    return self.last_price
+  let passed: u64 = u64((now() - self.starts_at):i64)
+  return (self.first_price - mul_div((self.first_price - self.last_price):u64, passed, u64((self.ends_at - self.starts_at):i64))):u64
+
+instruction set_royalty  # 4823aaa22f0d5607
+  account authority: signer [signer, writable, payer]
+  account royalty: Royalty [writable, init]
+  account mint: mint []
+  account system_program: system_program [implicit]
+  arg creators: list[Creator] (at most 5)
+  require (mint.mint_authority == Some(value=authority.key)) else error 6000
+  let total: u64 = 0u64
+  for creator: Creator in arg.creators:
+    total = (total + u64(creator.share)):u64
+  require (total <= 5000u64) else error 6001
+  royalty.mint = mint.key
+  royalty.creators = arg.creators
+
+instruction set_no_royalty  # b11e8d4cf2552af0
+  account payer: signer [signer, writable, payer]
+  account royalty: Royalty [writable, init]
+  account mint: mint []
+  account system_program: system_program [implicit]
+  require IsNone(value=mint.mint_authority) else error 6002
+  royalty.mint = mint.key
+
+instruction sell  # 33e685a4017f83ad
+  account seller: signer [signer, writable, payer]
+  account listing: Listing [writable, init]
+  account mint: mint []
+  account source: token_account [writable]
+  account safe: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  arg first_price: u64
+  arg last_price: u64
+  arg duration: i64
+  require ((mint.decimals == 0u8) and (mint.supply == 1u64) and IsNone(value=mint.mint_authority)) else error 6003
+  require ((arg.first_price >= arg.last_price) and (arg.duration >= 0i64)) else error 6004
+  listing.seller = seller.key
+  listing.mint = mint.key
+  listing.first_price = arg.first_price
+  listing.last_price = arg.last_price
+  listing.starts_at = now()
+  listing.ends_at = (now() + arg.duration):i64
+  CreateTokenAccount(payer=seller, account=safe, owner=listing, mint=mint)
+  transfer_tokens(accounts=[source, safe], authority=seller, amount=1u64, mint=mint)
+
+instruction cancel  # e8dbdf29dbecdcbe
+  account seller: signer [signer, writable]
+  account listing: Listing [writable]
+  account mint: mint []
+  account safe: token_account [writable]
+  account target: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  require ((listing.seller == seller.key) and (listing.mint == mint.key)) else error 6005
+  transfer_tokens(accounts=[safe, target], authority=listing, amount=1u64, mint=mint)
+  close_tokens(accounts=[safe, seller], authority=listing)
+  CloseAccount(account=listing, target=seller)
+
+instruction buy  # 66063d1201daebea
+  account buyer: signer [signer, writable, payer]
+  account seller: wallet [writable]
+  account listing: Listing [writable]
+  account royalty: Royalty []
+  account mint: mint []
+  account safe: token_account [writable]
+  account target: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  rest creators [writable]
+  arg at_most: u64
+  returns u64
+  require ((listing.seller == seller.key) and (listing.mint == mint.key)) else error 6006
+  require (royalty.mint == mint.key) else error 6007
+  let price: u64 = listing.price():u64
+  require (price <= arg.at_most) else error 6008
+  require (rest_length() == Length(value=royalty.creators)) else error 6009
+  let left: u64 = price
+  for i, account receiver in creators:
+    let creator: Creator = royalty.creators[i]
+    require (receiver.key == creator.address) else error 6010
+    let part: u64 = mul_div(price, u64(creator.share), 10000u64)
+    TransferLamports(source=buyer, target=receiver, amount=part)
+    left = (left - part):u64
+  TransferLamports(source=buyer, target=seller, amount=left)
+  CreateTokenAccount(payer=buyer, account=target, owner=buyer, mint=mint)
+  transfer_tokens(accounts=[safe, target], authority=listing, amount=1u64, mint=mint)
+  close_tokens(accounts=[safe, seller], authority=listing)
+  CloseAccount(account=listing, target=seller)
+  return price
+
+errors
+  6000: 'only the mint authority'
+  6001: 'at most half of the price'
+  6002: 'the creators can still ask for a part'
+  6003: 'not an NFT'
+  6004: 'the price cannot rise'
+  6005: 'not your listing'
+  6006: 'wrong listing'
+  6007: 'wrong royalty'
+  6008: 'too expensive'
+  6009: 'pass every creator'
+  6010: 'wrong creator'

@@ -1,0 +1,239 @@
+program order_book
+
+enum Side: BUY, SELL
+
+struct Seat
+  trader: Address
+  base: u64
+  quote: u64
+
+struct Order
+  id: u64
+  seat: u64
+  price: u64
+  lots: u64
+
+event Fill
+  order: u64
+  price: u64
+  lots: u64
+
+account Market  # 7365 bytes, PDA
+  seeds (b'market', self.admin, self.base, self.quote)
+  [0..8] discriminator
+  [8..40] admin: Address
+  [40..72] base: Address
+  [72..104] quote: Address
+  [104..136] base_vault: Address
+  [136..168] quote_vault: Address
+  [168..176] lot: u64
+  [176..184] next_id: u64
+  [184..] seats: list[Seat] (at most 64)
+  [after] buys: list[Order] (at most 64)
+  [after] sells: list[Order] (at most 64)
+  [after] bump: u8  # implicit
+
+method Market.seat_of
+  account self: Market []
+  arg trader: Address
+  returns u64
+  for i, seat: Seat in self.seats:
+    if (seat.trader == arg.trader):
+      return i
+  raise error 6000
+
+method Market.match_buy
+  account self: Market [writable]
+  arg seat: u64
+  arg price: u64
+  arg lots: u64
+  returns u64
+  let left: u64 = arg.lots
+  while ((left > 0u64) and (Length(value=self.sells) > 0u64) and (self.sells[0u64].price <= arg.price)):
+    let order: Order = self.sells[0u64]
+    let traded: u64 = min(left, order.lots)
+    left = (left - traded):u64
+    self.seats[arg.seat].base = (self.seats[arg.seat].base + (traded * self.lot):u64):u64
+    self.seats[arg.seat].quote = (self.seats[arg.seat].quote - (traded * order.price):u64):u64
+    self.seats[order.seat].quote = (self.seats[order.seat].quote + (traded * order.price):u64):u64
+    emit Fill(order.id, order.price, traded)
+    if (traded == order.lots):
+      Pop(items=self.sells, index=0u64)
+    else:
+      self.sells[0u64].lots = (self.sells[0u64].lots - traded):u64
+  return left
+
+method Market.match_sell
+  account self: Market [writable]
+  arg seat: u64
+  arg price: u64
+  arg lots: u64
+  returns u64
+  let left: u64 = arg.lots
+  while ((left > 0u64) and (Length(value=self.buys) > 0u64) and (self.buys[0u64].price >= arg.price)):
+    let order: Order = self.buys[0u64]
+    let traded: u64 = min(left, order.lots)
+    left = (left - traded):u64
+    self.seats[arg.seat].base = (self.seats[arg.seat].base - (traded * self.lot):u64):u64
+    self.seats[arg.seat].quote = (self.seats[arg.seat].quote + (traded * order.price):u64):u64
+    self.seats[order.seat].base = (self.seats[order.seat].base + (traded * self.lot):u64):u64
+    emit Fill(order.id, order.price, traded)
+    if (traded == order.lots):
+      Pop(items=self.buys, index=0u64)
+    else:
+      self.buys[0u64].lots = (self.buys[0u64].lots - traded):u64
+  return left
+
+method Market.add_buy
+  account self: Market [writable]
+  arg order: Order
+  if (Length(value=self.buys) == 64u64):
+    require (self.buys[-1i64].price < arg.order.price) else error 6001
+    self.give_back(Pop(items=self.buys), Side.BUY)
+  self.seats[arg.order.seat].quote = (self.seats[arg.order.seat].quote - (arg.order.lots * arg.order.price):u64):u64
+  let position: u64 = 0u64
+  while ((position < Length(value=self.buys)) and (self.buys[position].price >= arg.order.price)):
+    position = (position + 1u64):u64
+  Insert(items=self.buys, index=position, value=arg.order)
+
+method Market.add_sell
+  account self: Market [writable]
+  arg order: Order
+  if (Length(value=self.sells) == 64u64):
+    require (self.sells[-1i64].price > arg.order.price) else error 6001
+    self.give_back(Pop(items=self.sells), Side.SELL)
+  self.seats[arg.order.seat].base = (self.seats[arg.order.seat].base - (arg.order.lots * self.lot):u64):u64
+  let position: u64 = 0u64
+  while ((position < Length(value=self.sells)) and (self.sells[position].price <= arg.order.price)):
+    position = (position + 1u64):u64
+  Insert(items=self.sells, index=position, value=arg.order)
+
+method Market.give_back
+  account self: Market [writable]
+  arg order: Order
+  arg side: Side
+  if (arg.side == Side.BUY):
+    self.seats[arg.order.seat].quote = (self.seats[arg.order.seat].quote + (arg.order.lots * arg.order.price):u64):u64
+  else:
+    self.seats[arg.order.seat].base = (self.seats[arg.order.seat].base + (arg.order.lots * self.lot):u64):u64
+
+instruction create_market  # 67e261ebc8bcfbfe
+  account admin: signer [signer, writable, payer]
+  account market: Market [writable, init]
+  account base: mint []
+  account quote: mint []
+  account base_vault: any [writable]
+  account quote_vault: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  arg lot: u64
+  require (base.key != quote.key) else error 6002
+  require (arg.lot > 0u64) else error 6003
+  market.admin = admin.key
+  market.base = base.key
+  market.quote = quote.key
+  market.base_vault = base_vault.key
+  market.quote_vault = quote_vault.key
+  market.lot = arg.lot
+  CreateTokenAccount(payer=admin, account=base_vault, owner=market, mint=base)
+  CreateTokenAccount(payer=admin, account=quote_vault, owner=market, mint=quote)
+
+instruction add_seat  # f9313e4f2e3f4652
+  account admin: signer [signer]
+  account market: Market [writable]
+  arg trader: Address
+  require (market.admin == admin.key) else error 6004
+  for seat: Seat in market.seats:
+    require (seat.trader != arg.trader) else error 6005
+  Append(items=market.seats, value=Seat(trader=arg.trader, base=0u64, quote=0u64))
+
+instruction deposit  # f223c68952e1f2b6
+  account trader: signer [signer]
+  account market: Market [writable]
+  account vault: token_account [writable]
+  account source: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg amount: u64
+  let seat: u64 = market.seat_of(trader.key):u64
+  if (vault.key == market.base_vault):
+    market.seats[seat].base = (market.seats[seat].base + arg.amount):u64
+  else:
+    require (vault.key == market.quote_vault) else error 6006
+    market.seats[seat].quote = (market.seats[seat].quote + arg.amount):u64
+  transfer_tokens(accounts=[source, vault], authority=trader, amount=arg.amount)
+
+instruction withdraw  # b712469c946da122
+  account trader: signer [signer]
+  account market: Market [writable]
+  account vault: token_account [writable]
+  account target: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg amount: u64
+  let seat: u64 = market.seat_of(trader.key):u64
+  if (vault.key == market.base_vault):
+    require (market.seats[seat].base >= arg.amount) else error 6007
+    market.seats[seat].base = (market.seats[seat].base - arg.amount):u64
+  else:
+    require (vault.key == market.quote_vault) else error 6006
+    require (market.seats[seat].quote >= arg.amount) else error 6007
+    market.seats[seat].quote = (market.seats[seat].quote - arg.amount):u64
+  transfer_tokens(accounts=[vault, target], authority=market, amount=arg.amount)
+
+instruction place  # 8f3538282910054b
+  account trader: signer [signer]
+  account market: Market [writable]
+  arg side: Side
+  arg price: u64
+  arg lots: u64
+  returns u64 | None
+  require ((arg.price > 0u64) and (arg.lots > 0u64)) else error 6008
+  let seat: u64 = market.seat_of(trader.key):u64
+  if (arg.side == Side.BUY):
+    require (market.seats[seat].quote >= (arg.price * arg.lots):u64) else error 6007
+  else:
+    require (market.seats[seat].base >= (arg.lots * market.lot):u64) else error 6007
+  let left: u64 = (market.match_buy(seat, arg.price, arg.lots):u64 if (arg.side == Side.BUY) else market.match_sell(seat, arg.price, arg.lots):u64)
+  if (left == 0u64):
+    return None
+  market.next_id = (market.next_id + 1u64):u64
+  let order: Order = Order(id=market.next_id, seat=seat, price=arg.price, lots=left)
+  if (arg.side == Side.BUY):
+    market.add_buy(order)
+  else:
+    market.add_sell(order)
+  return Some(value=market.next_id)
+
+instruction cancel  # e8dbdf29dbecdcbe
+  account trader: signer [signer]
+  account market: Market [writable]
+  arg side: Side
+  arg order_id: u64
+  let seat: u64 = market.seat_of(trader.key):u64
+  let orders: list[Order] (at most 64) = (market.buys if (arg.side == Side.BUY) else market.sells)
+  for i, order: Order in orders:
+    if (order.id == arg.order_id):
+      require (order.seat == seat) else error 6009
+      market.give_back(order, arg.side)
+      if (arg.side == Side.BUY):
+        Pop(items=market.buys, index=i)
+      else:
+        Pop(items=market.sells, index=i)
+      return
+  raise error 6010
+
+errors
+  6000: 'no seat in this market'
+  6001: 'the book is full of better orders'
+  6002: 'a market needs two different tokens'
+  6003: 'a lot cannot be empty'
+  6004: 'only the admin'
+  6005: 'has a seat already'
+  6006: 'wrong vault'
+  6007: 'not enough'
+  6008: 'empty order'
+  6009: 'not your order'
+  6010: 'no such order'

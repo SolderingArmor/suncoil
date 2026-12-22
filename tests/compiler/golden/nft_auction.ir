@@ -1,0 +1,124 @@
+program nft_auction
+
+account Auction  # 170 bytes, PDA
+  seeds (b'auction', self.seller, self.mint, self.number)
+  [0..8] discriminator
+  [8..40] seller: Address
+  [40..72] mint: Address
+  [72..80] number: u64
+  [80..112] safe: Address
+  [112..120] ends_at: i64
+  [120..128] lowest: u64
+  [128..] bidder: Address | None
+  [after] highest: u64
+  [after] bump: u8  # implicit
+
+account Bid  # 81 bytes, PDA
+  seeds (b'bid', self.auction, self.bidder)
+  [0..8] discriminator
+  [8..40] auction: Address
+  [40..72] bidder: Address
+  [72..80] amount: u64
+  [80..81] bump: u8  # implicit
+
+instruction start  # 3e0f75ec2f01598b
+  account seller: signer [signer, writable, payer]
+  account auction: Auction [writable, init]
+  account mint: mint []
+  account source: token_account [writable]
+  account safe: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  arg number: u64
+  arg amount: u64
+  arg lowest: u64
+  arg duration: i64
+  require ((arg.lowest > 0u64) and (arg.duration > 0i64)) else error 6000
+  auction.seller = seller.key
+  auction.mint = mint.key
+  auction.number = arg.number
+  auction.safe = safe.key
+  auction.ends_at = (now() + arg.duration):i64
+  auction.lowest = arg.lowest
+  CreateTokenAccount(payer=seller, account=safe, owner=auction, mint=mint)
+  transfer_tokens(accounts=[source, safe], authority=seller, amount=arg.amount, mint=mint)
+
+instruction place  # 8f3538282910054b
+  account bidder: signer [signer, writable, payer]
+  account auction: Auction [writable]
+  account bid: Bid [writable, init, may_exist]
+  account system_program: system_program [implicit]
+  arg amount: u64
+  require (now() < auction.ends_at) else error 6001
+  require ((arg.amount >= auction.lowest) and (arg.amount > auction.highest)) else error 6002
+  bid.auction = auction.key
+  bid.bidder = bidder.key
+  let added: u64 = (arg.amount - bid.amount):u64
+  bid.amount = arg.amount
+  auction.bidder = Some(value=bidder.key)
+  auction.highest = arg.amount
+  auction.ends_at = max(auction.ends_at, (now() + 300i64):i64)
+  TransferLamports(source=bidder, target=bid, amount=added)
+
+instruction take_back  # 63ffb785991e0c20
+  account bidder: signer [signer, writable]
+  account auction: Auction []
+  account bid: Bid [writable]
+  require ((bid.bidder == bidder.key) and (bid.auction == auction.key)) else error 6003
+  require (auction.bidder != Some(value=bidder.key)) else error 6004
+  CloseAccount(account=bid, target=bidder)
+
+instruction finish  # 434aaa847de9b625
+  account payer: signer [signer, writable, payer]
+  account auction: Auction []
+  account bid: Bid [writable]
+  account seller: any [writable]
+  account winner: any [writable]
+  account mint: mint []
+  account safe: token_account [writable]
+  account target: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  require (now() >= auction.ends_at) else error 6005
+  require ((auction.seller == seller.key) and (auction.mint == mint.key)) else error 6006
+  require (auction.bidder == Some(value=winner.key)) else error 6007
+  require ((bid.auction == auction.key) and (bid.bidder == winner.key)) else error 6008
+  require (auction.safe == safe.key) else error 6009
+  CreateTokenAccount(payer=payer, account=target, owner=winner, mint=mint)
+  transfer_tokens(accounts=[safe, target], authority=auction, amount=safe.amount, mint=mint)
+  close_tokens(accounts=[safe, seller], authority=auction)
+  TransferLamports(source=bid, target=seller, amount=bid.amount)
+  CloseAccount(account=bid, target=winner)
+
+instruction stop  # 2a85203cabfdb89b
+  account seller: signer [signer, writable]
+  account auction: Auction [writable]
+  account mint: mint []
+  account safe: token_account [writable]
+  account target: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  require ((auction.seller == seller.key) and (auction.mint == mint.key)) else error 6010
+  require IsNone(value=auction.bidder) else error 6011
+  require (auction.safe == safe.key) else error 6009
+  auction.ends_at = 0i64
+  transfer_tokens(accounts=[safe, target], authority=auction, amount=safe.amount, mint=mint)
+  close_tokens(accounts=[safe, seller], authority=auction)
+
+errors
+  6000: 'an auction needs a lowest price and time'
+  6001: 'the auction is over'
+  6002: 'bid more'
+  6003: 'not your bid'
+  6004: 'you have the highest bid'
+  6005: 'the auction is still running'
+  6006: 'wrong seller'
+  6007: 'wrong winner'
+  6008: 'wrong bid'
+  6009: 'wrong safe'
+  6010: 'not your auction'
+  6011: 'there is a bid already'

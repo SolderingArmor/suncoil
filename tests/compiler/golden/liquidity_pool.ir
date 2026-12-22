@@ -1,0 +1,137 @@
+program liquidity_pool
+
+account Pool  # 179 bytes, PDA
+  seeds (b'pool', self.mint_a, self.mint_b, self.fee)
+  [0..8] discriminator
+  [8..40] mint_a: Address
+  [40..72] mint_b: Address
+  [72..104] vault_a: Address
+  [104..136] vault_b: Address
+  [136..168] share_mint: Address
+  [168..170] fee: u16
+  [170..178] shares: u64
+  [178..179] bump: u8  # implicit
+
+function check_accounts
+  account pool: Pool []
+  arg vault_a: Address
+  arg vault_b: Address
+  arg share_mint: Address
+  require ((arg.vault_a == pool.vault_a) and (arg.vault_b == pool.vault_b)) else error 6000
+  require (arg.share_mint == pool.share_mint) else error 6001
+
+instruction create_pool  # e992d18ecf6840bc
+  account payer: signer [signer, writable, payer]
+  account pool: Pool [writable, init]
+  account mint_a: mint []
+  account mint_b: mint []
+  account share_mint: signer [signer, writable]
+  account vault_a: any [writable]
+  account vault_b: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  arg fee: u16
+  require (mint_a.key < mint_b.key) else error 6002
+  require (arg.fee < 1000u16) else error 6003
+  pool.mint_a = mint_a.key
+  pool.mint_b = mint_b.key
+  pool.fee = arg.fee
+  pool.vault_a = vault_a.key
+  pool.vault_b = vault_b.key
+  pool.share_mint = share_mint.key
+  CreateMint(payer=payer, mint=share_mint, authority=pool.key, decimals=6u8)
+  CreateTokenAccount(payer=payer, account=vault_a, owner=pool, mint=mint_a)
+  CreateTokenAccount(payer=payer, account=vault_b, owner=pool, mint=mint_b)
+
+instruction add  # 29f9f992c56f38b5
+  account user: signer [signer]
+  account pool: Pool [writable]
+  account share_mint: mint [writable]
+  account vault_a: token_account [writable]
+  account vault_b: token_account [writable]
+  account user_a: token_account [writable]
+  account user_b: token_account [writable]
+  account user_shares: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg most_a: u64
+  arg most_b: u64
+  arg at_least: u64
+  returns u64
+  check_accounts(pool, vault_a.key, vault_b.key, share_mint.key)
+  let amount_a: u64 = arg.most_a
+  let amount_b: u64 = arg.most_b
+  let shares: u64 = 0u64
+  if (pool.shares == 0u64):
+    let total: u64 = u64(isqrt((u128(arg.most_a) * u128(arg.most_b)):u128))
+    require (total > 1000u64) else error 6004
+    shares = (total - 1000u64):u64
+    pool.shares = total
+  else:
+    shares = min(mul_div(arg.most_a, pool.shares, vault_a.amount), mul_div(arg.most_b, pool.shares, vault_b.amount))
+    amount_a = mul_div_up(shares, vault_a.amount, pool.shares)
+    amount_b = mul_div_up(shares, vault_b.amount, pool.shares)
+    pool.shares = (pool.shares + shares):u64
+  require ((shares > 0u64) and (shares >= arg.at_least)) else error 6005
+  transfer_tokens(accounts=[user_a, vault_a], authority=user, amount=amount_a)
+  transfer_tokens(accounts=[user_b, vault_b], authority=user, amount=amount_b)
+  mint_tokens(accounts=[share_mint, user_shares], authority=pool, amount=shares)
+  return shares
+
+instruction remove  # c7ba094f6081186a
+  account user: signer [signer]
+  account pool: Pool [writable]
+  account share_mint: mint [writable]
+  account vault_a: token_account [writable]
+  account vault_b: token_account [writable]
+  account user_a: token_account [writable]
+  account user_b: token_account [writable]
+  account user_shares: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg shares: u64
+  arg least_a: u64
+  arg least_b: u64
+  check_accounts(pool, vault_a.key, vault_b.key, share_mint.key)
+  let amount_a: u64 = mul_div(arg.shares, vault_a.amount, pool.shares)
+  let amount_b: u64 = mul_div(arg.shares, vault_b.amount, pool.shares)
+  require ((amount_a >= arg.least_a) and (amount_b >= arg.least_b)) else error 6006
+  pool.shares = (pool.shares - arg.shares):u64
+  burn_tokens(accounts=[user_shares, share_mint], authority=user, amount=arg.shares)
+  transfer_tokens(accounts=[vault_a, user_a], authority=pool, amount=amount_a)
+  transfer_tokens(accounts=[vault_b, user_b], authority=pool, amount=amount_b)
+
+instruction swap  # f8c69e91e17587c8
+  account user: signer [signer]
+  account pool: Pool []
+  account vault_in: token_account [writable]
+  account vault_out: token_account [writable]
+  account source: token_account [writable]
+  account target: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg amount: u64
+  arg at_least: u64
+  returns u64
+  if (vault_in.key == pool.vault_a):
+    require (vault_out.key == pool.vault_b) else error 6000
+  else:
+    require ((vault_in.key == pool.vault_b) and (vault_out.key == pool.vault_a)) else error 6000
+  let after_fee: u128 = (u128(arg.amount) * u128((10000u16 - pool.fee):u16)):u128
+  let received: u64 = u64(mul_div(u128(vault_out.amount), after_fee, ((u128(vault_in.amount) * 10000u128):u128 + after_fee):u128))
+  require ((received > 0u64) and (received >= arg.at_least)) else error 6007
+  transfer_tokens(accounts=[source, vault_in], authority=user, amount=arg.amount)
+  transfer_tokens(accounts=[vault_out, target], authority=pool, amount=received)
+  return received
+
+errors
+  6000: 'wrong vaults'
+  6001: 'wrong shares'
+  6002: 'pass the mint with the smaller address first'
+  6003: 'the fee is too high'
+  6004: 'add more'
+  6005: 'too few shares'
+  6006: 'the pool has changed'
+  6007: 'the price has changed'

@@ -1,0 +1,118 @@
+program nft_collection
+
+account Collection  # 239 bytes, PDA
+  seeds (b'collection', self.creator, self.symbol)
+  [0..8] discriminator
+  [8..40] creator: Address
+  [40..] name: str (at most 20 bytes)
+  [after] symbol: str (at most 10 bytes)
+  [after] folder: str (at most 100 bytes)
+  [after] price: u64
+  [after] limit: u32
+  [after] minted: u32
+  [after] reward_mint: Address
+  [after] per_day: u64
+  [after] bump: u8  # implicit
+
+account Stake  # 113 bytes, PDA
+  seeds (b'stake', self.nft)
+  [0..8] discriminator
+  [8..40] collection: Address
+  [40..72] nft: Address
+  [72..104] owner: Address
+  [104..112] since: i64
+  [112..113] bump: u8  # implicit
+
+instruction create  # 181ec828051c0777
+  account creator: signer [signer, writable, payer]
+  account collection: Collection [writable, init]
+  account reward_mint: signer [signer, writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg name: str (at most 20 bytes)
+  arg symbol: str (at most 10 bytes)
+  arg folder: str (at most 100 bytes)
+  arg price: u64
+  arg limit: u32
+  arg per_day: u64
+  collection.creator = creator.key
+  collection.name = arg.name
+  collection.symbol = arg.symbol
+  collection.folder = arg.folder
+  collection.price = arg.price
+  collection.limit = arg.limit
+  collection.reward_mint = reward_mint.key
+  collection.per_day = arg.per_day
+  CreateMint(payer=creator, mint=reward_mint, authority=collection.key, decimals=0u8)
+
+instruction mint  # 3339e12fb69289a6
+  account buyer: signer [signer, writable, payer]
+  account collection: Collection [writable]
+  account creator: wallet [writable]
+  account nft: signer [signer, writable]
+  account tokens: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  returns u32
+  require (collection.creator == creator.key) else error 6000
+  require (collection.minted < collection.limit) else error 6001
+  collection.minted = (collection.minted + 1u32):u32
+  let number: u32 = collection.minted
+  TransferLamports(source=buyer, target=creator, amount=collection.price)
+  CreateMint(payer=buyer, mint=nft, authority=collection.key, decimals=0u8, freeze_authority=Some(value=collection.key), metadata=[Format(parts=[collection.name, ' #', number]), collection.symbol, Format(parts=[collection.folder, number, '.json'])])
+  CreateTokenAccount(payer=buyer, account=tokens, owner=buyer, mint=nft)
+  mint_tokens(accounts=[nft, tokens], authority=collection, amount=1u64)
+  set_authority_mint_tokens(mint=nft, authority=collection, new_authority=None)
+  return number
+
+instruction stake  # ceb0ca12c8d1b36c
+  account owner: signer [signer, writable, payer]
+  account collection: Collection []
+  account stake: Stake [writable, init]
+  account nft: mint []
+  account tokens: token_account [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  require (nft.freeze_authority == Some(value=collection.key)) else error 6002
+  require ((tokens.owner == owner.key) and (tokens.mint == nft.key) and (tokens.amount == 1u64)) else error 6003
+  stake.collection = collection.key
+  stake.nft = nft.key
+  stake.owner = owner.key
+  stake.since = now()
+  freeze_tokens(accounts=[tokens, nft], authority=collection)
+
+instruction unstake  # 5a5f6b2acd7c32e1
+  account owner: signer [signer, writable, payer]
+  account collection: Collection []
+  account stake: Stake [writable]
+  account nft: mint []
+  account tokens: token_account [writable]
+  account reward_mint: mint [writable]
+  account rewards: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  returns u64
+  require ((stake.owner == owner.key) and (stake.collection == collection.key)) else error 6004
+  require ((stake.nft == nft.key) and (tokens.mint == nft.key) and (tokens.owner == owner.key)) else error 6005
+  require (reward_mint.key == collection.reward_mint) else error 6006
+  let reward: u64 = ((u64((now() - stake.since):i64) // 86400u64):u64 * collection.per_day):u64
+  thaw_tokens(accounts=[tokens, nft], authority=collection)
+  CreateTokenAccount(payer=owner, account=rewards, owner=owner, mint=reward_mint)
+  mint_tokens(accounts=[reward_mint, rewards], authority=collection, amount=reward)
+  CloseAccount(account=stake, target=owner)
+  return reward
+
+errors
+  6000: 'wrong creator'
+  6001: 'sold out'
+  6002: 'not from this collection'
+  6003: 'not your NFT'
+  6004: 'not your stake'
+  6005: 'another NFT'
+  6006: 'wrong reward'

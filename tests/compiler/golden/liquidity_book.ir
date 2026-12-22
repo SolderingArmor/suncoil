@@ -1,0 +1,229 @@
+program liquidity_book
+
+struct Bin
+  x: u64
+  y: u64
+  shares: u128
+
+account Pool  # 145 bytes, PDA
+  seeds (b'pool', self.mint_x, self.mint_y, self.step, self.fee)
+  [0..8] discriminator
+  [8..40] mint_x: Address
+  [40..72] mint_y: Address
+  [72..104] vault_x: Address
+  [104..136] vault_y: Address
+  [136..138] step: u16
+  [138..140] fee: u16
+  [140..144] active: i32
+  [144..145] bump: u8  # implicit
+
+account BinArray  # 2093 bytes, PDA
+  seeds (b'bins', self.pool, self.index)
+  [0..8] discriminator
+  [8..40] pool: Address
+  [40..44] index: i32
+  [44..2092] bins: list[Bin] (exactly 64)
+  [2092..2093] bump: u8  # implicit
+
+account Position  # 1101 bytes, PDA
+  seeds (b'position', self.pool, self.owner, self.index)
+  [0..8] discriminator
+  [8..40] owner: Address
+  [40..72] pool: Address
+  [72..76] index: i32
+  [76..1100] shares: list[u128] (exactly 64)
+  [1100..1101] bump: u8  # implicit
+
+function price_of
+  arg bin_id: i32
+  arg step: u16
+  returns u128
+  let factor: u128 = (18446744073709551616u128 + ((18446744073709551616u128 * u128(arg.step)):u128 // 10000u128):u128):u128
+  let price: u128 = 18446744073709551616u128
+  let exponent: i32 = abs(arg.bin_id)
+  while (exponent > 0i32):
+    if ((exponent % 2i32):i32 == 1i32):
+      price = mul_div(price, factor, 18446744073709551616u128)
+    exponent = (exponent // 2i32):i32
+    if (exponent > 0i32):
+      factor = mul_div(factor, factor, 18446744073709551616u128)
+  return (price if (arg.bin_id >= 0i32) else (340282366920938463463374607431768211455u128 // price):u128)
+
+instruction create_pool  # e992d18ecf6840bc
+  account payer: signer [signer, writable, payer]
+  account pool: Pool [writable, init]
+  account mint_x: mint []
+  account mint_y: mint []
+  account vault_x: any [writable]
+  account vault_y: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  arg step: u16
+  arg fee: u16
+  arg active: i32
+  require (mint_x.key < mint_y.key) else error 6000
+  require (((0u16 < arg.step) and (arg.step <= 100u16)) and (arg.fee < 1000u16) and (abs(arg.active) <= 4000i32)) else error 6001
+  pool.mint_x = mint_x.key
+  pool.mint_y = mint_y.key
+  pool.vault_x = vault_x.key
+  pool.vault_y = vault_y.key
+  pool.step = arg.step
+  pool.fee = arg.fee
+  pool.active = arg.active
+  CreateTokenAccount(payer=payer, account=vault_x, owner=pool, mint=mint_x)
+  CreateTokenAccount(payer=payer, account=vault_y, owner=pool, mint=mint_y)
+
+instruction create_bins  # eec6811d5570108b
+  account payer: signer [signer, writable, payer]
+  account pool: Pool []
+  account array: BinArray [writable, init]
+  account system_program: system_program [implicit]
+  arg index: i32
+  array.pool = pool.key
+  array.index = arg.index
+
+instruction add  # 29f9f992c56f38b5
+  account owner: signer [signer, writable, payer]
+  account pool: Pool []
+  account array: BinArray [writable]
+  account position: Position [writable, init, may_exist]
+  account vault_x: token_account [writable]
+  account vault_y: token_account [writable]
+  account user_x: token_account [writable]
+  account user_y: token_account [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg bin_id: i32
+  arg most_x: u64
+  arg most_y: u64
+  returns u128
+  require ((array.pool == pool.key) and ((arg.bin_id // 64i32):i32 == array.index)) else error 6002
+  require ((vault_x.key == pool.vault_x) and (vault_y.key == pool.vault_y)) else error 6003
+  require (abs(arg.bin_id) <= 4000i32) else error 6004
+  require ((arg.most_x == 0u64) or (arg.bin_id >= pool.active)) else error 6005
+  require ((arg.most_y == 0u64) or (arg.bin_id <= pool.active)) else error 6006
+  let i: u64 = u64((arg.bin_id % 64i32):i32)
+  let current: Bin = array.bins[i]
+  let amount_x: u64 = arg.most_x
+  let amount_y: u64 = arg.most_y
+  let shares: u128 = 0u128
+  if (current.shares == 0u128):
+    shares = (mul_div(u128(arg.most_x), price_of(arg.bin_id, pool.step):u128, 18446744073709551616u128) + u128(arg.most_y)):u128
+  else:
+    shares = 340282366920938463463374607431768211455u128
+    if (current.x > 0u64):
+      shares = mul_div(u128(arg.most_x), current.shares, u128(current.x))
+    if (current.y > 0u64):
+      shares = min(shares, mul_div(u128(arg.most_y), current.shares, u128(current.y)))
+    amount_x = u64(mul_div_up(shares, u128(current.x), current.shares))
+    amount_y = u64(mul_div_up(shares, u128(current.y), current.shares))
+  require (shares > 0u128) else error 6007
+  position.owner = owner.key
+  position.pool = pool.key
+  position.index = array.index
+  position.shares[i] = (position.shares[i] + shares):u128
+  array.bins[i] = Bin(x=(current.x + amount_x):u64, y=(current.y + amount_y):u64, shares=(current.shares + shares):u128)
+  transfer_tokens(accounts=[user_x, vault_x], authority=owner, amount=amount_x)
+  transfer_tokens(accounts=[user_y, vault_y], authority=owner, amount=amount_y)
+  return shares
+
+instruction remove  # c7ba094f6081186a
+  account owner: signer [signer]
+  account pool: Pool []
+  account array: BinArray [writable]
+  account position: Position [writable]
+  account vault_x: token_account [writable]
+  account vault_y: token_account [writable]
+  account user_x: token_account [writable]
+  account user_y: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg bin_id: i32
+  arg shares: u128
+  require ((array.pool == pool.key) and ((arg.bin_id // 64i32):i32 == array.index)) else error 6002
+  require ((position.owner == owner.key) and (position.pool == pool.key)) else error 6008
+  require (position.index == array.index) else error 6009
+  require ((vault_x.key == pool.vault_x) and (vault_y.key == pool.vault_y)) else error 6003
+  require (arg.shares > 0u128) else error 6010
+  let i: u64 = u64((arg.bin_id % 64i32):i32)
+  let current: Bin = array.bins[i]
+  let amount_x: u64 = u64(mul_div(arg.shares, u128(current.x), current.shares))
+  let amount_y: u64 = u64(mul_div(arg.shares, u128(current.y), current.shares))
+  position.shares[i] = (position.shares[i] - arg.shares):u128
+  array.bins[i] = Bin(x=(current.x - amount_x):u64, y=(current.y - amount_y):u64, shares=(current.shares - arg.shares):u128)
+  transfer_tokens(accounts=[vault_x, user_x], authority=pool, amount=amount_x)
+  transfer_tokens(accounts=[vault_y, user_y], authority=pool, amount=amount_y)
+
+instruction swap  # f8c69e91e17587c8
+  account user: signer [signer]
+  account pool: Pool [writable]
+  account vault_in: token_account [writable]
+  account vault_out: token_account [writable]
+  account source: token_account [writable]
+  account target: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  rest arrays: BinArray [writable]
+  arg amount: u64
+  arg at_least: u64
+  returns u64
+  let is_x_in: bool = (vault_in.key == pool.vault_x)
+  if is_x_in:
+    require (vault_out.key == pool.vault_y) else error 6003
+  else:
+    require ((vault_in.key == pool.vault_y) and (vault_out.key == pool.vault_x)) else error 6003
+  let left: u64 = arg.amount
+  let received: u64 = 0u64
+  for account array in arrays:
+    require (array.pool == pool.key) else error 6011
+    while ((left > 0u64) and ((pool.active // 64i32):i32 == array.index)):
+      let i: u64 = u64((pool.active % 64i32):i32)
+      let available: u64 = (array.bins[i].y if is_x_in else array.bins[i].x)
+      if (available == 0u64):
+        pool.active = (pool.active + (-1i32 if is_x_in else 1i32)):i32
+        Continue()
+      let price: u128 = price_of(pool.active, pool.step):u128
+      let most: u128 = (mul_div_up(u128(available), 18446744073709551616u128, price) if is_x_in else mul_div_up(u128(available), price, 18446744073709551616u128))
+      let most_with_fee: u128 = mul_div_up(most, 10000u128, u128((10000u16 - pool.fee):u16))
+      let taken: u64 = u64(min(u128(left), most_with_fee))
+      let given: u64 = available
+      if (u128(taken) < most_with_fee):
+        let after_fee: u128 = mul_div(u128(taken), u128((10000u16 - pool.fee):u16), 10000u128)
+        let exact: u128 = (mul_div(after_fee, price, 18446744073709551616u128) if is_x_in else mul_div(after_fee, 18446744073709551616u128, price))
+        given = u64(min(exact, u128(available)))
+      left = (left - taken):u64
+      received = (received + given):u64
+      if is_x_in:
+        array.bins[i].x = (array.bins[i].x + taken):u64
+        array.bins[i].y = (array.bins[i].y - given):u64
+        if (left > 0u64):
+          pool.active = (pool.active - 1i32):i32
+      else:
+        array.bins[i].y = (array.bins[i].y + taken):u64
+        array.bins[i].x = (array.bins[i].x - given):u64
+        if (left > 0u64):
+          pool.active = (pool.active + 1i32):i32
+  require (left == 0u64) else error 6012
+  require ((received > 0u64) and (received >= arg.at_least)) else error 6013
+  transfer_tokens(accounts=[source, vault_in], authority=user, amount=arg.amount)
+  transfer_tokens(accounts=[vault_out, target], authority=pool, amount=received)
+  return received
+
+errors
+  6000: 'pass the mint with the smaller address first'
+  6001: 'wrong settings'
+  6002: 'wrong bins'
+  6003: 'wrong vaults'
+  6004: 'this price is too far away'
+  6005: 'below the price are only y'
+  6006: 'above the price are only x'
+  6007: 'too little'
+  6008: 'not your position'
+  6009: 'position of other bins'
+  6010: 'nothing to remove'
+  6011: 'bins of another pool'
+  6012: 'not enough in these bins'
+  6013: 'the price has changed'

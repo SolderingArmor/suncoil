@@ -18,6 +18,13 @@ have not been audited.
 | [multisig](multisig.py) | acts when enough owners agree | lists of accounts, calling any program |
 | [rewards](rewards.py) | pays many people, again and again | Merkle proofs in helper functions, `InitIfNeeded`, delays |
 | [launchpad](launchpad.py) | anybody launches a coin, sold on a bonding curve | names of tokens, `mul_div`, rounding |
+| [liquidity_pool](liquidity_pool.py) | a pool that anybody adds to, with shares | `isqrt`, `mint_tokens`, first-deposit attack |
+| [liquidity_book](liquidity_book.py) | a pool with tokens in price bins (DLMM) | lists of accounts, fixed-point prices |
+| [concentrated_pool](concentrated_pool.py) | a pool where everybody chooses a price range | sorted lists, `wrapping_sub`, 256-bit products |
+| [order_book](order_book.py) | an exchange with limit orders | big accounts, methods, `insert` and `pop` |
+| [nft_collection](nft_collection.py) | mints numbered NFTs, which can be staked | f-strings, metadata, freezing |
+| [nft_market](nft_market.py) | sells NFTs, at a fixed or falling price | royalties, `list[Mut[AnyAccount]]` |
+| [nft_auction](nft_auction.py) | the highest bid wins | refunds that nobody can block |
 | [flash_loan](flash_loan.py) | loans that last one transaction | `Transaction`: looking at other instructions |
 
 From easy to hard, roughly in this order.

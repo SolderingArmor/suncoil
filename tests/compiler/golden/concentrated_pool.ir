@@ -1,0 +1,323 @@
+program concentrated_pool
+
+struct Tick
+  index: i32
+  net: i128
+  positions: u128
+  fees_a: u128
+  fees_b: u128
+
+struct Fees
+  a: u128
+  b: u128
+
+struct Amounts
+  a: u64
+  b: u64
+
+account Pool  # 4561 bytes, PDA
+  seeds (b'pool', self.mint_a, self.mint_b, self.fee)
+  [0..8] discriminator
+  [8..40] mint_a: Address
+  [40..72] mint_b: Address
+  [72..104] vault_a: Address
+  [104..136] vault_b: Address
+  [136..140] fee: u32
+  [140..156] root_price: u128
+  [156..164] liquidity: u64
+  [164..180] fees_a: u128
+  [180..196] fees_b: u128
+  [196..204] below: u64
+  [204..] ticks: list[Tick] (at most 64)
+  [after] bump: u8  # implicit
+
+account Position  # 137 bytes, PDA
+  seeds (b'position', self.pool, self.owner, self.lower, self.upper)
+  [0..8] discriminator
+  [8..40] pool: Address
+  [40..72] owner: Address
+  [72..76] lower: i32
+  [76..80] upper: i32
+  [80..88] liquidity: u64
+  [88..104] seen_a: u128
+  [104..120] seen_b: u128
+  [120..128] owed_a: u64
+  [128..136] owed_b: u64
+  [136..137] bump: u8  # implicit
+
+method Pool.use_tick
+  account self: Pool [writable]
+  arg index: i32
+  returns u64
+  let position: u64 = 0u64
+  while ((position < Length(value=self.ticks)) and (self.ticks[position].index < arg.index)):
+    position = (position + 1u64):u64
+  if ((position < Length(value=self.ticks)) and (self.ticks[position].index == arg.index)):
+    return position
+  let tick: Tick = Tick(index=arg.index, net=0i128, positions=0u128, fees_a=0u128, fees_b=0u128)
+  if (root_price_of(arg.index):u128 <= self.root_price):
+    tick.fees_a = self.fees_a
+    tick.fees_b = self.fees_b
+    self.below = (self.below + 1u64):u64
+  Insert(items=self.ticks, index=position, value=tick)
+  return position
+
+method Pool.fees_between
+  account self: Pool []
+  arg lower: u64
+  arg upper: u64
+  returns Fees
+  let below: Tick = self.ticks[arg.lower]
+  let above: Tick = self.ticks[arg.upper]
+  let below_a: u128 = (below.fees_a if (arg.lower < self.below) else wrapping_sub(self.fees_a, below.fees_a))
+  let below_b: u128 = (below.fees_b if (arg.lower < self.below) else wrapping_sub(self.fees_b, below.fees_b))
+  let above_a: u128 = (above.fees_a if (arg.upper >= self.below) else wrapping_sub(self.fees_a, above.fees_a))
+  let above_b: u128 = (above.fees_b if (arg.upper >= self.below) else wrapping_sub(self.fees_b, above.fees_b))
+  return Fees(a=wrapping_sub(wrapping_sub(self.fees_a, below_a), above_a), b=wrapping_sub(wrapping_sub(self.fees_b, below_b), above_b))
+
+method Pool.drop_unused
+  account self: Pool [writable]
+  arg position: u64
+  if (self.ticks[arg.position].positions == 0u128):
+    Pop(items=self.ticks, index=arg.position)
+    if (arg.position < self.below):
+      self.below = (self.below - 1u64):u64
+
+method Pool.cross
+  account self: Pool [writable]
+  arg position: u64
+  arg is_up: bool
+  let net: i128 = self.ticks[arg.position].net
+  self.ticks[arg.position].fees_a = wrapping_sub(self.fees_a, self.ticks[arg.position].fees_a)
+  self.ticks[arg.position].fees_b = wrapping_sub(self.fees_b, self.ticks[arg.position].fees_b)
+  if arg.is_up:
+    self.liquidity = u64((i128(self.liquidity) + net):i128)
+    self.below = (self.below + 1u64):u64
+  else:
+    self.liquidity = u64((i128(self.liquidity) - net):i128)
+    self.below = (self.below - 1u64):u64
+
+method Position.collect
+  account self: Position [writable]
+  arg fees: Fees
+  self.owed_a = (self.owed_a + u64(mul_div(wrapping_sub(arg.fees.a, self.seen_a), u128(self.liquidity), 18446744073709551616u128))):u64
+  self.owed_b = (self.owed_b + u64(mul_div(wrapping_sub(arg.fees.b, self.seen_b), u128(self.liquidity), 18446744073709551616u128))):u64
+  self.seen_a = arg.fees.a
+  self.seen_b = arg.fees.b
+
+function root_price_of
+  arg index: i32
+  returns u128
+  let price: u128 = 18446744073709551616u128
+  let factor: u128 = 18447666387855959850u128
+  let exponent: i32 = abs(arg.index)
+  while (exponent > 0i32):
+    if ((exponent % 2i32):i32 == 1i32):
+      price = mul_div(price, factor, 18446744073709551616u128)
+    exponent = (exponent // 2i32):i32
+    if (exponent > 0i32):
+      factor = mul_div(factor, factor, 18446744073709551616u128)
+  return (price if (arg.index >= 0i32) else (340282366920938463463374607431768211455u128 // price):u128)
+
+function amount_a
+  arg liquidity: u64
+  arg low: u128
+  arg high: u128
+  arg is_paid_in: bool
+  returns u128
+  if arg.is_paid_in:
+    return mul_div_up(mul_div_up((u128(arg.liquidity) * 18446744073709551616u128):u128, (arg.high - arg.low):u128, arg.high), 1u128, arg.low)
+  return (mul_div((u128(arg.liquidity) * 18446744073709551616u128):u128, (arg.high - arg.low):u128, arg.high) // arg.low):u128
+
+function amount_b
+  arg liquidity: u64
+  arg low: u128
+  arg high: u128
+  arg is_paid_in: bool
+  returns u128
+  if arg.is_paid_in:
+    return mul_div_up(u128(arg.liquidity), (arg.high - arg.low):u128, 18446744073709551616u128)
+  return mul_div(u128(arg.liquidity), (arg.high - arg.low):u128, 18446744073709551616u128)
+
+function amounts
+  account pool: Pool []
+  arg lower: i32
+  arg upper: i32
+  arg liquidity: u64
+  arg is_paid_in: bool
+  returns Amounts
+  let low: u128 = root_price_of(arg.lower):u128
+  let high: u128 = root_price_of(arg.upper):u128
+  let middle: u128 = min(max(pool.root_price, low), high)
+  return Amounts(a=u64(amount_a(arg.liquidity, middle, high, arg.is_paid_in):u128), b=u64(amount_b(arg.liquidity, low, middle, arg.is_paid_in):u128))
+
+instruction create_pool  # e992d18ecf6840bc
+  account payer: signer [signer, writable, payer]
+  account pool: Pool [writable, init]
+  account mint_a: mint []
+  account mint_b: mint []
+  account vault_a: any [writable]
+  account vault_b: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  arg fee: u32
+  arg first_tick: i32
+  require (mint_a.key < mint_b.key) else error 6000
+  require ((arg.fee < 100000u32) and (abs(arg.first_tick) < 200000i32)) else error 6001
+  pool.mint_a = mint_a.key
+  pool.mint_b = mint_b.key
+  pool.vault_a = vault_a.key
+  pool.vault_b = vault_b.key
+  pool.fee = arg.fee
+  pool.root_price = root_price_of(arg.first_tick):u128
+  CreateTokenAccount(payer=payer, account=vault_a, owner=pool, mint=mint_a)
+  CreateTokenAccount(payer=payer, account=vault_b, owner=pool, mint=mint_b)
+
+instruction add  # 29f9f992c56f38b5
+  account owner: signer [signer, writable, payer]
+  account pool: Pool [writable]
+  account position: Position [writable, init, may_exist]
+  account vault_a: token_account [writable]
+  account vault_b: token_account [writable]
+  account user_a: token_account [writable]
+  account user_b: token_account [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg lower: i32
+  arg upper: i32
+  arg liquidity: u64
+  arg most_a: u64
+  arg most_b: u64
+  returns Amounts
+  require ((vault_a.key == pool.vault_a) and (vault_b.key == pool.vault_b)) else error 6002
+  require ((-200000i32 <= arg.lower) and (arg.lower < arg.upper) and (arg.upper <= 200000i32)) else error 6003
+  require (arg.liquidity > 0u64) else error 6004
+  position.pool = pool.key
+  position.owner = owner.key
+  position.lower = arg.lower
+  position.upper = arg.upper
+  let low: u64 = pool.use_tick(arg.lower):u64
+  let high: u64 = pool.use_tick(arg.upper):u64
+  position.collect(pool.fees_between(low, high):Fees)
+  position.liquidity = (position.liquidity + arg.liquidity):u64
+  pool.ticks[low].positions = (pool.ticks[low].positions + u128(arg.liquidity)):u128
+  pool.ticks[low].net = (pool.ticks[low].net + i128(arg.liquidity)):i128
+  pool.ticks[high].positions = (pool.ticks[high].positions + u128(arg.liquidity)):u128
+  pool.ticks[high].net = (pool.ticks[high].net - i128(arg.liquidity)):i128
+  if ((low < pool.below) and (pool.below <= high)):
+    pool.liquidity = (pool.liquidity + arg.liquidity):u64
+  let paid: Amounts = amounts(pool, arg.lower, arg.upper, arg.liquidity, True):Amounts
+  require ((paid.a <= arg.most_a) and (paid.b <= arg.most_b)) else error 6005
+  transfer_tokens(accounts=[user_a, vault_a], authority=owner, amount=paid.a)
+  transfer_tokens(accounts=[user_b, vault_b], authority=owner, amount=paid.b)
+  return paid
+
+instruction remove  # c7ba094f6081186a
+  account owner: signer [signer]
+  account pool: Pool [writable]
+  account position: Position [writable]
+  account vault_a: token_account [writable]
+  account vault_b: token_account [writable]
+  account user_a: token_account [writable]
+  account user_b: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg liquidity: u64
+  arg least_a: u64
+  arg least_b: u64
+  returns Amounts
+  require ((position.owner == owner.key) and (position.pool == pool.key)) else error 6006
+  require ((vault_a.key == pool.vault_a) and (vault_b.key == pool.vault_b)) else error 6002
+  require ((0u64 < position.liquidity) and (arg.liquidity <= position.liquidity)) else error 6007
+  let low: u64 = pool.use_tick(position.lower):u64
+  let high: u64 = pool.use_tick(position.upper):u64
+  position.collect(pool.fees_between(low, high):Fees)
+  position.liquidity = (position.liquidity - arg.liquidity):u64
+  if ((low < pool.below) and (pool.below <= high)):
+    pool.liquidity = (pool.liquidity - arg.liquidity):u64
+  pool.ticks[low].positions = (pool.ticks[low].positions - u128(arg.liquidity)):u128
+  pool.ticks[low].net = (pool.ticks[low].net - i128(arg.liquidity)):i128
+  pool.ticks[high].positions = (pool.ticks[high].positions - u128(arg.liquidity)):u128
+  pool.ticks[high].net = (pool.ticks[high].net + i128(arg.liquidity)):i128
+  pool.drop_unused(high)
+  pool.drop_unused(low)
+  let paid: Amounts = amounts(pool, position.lower, position.upper, arg.liquidity, False):Amounts
+  require ((paid.a >= arg.least_a) and (paid.b >= arg.least_b)) else error 6005
+  paid.a = (paid.a + position.owed_a):u64
+  paid.b = (paid.b + position.owed_b):u64
+  position.owed_a = 0u64
+  position.owed_b = 0u64
+  transfer_tokens(accounts=[vault_a, user_a], authority=pool, amount=paid.a)
+  transfer_tokens(accounts=[vault_b, user_b], authority=pool, amount=paid.b)
+  return paid
+
+instruction swap  # f8c69e91e17587c8
+  account user: signer [signer]
+  account pool: Pool [writable]
+  account vault_in: token_account [writable]
+  account vault_out: token_account [writable]
+  account source: token_account [writable]
+  account target: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg amount: u64
+  arg at_least: u64
+  returns u64
+  let is_up: bool = (vault_in.key == pool.vault_b)
+  if is_up:
+    require (vault_out.key == pool.vault_a) else error 6002
+  else:
+    require ((vault_in.key == pool.vault_a) and (vault_out.key == pool.vault_b)) else error 6002
+  let left: u64 = arg.amount
+  let received: u64 = 0u64
+  while (left > 0u64):
+    require ((pool.below < Length(value=pool.ticks)) if is_up else (pool.below > 0u64)) else error 6008
+    let next_tick: u64 = (pool.below if is_up else (pool.below - 1u64):u64)
+    let end: u128 = root_price_of(pool.ticks[next_tick].index):u128
+    let start: u128 = pool.root_price
+    let liquidity: u64 = pool.liquidity
+    let needed: u128 = (amount_b(liquidity, start, end, True):u128 if is_up else amount_a(liquidity, end, start, True):u128)
+    let after_fee: u64 = mul_div(left, u64((1000000u32 - pool.fee):u32), 1000000u64)
+    let fee: u64 = 0u64
+    if (u128(after_fee) >= needed):
+      let paid: u64 = u64(needed)
+      fee = min(mul_div_up(paid, u64(pool.fee), u64((1000000u32 - pool.fee):u32)), (left - paid):u64)
+      left = (left - (paid + fee):u64):u64
+      pool.root_price = end
+    else:
+      fee = (left - after_fee):u64
+      left = 0u64
+      if is_up:
+        pool.root_price = (start + mul_div(u128(after_fee), 18446744073709551616u128, u128(liquidity))):u128
+      else:
+        let virtual: u128 = (u128(liquidity) * 18446744073709551616u128):u128
+        pool.root_price = max(mul_div_up(virtual, 1u128, ((virtual // start):u128 + u128(after_fee)):u128), end)
+    let reached: u128 = pool.root_price
+    let given: u128 = (amount_a(liquidity, start, reached, False):u128 if is_up else amount_b(liquidity, reached, start, False):u128)
+    received = (received + u64(given)):u64
+    if (liquidity > 0u64):
+      let growth: u128 = mul_div(u128(fee), 18446744073709551616u128, u128(liquidity))
+      if is_up:
+        pool.fees_b = wrapping_add(pool.fees_b, growth)
+      else:
+        pool.fees_a = wrapping_add(pool.fees_a, growth)
+    if (reached == end):
+      pool.cross(next_tick, is_up)
+  require ((received > 0u64) and (received >= arg.at_least)) else error 6005
+  transfer_tokens(accounts=[source, vault_in], authority=user, amount=arg.amount)
+  transfer_tokens(accounts=[vault_out, target], authority=pool, amount=received)
+  return received
+
+errors
+  6000: 'pass the mint with the smaller address first'
+  6001: 'wrong settings'
+  6002: 'wrong vaults'
+  6003: 'wrong range'
+  6004: 'nothing to add'
+  6005: 'the price has changed'
+  6006: 'not your position'
+  6007: 'not enough'
+  6008: 'not enough liquidity'
