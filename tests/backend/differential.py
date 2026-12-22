@@ -581,6 +581,10 @@ class Object:
         return plain(self) == plain(other)
 
 
+def _described(kind: str, item: ast.expr, size: ast.expr) -> ast.expr:
+    return ast.Tuple([ast.Constant(kind), item, size], ast.Load())
+
+
 class _Translate(ast.NodeTransformer):
     """Turns annotations into values, and checks where Python would not."""
 
@@ -593,17 +597,20 @@ class _Translate(ast.NodeTransformer):
         return node
 
     def annotation(self, node: ast.expr) -> ast.expr:
-        text = ast.unparse(node)
-        for name in ("Mut", "Init"):
-            text = text.removeprefix(f"{name}[").removesuffix("]") if text.startswith(f"{name}[") else text
-        if text.startswith("Annotated[list["):
-            item, size = text.removeprefix("Annotated[list[").removesuffix(")]").replace("Exactly", "Max").split("], Max(")
-            text = f"('list', {item}, {size})"
-        elif text.startswith("Annotated[str"):
-            text = f"('text', None, {text.removeprefix('Annotated[str, Max(').removesuffix(')]')})"
-        elif text.endswith(" | None"):
-            text = f"('optional', {text.removesuffix(' | None')}, 0)"
-        return ast.parse(text, mode="eval").body
+        """The type as a value that ``fit`` knows."""
+        if isinstance(node, ast.BinOp):  # T | None
+            return _described("optional", self.annotation(node.left), ast.Constant(0))
+        if not isinstance(node, ast.Subscript):
+            return node
+        if ast.unparse(node.value) in ("Mut", "Init"):
+            return self.annotation(node.slice)
+        if ast.unparse(node.value) != "Annotated" or not isinstance(node.slice, ast.Tuple):
+            return node
+        kind, limit = node.slice.elts
+        assert isinstance(limit, ast.Call)
+        if isinstance(kind, ast.Subscript):
+            return _described("list", self.annotation(kind.slice), limit.args[0])
+        return _described("text", ast.Constant(None), limit.args[0])
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> ast.stmt:
         self.generic_visit(node)
@@ -677,7 +684,7 @@ class Model:
             **INTEGERS, "fit": fit, "like": _like, "deepcopy": deepcopy, "struct": _struct, "account": _struct, "instruction": lambda function: function,
             "mul_div": _mul_div, "mul_div_up": _mul_div_up, "len": lambda value: INTEGERS["u64"](builtins.len(value)),
             "range": _numbers, "Enum": Enum, "auto": auto, "math": math, "Callable": Callable, "contextmanager": contextmanager,
-            "list": lambda items: [*items],
+            "list": lambda items: [*items], "ord": lambda text: INTEGERS["u64"](builtins.ord(text)),
             "enumerate": lambda items, start=0: (
                 (INTEGERS["u64"](i), item) for i, item in builtins.enumerate(items, start)),
         }
@@ -691,7 +698,7 @@ class Model:
         try:
             result = self.names[name](self.state, INTEGERS["u64"](x), INTEGERS["i64"](y), INTEGERS["u8"](z))
             return int(fit(INTEGERS["i64"], result))
-        except (Stopped, StopIteration, IndexError, ZeroDivisionError, OverflowError, ValueError, self.names.get("TooLarge", ValueError)):
+        except (Stopped, StopIteration, IndexError, ZeroDivisionError, OverflowError, TypeError, ValueError, self.names.get("TooLarge", ValueError)):
             self.state = self.restore(before)
             return None
 

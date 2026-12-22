@@ -10,7 +10,8 @@
 //! - `transaction`: the other instructions of the transaction;
 //! - `invoke`: calls to any other program;
 //! - `values`: Borsh encoding;
-//! - `collections`: text and lists;
+//! - `collections`: lists, and how text is held;
+//! - `text`: methods and formats of text;
 //! - `types`: definitions of a program's own value types;
 //! - `memory`: where account data is held;
 //! - `math`: checked arithmetic with Python semantics;
@@ -28,6 +29,7 @@ mod log;
 mod math;
 mod memory;
 mod system;
+mod text;
 pub mod token;
 pub mod transaction;
 mod types;
@@ -41,6 +43,7 @@ pub use log::*;
 pub use math::*;
 pub use memory::*;
 pub use system::*;
+pub use text::*;
 pub use values::*;
 
 #[cfg(test)]

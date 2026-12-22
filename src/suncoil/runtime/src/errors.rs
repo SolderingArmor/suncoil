@@ -37,6 +37,9 @@ pub mod code {
     pub const TEXT_IS_FULL: u32 = 5907;
     pub const NOT_IN_LIST: u32 = 5908;
     pub const INVALID_TEXT: u32 = 5909;
+    pub const UNSUPPORTED_LETTER: u32 = 5910;
+    pub const EMPTY_SEPARATOR: u32 = 5911;
+    pub const NOT_A_CHARACTER: u32 = 5912;
 }
 
 #[inline(always)]
@@ -120,8 +123,11 @@ fn describe(error: &ProgramError) -> &'static str {
             code::VALUE_IS_NONE => "the value is None",
             code::LIST_IS_FULL => "the list is full",
             code::TEXT_IS_FULL => "the text is too long",
-            code::NOT_IN_LIST => "the list does not contain this value",
+            code::NOT_IN_LIST => "the list or text does not contain this value",
             code::INVALID_TEXT => "these bytes are not UTF-8 text",
+            code::UNSUPPORTED_LETTER => "`lower()` does not support the letter `Σ`",
+            code::EMPTY_SEPARATOR => "the separator is empty",
+            code::NOT_A_CHARACTER => "this is not one character",
             code::LIST_IS_EMPTY => "the list is empty",
             code::OUTSIDE_ACCOUNT_DATA => "outside the account's data, or not a valid value",
             code::NO_RETURNED_VALUE => "the program did not return a value of this type",

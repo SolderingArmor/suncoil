@@ -821,13 +821,13 @@ fn ix_rename(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     let d_data = rt::load::<types::Data>(&a_data, program_id, &types::Data::DISCRIMINATOR).at("account `data`")?;
     let returned: bool = 'body: {
         // data.title = name
-        d_data.title = rt::Line::new().show(arg_name).to_text::<20>().at("language.py:301")?;
+        d_data.title = rt::fitted::<20>(arg_name.as_str()).at("language.py:301")?;
         // data.items = [deepcopy(ITEMS[index])]
         d_data.items = rt::List::<types::Item, 4>::of(&[*rt::item(LIST_ITEMS.as_slice(), arg_index).at("language.py:302")?]);
         // data.items[0].votes += 1
         rt::item_mut(d_data.items.as_mut_slice(), 0u64).at("language.py:303")?.votes = rt::item(d_data.items.as_slice(), 0u64).at("language.py:303")?.votes.py_add(1u32).at("language.py:303")?;
         // return data.title == name and data.items[0].name != name
-        break 'body (d_data.title == rt::Line::new().show(arg_name).to_text::<20>().at("language.py:304")?) && (rt::item(d_data.items.as_slice(), 0u64).at("language.py:304")?.name != rt::Line::new().show(arg_name).to_text::<12>().at("language.py:304")?);
+        break 'body (d_data.title == rt::fitted::<20>(arg_name.as_str()).at("language.py:304")?) && (rt::item(d_data.items.as_slice(), 0u64).at("language.py:304")?.name != rt::fitted::<12>(arg_name.as_str()).at("language.py:304")?);
     };
     rt::store(&mut a_data, &types::Data::DISCRIMINATOR, d_data)?;
     rt::return_value(rt::Buffer::<1>::new().value(returned).as_slice());

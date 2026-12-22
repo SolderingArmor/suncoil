@@ -15,6 +15,7 @@ from . import ir
 from .closures import Closures, LocalFunction, ReturnValue
 from .diagnostics import Span
 from .idioms import Idioms, Step, placed
+from .texts import CHARACTER, Texts
 from .names import ACCOUNT_INFO, ACTIONS, ADDRESSES, FULL_WIDTH, FUNCTIONS, HASHES, SUNCOIL_NAMES, WRAPPING, Action
 from .typed import Literal, Typed, has_order, is_mutable, is_temporary, shown_name
 from .types import (
@@ -247,6 +248,7 @@ MAX_ZEROS = 1024  # of `bytes(n)`
 
 _BUILTINS = (
     "print", "len", "min", "max", "abs", "sum", "any", "all", "sorted", "pow", "divmod", "str", "bool", "bytes", "list", "next",
+    "ord", "chr",
 )
 """Functions of Python that programs can call, besides those in loops."""
 _BUILTIN_PARAMS = {"pow": ["base", "exp"], "str": ["value"], "bool": ["value"]}
@@ -272,12 +274,16 @@ _INSTEAD_OF_CALL = {
     "iter": "use a `for` loop",
     "input": "take the value as an argument of the instruction",
     "open": "programs have no files; keep data in accounts",
-    ".upper": "programs compare text byte by byte; send it in the form you need",
-    ".lower": "programs compare text byte by byte; send it in the form you need",
-    ".strip": "send the text in the form you need",
-    ".split": "send the parts as separate arguments, or as a list",
-    ".join": "put text together with f\"...\", or `text += part` in a loop",
     ".format": "use f\"...\"",
+    ".isdigit": "test the characters: `all(\"0\" <= c <= \"9\" for c in text)`",
+    ".isalpha": "test the characters: `all(\"a\" <= c <= \"z\" for c in text.lower())`",
+    ".isalnum": "test the characters, e.g. `all(c in \"abc123\" for c in text)`",
+    ".zfill": "use a format: f\"{number:08}\"",
+    ".ljust": "use a format: f\"{text:<10}\"",
+    ".rjust": "use a format: f\"{text:>10}\"",
+    ".center": "use a format: f\"{text:^10}\"",
+    ".partition": "use `text.split(separator, 1)`",
+    ".rfind": "use `find`, or a loop over `reversed(range(len(text)))`",
 }
 """What to write instead of functions and methods of Python."""
 
@@ -483,6 +489,7 @@ class BodyChecker:
         self.bases: set[ast.expr] = set()  # `a` in `a.b` and `a[i]`: only a part of it is read
         self.idioms = Idioms(self)
         self.closures = Closures(self)
+        self.texts = Texts(self)
         self.declared: list[ir.Let] = []  # variables of `:=` in this statement
         self.on_true: list[str] = []  # those that exist only where the condition is true
         self.last_scope: dict[str, Variable] = {}  # of the block that was checked last
@@ -737,6 +744,9 @@ class BodyChecker:
         items = self.iterable(items_node)
         if items is None:
             return None
+        if isinstance(items.type, TextType):
+            body = self.loop_body(s.body, {name: Variable(CHARACTER), **counter})
+            return ir.ForEach(name, items, CHARACTER, body, span, index_name, is_reversed)
         if not isinstance(items.type, (ListType, ArrayType)):
             self.diag.error("SC0305", f"cannot loop over {items.type}", items_node, hint="loop over a list or `range(...)`")
             return None
@@ -1818,10 +1828,14 @@ class BodyChecker:
         if isinstance(piece, ast.Constant) and isinstance(piece.value, str):
             return piece.value
         if isinstance(piece, ast.FormattedValue):
-            if piece.conversion != -1 or piece.format_spec is not None:
-                self.diag.error("SC0102", "format options are not supported", piece,
-                                hint="write `{value}`; clients can format the number")
-                return None
+            if piece.conversion not in (-1, ord("s")):
+                shown = self.type_of(piece.value)
+                if not isinstance(shown, (IntType, BoolType)) and not isinstance(self.quiet(piece.value), Literal):
+                    self.diag.error("SC0102", "`!r` and `=` only work with numbers and True or False", piece,
+                                    hint="write the name in the text: `f\"name: {name}\"`")
+                    return None
+            if piece.format_spec is not None:
+                return self.texts.formatted(piece)
             piece = piece.value
         value = self.expr(piece)
         if value is None or isinstance(value, Literal):
@@ -1868,13 +1882,23 @@ class BodyChecker:
             info = self.called_function(node)
             if info is not None:
                 return info.function.returns
+            text_method = self.texts.method(node)
+            if text_method is not None:
+                return self.texts.type_of(node, text_method)
+            if self.idioms.is_call(node, "str") or self.idioms.is_call(node, "chr"):
+                return TextType(MAX_FORMATTED)
             if isinstance(node.func, ast.Attribute) and node.func.attr == "pop":
                 items = self.type_of(node.func.value)
                 return items.item if isinstance(items, ListType) else None
             name = node.func.id if isinstance(node.func, ast.Name) and self.fe.visible(node.func.id) else ""
             return self.fe.structs.get(name) or self.fe.enums.get(name)
+        if isinstance(node, ast.JoinedStr) or (
+                isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add) and isinstance(self.type_of(node.left), TextType)):
+            return TextType(MAX_FORMATTED)
         if isinstance(node, (ast.Attribute, ast.Subscript)):
             t = self.type_of(node.value)
+            if isinstance(t, TextType) and isinstance(node, ast.Subscript):
+                return t
             if isinstance(node, ast.Attribute):
                 return t.field(node.attr) if isinstance(t, StructType) else None
             return t.item if isinstance(t, (ListType, ArrayType)) and not isinstance(node.slice, ast.Slice) else None
@@ -2709,6 +2733,9 @@ class BodyChecker:
         if self.idioms.is_call(node, "list") and isinstance(node, ast.Call):
             items_of = self.idioms.listed(node)
             return False if items_of is None else self.expect(items_of, t) or False
+        if isinstance(node, ast.Call) and isinstance(t, ListType) and self.texts.method(node) == "split":
+            found = self.texts.call(node, "split", t)
+            return self.coerce(found, t, node) or False if found is not None else False
         match node:
             case ast.Tuple() if isinstance(t, TupleType):
                 if len(node.elts) != len(t.fields):
@@ -2767,6 +2794,9 @@ class BodyChecker:
             return ir.TextConst(typed.value, t, typed.span)
         if isinstance(typed, ir.Format) and isinstance(t, TextType):
             return replace(typed, type=t)  # the length is checked when it is known
+        if isinstance(typed, (ir.ViewCall, ir.Slice, ir.Join, ir.Padded)) and isinstance(t, TextType) \
+                and isinstance(typed.type, TextType):
+            return ir.Format([typed], t, typed.span)
         if isinstance(typed, ir.BytesConst) and isinstance(t, ListType) and t.item == U8 and len(typed.value) <= t.max:
             return ir.BytesConst(typed.value, t, typed.span)
         wider = self.with_more_room(typed, t)
@@ -2774,6 +2804,8 @@ class BodyChecker:
         if wider is not None and (isinstance(typed, _FRESH) or not is_mutable(typed.type)):
             return wider
         hint = None
+        if isinstance(typed.type, TextType) and isinstance(t, TextType):
+            hint = f"it needs more room: write `Annotated[str, Max({typed.type.max})]` where the smaller one gets its type"
         if wider is not None:
             hint = f"this would be the same list twice in Python; to copy it, write `{ast.unparse(node)}[:]`"
         elif isinstance(t, IntType) and isinstance(typed.type, IntType):
@@ -2844,6 +2876,8 @@ class BodyChecker:
                 return None
             case ast.ListComp() if (limit := self.idioms.most_items(node)) is not None:
                 return self.idioms.comprehension(node, None, limit)
+            case ast.ListComp() if len(node.generators) == 1 and self.idioms.is_computed(node.generators[0].iter):
+                return self.idioms.comprehension_of_result(node)
         code = "SC0307" if isinstance(node, ast.ListComp) else "SC0102"
         self.diag.error(code, f"cannot infer the type of `{ast.unparse(node)}`" if code == "SC0307"
                         else f"`{ast.unparse(node)}` is not supported", node, hint=_NO_VALUE.get(type(node)))
@@ -3040,6 +3074,8 @@ class BodyChecker:
                 return None
             name, item_type = unwrapped.type.fields[number]
             return ir.StructField(unwrapped, name, item_type, Span.of(node))
+        if isinstance(unwrapped.type, TextType):
+            return self.texts.subscript(unwrapped, node)
         if not isinstance(unwrapped.type, (ListType, ArrayType)):
             self.diag.error("SC0303", f"{unwrapped.type} has no items", node)
             return None
@@ -3177,6 +3213,8 @@ class BodyChecker:
             hint = "use // for integer division" if isinstance(node.op, ast.Div) else None
             self.diag.error("SC0302", f"operator `{_symbol(node.op)}` is not supported", node, hint=hint)
             return None
+        if op is ir.BinOpKind.MUL and any(isinstance(self.type_of(part), TextType) for part in (node.left, node.right)):
+            return self.texts.repeated(node)
         left = self.expr(node.left)
         if left is None:
             self.expr(node.right)  # still report errors on the right-hand side
@@ -3519,6 +3557,8 @@ class BodyChecker:
                 return self.truth(node.args[0])
             if builtin == "len":
                 return self.length(node)
+            if builtin in ("ord", "chr"):
+                return self.texts.character_call(node, builtin)
             if builtin == "bytes":
                 size = node.args[0].value if len(node.args) == 1 and isinstance(node.args[0], ast.Constant) else None
                 if type(size) is int and 0 < size <= MAX_ZEROS and not node.keywords:
@@ -3541,6 +3581,9 @@ class BodyChecker:
         if isinstance(node.func, ast.Attribute) and self.gives_instruction(node.func.value):
             return self.instruction_method(node, node.func)
         if isinstance(node.func, ast.Attribute) and self.own_method(node.func) is None:
+            text_method = self.texts.method(node)
+            if text_method is not None:
+                return self.texts.call(node, text_method)
             if node.func.attr == "pop":
                 return self.pop(node)
             if node.func.attr == "index":
@@ -3779,9 +3822,7 @@ class BodyChecker:
         if items is None:
             return None
         if isinstance(items.type, TextType):
-            self.diag.error("SC0305", "len(...) of text is not supported", node,
-                            hint="Python counts characters and Solana counts bytes; compare with \"\" to test for empty text")
-            return None
+            return ir.ViewCall("characters", [items], U64, Span.of(node), is_text=True)
         if isinstance(items.type, TupleType):
             return ir.IntConst(len(items.type.fields), U64, Span.of(node))
         if not isinstance(items.type, (ListType, ArrayType)):

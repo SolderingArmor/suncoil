@@ -935,8 +935,11 @@ Your own messages have codes from 6000. Codes below 5000 mean the same as in Anc
 | 5905 | the program did not return a value of this type | Use `returned_value` right after `invoke`. |
 | 5906 | the accounts of this instruction need too much memory | Use fewer or smaller accounts at once. |
 | 5907 | the text is too long | `Max(...)` counts bytes: `é` has two. |
-| 5908 | the list does not contain this value | Test `value in items` before `index(...)` and `remove(...)`. |
+| 5908 | the list or text does not contain this value | Test `value in items` before `index(...)` and `remove(...)`. |
 | 5909 | these bytes are not UTF-8 text | `decode()` needs the bytes of a text. |
+| 5910 | `lower()` does not support the letter `Σ` | Its small form depends on its place in the word. |
+| 5911 | the separator is empty | `split(...)` needs text to look for. |
+| 5912 | this is not one character | `ord(...)` takes text with one character, and `chr(...)` the number of one. |
 | | arithmetic overflow, or division by zero | A number got too large or negative. Check first; use `u128` for products. |
 | | not enough lamports | Check `lamports_of(...)` first. |
 

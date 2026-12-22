@@ -435,7 +435,7 @@ class Slice:
     value: Expr
     start: Expr | None
     stop: Expr | None
-    type: ListType | ArrayType
+    type: ListType | ArrayType | TextType
     span: Span
     step: int = 1
 
@@ -822,6 +822,30 @@ class ViewCall:
     span: Span
     generics: str = ""
     can_fail: bool = False
+    is_text: bool = False  # it takes `&str`
+    numbers: list[Expr] = field(default_factory=list)  # integers that follow, as `i64`
+
+
+@dataclass
+class Join:
+    """``separator.join(parts)``"""
+
+    separator: Expr
+    parts: Expr
+    type: TextType
+    span: Span
+
+
+@dataclass
+class Padded:
+    """``f"{value:>10}"``, by a function of the runtime crate. ``options``
+    is Rust."""
+
+    name: str
+    value: Expr
+    options: str
+    type: TextType
+    span: Span
 
 
 @dataclass
@@ -857,7 +881,7 @@ Expr = (
     | Local | Arg | FieldRef | StructField | Index | StructNew | ListNew | ConstantList | Slice | FromBytes | Copied | Some | Unwrap | IsNone
     | Length | Contains | Pop | Position | Count | KeyRef | AccountInfo | TokenField | ReadData | TransactionInfo | InstructionCalls
     | InstructionVerifies | RuntimeCall | ReturnedValue
-    | Compute | Zero | NotEmpty | ViewCall | EnumNumber | EnumOfNumber | NumberBytes | Hash | FindAddress | Call | IntCall | BinOp | Neg | Invert | Compare | BoolOp | Not | Convert | IfExpr
+    | Compute | Zero | NotEmpty | ViewCall | Join | Padded | EnumNumber | EnumOfNumber | NumberBytes | Hash | FindAddress | Call | IntCall | BinOp | Neg | Invert | Compare | BoolOp | Not | Convert | IfExpr
 )
 
 Place = FieldRef | StructField | Index | Local

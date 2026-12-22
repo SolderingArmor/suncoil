@@ -193,6 +193,10 @@ class Idioms:
             return
         if isinstance(value, ast.Name) and self.checker.lookup(value.id) is not None:
             name = value.id
+        elif star is None and self.checker.texts.method(value) == "split" and isinstance(value, ast.Call):
+            name = self.temporary("values")
+            split = value
+            yield placed(Step(lambda: self.parts_of_text(name, split, len(targets))), s)
         else:
             name = self.temporary("values")
             yield placed(ast.Assign([_store(name)], value), s)
@@ -218,6 +222,11 @@ class Idioms:
             self.give_up(targets)
             return
         yield from self.assign_all(targets, [placed(part, value) for part in parts], s)
+
+    def parts_of_text(self, name: str, value: ast.Call, count: int) -> ir.Stmt | None:
+        """``a, b = text.split(":")``: more parts than names fail anyway."""
+        parts = self.checker.texts.call(value, "split", count=count)
+        return self.checker.new_variable(name, parts) if parts is not None else None
 
     def check_count(self, name: str, t: ValueType, count: int, kind: ir.CompareKind, node: ast.AST) -> ast.stmt:
         """Fails if a list has not as many items as there are names."""
@@ -826,6 +835,26 @@ class Idioms:
         t = found[0]
         return ir.Compute([ir.Let(name, t, ir.ListNew(t, [], span), span), *steps], ir.Local(name, t, span), t, span)
 
+    def is_computed(self, source: ast.expr) -> bool:
+        """True for a call that is not `range` and the like."""
+        is_special = isinstance(source, ast.Call) and isinstance(source.func, ast.Name) \
+            and source.func.id in ("range", "zip", "enumerate", "reversed") and self.checker.is_builtin(source.func.id)
+        return not is_simple(source) and not is_special
+
+    def comprehension_of_result(self, node: ast.ListComp) -> ir.Expr | None:
+        """``[f(x) for x in make()]``: the type of the source is known after
+        looking at it once."""
+        generator, name = node.generators[0], self.temporary("source")
+        step = self.checker.assign(placed(_store(name), generator.iter), generator.iter, None, Span.of(generator.iter))
+        if step is None:
+            return None
+        source = placed(_load(name), generator.iter)
+        again = placed(ast.ListComp(node.elt, [ast.comprehension(generator.target, source, generator.ifs, 0)]), node)
+        result = self.checker.expr(again)
+        if not isinstance(result, ir.Compute):
+            return None
+        return ir.Compute([step, *result.stmts], result.result, result.type, result.span)
+
     def most_items(self, node: ast.ListComp | ast.GeneratorExp) -> int | None:
         """How many items a comprehension can give, if its source says so."""
         if len(node.generators) != 1:
@@ -836,10 +865,20 @@ class Idioms:
             known = [number for number in numbers if number is not None]
             is_known = len(known) == len(numbers) and (len(known) < 3 or known[2] != 0)
             return max(len(range(*known)), 1) if is_known else None
-        source = self.checker.quiet_value(node.generators[0].iter)
-        if source is None or not isinstance(source.type, (ListType, ArrayType)):
+        return self.room_of(steps)
+
+    def room_of(self, source: ast.expr) -> int | None:
+        """The most items of a source of a loop."""
+        if any(self.is_call(source, name) for name in ("reversed", "enumerate", "zip")) and isinstance(source, ast.Call):
+            rooms = [self.room_of(arg) for arg in (source.args if self.is_call(source, "zip") else source.args[:1])]
+            known = [room for room in rooms if room is not None]
+            return min(known) if known and len(known) == len(rooms) else None
+        items = self.checker.quiet_value(source)
+        if items is not None and isinstance(items.type, TextType):
+            return max(items.type.max, 1)
+        if items is None or not isinstance(items.type, (ListType, ArrayType)):
             return None
-        return source.type.max if isinstance(source.type, ListType) else source.type.count
+        return items.type.max if isinstance(items.type, ListType) else items.type.count
 
     @staticmethod
     def is_filter(target: ast.expr, value: ast.expr) -> bool:

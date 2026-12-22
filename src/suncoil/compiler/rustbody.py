@@ -19,7 +19,7 @@ from typing import Any
 from . import ir
 from .diagnostics import Span
 from .rustnames import byte_string, comment, ident, integer, native_ident, rust_type, string
-from .types import U8, AddressType, ArrayType, EnumType, IntType, ListType
+from .types import U8, AddressType, ArrayType, EnumType, IntType, ListType, TextType
 
 _CHECKED = {
     ir.BinOpKind.ADD: "py_add", ir.BinOpKind.SUB: "py_sub", ir.BinOpKind.MUL: "py_mul",
@@ -273,6 +273,9 @@ class BodyWriter:
 
     def for_each(self, s: ir.ForEach) -> None:
         """Looks at the list anew in each round, so the body can change it."""
+        if isinstance(s.items.type, TextType):
+            self.for_characters(s)
+            return
         if is_variable(ir.root(s.items)) and not isinstance(s.items, ir.Unwrap):
             lines: list[str] = []
             pinned = self.pinned(s.items, lines, unchanged=(ir.IntConst, ir.Arg))  # the body can change a variable
@@ -290,6 +293,19 @@ class BodyWriter:
         first += [f"let mut l_{s.index} = position as u64;"] if s.index is not None else []
         first.append("position += 1;")
         self.nested(f"while let Some(item) = {items}.as_slice().get(position)", s.body, first)
+        self.emit("}")
+
+    def for_characters(self, s: ir.ForEach) -> None:
+        """``for character in text``. Text never changes in Python, so this
+        goes over a copy."""
+        self.emit(f"let text = {self.bare(s.items)};")
+        order = ".rev()" if s.is_reversed else ""
+        first = [f"let mut l_{s.name} = rt::Text::character(character);"]
+        head = f"for character in text.as_str().chars(){order}"
+        if s.index is not None:
+            head = f"for (position, character) in text.as_str().chars(){order}.enumerate()"
+            first.append(f"let mut l_{s.index} = position as u64;")
+        self.nested(head, s.body, first)
         self.emit("}")
 
     def each_reversed(self, s: ir.ForEach, items: str) -> None:
@@ -551,7 +567,19 @@ class BodyWriter:
             return "None"
         return f"Some({e.value})" if isinstance(e, ir.IntConst) and -2**63 <= e.value < 2**63 else f"Some(rt::bound({self.bare(e)}))"
 
+    def text_slice(self, e: ir.Slice) -> str:
+        lines: list[str] = []
+        if has_effect(e.value) or any(b is not None and has_effect(b) for b in (e.start, e.stop)):
+            lines, text = [f"let text = {self.bare(e.value)};"], "text"
+        else:
+            text = postfix(self.place(e.value)[0])
+        lines += [f"let start = {self.bound(e.start)};", f"let stop = {self.bound(e.stop)};"]
+        size = e.type.max if isinstance(e.type, TextType) else 0
+        return f"{{ {' '.join(lines)} rt::slice_text::<{size}>({text}.as_str(), start, stop, {e.step}){at(e.span)} }}"
+
     def slice(self, e: ir.Slice) -> str:
+        if isinstance(e.type, TextType):
+            return self.text_slice(e)
         item = rust_type(e.type.item)
         if isinstance(e.type, ArrayType):
             items = f"{postfix(self.place(e.value)[0])}.as_slice()"
@@ -587,12 +615,28 @@ class BodyWriter:
         """Borrows its arguments, unless one of them may change another."""
         generics = f"::<{e.generics}>" if e.generics else ""
         end = at(e.span) if e.can_fail else ""
-        if len(e.args) > 1 and any(has_effect(a) for a in e.args):
-            lets = " ".join(f"let value_{i} = {self.bare(a)};" for i, a in enumerate(e.args))
-            args = ", ".join(f"value_{i}.as_slice()" for i in range(len(e.args)))
-            return f"{{ {lets} rt::{e.name}{generics}({args}){end} }}"
-        args = ", ".join(f"{postfix(self.place(a)[0])}.as_slice()" for a in e.args)
-        return f"rt::{e.name}{generics}({args}){end}"
+        view = ".as_str()" if e.is_text else ".as_slice()"
+        if len(e.args) + len(e.numbers) > 1 and any(has_effect(a) for a in [*e.args, *e.numbers]):
+            lets = " ".join(f"let value_{i} = {self.bare(a)};" for i, a in enumerate([*e.args, *e.numbers]))
+            values = [f"value_{i}{view}" for i in range(len(e.args))]
+            values += [f"rt::bound(value_{len(e.args) + i})" for i in range(len(e.numbers))]
+            return f"{{ {lets} rt::{e.name}{generics}({', '.join(values)}){end} }}"
+        args = [string(a.value) if e.is_text and isinstance(a, ir.TextConst) else f"{postfix(self.place(a)[0])}{view}"
+                for a in e.args]
+        args += [str(n.value) if isinstance(n, ir.IntConst) and -2**63 <= n.value < 2**63 else f"rt::bound({self.bare(n)})"
+                 for n in e.numbers]
+        return f"rt::{e.name}{generics}({', '.join(args)}){end}"
+
+    def join(self, e: ir.Join) -> str:
+        """Python computes the separator first."""
+        return (f"{{ let separator = {self.bare(e.separator)}; let parts = {self.bare(e.parts)}; "
+                f"rt::join::<{e.type.max}, _>(separator.as_str(), parts.as_slice()){at(e.span)} }}")
+
+    def padded(self, e: ir.Padded) -> str:
+        value = self.bare(e.value)
+        if isinstance(e.value.type, TextType):
+            value = f"{postfix(self.place(e.value)[0])}.as_str()"
+        return f"rt::{e.name}::<{e.type.max}>({value}, {e.options}){at(e.span)}"
 
     def pop(self, e: ir.Pop) -> str:
         lines: list[str] = []
@@ -617,6 +661,8 @@ class BodyWriter:
                 return f"{rust_type(e.type)}::{ident(e.variant)}"
             case ir.TextConst():
                 return f"rt::Text::<{e.type.max}>::of({string(e.value)})"
+            case ir.Format(parts=[part]) if not isinstance(part, str) and isinstance(part.type, TextType):
+                return f"rt::fitted::<{e.type.max}>({postfix(self.place(part)[0])}.as_str()){at(e.span)}"
             case ir.Format():
                 parts = "".join(f".text({string(p)})" if isinstance(p, str) else f".show({self.bare(p)})" for p in e.parts)
                 return f"rt::Line::new(){parts}.to_text::<{e.type.max}>(){at(e.span)}"
@@ -650,6 +696,10 @@ class BodyWriter:
                 return f"<{rust_type(e.type)} as rt::Value>::ZERO"
             case ir.NotEmpty():
                 return f"rt::not_empty({self.bare(e.value)}){at(e.span)}"
+            case ir.Join():
+                return self.join(e)
+            case ir.Padded():
+                return self.padded(e)
             case ir.ViewCall():
                 return self.view_call(e)
             case ir.EnumNumber():

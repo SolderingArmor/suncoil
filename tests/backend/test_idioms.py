@@ -418,6 +418,65 @@ ALL_CASES = {
                                    "state.signed += [i32(n) for n in range(2)]\nreturn i64(sum(state.numbers))",
     # modules
     "import a module": "return i64(math.isqrt(x)) % 1000",
+    # text
+    "length of text": 'state.text = "né€𝄞" + str(z)\nreturn i64(len(state.text)) * 10 + i64(len("né"))',
+    "characters": 'state.text = "né€𝄞" + str(z)\n'
+                  "state.text = state.text[1] + state.text[-1] + state.text[3] + state.text[u64(z) % 5]\nreturn 1",
+    "character out of range": "return i64(len(str(z)[u64(y > 0) + 1]))",
+    "text slices": 'text = "né€𝄞-" + str(x)\ni = y % 7 - 3\n'
+                   'state.text = f"{text[1:3]}|{text[-2:]}|{text[:-1]}|{text[i:]}|{text[:i]}"\nreturn i64(len(text[i:3]))',
+    "text slices with a step": 'text = "né€𝄞-" + str(x)\nstate.text = text[::-1] + text[1::2]\ni = y % 7 - 3\n'
+                               "return i64(len(text[i::-2])) * 10 + i64(len(text[:i:3]))",
+    "loop over text": 'state.text = ""\nt: i64 = 0\nfor i, c in enumerate("aé" + str(x)):\n    if c in "02468":\n        continue\n'
+                      '    if i > 9:\n        break\n    state.text += c + "."\n    t += i64(i)\nreturn t',
+    "loop over changing text": 'state.text = "ab" + str(z)\nfor c in state.text:\n    state.text += c\nfor c in reversed(state.text):\n'
+                               "    state.text += c\nreturn 1",
+    "comprehensions over text": 'digits = [c for c in str(x) if c > "4"]\nstate.text = "+".join(digits[:9])\n'
+                                'return i64(sum(1 for c in str(x) if c == "5")) + i64(len(digits))',
+    "upper and lower": 'state.text = "Straße é ÀB" + str(z > 5)\nstate.text = state.text.upper() + state.text.lower()\n'
+                       "return i64(state.text.upper() == state.text)",
+    "lower fails": 'state.text = ("Ab" if z != 5 else "ab").lower()\nreturn i64(len(str(z).lower()))',
+    "strip": 'text = "  \\t" + str(z) + " x\\n "\nstate.text = f"[{text.strip()}|{text.lstrip()}|{text.rstrip()}]"\n'
+             "return i64(len(text.strip()))",
+    "strip characters": 'text = str(x)\nstate.text = f"{text.strip(\'135\')}|{text.lstrip(\'13\')}|{text.rstrip(\'05é\')}"\nreturn 1',
+    "remove prefix": 'state.text = str(x).removeprefix("1") + "|" + str(x).removesuffix("0")\nreturn i64(len(state.text))',
+    "replace": 'state.text = str(x).replace("5", "é") + str(z).replace("0", "") + "ab".replace("", "-") + "aaa".replace("aa", "b")\n'
+               "return 1",
+    "count and find": 'text = "é" + str(x) + "a"\n'
+                      'return i64(text.count("5")) * 1000 + text.find("a") * 10 + text.find("77") + i64(text.count(""))',
+    "index of text": 'return i64(("é" + str(z)).index("5"))',
+    "split and unpack": 'a, b = str(z).split("5")\nstate.text = b + "|" + a\nreturn i64(len(a))',
+    "split": 'parts: Annotated[list[Annotated[str, Max(9)]], Max(5)] = ("a," + str(z) + ",,b").split(",")\n'
+             'state.text = "-".join(parts)\nreturn i64(len(parts)) * 10 + i64(len(parts[1]))',
+    "split at most": 'text = str(z) + ":5:" + str(z)\nkey, value = text.split(":", 1)\nstate.text = value + key\n'
+                     'return i64(len(str(z).split("0", 0)))',
+    "split words": 'a, b, c = f" {z}  ab\\tc ".split()\nstate.text = c + a + b\nreturn 1',
+    "loop over parts": 't: i64 = 0\nfor part in str(z).split("5"):\n    t = t * 10 + i64(len(part)) + 1\nreturn t',
+    "join": 'state.text = ", ".join(str(n) for n in state.numbers)\n'
+            'state.text += "/".join(["a", str(z)]) + "-".join("xyz")\nreturn 1',
+    "comprehension over parts": 'sizes = [len(part.strip()) for part in f"{z}, a".split(",")]\nreturn i64(sum(sizes))',
+    "format numbers": 'state.text = f"{x:>25}{y:<+22}{z:^7}|"\nreturn 1',
+    "format numbers with zeros": 'state.text = f"{y:022}|{z:05}|{z:<05}|{x:3}"\nreturn 1',
+    "format numbers with separators": 'state.text = f"{x:,}|{y:_}"\nreturn 1',
+    "format separators and zeros": 'state.text = f"{z:08,}|{i64(z):+09,}|{x % 100000:012,}|{z:09_b}"\nreturn 1',
+    "format bases": 'state.text = f"{z:x}|{z:#X}|{z:b}|{z:#010b}|{z:o}|{y % 300 - 150:#x}"\nreturn 1',
+    "format separators in bases": 'state.text = f"{x:_x}|{z:#_b}|{z:#020_b}"\nreturn 1',
+    "format smallest number": 'n = i64(-9223372036854775808) if z > 5 else y\nstate.text = f"{n:,}|{n:x}"\nreturn 1',
+    "format fills": 'state.text = f"{z:*>6}{z:é^7}{y % 9 - 4:0=5}{y % 9 - 4: }{z:x=+6}"\nreturn 1',
+    "format text": 'text = "é" + str(z)\n'
+                   'state.text = f"{text:>6}|{text:<5}|{text:*^7}|{text:.2}|{text:05}|{text:>4.1}|{text:s}"\nreturn 1',
+    "format constants": 'state.text = f"{255:#x}{7:03}{z:{2 + 3}}"\nreturn 1',
+    "format in print": 'print(f"{z:>5}")\nreturn 1',
+    "repeat text": 'state.text = "-" * 5 + 2 * str(z) + "x" * 0\nreturn 1',
+    "ord and chr": 'state.text = chr(ord(str(z)[0]) + 1) + chr(u64(z) + 900)\nreturn i64(ord("€")) + i64(ord(str(z)))',
+    "conversions": 'state.text = f"{z!s}|{z!r}|{z=}"\nreturn 1',
+    "text methods in a chain": 'state.text = str(x).replace("4", " ").strip().upper()[:5].lower()\nreturn 1',
+    "digits": 'text = str(z) + ("" if y > 0 else "a")\n'
+              'return i64(all("0" <= c <= "9" for c in text)) + 2 * i64(any(c == "5" for c in text))',
+    "parse a number": 't: u64 = 0\nfor c in str(z):\n    t = t * 10 + ord(c) - ord("0")\nreturn i64(t)',
+    "best character": 'best: Annotated[str, Max(4)] = "0"\nfor c in str(x):\n    if c > best:\n        best = c\nreturn i64(ord(best))',
+    "text in lists": 'names: Annotated[list[Annotated[str, Max(8)]], Max(4)] = ["b", str(z), "é"]\nnames.sort()\n'
+                     'names.sort(key=lambda n: len(n))\nstate.text = "".join(names)\nreturn i64(len(names[0]))',
 }
 ARGUMENTS = [(0, 0, 0), (1, -1, 1), (7, 5, 2), (300, -321, 5), (2**64 - 1, 2**63 - 1, 7), (12, -7, 9), (40, 99, 200), (5, 5, 255)]
 

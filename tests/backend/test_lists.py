@@ -66,7 +66,7 @@ def _run(program: Program, book: Keypair, what: str, index: int, value: int) -> 
 def test_errors(program: Program, book: Keypair) -> None:
     with fails(5900, "the index is out of range"):
         program.pop(book=book, index=0)
-    with fails(5908, "the list does not contain this value"):
+    with fails(5908, "the list or text does not contain this value"):
         program.remove(book=book, value=1)
     with fails(5900):
         program.last_two(book=book)

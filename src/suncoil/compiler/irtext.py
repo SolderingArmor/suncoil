@@ -241,6 +241,8 @@ def _expr(e: ir.Expr) -> str:
             return f"{e.type}({_expr(e.operand)})"
         case ir.IfExpr():
             return f"({_expr(e.then)} if {_expr(e.cond)} else {_expr(e.else_)})"
+    if isinstance(e, ir.ViewCall):
+        return _node(e, skip=tuple(name for name in ("is_text", "numbers") if not getattr(e, name)))
     return _node(e)
 
 

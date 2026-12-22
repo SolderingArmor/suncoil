@@ -20,7 +20,7 @@ pub fn bound<T: Value + PartialOrd + TryInto<i64>>(value: T) -> i64 {
 }
 
 /// The first index and the number of items of `items[start:stop:step]`.
-fn cut(length: usize, start: Option<i64>, stop: Option<i64>, step: i64) -> (i64, usize) {
+pub(crate) fn cut(length: usize, start: Option<i64>, stop: Option<i64>, step: i64) -> (i64, usize) {
     let length = length as i64;
     let (first, last) = if step > 0 { (0, length) } else { (-1, length - 1) };
     let place = |bound: i64| if bound < 0 { bound.saturating_add(length) } else { bound }.clamp(first, last);
