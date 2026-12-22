@@ -65,10 +65,10 @@ fn ix_open_shop(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     let mut args = rt::Args::new(data);
     let arg_price: u64 = args.read().at("argument `price`")?;
     args.finish().at("arguments of `open_shop`")?;
-    let [a_creator, a_shop, a_coin, p_system_program, p_token_program, ..] = accounts else {
-        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`open_shop` needs 5 accounts: creator, shop, coin, system_program, token_program"));
+    let [a_creator, a_shop, a_coin, p_system_program, p_token_program, p_token_2022_program, ..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`open_shop` needs 6 accounts: creator, shop, coin, system_program, token_program, token_2022_program"));
     };
-    let (mut a_creator, mut a_shop, mut a_coin, mut p_system_program, mut p_token_program,) = (*a_creator, *a_shop, *a_coin, *p_system_program, *p_token_program,);
+    let (mut a_creator, mut a_shop, mut a_coin, mut p_system_program, mut p_token_program, mut p_token_2022_program,) = (*a_creator, *a_shop, *a_coin, *p_system_program, *p_token_program, *p_token_2022_program,);
     // creator: Payer
     rt::check_signer(&a_creator).at("account `creator`")?;
     rt::check_writable(&a_creator).at("account `creator`")?;
@@ -83,6 +83,8 @@ fn ix_open_shop(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     rt::check_system_program(&p_system_program).at("account `system_program`")?;
     // token_program: added by the compiler
     rt::token::check_program(&p_token_program).at("account `token_program`")?;
+    // token_2022_program: added by the compiler
+    rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_creator, &a_shop).at("accounts `creator` and `shop`")?;
     rt::check_distinct(&a_shop, &a_coin).at("accounts `shop` and `coin`")?;
     let prefunded_shop = a_shop.lamports();
@@ -110,10 +112,10 @@ fn ix_buy(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     let mut args = rt::Args::new(data);
     let arg_amount: u64 = args.read().at("argument `amount`")?;
     args.finish().at("arguments of `buy`")?;
-    let [a_buyer, a_shop, a_coin, a_tokens, p_system_program, p_token_program, p_associated_token_program, ..] = accounts else {
-        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`buy` needs 7 accounts: buyer, shop, coin, tokens, system_program, token_program, associated_token_program"));
+    let [a_buyer, a_shop, a_coin, a_tokens, p_system_program, p_token_program, p_token_2022_program, p_associated_token_program, ..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`buy` needs 8 accounts: buyer, shop, coin, tokens, system_program, token_program, token_2022_program, associated_token_program"));
     };
-    let (mut a_buyer, mut a_shop, mut a_coin, mut a_tokens, mut p_system_program, mut p_token_program, mut p_associated_token_program,) = (*a_buyer, *a_shop, *a_coin, *a_tokens, *p_system_program, *p_token_program, *p_associated_token_program,);
+    let (mut a_buyer, mut a_shop, mut a_coin, mut a_tokens, mut p_system_program, mut p_token_program, mut p_token_2022_program, mut p_associated_token_program,) = (*a_buyer, *a_shop, *a_coin, *a_tokens, *p_system_program, *p_token_program, *p_token_2022_program, *p_associated_token_program,);
     // buyer: Payer
     rt::check_signer(&a_buyer).at("account `buyer`")?;
     rt::check_writable(&a_buyer).at("account `buyer`")?;
@@ -130,6 +132,8 @@ fn ix_buy(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     rt::check_system_program(&p_system_program).at("account `system_program`")?;
     // token_program: added by the compiler
     rt::token::check_program(&p_token_program).at("account `token_program`")?;
+    // token_2022_program: added by the compiler
+    rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     // associated_token_program: added by the compiler
     rt::token::check_associated_program(&p_associated_token_program).at("account `associated_token_program`")?;
     rt::check_distinct(&a_buyer, &a_shop).at("accounts `buyer` and `shop`")?;
@@ -138,7 +142,7 @@ fn ix_buy(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
         // require(shop.coin == coin.key, "wrong coin")
         rt::require(d_shop.coin == *a_coin.address(), 6001, "coin.py:29: wrong coin")?;
         // create_token_account(buyer, tokens, buyer, coin)
-        rt::token::create_account(&a_buyer, &a_tokens, &a_buyer, &a_coin, &p_system_program, &p_token_program).at("coin.py:30")?;
+        rt::token::create_account(&a_buyer, &a_tokens, &a_buyer, &a_coin, &p_system_program, &p_token_program, &p_token_2022_program).at("coin.py:30")?;
         // transfer_lamports(buyer, shop, amount * shop.price)
         let amount = arg_amount.py_mul(d_shop.price).at("coin.py:31")?;
         rt::transfer(&a_buyer, &a_shop, amount, &[]).at("coin.py:31")?;
@@ -156,10 +160,10 @@ fn ix_sell(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     let mut args = rt::Args::new(data);
     let arg_amount: u64 = args.read().at("argument `amount`")?;
     args.finish().at("arguments of `sell`")?;
-    let [a_seller, a_shop, a_coin, a_tokens, p_token_program, ..] = accounts else {
-        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`sell` needs 5 accounts: seller, shop, coin, tokens, token_program"));
+    let [a_seller, a_shop, a_coin, a_tokens, p_token_program, p_token_2022_program, ..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`sell` needs 6 accounts: seller, shop, coin, tokens, token_program, token_2022_program"));
     };
-    let (mut a_seller, mut a_shop, mut a_coin, mut a_tokens, mut p_token_program,) = (*a_seller, *a_shop, *a_coin, *a_tokens, *p_token_program,);
+    let (mut a_seller, mut a_shop, mut a_coin, mut a_tokens, mut p_token_program, mut p_token_2022_program,) = (*a_seller, *a_shop, *a_coin, *a_tokens, *p_token_program, *p_token_2022_program,);
     // seller: Mut[Signer]
     rt::check_signer(&a_seller).at("account `seller`")?;
     rt::check_writable(&a_seller).at("account `seller`")?;
@@ -175,6 +179,8 @@ fn ix_sell(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::token::check_account(&a_tokens).at("account `tokens`")?;
     // token_program: added by the compiler
     rt::token::check_program(&p_token_program).at("account `token_program`")?;
+    // token_2022_program: added by the compiler
+    rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_seller, &a_shop).at("accounts `seller` and `shop`")?;
     'body: {
         // require(shop.coin == coin.key, "wrong coin")

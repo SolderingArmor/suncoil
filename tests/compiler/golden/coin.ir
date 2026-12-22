@@ -13,6 +13,7 @@ instruction open_shop  # 5403913c4f5d819d
   account coin: signer [signer, writable]
   account system_program: system_program [implicit]
   account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   arg price: u64
   require (arg.price > 0u64) else error 6000
   CreateMint(payer=creator, mint=coin, authority=shop.key, decimals=0u8)
@@ -26,6 +27,7 @@ instruction buy  # 66063d1201daebea
   account tokens: any [writable]
   account system_program: system_program [implicit]
   account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   account associated_token_program: associated_token_program [implicit]
   arg amount: u64
   require (shop.coin == coin.key) else error 6001
@@ -39,6 +41,7 @@ instruction sell  # 33e685a4017f83ad
   account coin: mint [writable]
   account tokens: token_account [writable]
   account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   arg amount: u64
   require (shop.coin == coin.key) else error 6001
   burn_tokens(accounts=[tokens, coin], authority=seller, amount=arg.amount)

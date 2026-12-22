@@ -92,6 +92,14 @@ impl<T: PartialEq, const N: usize> PartialEq for List<T, N> {
     }
 }
 
+/// Like in Python: the first item that differs decides, then the length.
+impl<T: PartialOrd, const N: usize> PartialOrd for List<T, N> {
+    #[inline(always)]
+    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
+        self.items[..self.length as usize].partial_cmp(&other.items[..other.length as usize])
+    }
+}
+
 impl<T: Value, const N: usize> Value for List<T, N> {
     const SIZE: usize = 4 + N * T::SIZE;
     const ZERO: Self = List { items: [T::ZERO; N], length: 0 };

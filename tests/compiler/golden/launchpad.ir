@@ -51,7 +51,8 @@ instruction launch  # 99f15de116454a3d
   account mint: signer [signer, writable]
   account safe: any [writable]
   account system_program: system_program [implicit]
-  account token_program: token_program [implicit, at TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   account associated_token_program: associated_token_program [implicit]
   arg name: str (at most 32 bytes)
   arg symbol: str (at most 10 bytes)
@@ -74,6 +75,7 @@ instruction buy  # 66063d1201daebea
   account coins: any [writable]
   account system_program: system_program [implicit]
   account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   account associated_token_program: associated_token_program [implicit]
   arg amount: u64
   arg at_most: u64
@@ -105,6 +107,7 @@ instruction sell  # 33e685a4017f83ad
   account safe: token_account [writable]
   account coins: token_account [writable]
   account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   arg amount: u64
   arg at_least: u64
   returns u64
@@ -132,6 +135,7 @@ instruction graduate  # 2debe1b511da4082
   account coins: any [writable]
   account system_program: system_program [implicit]
   account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   account associated_token_program: associated_token_program [implicit]
   require (config.admin == admin.key) else error 6006
   require ((curve.mint == mint.key) and (curve.safe == safe.key)) else error 6001

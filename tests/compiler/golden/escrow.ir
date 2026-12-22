@@ -33,6 +33,7 @@ instruction fund  # dabc6fdd9871ae07
   account safe: any [writable]
   account system_program: system_program [implicit]
   account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   account associated_token_program: associated_token_program [implicit]
   arg id: u64
   arg amount: u64
@@ -51,6 +52,7 @@ instruction accept  # 419646d885066b04
   account maker_receives: token_account [writable]
   account taker_receives: token_account [writable]
   account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   arg id: u64
   arg expected_amount: u64
   require ((offer.maker == maker.key) and (offer.id == arg.id)) else error 6003
@@ -69,6 +71,7 @@ instruction cancel  # e8dbdf29dbecdcbe
   account safe: token_account [writable]
   account refund: token_account [writable]
   account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   arg id: u64
   require ((offer.maker == maker.key) and (offer.id == arg.id)) else error 6001
   require ((safe.owner == offer.key) and (safe.mint == offer.offered_mint)) else error 6004

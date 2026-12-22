@@ -71,10 +71,10 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     let arg_starts_at: i64 = args.read().at("argument `starts_at`")?;
     let arg_ends_at: i64 = args.read().at("argument `ends_at`")?;
     args.finish().at("arguments of `create`")?;
-    let [a_funder, a_receiver, a_mint, a_schedule, a_source, a_safe, p_system_program, p_token_program, p_associated_token_program, ..] = accounts else {
-        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`create` needs 9 accounts: funder, receiver, mint, schedule, source, safe, system_program, token_program, associated_token_program"));
+    let [a_funder, a_receiver, a_mint, a_schedule, a_source, a_safe, p_system_program, p_token_program, p_token_2022_program, p_associated_token_program, ..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`create` needs 10 accounts: funder, receiver, mint, schedule, source, safe, system_program, token_program, token_2022_program, associated_token_program"));
     };
-    let (mut a_funder, mut a_receiver, mut a_mint, mut a_schedule, mut a_source, mut a_safe, mut p_system_program, mut p_token_program, mut p_associated_token_program,) = (*a_funder, *a_receiver, *a_mint, *a_schedule, *a_source, *a_safe, *p_system_program, *p_token_program, *p_associated_token_program,);
+    let (mut a_funder, mut a_receiver, mut a_mint, mut a_schedule, mut a_source, mut a_safe, mut p_system_program, mut p_token_program, mut p_token_2022_program, mut p_associated_token_program,) = (*a_funder, *a_receiver, *a_mint, *a_schedule, *a_source, *a_safe, *p_system_program, *p_token_program, *p_token_2022_program, *p_associated_token_program,);
     // funder: Payer
     rt::check_signer(&a_funder).at("account `funder`")?;
     rt::check_writable(&a_funder).at("account `funder`")?;
@@ -94,6 +94,8 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_system_program(&p_system_program).at("account `system_program`")?;
     // token_program: added by the compiler
     rt::token::check_program(&p_token_program).at("account `token_program`")?;
+    // token_2022_program: added by the compiler
+    rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     // associated_token_program: added by the compiler
     rt::token::check_associated_program(&p_associated_token_program).at("account `associated_token_program`")?;
     rt::check_distinct(&a_funder, &a_schedule).at("accounts `funder` and `schedule`")?;
@@ -116,7 +118,7 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         // schedule.ends_at = ends_at
         d_schedule.ends_at = arg_ends_at;
         // create_token_account(funder, safe, schedule, mint)
-        rt::token::create_account(&a_funder, &a_safe, &a_schedule, &a_mint, &p_system_program, &p_token_program).at("vesting.py:47")?;
+        rt::token::create_account(&a_funder, &a_safe, &a_schedule, &a_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("vesting.py:47")?;
         // transfer_tokens(source, safe, funder, total)
         rt::token::transfer(&a_source, &a_safe, &a_funder, arg_total, &[]).at("vesting.py:48")?;
     }
@@ -132,10 +134,10 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
 fn ix_claim(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
     let mut args = rt::Args::new(data);
     args.finish().at("arguments of `claim`")?;
-    let [a_receiver, a_schedule, a_safe, a_target, p_token_program, ..] = accounts else {
-        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`claim` needs 5 accounts: receiver, schedule, safe, target, token_program"));
+    let [a_receiver, a_schedule, a_safe, a_target, p_token_program, p_token_2022_program, ..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`claim` needs 6 accounts: receiver, schedule, safe, target, token_program, token_2022_program"));
     };
-    let (mut a_receiver, mut a_schedule, mut a_safe, mut a_target, mut p_token_program,) = (*a_receiver, *a_schedule, *a_safe, *a_target, *p_token_program,);
+    let (mut a_receiver, mut a_schedule, mut a_safe, mut a_target, mut p_token_program, mut p_token_2022_program,) = (*a_receiver, *a_schedule, *a_safe, *a_target, *p_token_program, *p_token_2022_program,);
     // receiver: Signer
     rt::check_signer(&a_receiver).at("account `receiver`")?;
     // schedule: Mut[Schedule]
@@ -150,6 +152,8 @@ fn ix_claim(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::token::check_account(&a_target).at("account `target`")?;
     // token_program: added by the compiler
     rt::token::check_program(&p_token_program).at("account `token_program`")?;
+    // token_2022_program: added by the compiler
+    rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     let returned: u64 = 'body: {
         // require(schedule.receiver == receiver.key, "not your tokens")
         rt::require(d_schedule.receiver == *a_receiver.address(), 6001, "vesting.py:54: not your tokens")?;

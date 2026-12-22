@@ -104,10 +104,10 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     let mut args = rt::Args::new(data);
     let arg_guardian: Address = args.read().at("argument `guardian`")?;
     args.finish().at("arguments of `create`")?;
-    let [a_distributor, a_rewards, a_mint, a_safe, p_system_program, p_token_program, p_associated_token_program, ..] = accounts else {
-        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`create` needs 7 accounts: distributor, rewards, mint, safe, system_program, token_program, associated_token_program"));
+    let [a_distributor, a_rewards, a_mint, a_safe, p_system_program, p_token_program, p_token_2022_program, p_associated_token_program, ..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`create` needs 8 accounts: distributor, rewards, mint, safe, system_program, token_program, token_2022_program, associated_token_program"));
     };
-    let (mut a_distributor, mut a_rewards, mut a_mint, mut a_safe, mut p_system_program, mut p_token_program, mut p_associated_token_program,) = (*a_distributor, *a_rewards, *a_mint, *a_safe, *p_system_program, *p_token_program, *p_associated_token_program,);
+    let (mut a_distributor, mut a_rewards, mut a_mint, mut a_safe, mut p_system_program, mut p_token_program, mut p_token_2022_program, mut p_associated_token_program,) = (*a_distributor, *a_rewards, *a_mint, *a_safe, *p_system_program, *p_token_program, *p_token_2022_program, *p_associated_token_program,);
     // distributor: Payer
     rt::check_signer(&a_distributor).at("account `distributor`")?;
     rt::check_writable(&a_distributor).at("account `distributor`")?;
@@ -123,6 +123,8 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_system_program(&p_system_program).at("account `system_program`")?;
     // token_program: added by the compiler
     rt::token::check_program(&p_token_program).at("account `token_program`")?;
+    // token_2022_program: added by the compiler
+    rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     // associated_token_program: added by the compiler
     rt::token::check_associated_program(&p_associated_token_program).at("account `associated_token_program`")?;
     rt::check_distinct(&a_distributor, &a_rewards).at("accounts `distributor` and `rewards`")?;
@@ -136,7 +138,7 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         // rewards.mint = mint.key
         d_rewards.mint = *a_mint.address();
         // create_token_account(distributor, safe, rewards, mint)
-        rt::token::create_account(&a_distributor, &a_safe, &a_rewards, &a_mint, &p_system_program, &p_token_program).at("rewards.py:55")?;
+        rt::token::create_account(&a_distributor, &a_safe, &a_rewards, &a_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("rewards.py:55")?;
     }
     // rewards: created at the PDA of `Rewards.seeds()`
     d_rewards.bump = d_rewards.with_seeds(|seeds| rt::create_pda(&a_distributor, &a_rewards, prefunded_rewards, 8 + types::Rewards::SIZE, program_id, seeds)).at("account `rewards`")?;
@@ -214,10 +216,10 @@ fn ix_claim(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     let arg_earned: u64 = args.read().at("argument `earned`")?;
     let arg_proof: rt::List<[u8; 32], 24> = args.read().at("argument `proof`")?;
     args.finish().at("arguments of `claim`")?;
-    let [a_payer, a_rewards, a_claimed, a_safe, a_target, p_system_program, p_token_program, ..] = accounts else {
-        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`claim` needs 7 accounts: payer, rewards, claimed, safe, target, system_program, token_program"));
+    let [a_payer, a_rewards, a_claimed, a_safe, a_target, p_system_program, p_token_program, p_token_2022_program, ..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`claim` needs 8 accounts: payer, rewards, claimed, safe, target, system_program, token_program, token_2022_program"));
     };
-    let (mut a_payer, mut a_rewards, mut a_claimed, mut a_safe, mut a_target, mut p_system_program, mut p_token_program,) = (*a_payer, *a_rewards, *a_claimed, *a_safe, *a_target, *p_system_program, *p_token_program,);
+    let (mut a_payer, mut a_rewards, mut a_claimed, mut a_safe, mut a_target, mut p_system_program, mut p_token_program, mut p_token_2022_program,) = (*a_payer, *a_rewards, *a_claimed, *a_safe, *a_target, *p_system_program, *p_token_program, *p_token_2022_program,);
     // payer: Payer
     rt::check_signer(&a_payer).at("account `payer`")?;
     rt::check_writable(&a_payer).at("account `payer`")?;
@@ -242,6 +244,8 @@ fn ix_claim(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::check_system_program(&p_system_program).at("account `system_program`")?;
     // token_program: added by the compiler
     rt::token::check_program(&p_token_program).at("account `token_program`")?;
+    // token_2022_program: added by the compiler
+    rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_payer, &a_rewards).at("accounts `payer` and `rewards`")?;
     rt::check_distinct(&a_payer, &a_claimed).at("accounts `payer` and `claimed`")?;
     rt::check_distinct(&a_rewards, &a_claimed).at("accounts `rewards` and `claimed`")?;

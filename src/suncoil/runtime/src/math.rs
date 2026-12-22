@@ -209,6 +209,15 @@ impl MulDiv for u128 {
     #[inline(never)]
     fn mul_div_rem(self, factor: u128, divisor: u128) -> Result<(u128, u128), ProgramError> {
         let (high, low) = full_product(self, factor);
+        if divisor.is_power_of_two() {
+            // Fixed-point numbers: a division would cost ten times as much.
+            let bits = divisor.trailing_zeros();
+            if high >= divisor {
+                return Err(overflow());
+            }
+            let quotient = if bits == 0 { low } else { high << (128 - bits) | low >> bits };
+            return Ok((quotient, low & (divisor - 1)));
+        }
         if high == 0 {
             let quotient = low.checked_div(divisor).ok_or_else(overflow)?;
             return Ok((quotient, low - quotient * divisor));
@@ -250,7 +259,7 @@ fn divide_full(high: u128, low: u128, divisor: u128) -> (u128, u128) {
 fn divide_digit(rest: u128, digit: u128, divisor: u128) -> (u128, u128) {
     let (divisor_high, divisor_low) = (divisor >> 64, divisor & LOW_HALF);
     let mut quotient = rest / divisor_high;
-    let mut remainder = rest % divisor_high;
+    let mut remainder = rest - quotient * divisor_high;
     // The first guess is at most 2 too large.
     while quotient > LOW_HALF || quotient * divisor_low > (remainder << 64 | digit) {
         quotient -= 1;

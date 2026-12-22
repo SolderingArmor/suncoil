@@ -143,6 +143,7 @@ class AccountKind(Enum):
     ANY = "any"  # no checks (``AnyAccount``)
     SYSTEM_PROGRAM = "system_program"  # implicit, for Init and transfers from signers
     TOKEN_PROGRAM = "token_program"  # implicit, for token calls
+    TOKEN_2022_PROGRAM = "token_2022_program"  # implicit, together with the one above
     ASSOCIATED_TOKEN_PROGRAM = "associated_token_program"  # implicit, for create_token_account
 
 

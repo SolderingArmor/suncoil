@@ -341,6 +341,37 @@ def describe_path(path: PlacePath) -> str:
     return first + "".join("[...]" if p == "*" else f"[{p}]" if p.isdigit() else f".{p}" for p in parts)
 
 
+def has_order(value_type: ValueType) -> bool:
+    """True if ``<`` works: numbers, and everything made of bytes, which is
+    ordered like in Python, by the first byte that differs."""
+    if isinstance(value_type, (ListType, ArrayType)):
+        return value_type.item == U8
+    return isinstance(value_type, (IntType, AddressType, TextType))
+
+
+def condition_hint(value_type: ValueType, text: str) -> str | None:
+    """How to write a condition where Python would accept the value itself."""
+    if isinstance(value_type, OptionType):
+        return f"write `{text} is not None`; instead of `{text} or other`: `{text} if {text} is not None else other`"
+    if isinstance(value_type, IntType):
+        return f"write `{text} != 0`"
+    if isinstance(value_type, (TextType, ListType)):
+        return f"write `len({text}) > 0`"
+    return None
+
+
+def is_choice_of_numbers(node: ast.expr) -> bool:
+    """``1 if a else -1``, also with more than two choices."""
+    if isinstance(node, ast.IfExp):
+        return all(is_choice_of_numbers(part) or is_number(part) for part in (node.body, node.orelse))
+    return False
+
+
+def is_number(node: ast.expr) -> bool:
+    value = node.operand if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub) else node
+    return isinstance(value, ast.Constant) and type(value.value) is int
+
+
 def is_inside(inner: PlacePath, outer: PlacePath) -> bool:
     """True if ``inner`` may be ``outer``, or a part of it."""
     return len(inner) >= len(outer) and all(a == b or "*" in (a, b) for a, b in zip(inner, outer))
@@ -376,11 +407,11 @@ class BodyChecker:
         self.programs: set[ir.AccountKind] = set()
         self.program_calls: list[ast.AST] = []
         self.withdraws = False
-        self.needs_token_2022 = False
         self.replaces: set[PlacePath] = set()  # account fields that get a new value
         self.reads_bump = False  # of `self`
         self.returns_fresh = True
         self.is_in_rest = False  # inside a loop over `rest`
+        self.broken: set[str] = set()  # names whose definition has an error; using them is no further one
         self.breaks: list[Flow] = []  # for each loop around this statement, where `break` leaves it
         self.continues: list[Flow] = []
         self.changes: set[Change] = set()  # to accounts
@@ -446,13 +477,16 @@ class BodyChecker:
                 if len(s.targets) != 1 or not isinstance(s.targets[0], (ast.Name, ast.Attribute, ast.Subscript)):
                     self.diag.error("SC0101", "only single assignments like `x = ...` are supported", s)
                     return None
-                return self.assign(s.targets[0], s.value, None, span)
+                return self.first_or_new_value(s.targets[0], s.value, None, span)
             case ast.AnnAssign():
                 if not isinstance(s.target, ast.Name) or s.value is None:
                     self.diag.error("SC0101", "annotated assignments need a variable and a value, e.g. `x: u64 = 0`", s)
                     return None
                 t = self.fe.value_type(s.annotation)
-                return self.assign(s.target, s.value, t, span) if t is not None else None
+                if t is None:
+                    self.broken.add(s.target.id)
+                    return None
+                return self.first_or_new_value(s.target, s.value, t, span)
             case ast.AugAssign():
                 return self.aug_assign(s)
             case ast.Delete():
@@ -646,6 +680,23 @@ class BodyChecker:
             if name in scope:
                 return scope[name]
         return None
+
+    def is_broken(self, name: str) -> bool:
+        """True for a name that is unknown only because of an earlier error."""
+        is_known = self.lookup(name) is not None or name in self.accounts or name in self.args
+        if is_known or name not in self.broken:
+            return False
+        assert self.diag
+        return True
+
+    def first_or_new_value(
+        self, target: ast.expr, value: ast.expr, ann: ValueType | None, span: Span,
+    ) -> ir.Stmt | None:
+        """``target = value``. If that fails, uses of the name are not reported."""
+        assignment = self.assign(target, value, ann, span)
+        if assignment is None and isinstance(target, ast.Name):
+            self.broken.add(target.id)
+        return assignment
 
     def assign(self, target: ast.expr, value: ast.expr, ann: ValueType | None, span: Span) -> ir.Stmt | None:
         if not isinstance(target, ast.Name):
@@ -1375,7 +1426,6 @@ class BodyChecker:
         self.take_over_effects(info, receiver, args, call)
         if info.calls_programs:
             self.calls_program(call, *function.programs)
-        self.needs_token_2022 = self.needs_token_2022 or info.needs_token_2022
         if info.withdraws:
             self.withdraws = True
             self.flow = self.flow.merge(Flow(withdrawn=text))
@@ -1475,6 +1525,9 @@ class BodyChecker:
         """Record a call to another program. Solana compares balances at that
         point and rejects the call if lamports were moved directly before."""
         self.programs.update(programs)
+        if ir.AccountKind.TOKEN_PROGRAM in programs:
+            # One instruction can use tokens of both programs.
+            self.programs.add(ir.AccountKind.TOKEN_2022_PROGRAM)
         self.program_calls.append(node)
         self.check_order(node)
 
@@ -1508,7 +1561,7 @@ class BodyChecker:
             "resize": self.resize,
         }.get(name, self.token_call)
         result = handler(name, bound, call)
-        assert result is not None or len(self.diag.items) > errors_before
+        assert result is not None or len(self.diag.items) > errors_before or self.broken
         return result
 
     def account_of(
@@ -1517,6 +1570,8 @@ class BodyChecker:
     ) -> ir.AccountParam | None:
         """The account passed as ``role`` of ``action``, checked for its kind."""
         account = self.accounts.get(node.id) if isinstance(node, ast.Name) else None
+        if isinstance(node, ast.Name) and self.is_broken(node.id):
+            return None
         if account is None or account.is_self:
             self.diag.error("SC0418", f"`{role}` of {action} must be an account parameter", node)
             return None
@@ -1929,8 +1984,11 @@ class BodyChecker:
             return replace(typed, type=t)  # the length is checked when it is known
         if isinstance(typed, ir.BytesConst) and isinstance(t, ListType) and t.item == U8 and len(typed.value) <= t.max:
             return ir.BytesConst(typed.value, t, typed.span)
-        hint = f"convert explicitly: {t}({ast.unparse(node)})" if (
-            isinstance(t, IntType) and isinstance(typed.type, IntType)) else None
+        hint = None
+        if isinstance(t, IntType) and isinstance(typed.type, IntType):
+            hint = f"convert explicitly: {t}({ast.unparse(node)})"
+        elif t == BOOL:
+            hint = condition_hint(typed.type, ast.unparse(node))
         self.diag.error("SC0305", f"expected {t}, found {typed.type}", node, hint=hint)
         return None
 
@@ -2042,6 +2100,8 @@ class BodyChecker:
         return None
 
     def undefined(self, node: ast.Name) -> None:
+        if self.is_broken(node.id):
+            return
         known = [*self.accounts, *self.args, *(n for scope in self.scopes for n in scope), *self.fe.module.names]
         hint = f"add `from suncoil import {node.id}`" if node.id in SUNCOIL_NAMES else suggest(node.id, known)
         self.diag.error("SC0201", f"`{node.id}` is not defined", node, hint=hint)
@@ -2188,12 +2248,21 @@ class BodyChecker:
             return None
         return self.arithmetic(op, left, node.right, node, node.left)
 
+    def right_side(self, left: Typed, node: ast.expr) -> Typed | None:
+        """The right side of an operator. ``1 if a else 2`` has no type of its
+        own, and takes the one of the left side."""
+        if is_choice_of_numbers(node) and not isinstance(left, Literal):
+            wanted = self.plain(left)
+            if not isinstance(wanted, Literal) and isinstance(wanted.type, IntType):
+                return self.expect(node, wanted.type)
+        return self.expr(node)
+
     def arithmetic(
         self, op: ir.BinOpKind, left: Typed, right_node: ast.expr, node: ast.AST, left_node: ast.expr | None = None,
     ) -> ir.Expr | None:
         """``left op right``. The result is a ``Literal`` if both sides are;
         callers that pass a typed ``left`` get an ``ir.Expr``."""
-        right = self.expr(right_node)
+        right = self.expr(right_node) if op in _COUNT_OPS else self.right_side(left, right_node)
         if right is None:
             return None
         left, right = self.plain(left), self.plain(right)
@@ -2294,7 +2363,8 @@ class BodyChecker:
         if isinstance(op_node, (ast.In, ast.NotIn)):
             return self.contains(node.left, rnode, isinstance(op_node, ast.NotIn), node)
         op = _CMPOPS[type(op_node)]
-        left, right = self.expr(node.left), self.expr(rnode)
+        left = self.expr(node.left)
+        right = self.right_side(left, rnode) if left is not None else self.expr(rnode)
         if left is None or right is None:
             return None
         if isinstance(left, Literal) and isinstance(right, Literal):
@@ -2311,7 +2381,7 @@ class BodyChecker:
         if pair is None:
             return None
         l, r = pair
-        if not isinstance(l.type, IntType) and op not in (ir.CompareKind.EQ, ir.CompareKind.NE):
+        if not has_order(l.type) and op not in (ir.CompareKind.EQ, ir.CompareKind.NE):
             self.diag.error("SC0302", f"{l.type} values can only be compared with == and !=", node)
             return None
         return ir.Compare(op, l, r, span)

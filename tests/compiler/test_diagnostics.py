@@ -39,10 +39,18 @@ def errors(src: str) -> list[Diagnostic]:
     return e.value.diagnostics
 
 
-def body_errors(body: str, params: str = "authority: Signer, counter: Mut[Counter], amount: u64") -> list[Diagnostic]:
+PARAMS = "authority: Signer, counter: Mut[Counter], amount: u64"
+
+
+def body_source(body: str, params: str = PARAMS) -> str:
+    """A program with one instruction that has this body."""
     src = HEADER + ACCOUNT + f"\nLIMIT: u64 = 5\n\n@instruction\ndef run({params}) -> None:\n"
     src += "".join(f"    {line}\n" for line in body.strip("\n").splitlines())
-    return errors(src)
+    return src
+
+
+def body_errors(body: str, params: str = PARAMS) -> list[Diagnostic]:
+    return errors(body_source(body, params))
 
 
 def one(diags: list[Diagnostic]) -> Diagnostic:
@@ -64,7 +72,7 @@ BODY_CASES = [
     ("counter.count = 1 // 0", "SC0308", "division by zero"),
     ("counter.count = -amount", "SC0302", "cannot negate unsigned u64"),
     ("x = -counter.title", "SC0302", "cannot negate"),
-    ("require(counter.authority < authority.key, 'x')", "SC0302", "only be compared with == and !="),
+    ("require((amount > 1) < (amount > 2), 'x')", "SC0302", "only be compared with == and !="),
     ("require(amount is counter.count, 'x')", "SC0302", "`is` only compares with None"),
     ("require(amount is None, 'x')", "SC0305", "which is never None"),
     ("require(amount in counter.count, 'x')", "SC0305", "`in` needs a list"),
@@ -505,6 +513,13 @@ def test_memory_of_optional_values() -> None:
 
 
 LIST_CASES = [
+    ("counter.count += 1 if amount > 5 else 2", None, ""),
+    ("counter.small -= 1 if amount > 5 else 300", "SC0306", "300 does not fit in u8"),
+    ("x = amount == (1 if counter.small > 5 else 2)", None, ""),
+    ("x = authority.key < counter.authority", None, ""),
+    ("x = counter.title < \"b\"", None, ""),
+    ("x = missing + 1\ny = x + 1\ncounter.count = y", "SC0201", "`missing` is not defined"),
+    ("x: float = 1\ncounter.count = x", "SC0303", "floating-point numbers"),
     ("counter.items.insert(-1, 5)", "SC0305", "an index must be an unsigned integer"),
     ("counter.items.insert(5)", "SC0409", "`insert` is missing `value`"),
     ("counter.items.remove(counter.small)", "SC0305", "expected u64, found u8"),
@@ -526,10 +541,20 @@ LIST_CASES = [
 
 
 @pytest.mark.parametrize("body, code, fragment", LIST_CASES)
-def test_lists_and_arithmetic(body: str, code: str, fragment: str) -> None:
+def test_lists_and_arithmetic(body: str, code: str | None, fragment: str) -> None:
+    if code is None:
+        compile_source(body_source(body))
+        return
     d = one(body_errors(body))
     assert d.code == code
     assert fragment in d.message
+
+
+def test_a_broken_parameter_is_one_error() -> None:
+    d = one(body_errors("transfer_lamports(authority, other, amount)", "authority: Mut[Signer], other: Mut[Wallet] | None, amount: u64"))
+    assert d.code == "SC0301"
+    assert "an account cannot be optional" in d.message
+    assert d.hint is not None and "list[Mut[Wallet]]" in d.hint
 
 
 ACCOUNT_LIST_CASES = [

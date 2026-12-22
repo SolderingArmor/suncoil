@@ -22,6 +22,7 @@ instruction open_account  # 65985bf3b024bd65
   account mint: mint []
   account system_program: system_program [implicit]
   account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   account associated_token_program: associated_token_program [implicit]
   require ((pool.owner == owner.key) and (pool.mint == mint.key)) else error 6000
   CreateTokenAccount(payer=owner, account=tokens, owner=pool, mint=mint)
@@ -31,6 +32,7 @@ instruction put  # 8fccc4eb2f821560
   account source: token_account [writable]
   account target: token_account [writable]
   account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   arg amount: u64
   let before: u64 = target.amount
   transfer_tokens(accounts=[source, target], authority=owner, amount=arg.amount)
@@ -43,6 +45,7 @@ instruction take  # 95e23468068ee627
   account source: token_account [writable]
   account target: token_account [writable]
   account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   arg amount: u64
   require (pool.owner == owner.key) else error 6002
   require ((source.mint == pool.mint) and (target.owner == owner.key)) else error 6003
@@ -53,6 +56,7 @@ instruction finish  # 434aaa847de9b625
   account pool: Pool []
   account source: token_account [writable]
   account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   require (pool.owner == owner.key) else error 6002
   close_tokens(accounts=[source, owner], authority=pool)
 
@@ -62,6 +66,7 @@ instruction new_coin  # 500dfaca767a027b
   account minter: wallet []
   account system_program: system_program [implicit]
   account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   arg decimals: u8
   CreateMint(payer=payer, mint=coin with seeds ['coin', payer.key], authority=minter.key, decimals=arg.decimals)
 
@@ -70,6 +75,7 @@ instruction new_coin_at_keypair  # 2cd3ca43276d4e78
   account coin: signer [signer, writable]
   account system_program: system_program [implicit]
   account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   arg decimals: u8
   CreateMint(payer=payer, mint=coin, authority=payer.key, decimals=arg.decimals)
 
@@ -80,6 +86,7 @@ instruction issue  # be0162d65163def7
   account tokens: any [writable]
   account system_program: system_program [implicit]
   account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   account associated_token_program: associated_token_program [implicit]
   arg amount: u64
   CreateTokenAccount(payer=payer, account=tokens, owner=payer, mint=coin)
@@ -91,6 +98,7 @@ instruction destroy  # 9d28600387cb8f4a
   account coin: mint [writable]
   account tokens: token_account [writable]
   account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   arg amount: u64
   returns u64
   burn_tokens(accounts=[tokens, coin], authority=owner, amount=arg.amount)
@@ -102,7 +110,8 @@ instruction new_nft  # 5be86a291f510002
   account nft: signer [signer, writable]
   account tokens: any [writable]
   account system_program: system_program [implicit]
-  account token_program: token_program [implicit, at TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   account associated_token_program: associated_token_program [implicit]
   arg number: u64
   arg uri: str (at most 60 bytes)
@@ -115,6 +124,7 @@ instruction finish_nft  # b5ecda3ff37e0f8a
   account nft: mint [writable]
   account tokens: token_account [writable]
   account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   require ((nft.mint_authority == Some(value=pool.key)) and (nft.freeze_authority == Some(value=pool.key))) else error 6005
   mint_tokens(accounts=[nft, tokens], authority=pool, amount=1u64)
   set_authority_mint_tokens(mint=nft, authority=pool, new_authority=None)
@@ -125,6 +135,7 @@ instruction lock  # 1513d02bed3eff57
   account nft: mint []
   account tokens: token_account [writable]
   account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   arg locked: bool
   if arg.locked:
     freeze_tokens(accounts=[tokens, nft], authority=pool)
@@ -136,6 +147,7 @@ instruction give_up_freezing  # 7f6a395cd949be5b
   account pool: Pool []
   account nft: mint [writable]
   account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   set_authority_freeze_account(mint=nft, authority=pool, new_authority=None)
   require IsNone(value=nft.freeze_authority) else error 6008
 
@@ -144,6 +156,7 @@ instruction allow  # 3c678c416e6d93a4
   account tokens: token_account [writable]
   account friend: wallet []
   account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   arg amount: u64
   require IsNone(value=tokens.delegate) else error 6009
   approve_tokens(accounts=[tokens, friend], authority=owner, amount=arg.amount)
@@ -153,6 +166,7 @@ instruction forbid  # 6ac546e081fda95e
   account owner: signer [signer]
   account tokens: token_account [writable]
   account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   revoke_tokens(accounts=[tokens], authority=owner)
   require (IsNone(value=tokens.delegate) and (tokens.delegated_amount == 0u64)) else error 6010
 

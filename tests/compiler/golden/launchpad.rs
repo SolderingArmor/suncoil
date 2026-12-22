@@ -11,9 +11,6 @@ rt::pinocchio::program_entrypoint!(process_instruction);
 rt::pinocchio::no_allocator!();
 rt::pinocchio::nostd_panic_handler!();
 
-/// `TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb`
-const ADDRESS_1: Address = Address::new_from_array([6, 221, 246, 225, 238, 117, 143, 222, 24, 66, 93, 188, 228, 108, 205, 218, 182, 26, 252, 77, 131, 185, 13, 39, 254, 189, 249, 40, 216, 161, 139, 252]);
-
 // ---- User errors (`require`), Anchor custom error codes ----
 
 // 6000: 'wrong account for fees'
@@ -147,10 +144,10 @@ fn ix_launch(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     let arg_symbol: rt::Text<10> = args.read().at("argument `symbol`")?;
     let arg_uri: rt::Text<200> = args.read().at("argument `uri`")?;
     args.finish().at("arguments of `launch`")?;
-    let [a_creator, a_curve, a_mint, a_safe, p_system_program, p_token_program, p_associated_token_program, ..] = accounts else {
-        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`launch` needs 7 accounts: creator, curve, mint, safe, system_program, token_program, associated_token_program"));
+    let [a_creator, a_curve, a_mint, a_safe, p_system_program, p_token_program, p_token_2022_program, p_associated_token_program, ..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`launch` needs 8 accounts: creator, curve, mint, safe, system_program, token_program, token_2022_program, associated_token_program"));
     };
-    let (mut a_creator, mut a_curve, mut a_mint, mut a_safe, mut p_system_program, mut p_token_program, mut p_associated_token_program,) = (*a_creator, *a_curve, *a_mint, *a_safe, *p_system_program, *p_token_program, *p_associated_token_program,);
+    let (mut a_creator, mut a_curve, mut a_mint, mut a_safe, mut p_system_program, mut p_token_program, mut p_token_2022_program, mut p_associated_token_program,) = (*a_creator, *a_curve, *a_mint, *a_safe, *p_system_program, *p_token_program, *p_token_2022_program, *p_associated_token_program,);
     // creator: Payer
     rt::check_signer(&a_creator).at("account `creator`")?;
     rt::check_writable(&a_creator).at("account `creator`")?;
@@ -166,8 +163,9 @@ fn ix_launch(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     // system_program: added by the compiler
     rt::check_system_program(&p_system_program).at("account `system_program`")?;
     // token_program: added by the compiler
-    rt::check_address(&p_token_program, &ADDRESS_1).at("account `token_program`")?;
     rt::token::check_program(&p_token_program).at("account `token_program`")?;
+    // token_2022_program: added by the compiler
+    rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     // associated_token_program: added by the compiler
     rt::token::check_associated_program(&p_associated_token_program).at("account `associated_token_program`")?;
     rt::check_distinct(&a_creator, &a_curve).at("accounts `creator` and `curve`")?;
@@ -184,9 +182,9 @@ fn ix_launch(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         // create_mint(creator, mint, address_of(curve), 6, name=name, symbol=symbol, uri=uri)
         let authority = *a_curve.address();
         let metadata = rt::Buffer::<262>::new().value(rt::token::INITIALIZE_METADATA).value(arg_name).value(arg_symbol).value(arg_uri);
-        rt::token::create_mint_with_metadata(&a_creator, &a_mint, authority, 6u8, None, metadata.as_slice(), &p_token_program, &[]).at("launchpad.py:76")?;
+        rt::token::create_mint_with_metadata(&a_creator, &a_mint, authority, 6u8, None, metadata.as_slice(), &p_token_2022_program, &[]).at("launchpad.py:76")?;
         // create_token_account(creator, safe, curve, mint)
-        rt::token::create_account(&a_creator, &a_safe, &a_curve, &a_mint, &p_system_program, &p_token_program).at("launchpad.py:78")?;
+        rt::token::create_account(&a_creator, &a_safe, &a_curve, &a_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("launchpad.py:78")?;
         // mint_tokens(mint, safe, curve, SUPPLY)
         let bump = d_curve.with_seeds(|seeds| rt::find_bump(&a_curve, program_id, seeds)).at("launchpad.py:79, account `curve`, whose seed fields must be set before")?;
         d_curve.with_seeds(|seeds| rt::with_pda_signer(seeds, bump, |signers| rt::token::mint(&a_mint, &a_safe, &a_curve, 1000000000000000u64, signers))).at("launchpad.py:79")?;
@@ -209,10 +207,10 @@ fn ix_buy(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     let arg_amount: u64 = args.read().at("argument `amount`")?;
     let arg_at_most: u64 = args.read().at("argument `at_most`")?;
     args.finish().at("arguments of `buy`")?;
-    let [a_trader, a_config, a_fees, a_curve, a_mint, a_safe, a_coins, p_system_program, p_token_program, p_associated_token_program, ..] = accounts else {
-        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`buy` needs 10 accounts: trader, config, fees, curve, mint, safe, coins, system_program, token_program, associated_token_program"));
+    let [a_trader, a_config, a_fees, a_curve, a_mint, a_safe, a_coins, p_system_program, p_token_program, p_token_2022_program, p_associated_token_program, ..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`buy` needs 11 accounts: trader, config, fees, curve, mint, safe, coins, system_program, token_program, token_2022_program, associated_token_program"));
     };
-    let (mut a_trader, mut a_config, mut a_fees, mut a_curve, mut a_mint, mut a_safe, mut a_coins, mut p_system_program, mut p_token_program, mut p_associated_token_program,) = (*a_trader, *a_config, *a_fees, *a_curve, *a_mint, *a_safe, *a_coins, *p_system_program, *p_token_program, *p_associated_token_program,);
+    let (mut a_trader, mut a_config, mut a_fees, mut a_curve, mut a_mint, mut a_safe, mut a_coins, mut p_system_program, mut p_token_program, mut p_token_2022_program, mut p_associated_token_program,) = (*a_trader, *a_config, *a_fees, *a_curve, *a_mint, *a_safe, *a_coins, *p_system_program, *p_token_program, *p_token_2022_program, *p_associated_token_program,);
     // trader: Payer
     rt::check_signer(&a_trader).at("account `trader`")?;
     rt::check_writable(&a_trader).at("account `trader`")?;
@@ -237,6 +235,8 @@ fn ix_buy(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     rt::check_system_program(&p_system_program).at("account `system_program`")?;
     // token_program: added by the compiler
     rt::token::check_program(&p_token_program).at("account `token_program`")?;
+    // token_2022_program: added by the compiler
+    rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     // associated_token_program: added by the compiler
     rt::token::check_associated_program(&p_associated_token_program).at("account `associated_token_program`")?;
     rt::check_distinct(&a_trader, &a_config).at("accounts `trader` and `config`")?;
@@ -270,7 +270,7 @@ fn ix_buy(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
         // emit(Trade(mint=mint.key, trader=trader.key, is_buy=True, coins=bought, sol=cost))
         rt::emit(rt::Buffer::<89>::new().value(events::Trade).value(*a_mint.address()).value(*a_trader.address()).value(true).value(l_bought).value(l_cost).as_slice());
         // create_token_account(trader, coins, trader, mint)
-        rt::token::create_account(&a_trader, &a_coins, &a_trader, &a_mint, &p_system_program, &p_token_program).at("launchpad.py:105")?;
+        rt::token::create_account(&a_trader, &a_coins, &a_trader, &a_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("launchpad.py:105")?;
         // transfer_tokens(safe, coins, curve, bought, mint=mint)
         d_curve.with_seeds(|seeds| rt::with_pda_signer(seeds, d_curve.bump, |signers| rt::token::transfer_checked(&a_safe, &a_mint, &a_coins, &a_curve, l_bought, signers))).at("launchpad.py:106")?;
         // transfer_lamports(trader, curve, cost)
@@ -293,10 +293,10 @@ fn ix_sell(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     let arg_amount: u64 = args.read().at("argument `amount`")?;
     let arg_at_least: u64 = args.read().at("argument `at_least`")?;
     args.finish().at("arguments of `sell`")?;
-    let [a_trader, a_config, a_fees, a_curve, a_mint, a_safe, a_coins, p_token_program, ..] = accounts else {
-        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`sell` needs 8 accounts: trader, config, fees, curve, mint, safe, coins, token_program"));
+    let [a_trader, a_config, a_fees, a_curve, a_mint, a_safe, a_coins, p_token_program, p_token_2022_program, ..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`sell` needs 9 accounts: trader, config, fees, curve, mint, safe, coins, token_program, token_2022_program"));
     };
-    let (mut a_trader, mut a_config, mut a_fees, mut a_curve, mut a_mint, mut a_safe, mut a_coins, mut p_token_program,) = (*a_trader, *a_config, *a_fees, *a_curve, *a_mint, *a_safe, *a_coins, *p_token_program,);
+    let (mut a_trader, mut a_config, mut a_fees, mut a_curve, mut a_mint, mut a_safe, mut a_coins, mut p_token_program, mut p_token_2022_program,) = (*a_trader, *a_config, *a_fees, *a_curve, *a_mint, *a_safe, *a_coins, *p_token_program, *p_token_2022_program,);
     // trader: Mut[Signer]
     rt::check_signer(&a_trader).at("account `trader`")?;
     rt::check_writable(&a_trader).at("account `trader`")?;
@@ -320,6 +320,8 @@ fn ix_sell(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::token::check_account(&a_coins).at("account `coins`")?;
     // token_program: added by the compiler
     rt::token::check_program(&p_token_program).at("account `token_program`")?;
+    // token_2022_program: added by the compiler
+    rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_trader, &a_config).at("accounts `trader` and `config`")?;
     rt::check_distinct(&a_trader, &a_curve).at("accounts `trader` and `curve`")?;
     rt::check_distinct(&a_config, &a_curve).at("accounts `config` and `curve`")?;
@@ -365,10 +367,10 @@ fn ix_sell(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
 fn ix_graduate(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
     let mut args = rt::Args::new(data);
     args.finish().at("arguments of `graduate`")?;
-    let [a_admin, a_config, a_curve, a_mint, a_safe, a_coins, p_system_program, p_token_program, p_associated_token_program, ..] = accounts else {
-        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`graduate` needs 9 accounts: admin, config, curve, mint, safe, coins, system_program, token_program, associated_token_program"));
+    let [a_admin, a_config, a_curve, a_mint, a_safe, a_coins, p_system_program, p_token_program, p_token_2022_program, p_associated_token_program, ..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`graduate` needs 10 accounts: admin, config, curve, mint, safe, coins, system_program, token_program, token_2022_program, associated_token_program"));
     };
-    let (mut a_admin, mut a_config, mut a_curve, mut a_mint, mut a_safe, mut a_coins, mut p_system_program, mut p_token_program, mut p_associated_token_program,) = (*a_admin, *a_config, *a_curve, *a_mint, *a_safe, *a_coins, *p_system_program, *p_token_program, *p_associated_token_program,);
+    let (mut a_admin, mut a_config, mut a_curve, mut a_mint, mut a_safe, mut a_coins, mut p_system_program, mut p_token_program, mut p_token_2022_program, mut p_associated_token_program,) = (*a_admin, *a_config, *a_curve, *a_mint, *a_safe, *a_coins, *p_system_program, *p_token_program, *p_token_2022_program, *p_associated_token_program,);
     // admin: Payer
     rt::check_signer(&a_admin).at("account `admin`")?;
     rt::check_writable(&a_admin).at("account `admin`")?;
@@ -390,6 +392,8 @@ fn ix_graduate(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
     rt::check_system_program(&p_system_program).at("account `system_program`")?;
     // token_program: added by the compiler
     rt::token::check_program(&p_token_program).at("account `token_program`")?;
+    // token_2022_program: added by the compiler
+    rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     // associated_token_program: added by the compiler
     rt::token::check_associated_program(&p_associated_token_program).at("account `associated_token_program`")?;
     rt::check_distinct(&a_admin, &a_config).at("accounts `admin` and `config`")?;
@@ -411,7 +415,7 @@ fn ix_graduate(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
         // curve.sol = 0
         d_curve.sol = 0u64;
         // create_token_account(admin, coins, admin, mint)
-        rt::token::create_account(&a_admin, &a_coins, &a_admin, &a_mint, &p_system_program, &p_token_program).at("launchpad.py:147")?;
+        rt::token::create_account(&a_admin, &a_coins, &a_admin, &a_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("launchpad.py:147")?;
         // transfer_tokens(safe, coins, curve, SUPPLY - FOR_SALE, mint=mint)
         d_curve.with_seeds(|seeds| rt::with_pda_signer(seeds, d_curve.bump, |signers| rt::token::transfer_checked(&a_safe, &a_mint, &a_coins, &a_curve, 200000000000000u64, signers))).at("launchpad.py:148")?;
         // transfer_lamports(curve, admin, collected)

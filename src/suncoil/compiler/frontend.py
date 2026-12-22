@@ -12,12 +12,12 @@ from __future__ import annotations
 
 import ast
 import hashlib
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..addresses import INSTRUCTIONS_SYSVAR, TOKEN_2022_PROGRAM
+from ..addresses import INSTRUCTIONS_SYSVAR
 from ..project import ProjectError
 from . import ir
 from .body import BodyChecker, Change, PlacePath, describe, is_docstring, suggest
@@ -46,6 +46,7 @@ MAX_DEPTH = 150
 _IMPLICIT = {
     ir.AccountKind.SYSTEM_PROGRAM: "system_program",
     ir.AccountKind.TOKEN_PROGRAM: "token_program",
+    ir.AccountKind.TOKEN_2022_PROGRAM: "token_2022_program",
     ir.AccountKind.ASSOCIATED_TOKEN_PROGRAM: "associated_token_program",
 }
 _LIBRARY_ACCOUNTS = {
@@ -101,7 +102,6 @@ class FunctionInfo:
     state: str = "new"  # "new" | "checking" | "done"
     calls_programs: bool = False
     withdraws: bool = False
-    needs_token_2022: bool = False
     changes: set[Change] = field(default_factory=set)  # to its accounts
     value_reads: set[tuple[str, PlacePath]] = field(default_factory=set)  # the parts of its values that it reads
     replaces: set[PlacePath] = field(default_factory=set)  # fields of its accounts that get a new value
@@ -574,6 +574,10 @@ class Frontend:
         """A type usable for fields, arguments and locals."""
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
             if isinstance(node.right, ast.Constant) and node.right.value is None:
+                if self.is_account_type(node.left):
+                    self.diag.error("SC0301", f"an account cannot be optional: `{ast.unparse(node)}`", node,
+                                    hint=f"take `list[{ast.unparse(node.left)}]` as the last parameter; it can be empty")
+                    return None
                 item = self.value_type(node.left)
                 return OptionType(item) if item is not None else None
         if isinstance(node, ast.Subscript) and self.resolve(node.value) == "Annotated":
@@ -613,6 +617,13 @@ class Frontend:
                         hint="supported: u8…u128, i8…i128, bool, Address, Enum and @struct classes, `T | None`, "
                              "and str, bytes and list with a size, e.g. `Annotated[str, Max(32)]`")
         return None
+
+    def is_account_type(self, node: ast.expr) -> bool:
+        """True for ``Vault``, ``Mut[Vault]``, ``Wallet`` and the like."""
+        inner = _without_mut(self, node)
+        if self.resolve(inner) in _LIBRARY_ACCOUNTS:
+            return True
+        return isinstance(inner, ast.Name) and inner.id in self.accounts and self.visible(inner.id)
 
     def annotated_type(self, node: ast.Subscript) -> ValueType | None:
         """``Annotated[str | bytes | list[T], Max(n) | Exactly(n)]``"""
@@ -712,11 +723,11 @@ class Frontend:
             if function.self_ is not None:
                 accounts.append(function.self_)
             checker = BodyChecker(self, accounts, values, returns=function.returns)
+            checker.broken = _missing_parameters(info.node, [*accounts, *values])
             function.body = checker.whole_body(info.node)
         function.programs = sorted(checker.programs, key=lambda kind: kind.value)
         info.calls_programs = checker.calls_programs
         info.withdraws = checker.withdraws
-        info.needs_token_2022 = checker.needs_token_2022
         info.replaces = checker.replaces
         info.changes = checker.changes
         info.value_reads = checker.value_reads
@@ -768,6 +779,7 @@ class Frontend:
                                       f"at most {MAX_RETURN_SIZE} are supported", fn.returns or fn,
                             hint="use an @event or an account for more data")
         checker = BodyChecker(self, accounts, args, returns=returns, rest=rest, is_instruction=True)
+        checker.broken = _missing_parameters(fn, [*accounts, *args, *([rest] if rest is not None else [])])
         body = checker.whole_body(fn)
         programs = set(checker.programs)
         if inits:
@@ -777,9 +789,7 @@ class Frontend:
                 if any(p.name == name for p in accounts):
                     self.diag.error("SC0203", f"the parameter `{name}` is added automatically", fn,
                                     hint="remove it from the parameters")
-                is_2022 = kind is ir.AccountKind.TOKEN_PROGRAM and checker.needs_token_2022
-                accounts.append(ir.AccountParam(name, kind, None, Span.of(fn), implicit=True,
-                                                address=bytes(TOKEN_2022_PROGRAM) if is_2022 else None))
+                accounts.append(ir.AccountParam(name, kind, None, Span.of(fn), implicit=True))
         creates_later = any(p.account is not None and p.account.pda for p in inits)
         settles = creates_later and checker.withdraws
         return ir.Instruction(fn.name, self.discriminator(fn), accounts, args, returns, body, Span.of(fn), rest,
@@ -939,6 +949,14 @@ def _held_size(account: ir.AccountDef) -> int:
     """The memory for one account, at most; see ``hold`` in ``memory.rs``."""
     size, align = memory_layout(StructType(account.name, tuple((f.name, f.type) for f in account.fields)))
     return size + max(align, 8) - 1
+
+
+def _missing_parameters(
+    node: ast.FunctionDef, found: Sequence[ir.AccountParam | ir.DataParam | ir.RestParam],
+) -> set[str]:
+    """Parameters whose declaration has an error."""
+    names = {arg.arg for arg in node.args.args} - {"self"}
+    return names - {parameter.name for parameter in found}
 
 
 def _without_mut(frontend: Frontend, node: ast.expr) -> ast.expr:

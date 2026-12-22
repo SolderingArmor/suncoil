@@ -32,6 +32,7 @@ instruction create  # 181ec828051c0777
   account safe: any [writable]
   account system_program: system_program [implicit]
   account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   account associated_token_program: associated_token_program [implicit]
   arg total: u64
   arg starts_at: i64
@@ -52,6 +53,7 @@ instruction claim  # 3ec6d6c1d59f6cd2
   account safe: token_account [writable]
   account target: token_account [writable]
   account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   returns u64
   require (schedule.receiver == receiver.key) else error 6001
   require ((safe.owner == schedule.key) and (safe.mint == schedule.mint)) else error 6002

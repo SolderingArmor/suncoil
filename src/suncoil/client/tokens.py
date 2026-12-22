@@ -82,6 +82,14 @@ def transfer_tokens(source: AddressLike, target: AddressLike, authority: Address
     return _call(token_program, 3, source, target, authority, amount)
 
 
+def set_mint_authority(mint: AddressLike, authority: AddressLike, new_authority: AddressLike | None,
+                       token_program: AddressLike = TOKEN_PROGRAM) -> Instruction:
+    """Let somebody else create tokens; with None, nobody ever again."""
+    new = b"\0" if new_authority is None else b"\1" + to_address(new_authority)
+    accounts = [_writable(mint), AccountMeta(to_address(authority), signer=True)]
+    return Instruction(to_address(token_program), accounts, bytes([6, 0]) + new).with_keypairs([authority])
+
+
 def _call(program: AddressLike, tag: int, first: AddressLike, second: AddressLike, authority: AddressLike,
           amount: int) -> Instruction:
     accounts = [_writable(first), _writable(second), AccountMeta(to_address(authority), signer=True)]

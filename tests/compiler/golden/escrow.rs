@@ -125,10 +125,10 @@ fn ix_fund(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     let arg_id: u64 = args.read().at("argument `id`")?;
     let arg_amount: u64 = args.read().at("argument `amount`")?;
     args.finish().at("arguments of `fund`")?;
-    let [a_maker, a_offer, a_offered_mint, a_source, a_safe, p_system_program, p_token_program, p_associated_token_program, ..] = accounts else {
-        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`fund` needs 8 accounts: maker, offer, offered_mint, source, safe, system_program, token_program, associated_token_program"));
+    let [a_maker, a_offer, a_offered_mint, a_source, a_safe, p_system_program, p_token_program, p_token_2022_program, p_associated_token_program, ..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`fund` needs 9 accounts: maker, offer, offered_mint, source, safe, system_program, token_program, token_2022_program, associated_token_program"));
     };
-    let (mut a_maker, mut a_offer, mut a_offered_mint, mut a_source, mut a_safe, mut p_system_program, mut p_token_program, mut p_associated_token_program,) = (*a_maker, *a_offer, *a_offered_mint, *a_source, *a_safe, *p_system_program, *p_token_program, *p_associated_token_program,);
+    let (mut a_maker, mut a_offer, mut a_offered_mint, mut a_source, mut a_safe, mut p_system_program, mut p_token_program, mut p_token_2022_program, mut p_associated_token_program,) = (*a_maker, *a_offer, *a_offered_mint, *a_source, *a_safe, *p_system_program, *p_token_program, *p_token_2022_program, *p_associated_token_program,);
     // maker: Payer
     rt::check_signer(&a_maker).at("account `maker`")?;
     rt::check_writable(&a_maker).at("account `maker`")?;
@@ -146,6 +146,8 @@ fn ix_fund(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_system_program(&p_system_program).at("account `system_program`")?;
     // token_program: added by the compiler
     rt::token::check_program(&p_token_program).at("account `token_program`")?;
+    // token_2022_program: added by the compiler
+    rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     // associated_token_program: added by the compiler
     rt::token::check_associated_program(&p_associated_token_program).at("account `associated_token_program`")?;
     rt::check_distinct(&a_maker, &a_offer).at("accounts `maker` and `offer`")?;
@@ -156,7 +158,7 @@ fn ix_fund(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
         // require(offer.offered_mint == offered_mint.key, "wrong mint")
         rt::require(d_offer.offered_mint == *a_offered_mint.address(), 6002, "escrow.py:37: wrong mint")?;
         // create_token_account(maker, safe, offer, offered_mint)
-        rt::token::create_account(&a_maker, &a_safe, &a_offer, &a_offered_mint, &p_system_program, &p_token_program).at("escrow.py:38")?;
+        rt::token::create_account(&a_maker, &a_safe, &a_offer, &a_offered_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("escrow.py:38")?;
         // transfer_tokens(source, safe, maker, amount)
         rt::token::transfer(&a_source, &a_safe, &a_maker, arg_amount, &[]).at("escrow.py:39")?;
     }
@@ -171,10 +173,10 @@ fn ix_accept(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     let arg_id: u64 = args.read().at("argument `id`")?;
     let arg_expected_amount: u64 = args.read().at("argument `expected_amount`")?;
     args.finish().at("arguments of `accept`")?;
-    let [a_taker, a_maker, a_offer, a_wanted_mint, a_safe, a_payment, a_maker_receives, a_taker_receives, p_token_program, ..] = accounts else {
-        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`accept` needs 9 accounts: taker, maker, offer, wanted_mint, safe, payment, maker_receives, taker_receives, token_program"));
+    let [a_taker, a_maker, a_offer, a_wanted_mint, a_safe, a_payment, a_maker_receives, a_taker_receives, p_token_program, p_token_2022_program, ..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`accept` needs 10 accounts: taker, maker, offer, wanted_mint, safe, payment, maker_receives, taker_receives, token_program, token_2022_program"));
     };
-    let (mut a_taker, mut a_maker, mut a_offer, mut a_wanted_mint, mut a_safe, mut a_payment, mut a_maker_receives, mut a_taker_receives, mut p_token_program,) = (*a_taker, *a_maker, *a_offer, *a_wanted_mint, *a_safe, *a_payment, *a_maker_receives, *a_taker_receives, *p_token_program,);
+    let (mut a_taker, mut a_maker, mut a_offer, mut a_wanted_mint, mut a_safe, mut a_payment, mut a_maker_receives, mut a_taker_receives, mut p_token_program, mut p_token_2022_program,) = (*a_taker, *a_maker, *a_offer, *a_wanted_mint, *a_safe, *a_payment, *a_maker_receives, *a_taker_receives, *p_token_program, *p_token_2022_program,);
     // taker: Payer
     rt::check_signer(&a_taker).at("account `taker`")?;
     rt::check_writable(&a_taker).at("account `taker`")?;
@@ -201,6 +203,8 @@ fn ix_accept(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::token::check_account(&a_taker_receives).at("account `taker_receives`")?;
     // token_program: added by the compiler
     rt::token::check_program(&p_token_program).at("account `token_program`")?;
+    // token_2022_program: added by the compiler
+    rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_taker, &a_offer).at("accounts `taker` and `offer`")?;
     'body: {
         // require(offer.maker == maker.key and offer.id == id, "wrong maker")
@@ -237,10 +241,10 @@ fn ix_cancel(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     let mut args = rt::Args::new(data);
     let arg_id: u64 = args.read().at("argument `id`")?;
     args.finish().at("arguments of `cancel`")?;
-    let [a_maker, a_offer, a_safe, a_refund, p_token_program, ..] = accounts else {
-        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`cancel` needs 5 accounts: maker, offer, safe, refund, token_program"));
+    let [a_maker, a_offer, a_safe, a_refund, p_token_program, p_token_2022_program, ..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`cancel` needs 6 accounts: maker, offer, safe, refund, token_program, token_2022_program"));
     };
-    let (mut a_maker, mut a_offer, mut a_safe, mut a_refund, mut p_token_program,) = (*a_maker, *a_offer, *a_safe, *a_refund, *p_token_program,);
+    let (mut a_maker, mut a_offer, mut a_safe, mut a_refund, mut p_token_program, mut p_token_2022_program,) = (*a_maker, *a_offer, *a_safe, *a_refund, *p_token_program, *p_token_2022_program,);
     // maker: Mut[Signer]
     rt::check_signer(&a_maker).at("account `maker`")?;
     rt::check_writable(&a_maker).at("account `maker`")?;
@@ -256,6 +260,8 @@ fn ix_cancel(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::token::check_account(&a_refund).at("account `refund`")?;
     // token_program: added by the compiler
     rt::token::check_program(&p_token_program).at("account `token_program`")?;
+    // token_2022_program: added by the compiler
+    rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_maker, &a_offer).at("accounts `maker` and `offer`")?;
     'body: {
         // require(offer.maker == maker.key and offer.id == id, "not your offer")

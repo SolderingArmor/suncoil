@@ -62,6 +62,7 @@ instruction create  # 181ec828051c0777
   account safe: any [writable]
   account system_program: system_program [implicit]
   account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   account associated_token_program: associated_token_program [implicit]
   arg guardian: Address
   rewards.distributor = distributor.key
@@ -94,6 +95,7 @@ instruction claim  # 3ec6d6c1d59f6cd2
   account target: token_account [writable]
   account system_program: system_program [implicit]
   account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   arg person: Address
   arg earned: u64
   arg proof: list[bytes (exactly 32)] (at most 24)

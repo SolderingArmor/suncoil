@@ -101,6 +101,7 @@ def _instruction(i: ir.Instruction) -> Json:
 
 
 _FIXED_ADDRESSES = {
+    ir.AccountKind.TOKEN_2022_PROGRAM: "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
     ir.AccountKind.SYSTEM_PROGRAM: "11111111111111111111111111111111",
     ir.AccountKind.ASSOCIATED_TOKEN_PROGRAM: "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
 }

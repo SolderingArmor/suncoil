@@ -74,6 +74,11 @@ fn is_token_program(address: &Address) -> bool {
     address == &PROGRAM_ID || address == &PROGRAM_2022_ID
 }
 
+#[inline(always)]
+pub fn check_2022_program(a: &AccountView) -> ProgramResult {
+    ensure(a.address() == &PROGRAM_2022_ID, code::INVALID_PROGRAM_ID)
+}
+
 /// SPL Token or Token-2022.
 #[inline(always)]
 pub fn check_program(a: &AccountView) -> ProgramResult {
@@ -362,7 +367,10 @@ pub fn create_account(
     mint: &AccountView,
     system_program: &AccountView,
     token_program: &AccountView,
+    token_2022_program: &AccountView,
 ) -> ProgramResult {
+    let is_2022 = mint.owner() == PROGRAM_2022_ID;
+    let token_program = if is_2022 { token_2022_program } else { token_program };
     let accounts = [
         InstructionAccount::writable_signer(payer.address()),
         InstructionAccount::writable(account.address()),

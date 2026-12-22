@@ -69,10 +69,10 @@ pub fn process_instruction(program_id: &Address, accounts: &mut [AccountView], d
 fn ix_create_pool(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
     let mut args = rt::Args::new(data);
     args.finish().at("arguments of `create_pool`")?;
-    let [a_owner, a_pool, a_mint_a, a_mint_b, a_vault_a, a_vault_b, p_system_program, p_token_program, p_associated_token_program, ..] = accounts else {
-        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`create_pool` needs 9 accounts: owner, pool, mint_a, mint_b, vault_a, vault_b, system_program, token_program, associated_token_program"));
+    let [a_owner, a_pool, a_mint_a, a_mint_b, a_vault_a, a_vault_b, p_system_program, p_token_program, p_token_2022_program, p_associated_token_program, ..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`create_pool` needs 10 accounts: owner, pool, mint_a, mint_b, vault_a, vault_b, system_program, token_program, token_2022_program, associated_token_program"));
     };
-    let (mut a_owner, mut a_pool, mut a_mint_a, mut a_mint_b, mut a_vault_a, mut a_vault_b, mut p_system_program, mut p_token_program, mut p_associated_token_program,) = (*a_owner, *a_pool, *a_mint_a, *a_mint_b, *a_vault_a, *a_vault_b, *p_system_program, *p_token_program, *p_associated_token_program,);
+    let (mut a_owner, mut a_pool, mut a_mint_a, mut a_mint_b, mut a_vault_a, mut a_vault_b, mut p_system_program, mut p_token_program, mut p_token_2022_program, mut p_associated_token_program,) = (*a_owner, *a_pool, *a_mint_a, *a_mint_b, *a_vault_a, *a_vault_b, *p_system_program, *p_token_program, *p_token_2022_program, *p_associated_token_program,);
     // owner: Payer
     rt::check_signer(&a_owner).at("account `owner`")?;
     rt::check_writable(&a_owner).at("account `owner`")?;
@@ -92,6 +92,8 @@ fn ix_create_pool(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     rt::check_system_program(&p_system_program).at("account `system_program`")?;
     // token_program: added by the compiler
     rt::token::check_program(&p_token_program).at("account `token_program`")?;
+    // token_2022_program: added by the compiler
+    rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     // associated_token_program: added by the compiler
     rt::token::check_associated_program(&p_associated_token_program).at("account `associated_token_program`")?;
     rt::check_distinct(&a_owner, &a_pool).at("accounts `owner` and `pool`")?;
@@ -102,9 +104,9 @@ fn ix_create_pool(program_id: &Address, accounts: &mut [AccountView], data: &[u8
         // require(mint_a.key != mint_b.key, "a pool needs two different tokens")
         rt::require(*a_mint_a.address() != *a_mint_b.address(), 6000, "swap.py:32: a pool needs two different tokens")?;
         // create_token_account(owner, vault_a, pool, mint_a)
-        rt::token::create_account(&a_owner, &a_vault_a, &a_pool, &a_mint_a, &p_system_program, &p_token_program).at("swap.py:33")?;
+        rt::token::create_account(&a_owner, &a_vault_a, &a_pool, &a_mint_a, &p_system_program, &p_token_program, &p_token_2022_program).at("swap.py:33")?;
         // create_token_account(owner, vault_b, pool, mint_b)
-        rt::token::create_account(&a_owner, &a_vault_b, &a_pool, &a_mint_b, &p_system_program, &p_token_program).at("swap.py:34")?;
+        rt::token::create_account(&a_owner, &a_vault_b, &a_pool, &a_mint_b, &p_system_program, &p_token_program, &p_token_2022_program).at("swap.py:34")?;
         // pool.owner = owner.key
         d_pool.owner = *a_owner.address();
         // pool.mint_a = mint_a.key
@@ -130,10 +132,10 @@ fn ix_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     let arg_amount: u64 = args.read().at("argument `amount`")?;
     let arg_at_least: u64 = args.read().at("argument `at_least`")?;
     args.finish().at("arguments of `swap`")?;
-    let [a_trader, a_pool, a_vault_in, a_vault_out, a_source, a_target, p_token_program, ..] = accounts else {
-        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`swap` needs 7 accounts: trader, pool, vault_in, vault_out, source, target, token_program"));
+    let [a_trader, a_pool, a_vault_in, a_vault_out, a_source, a_target, p_token_program, p_token_2022_program, ..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`swap` needs 8 accounts: trader, pool, vault_in, vault_out, source, target, token_program, token_2022_program"));
     };
-    let (mut a_trader, mut a_pool, mut a_vault_in, mut a_vault_out, mut a_source, mut a_target, mut p_token_program,) = (*a_trader, *a_pool, *a_vault_in, *a_vault_out, *a_source, *a_target, *p_token_program,);
+    let (mut a_trader, mut a_pool, mut a_vault_in, mut a_vault_out, mut a_source, mut a_target, mut p_token_program, mut p_token_2022_program,) = (*a_trader, *a_pool, *a_vault_in, *a_vault_out, *a_source, *a_target, *p_token_program, *p_token_2022_program,);
     // trader: Signer
     rt::check_signer(&a_trader).at("account `trader`")?;
     // pool: Pool
@@ -153,6 +155,8 @@ fn ix_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::token::check_account(&a_target).at("account `target`")?;
     // token_program: added by the compiler
     rt::token::check_program(&p_token_program).at("account `token_program`")?;
+    // token_2022_program: added by the compiler
+    rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     let returned: u64 = 'body: {
         // require(pool.is_pair(vault_in.key, vault_out.key), "wrong vaults")
         rt::require({ let value_0 = *a_vault_in.address(); let value_1 = *a_vault_out.address(); m_Pool_is_pair(program_id, &mut *d_pool, value_0, value_1)? }, 6001, "swap.py:50: wrong vaults")?;
@@ -180,10 +184,10 @@ fn ix_withdraw(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
     let mut args = rt::Args::new(data);
     let arg_amount: u64 = args.read().at("argument `amount`")?;
     args.finish().at("arguments of `withdraw`")?;
-    let [a_owner, a_pool, a_vault, a_target, p_token_program, ..] = accounts else {
-        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`withdraw` needs 5 accounts: owner, pool, vault, target, token_program"));
+    let [a_owner, a_pool, a_vault, a_target, p_token_program, p_token_2022_program, ..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`withdraw` needs 6 accounts: owner, pool, vault, target, token_program, token_2022_program"));
     };
-    let (mut a_owner, mut a_pool, mut a_vault, mut a_target, mut p_token_program,) = (*a_owner, *a_pool, *a_vault, *a_target, *p_token_program,);
+    let (mut a_owner, mut a_pool, mut a_vault, mut a_target, mut p_token_program, mut p_token_2022_program,) = (*a_owner, *a_pool, *a_vault, *a_target, *p_token_program, *p_token_2022_program,);
     // owner: Signer
     rt::check_signer(&a_owner).at("account `owner`")?;
     // pool: Pool
@@ -197,6 +201,8 @@ fn ix_withdraw(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
     rt::token::check_account(&a_target).at("account `target`")?;
     // token_program: added by the compiler
     rt::token::check_program(&p_token_program).at("account `token_program`")?;
+    // token_2022_program: added by the compiler
+    rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     'body: {
         // require(pool.owner == owner.key, "not your pool")
         rt::require(d_pool.owner == *a_owner.address(), 6003, "swap.py:61: not your pool")?;

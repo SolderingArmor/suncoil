@@ -7,7 +7,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from ..address import Address
-from ..addresses import TOKEN_2022_PROGRAM, TOKEN_PROGRAM
+from ..addresses import TOKEN_PROGRAM
 from .chain import Chain, Receipt
 from .codec import Codec, Record
 from .instructions import AccountMeta, Instruction
@@ -174,7 +174,7 @@ class InstructionCall:
             if "pda" in a:
                 find_pda(name)
             elif name == "token_program":
-                found[name] = self._token_program(found.values())
+                found[name] = TOKEN_PROGRAM  # another one can be passed
             else:
                 hint = " (its address cannot be found automatically)" if not a.get("signer") else ""
                 raise TypeError(f"{self._idl['name']} needs the account `{name}`{hint}\nusage: {self.usage}")
@@ -197,15 +197,6 @@ class InstructionCall:
         program = pda.get("program")
         owner = Address(bytes(program["value"])) if program and program["kind"] == "const" else self._program.address
         return Address.derive(owner, *seeds)
-
-    def _token_program(self, others: Iterable[Address]) -> Address:
-        """Token-2022 if one of the passed accounts belongs to it."""
-        chain = self._program.chain
-        for address in others:
-            account = chain.account(address)
-            if account is not None and account.owner == TOKEN_2022_PROGRAM:
-                return TOKEN_2022_PROGRAM
-        return TOKEN_PROGRAM
 
     def __repr__(self) -> str:
         return f"<{self._program.name}.{self.usage}>"

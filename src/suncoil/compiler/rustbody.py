@@ -31,6 +31,7 @@ KIND_CHECKS = {
     _KINDS.WALLET: "rt::check_system_owned", _KINDS.PROGRAM: "rt::check_executable",
     _KINDS.TOKEN_ACCOUNT: "rt::token::check_account", _KINDS.MINT: "rt::token::check_mint",
     _KINDS.SYSTEM_PROGRAM: "rt::check_system_program", _KINDS.TOKEN_PROGRAM: "rt::token::check_program",
+    _KINDS.TOKEN_2022_PROGRAM: "rt::token::check_2022_program",
     _KINDS.ASSOCIATED_TOKEN_PROGRAM: "rt::token::check_associated_program",
 }
 """The runtime function that checks what an account is."""
@@ -363,7 +364,8 @@ class BodyWriter:
                 self.token_call(s)
             case ir.CreateTokenAccount():
                 accounts = [view(a) for a in (s.payer, s.account, s.owner, s.mint)]
-                accounts += [program_view(ir.AccountKind.SYSTEM_PROGRAM), program_view(ir.AccountKind.TOKEN_PROGRAM)]
+                accounts += [program_view(kind) for kind in (
+                    ir.AccountKind.SYSTEM_PROGRAM, ir.AccountKind.TOKEN_PROGRAM, ir.AccountKind.TOKEN_2022_PROGRAM)]
                 self.emit(f"rt::token::create_account({', '.join('&' + a for a in accounts)}){at(s.span)};")
             case ir.SetAuthority():
                 new = self.simple(s.new_authority, "new_authority")
@@ -378,15 +380,16 @@ class BodyWriter:
                 mint = s.mint.account if isinstance(s.mint, ir.PdaAuthority) else s.mint
                 assert isinstance(mint, ir.AccountParam)
                 freeze = self.simple(s.freeze_authority, "freeze_authority") if s.freeze_authority is not None else "None"
-                function, texts = "create_mint", ""
+                function, texts, program = "create_mint", "", ir.AccountKind.TOKEN_PROGRAM
                 if s.metadata is not None:
                     size = 8 + sum(v.type.size for v in s.metadata)
                     values = "".join(f".value({self.bare(v)})" for v in s.metadata)
                     self.emit(f"let metadata = rt::Buffer::<{size}>::new().value(rt::token::INITIALIZE_METADATA){values};")
                     function, texts = "create_mint_with_metadata", "metadata.as_slice(), "
+                    program = ir.AccountKind.TOKEN_2022_PROGRAM
                 self.signed(s.mint, s.span, lambda signers:
                             f"rt::token::{function}(&a_{s.payer.name}, &a_{mint.name}, {authority}, {decimals}, {freeze}, "
-                            f"{texts}&{program_view(ir.AccountKind.TOKEN_PROGRAM)}, {signers})")
+                            f"{texts}&{program_view(program)}, {signers})")
             case ir.Invoke():
                 self.invoke(s)
             case ir.WriteData():

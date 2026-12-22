@@ -26,6 +26,7 @@ instruction create_pool  # e992d18ecf6840bc
   account vault_b: any [writable]
   account system_program: system_program [implicit]
   account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   account associated_token_program: associated_token_program [implicit]
   require (mint_a.key != mint_b.key) else error 6000
   CreateTokenAccount(payer=owner, account=vault_a, owner=pool, mint=mint_a)
@@ -44,6 +45,7 @@ instruction swap  # f8c69e91e17587c8
   account source: token_account [writable]
   account target: token_account [writable]
   account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   arg amount: u64
   arg at_least: u64
   returns u64
@@ -61,6 +63,7 @@ instruction withdraw  # b712469c946da122
   account vault: token_account [writable]
   account target: token_account [writable]
   account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
   arg amount: u64
   require (pool.owner == owner.key) else error 6003
   transfer_tokens(accounts=[vault, target], authority=pool, amount=arg.amount)
