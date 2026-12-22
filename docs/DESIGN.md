@@ -369,7 +369,8 @@ do.
    ([ADR 0002](decisions/0002-compiler-language-python.md)).
 3. How far to go with Anchor compatibility vs a leaner own format.
 4. `Map` semantics and syntax for PDA-backed maps.
-5. License (Apache-2.0 vs MIT vs dual).
+5. ~~License~~ — **Decided**: Apache-2.0. It is permissive, includes a patent
+   grant, and is common for Solana tools.
 6. ~~PDA and payer syntax~~ — **Decided**: seeds are a `seeds(self)` method
    on the `@account` class; rent is paid by an explicit `Payer` parameter
    ([ADR 0003](decisions/0003-pda-seeds-and-payer.md)).

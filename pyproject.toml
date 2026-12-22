@@ -3,6 +3,8 @@ name = "suncoil"
 version = "0.0.1"
 description = "Write Solana programs in typed Python, compiled to native Solana programs."
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = []
 

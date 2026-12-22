@@ -50,5 +50,5 @@ Read before working:
 
 ## Next step
 Roadmap steps 1-7 are implemented (ADR 0004). Next: try a deployment on
-devnet, extend CI to Windows, choose a license, and get the generated code
+devnet, extend CI to Windows, and get the generated code
 and `suncoil-rt` reviewed before a 0.1 release.

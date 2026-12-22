@@ -84,3 +84,7 @@ uv run pytest examples                      # build and test all examples
 - Decisions: [docs/decisions/](docs/decisions/)
 - Prior art and lessons learned: [docs/research/landscape-2026-12.md](docs/research/landscape-2026-12.md)
 - Back-end spike: [spikes/0001-backend](spikes/0001-backend/README.md)
+
+## License
+
+[Apache-2.0](LICENSE)
