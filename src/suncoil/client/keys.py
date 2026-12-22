@@ -58,8 +58,10 @@ class Keypair:
     @classmethod
     def load(cls, path: str | Path = DEFAULT_PATH) -> Keypair:
         """Read a keypair file of the Solana CLI, by default your own."""
-        numbers = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
-        return cls(bytes(numbers))
+        try:
+            return cls(bytes(json.loads(Path(path).expanduser().read_text(encoding="utf-8"))))
+        except (ValueError, TypeError):  # without the reason, which could show parts of the key
+            raise ValueError(f"{path} is not a keypair file of the Solana CLI") from None
 
     @classmethod
     def from_base58(cls, text: str) -> Keypair:
@@ -86,6 +88,8 @@ class Keypair:
         return self.address
 
     def sign(self, message: bytes) -> Signature:
+        """Sign any bytes. Never sign what you do not understand: it could be
+        a transaction."""
         return Signature(bytes(self._keypair.sign_message(message)))
 
     def __eq__(self, other: object) -> bool:
@@ -109,12 +113,17 @@ AddressLike = Union[Address, HasAddress, str]
 """What functions accept as an address."""
 
 
-def to_address(value: object) -> Address:
+def to_address(value: object, what: str = "") -> Address:
+    """The address of anything that has one. ``what`` names it in errors."""
     if isinstance(value, Address):
         return value
+    prefix = f"{what}: " if what else ""
     if isinstance(value, (str, bytes)):
-        return Address(value)
+        try:
+            return Address(value)
+        except ValueError as error:
+            raise ValueError(f"{prefix}not a Solana address: {error}") from None
     address = getattr(value, "address", None)
     if isinstance(address, Address):
         return address
-    raise TypeError(f"expected an address or keypair, not {value!r}")
+    raise TypeError(f"{prefix}expected an address or keypair, not {value!r}")

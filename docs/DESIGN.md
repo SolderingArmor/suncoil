@@ -98,7 +98,8 @@ Accounts are closed with `close_account(vault, owner)`. Regular parameters
 
 ### Errors and events
 - `require(cond, "message")`; messages get error codes from 6000, in order of
-  first use, and are in the IDL.
+  first use, and are in the IDL. `raise ValueError("message")` does the same
+  without a condition.
 - `emit(Event(...))` for typed events (Anchor event format).
 
 ---

@@ -238,7 +238,8 @@ def _on_chain_only() -> NoReturn:
 
 
 def require(condition: bool, message: str) -> None:
-    """Abort the transaction with ``message`` if ``condition`` is false."""
+    """Abort the transaction with ``message`` if ``condition`` is false.
+    ``raise ValueError("message")`` aborts it in any case."""
     if not condition:
         raise RequireError(message)
 
@@ -254,10 +255,12 @@ def now() -> i64:
 
 
 def current_slot() -> u64:
+    """The number of the current slot; a slot takes about 0.4 seconds."""
     _on_chain_only()
 
 
 def current_epoch() -> u64:
+    """The number of the current epoch; an epoch takes about two days."""
     _on_chain_only()
 
 

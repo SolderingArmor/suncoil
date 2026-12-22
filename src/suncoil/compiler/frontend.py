@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..project import ProjectError
 from . import ir
 from .body import BodyChecker, PlacePath, describe, is_docstring, suggest
 from .diagnostics import CompileError, Diagnostic, Diagnostics, Span
@@ -71,7 +72,7 @@ def compile_source(source: str, path: str = "<program>") -> ir.Program:
 
 def compile_file(path: str | Path) -> ir.Program:
     p = Path(path)
-    return compile_source(p.read_text(encoding="utf-8"), str(p))
+    return compile_source(read_source(p), str(p))
 
 
 @dataclass
@@ -317,7 +318,7 @@ class Frontend:
                             hint="programs can import from `suncoil`, and from other files in the same folder")
             return
         if file.name not in self.modules and file.name not in self.sources:
-            self.load(file.read_text(encoding="utf-8"), file.name)
+            self.load(read_source(file), file.name)
         source_module = self.modules.get(file.name)
         for alias in stmt.names:
             if alias.asname is not None and alias.asname != alias.name:
@@ -672,7 +673,7 @@ class Frontend:
         for p in info.function.params:
             if isinstance(p, ir.AccountParam):
                 self.diag.error("SC0405", "Rust functions take values, not accounts", p.span)
-        self.native[file.stem] = file.read_text(encoding="utf-8")
+        self.native[file.stem] = read_source(file)
         info.function.native = file.stem
 
     def check_function(self, info: FunctionInfo) -> None:
@@ -868,6 +869,14 @@ class Frontend:
         if message not in self.errors:
             self.errors[message] = ir.ErrorDef(FIRST_USER_ERROR + len(self.errors), message)
         return self.errors[message]
+
+
+def read_source(path: Path) -> str:
+    """The text of a source file."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        raise ProjectError(f"{path} is not a text file in UTF-8") from None
 
 
 def _is_unicode(text: str) -> bool:

@@ -688,6 +688,14 @@ class Require:
 
 
 @dataclass
+class Raise:
+    """Always fails: ``raise ValueError("message")``."""
+
+    error: ErrorDef
+    span: Span
+
+
+@dataclass
 class If:
     cond: Expr
     then: list[Stmt]
@@ -879,7 +887,7 @@ class Print:
 
 
 Stmt = (
-    Let | Assign | Append | Extend | Clear | Require | If | While | ForRange | ForEach | ForAccounts | LetAccount | Break | Continue
+    Raise | Let | Assign | Append | Extend | Clear | Require | If | While | ForRange | ForEach | ForAccounts | LetAccount | Break | Continue
     | Return | ExprStmt | TransferLamports | CloseAccount | TokenCall | CreateTokenAccount | CreateMint | Invoke
     | WriteData | ResizeData | Emit | Print
 )

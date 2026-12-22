@@ -71,7 +71,7 @@ class Codec:
             _expect(isinstance(value, (bytes, bytearray, list)), what, "bytes", value)
             return _length(len(value)) + bytes(value)
         if t == "pubkey":
-            return to_address(value)
+            return to_address(value, what)
         bits, signed = _integer(t)
         _expect(isinstance(value, int) and not isinstance(value, bool), what, f"a number ({t})", value)
         try:

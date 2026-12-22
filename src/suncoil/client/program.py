@@ -149,7 +149,7 @@ class InstructionCall:
         if self._rest:
             for item in values.get(self._rest["name"], ()):
                 accounts.append(item if isinstance(item, AccountMeta) else AccountMeta(
-                    to_address(item), isinstance(item, Keypair), bool(self._rest["writable"])))
+                    to_address(item, self._rest["name"]), isinstance(item, Keypair), bool(self._rest["writable"])))
         return Instruction(self._program.address, accounts, data)
 
     def _addresses(self, values: Mapping[str, Any]) -> dict[str, Address]:
@@ -166,7 +166,7 @@ class InstructionCall:
 
         for a in self._idl["accounts"]:
             if a["name"] in values:
-                found[a["name"]] = to_address(values[a["name"]])
+                found[a["name"]] = to_address(values[a["name"]], a["name"])
             elif "address" in a:
                 found[a["name"]] = Address(a["address"])
         for a in self._idl["accounts"]:
@@ -238,7 +238,7 @@ class AccountType:
         """Read the account at ``address``."""
         account = self._program.chain.account(address)
         if account is None:
-            raise LookupError(f"there is no account at {to_address(address)}")
+            raise LookupError(f"there is no {self.name} at {to_address(address)}")
         if account.owner != self._program.address or account.data[:8] != self.discriminator:
             raise ValueError(f"the account at {to_address(address)} is not a {self.name} of {self._program.name}")
         return self.decode(account.data)

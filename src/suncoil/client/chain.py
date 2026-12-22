@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import base64
-import json
 import re
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
@@ -13,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..address import Address
 from ..addresses import TOKEN_PROGRAM
+from ..project import read_idl
 from . import tokens
 from .codec import Record
 from .instructions import Instruction, create_account, transfer
@@ -85,6 +85,30 @@ class Outcome:
     code: int | None = None
 
 
+_REASONS = {
+    "AccountNotFound": "the wallet that pays the fee has no SOL",
+    "InsufficientFundsForFee": "the wallet that pays the fee has not enough SOL",
+    "InsufficientFundsForRent": "an account would hold less SOL than the rent for its size",
+    "ProgramAccountNotFound": "there is no program at this address: is it deployed on this chain?",
+    "UnsupportedProgramId": "there is no program at this address: is it deployed on this chain?",
+    "InvalidProgramForExecution": "there is no program at this address: is it deployed on this chain?",
+    "MissingAccount": "the program uses an account that was not passed to it",
+    "MissingRequiredSignature": "a signature is missing",
+    "BlockhashNotFound": "the transaction is too old: create it again",
+    "ComputationalBudgetExceeded": "the program needs more compute units: add compute_unit_limit(...)",
+    "ProgramFailedToComplete": "the program crashed, or needs more compute units: see the logs",
+}
+
+
+def explain(reason: str) -> str:
+    """A name from Solana, such as ``InsufficientFundsForRent``, in words."""
+    if reason in _REASONS:
+        return _REASONS[reason]
+    if not reason.isidentifier():
+        return reason
+    return "".join(f" {c.lower()}" if c.isupper() else c for c in reason).strip()
+
+
 class Chain(ABC):
     """A Solana chain: ``LocalChain`` or ``Cluster``."""
 
@@ -123,7 +147,8 @@ class Chain(ABC):
 
     @property
     @abstractmethod
-    def slot(self) -> int: ...
+    def slot(self) -> int:
+        """The number of the current slot."""
 
     @abstractmethod
     def _run(self, transaction: Transaction, simulate: bool) -> Outcome: ...
@@ -188,11 +213,12 @@ class Chain(ABC):
         message = outcome.error or "failed"
         place: str | None = None
         logged = [line.removeprefix("Program log: ") for line in outcome.logs if line.startswith("Program log: ")]
-        if failed in self.programs and logged:
-            # Suncoil programs log "bank.py:25: message" before they stop.
-            match = re.match(r"([\w-]+\.py:\d+)(?:, [^:]*)?: (.*)", logged[-1])
-            place = match[1] if match else None
-            message = match[2] if match else logged[-1]
+        # Suncoil programs log "bank.py:25: message" before they stop.
+        match = re.match(r"([\w-]+\.py:\d+)(?:, [^:]*)?: (.*)", logged[-1]) if logged else None
+        if failed in self.programs and match:
+            place, message = match[1], match[2]
+        elif failed in self.programs and outcome.code is not None and logged:
+            message = logged[-1]
         elif outcome.code is not None:
             # Other programs usually log the reason right before they stop.
             steps = re.compile(r"Program \w+ (invoke|consumed|success|failed|return)")
@@ -215,7 +241,7 @@ class Chain(ABC):
         elif isinstance(program, dict):
             idl = program
         else:
-            idl = json.loads(Path(program).read_text(encoding="utf-8"))
+            idl = read_idl(Path(program))
         if wanted is None and not idl.get("address"):
             raise ValueError("the IDL has no address: pass `address=...`")
         loaded = Program(idl, self, wanted or Address(idl["address"]))
@@ -237,6 +263,7 @@ class Chain(ABC):
         return keypair
 
     def transfer(self, source: Keypair, target: AddressLike, lamports: int) -> Receipt:
+        """Send lamports from a wallet to any address."""
         return self.send(transfer(source, target, lamports), signers=[source])
 
     # ---- tokens ----

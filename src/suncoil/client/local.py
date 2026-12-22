@@ -13,7 +13,7 @@ from solders.transaction_metadata import FailedTransactionMetadata, SimulatedTra
 
 from ..address import Address
 from ..addresses import SYSTEM_PROGRAM
-from .chain import AccountInfo, Chain, Outcome
+from .chain import AccountInfo, Chain, Outcome, explain
 from .keys import AddressLike, Keypair, to_address
 from .transactions import Transaction
 from .units import sol
@@ -95,7 +95,7 @@ class LocalChain(Chain):
             failure: Any = result.err()
             inner: Any = getattr(failure, "err", failure)
             code = getattr(inner, "code", None)
-            error = _words(str(inner if code is None else "the program failed"))
+            error = "the program failed" if code is not None else explain(_name(inner))
         return Outcome(list(meta.logs()), meta.compute_units_consumed(), meta.fee(), returned, error, code)
 
     # ---- programs ----
@@ -125,9 +125,8 @@ def _info(account: Account) -> AccountInfo:
     return AccountInfo(account.lamports, Address(bytes(account.owner)), bytes(account.data), account.executable)
 
 
-def _words(text: str) -> str:
-    """``InstructionErrorFieldless.MissingRequiredSignature`` → words."""
-    name = text.rsplit(".", 1)[-1]
-    if not name.isidentifier():
-        return text
-    return "".join(f" {c.lower()}" if c.isupper() else c for c in name).strip()
+def _name(failure: object) -> str:
+    """``InstructionErrorFieldless.MissingRequiredSignature`` without the
+    first part; for errors with details, the name of the class."""
+    text = str(failure).rsplit(".", 1)[-1]
+    return text if text.isidentifier() else type(failure).__name__.removeprefix("TransactionError")

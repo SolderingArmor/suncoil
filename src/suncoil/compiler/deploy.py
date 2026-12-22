@@ -25,6 +25,8 @@ def deploy(path: Path, cluster: str, payer: Path | None, confirmed: bool) -> int
     solana = find_tool("solana")
     if solana is None:
         raise BuildError("`solana` not found: install the Solana CLI (https://solana.com/docs/intro/installation)")
+    if cluster not in _CLUSTERS and "://" not in cluster:
+        raise BuildError(f"unknown cluster `{cluster}`: use {', '.join(_CLUSTERS)} or the URL of an RPC server")
     program = compile_file(path)
     result = build(program, output_folder(path))
     check_toolchain_once(TOOLS_VERSION)
@@ -37,7 +39,7 @@ def deploy(path: Path, cluster: str, payer: Path | None, confirmed: bool) -> int
     url = _CLUSTERS.get(cluster, cluster)
     is_mainnet = "mainnet" in url
     size = result.so_path.stat().st_size
-    print(f"deploying {path.name} ({size:,} bytes) to {cluster} at {address}")
+    print(f"deploying {path.name} ({size:,} bytes) to {cluster} at {address}", flush=True)
     if is_mainnet and not confirmed and not _confirm():
         print("nothing was deployed")
         return 1

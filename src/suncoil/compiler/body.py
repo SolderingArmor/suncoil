@@ -4,6 +4,7 @@ method bodies → typed IR. Part 1 (``frontend``) handles the module level."""
 from __future__ import annotations
 
 import ast
+import builtins
 import difflib
 import hashlib
 from collections.abc import Callable, Iterable, Sequence
@@ -138,8 +139,7 @@ def describe(node: ast.AST) -> str:
 
 
 _INSTEAD = {
-    ast.Raise: "use require(condition, \"message\") to abort",
-    ast.Try: "failures abort the whole transaction; there is nothing to catch",
+    ast.Try: "a failure undoes the whole transaction, so nothing can be caught; check first, with `if`",
     ast.Match: "use if/elif",
     ast.FunctionDef: "define functions at module level",
     ast.Import: "import at the top of the file",
@@ -154,9 +154,9 @@ def suggest(name: str, known: Iterable[str]) -> str | None:
 
 
 def always_returns(body: Sequence[ir.Stmt]) -> bool:
-    """True if every path through ``body`` ends in ``return``."""
+    """True if every path through ``body`` ends in ``return`` or ``raise``."""
     for s in body:
-        if isinstance(s, ir.Return):
+        if isinstance(s, (ir.Return, ir.Raise)):
             return True
         if isinstance(s, ir.If) and always_returns(s.then) and always_returns(s.else_):
             return True
@@ -329,6 +329,8 @@ class BodyChecker:
                 return self.while_(s)
             case ast.For():
                 return self.for_(s)
+            case ast.Raise():
+                return self.raise_(s)
             case ast.Assert():
                 return self.require_condition(s.test, s.msg, s)
             case ast.Break() | ast.Continue():
@@ -883,18 +885,41 @@ class BodyChecker:
 
     def require_condition(self, test: ast.expr, message: ast.expr | None, node: ast.AST) -> ir.Stmt | None:
         """``require(test, "message")`` and ``assert test, "message"``."""
-        if message is None:
-            text = f"failed: {ast.unparse(test)}"
-        elif isinstance(message, ast.Constant) and isinstance(message.value, str):
-            text = message.value
-        else:
-            self.diag.error("SC0409", "the require message must be a string literal", message)
-            return None
-        if not text:
-            self.diag.error("SC0409", "the require message cannot be empty", message or node)
+        text = f"failed: {ast.unparse(test)}" if message is None else self.error_message(message)
+        if text is None:
             return None
         cond = self.bool_expr(test)
         return ir.Require(cond, self.fe.error_for(text), Span.of(node)) if cond is not None else None
+
+    def raise_(self, s: ast.Raise) -> ir.Stmt | None:
+        """``raise ValueError("message")``, with any exception of Python."""
+        call = s.exc
+        is_valid = isinstance(call, ast.Call) and self.is_exception(call.func) and len(call.args) == 1 \
+            and not call.keywords and s.cause is None
+        if not is_valid:
+            self.diag.error("SC0409", "raise takes an exception of Python with a message", s,
+                            hint='for example: raise ValueError("the amount is too large")')
+            return None
+        assert isinstance(call, ast.Call)
+        text = self.error_message(call.args[0])
+        return ir.Raise(self.fe.error_for(text), Span.of(s)) if text is not None else None
+
+    def is_exception(self, node: ast.expr) -> bool:
+        if not isinstance(node, ast.Name) or self.fe.is_global(node.id):
+            return False
+        found = getattr(builtins, node.id, None)
+        return isinstance(found, type) and issubclass(found, Exception)
+
+    def error_message(self, node: ast.expr) -> str | None:
+        """The text of an error. It is part of the program, and has a code."""
+        if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
+            self.diag.error("SC0409", "the message of an error must be a string literal", node,
+                            hint="to see values, print them first: print(f\"...\")")
+            return None
+        if not node.value:
+            self.diag.error("SC0409", "the message of an error cannot be empty", node)
+            return None
+        return node.value
 
     def emit(self, call: ast.Call) -> ir.Stmt | None:
         event_call = call.args[0] if len(call.args) == 1 and not call.keywords else None

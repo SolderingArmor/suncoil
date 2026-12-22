@@ -176,17 +176,31 @@ def _required_fields(i: ir.Instruction, a: ir.AccountParam) -> dict[str, Json]:
     anywhere on the main path fixes them."""
     known: dict[str, Json] = {}
     for s in i.body:
-        if not isinstance(s, ir.Require):
-            continue
-        parts = s.cond.values if isinstance(s.cond, ir.BoolOp) and s.cond.op == "and" else [s.cond]
-        for part in parts:
-            if not isinstance(part, ir.Compare) or part.op is not ir.CompareKind.EQ:
-                continue
+        for part in _equal_values(s):
             for field, value in ((part.left, part.right), (part.right, part.left)):
                 source = _source(value)
                 if isinstance(field, ir.FieldRef) and field.account is a and source is not None:
                     known.setdefault(field.field.name, source)
     return known
+
+
+def _equal_values(s: ir.Stmt) -> list[ir.Compare]:
+    """The comparisons that hold after ``require(a == b, ...)`` or
+    ``if a != b: raise ...``."""
+    if isinstance(s, ir.Require):
+        condition, joined_by, wanted = s.cond, "and", ir.CompareKind.EQ
+    elif isinstance(s, ir.If) and _only_raises(s.then) and not s.else_:
+        condition, joined_by, wanted = s.cond, "or", ir.CompareKind.NE
+    else:
+        return []
+    is_joined = isinstance(condition, ir.BoolOp) and condition.op == joined_by
+    parts = condition.values if isinstance(condition, ir.BoolOp) and is_joined else [condition]
+    return [part for part in parts if isinstance(part, ir.Compare) and part.op is wanted]
+
+
+def _only_raises(body: list[ir.Stmt]) -> bool:
+    leaves = (ir.Return, ir.Break, ir.Continue)
+    return bool(body) and isinstance(body[-1], ir.Raise) and not any(isinstance(s, leaves) for s in _all_statements(body))
 
 
 def _all_statements(body: list[ir.Stmt]) -> Iterator[ir.Stmt]:

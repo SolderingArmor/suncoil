@@ -22,7 +22,7 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --python ${{ matrix.python }}
       - run: uv run mypy
-      - run: uv run pytest tests/compiler tests/test_cli.py tests/test_examples.py tests/client/test_classes.py
+      - run: uv run pytest tests/compiler tests/test_cli.py tests/test_examples.py tests/client/test_classes.py tests/client/test_errors.py
 
   # Builds programs, runs them, and deploys to a local validator.
   programs:

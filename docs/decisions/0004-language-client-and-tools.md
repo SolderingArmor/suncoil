@@ -24,6 +24,11 @@ that cannot be written.
   resizing. Data is stored as Borsh, as in Anchor.
 - **Checks come from parameter types.** Where Suncoil cannot check
   (`AnyAccount`), the name says so.
+- **`raise`, but no `try`.** `raise ValueError("message")` stops a program like
+  `require`, because that is what Python developers write first. The kind of
+  exception is for the reader; clients see the message and its code. A
+  failure undoes the whole transaction on Solana, so `try` could not work as
+  in Python and is rejected.
 - **An escape for everything**: `invoke` for any program, `read`, `write` and
   `resize` for any data, `@rust` for any code.
 - **Python's order of evaluation**, including indexes in assignments. Where

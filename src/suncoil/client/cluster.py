@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import http.client
 import json
 import time
 import urllib.error
@@ -15,7 +16,7 @@ from typing import Any
 from .. import base58
 from ..address import Address
 from ..addresses import CLOCK_SYSVAR
-from .chain import AccountInfo, Chain, Outcome
+from .chain import AccountInfo, Chain, Outcome, explain
 from .keys import AddressLike, Keypair, Signature, to_address
 from .transactions import Transaction
 
@@ -30,12 +31,22 @@ _SECONDS_BETWEEN_SENDING = 2
 
 
 class RpcError(Exception):
-    """The cluster could not answer a request."""
+    """The cluster could not answer a request.
 
-    def __init__(self, message: str, code: int | None = None, data: Any = None) -> None:
+    ``signature`` is set if a transaction was sent and its result is not
+    known: it may have run. Look it up before you send it again."""
+
+    def __init__(self, message: str, code: int | None = None, data: Any = None,
+                 signature: Signature | None = None) -> None:
         super().__init__(message)
+        self.signature = signature
         self.code = code
         self.data = data
+
+
+class TransactionExpired(RpcError):
+    """A transaction was not taken into a block in time, and never will be.
+    It is safe to create it again."""
 
 
 class Cluster(Chain):
@@ -48,6 +59,8 @@ class Cluster(Chain):
     def __init__(self, url: str = "localhost", payer: Keypair | None = None, commitment: str = "confirmed",
                  timeout: float = 60) -> None:
         super().__init__(payer)
+        if url not in URLS and "://" not in url:
+            raise ValueError(f"unknown cluster {url!r}: use {', '.join(URLS)} or the URL of an RPC server")
         self.url = URLS.get(url, url)
         self.commitment = commitment
         self.timeout = timeout
@@ -66,7 +79,9 @@ class Cluster(Chain):
                 if error.code != _TOO_MANY_REQUESTS or wait is None:
                     raise RpcError(f"{method}: {self.url} answered {error.code} {error.reason}") from None
                 time.sleep(wait)
-            except (urllib.error.URLError, TimeoutError) as error:
+            except json.JSONDecodeError:
+                raise RpcError(f"{method}: {self.url} is not a Solana RPC server") from None
+            except (OSError, http.client.HTTPException) as error:
                 raise RpcError(f"{method}: cannot reach {self.url}: {getattr(error, 'reason', error)}") from None
         if "error" in answer:
             problem = answer["error"]
@@ -123,6 +138,8 @@ class Cluster(Chain):
             # The cluster simulates first, and reports a failure this way.
             if isinstance(error.data, dict) and error.data.get("err") is not None:
                 return _outcome(error.data, "logs", "unitsConsumed")
+            if error.code is None:  # no answer, so it may have arrived
+                raise _unknown_result(transaction.signature, str(error)) from None
             raise
         again = {"encoding": "base64", "skipPreflight": True}
         # A blockhash is valid for 150 blocks.
@@ -133,7 +150,7 @@ class Cluster(Chain):
             if found is not None:
                 return _outcome(found["meta"], "logMessages", "computeUnitsConsumed")
             time.sleep(0.5)
-        raise RpcError(f"transaction {signature} was accepted, but its result is not available")
+        raise _unknown_result(transaction.signature, "it is in a block, but the server does not have it yet")
 
     def _wait(self, signature: str, last_block: int | None, send_again: Callable[[], object] | None = None) -> None:
         """Wait until the transaction is in a block, or cannot be any more.
@@ -142,19 +159,27 @@ class Cluster(Chain):
         next_sending = time.monotonic() + _SECONDS_BETWEEN_SENDING
         deadline = time.monotonic() + max(self.timeout, 90)
         reached = ("confirmed", "finalized") if self.commitment != "finalized" else ("finalized",)
+        is_expired = False
         while time.monotonic() < deadline:
-            status = self.request("getSignatureStatuses", [signature])["value"][0]
+            try:
+                status = self.request("getSignatureStatuses", [signature])["value"][0]
+                was_expired, is_expired = is_expired, status is None and last_block is not None and (
+                    self.request("getBlockHeight", {"commitment": "finalized"}) > last_block)
+            except RpcError:  # a short interruption; the transaction is on its way
+                time.sleep(1)
+                continue
             if status is not None and status["confirmationStatus"] in reached:
                 return
-            if status is None and last_block is not None:
-                if self.request("getBlockHeight", self._options()) > last_block:
-                    break
+            # Only after asking twice: the transaction may have run in the
+            # last block that allowed it.
+            if status is None and was_expired:
+                raise TransactionExpired(f"transaction {signature} expired: it did not run, you can send it again")
             if status is None and send_again is not None and time.monotonic() > next_sending:
                 with contextlib.suppress(RpcError):  # the status decides, not this
                     send_again()
                 next_sending = time.monotonic() + _SECONDS_BETWEEN_SENDING
             time.sleep(0.4)
-        raise RpcError(f"transaction {Signature(signature)} was not confirmed in time; it may be safe to send it again")
+        raise _unknown_result(Signature(signature), "it was not confirmed in time")
 
     # ---- programs ----
 
@@ -170,6 +195,11 @@ class Cluster(Chain):
         return generate_idl(program, str(deployed)), deployed
 
 
+def _unknown_result(signature: Signature, reason: str) -> RpcError:
+    return RpcError(f"the result of transaction {signature} is not known: {reason}. It may have run: look it up "
+                    "before you send it again", signature=signature)
+
+
 def _info(value: dict[str, Any]) -> AccountInfo:
     data = base64.b64decode(value["data"][0])
     return AccountInfo(value["lamports"], Address(value["owner"]), data, value["executable"])
@@ -181,9 +211,10 @@ def _outcome(meta: dict[str, Any], logs: str, units: str) -> Outcome:
     error: str | None = None
     code: int | None = None
     if failure is not None:
-        error = json.dumps(failure)
+        # {"InsufficientFundsForRent": {"account_index": 0}}: the name is what counts.
+        error = explain(failure if isinstance(failure, str) else next(iter(failure)))
         if isinstance(failure, dict) and "InstructionError" in failure:
             _, reason = failure["InstructionError"]
             code = reason.get("Custom") if isinstance(reason, dict) else None
-            error = "the program failed" if code is not None else str(reason)
+            error = "the program failed" if code is not None else explain(reason if isinstance(reason, str) else next(iter(reason)))
     return Outcome(meta.get(logs) or [], meta.get(units) or 0, meta.get("fee") or 0, returned, error, code)

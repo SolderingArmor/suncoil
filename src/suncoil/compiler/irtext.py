@@ -115,6 +115,8 @@ def _stmt(s: ir.Stmt) -> str:
             return f"let {s.name}: {s.type} = {_expr(s.value)}"
         case ir.Assign():
             return f"{_expr(s.target)} = {_expr(s.value)}"
+        case ir.Raise():
+            return f"raise error {s.error.code}"
         case ir.Require():
             return f"require {_expr(s.cond)} else error {s.error.code}"
         case ir.Return():

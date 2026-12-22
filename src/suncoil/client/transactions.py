@@ -73,6 +73,7 @@ class Transaction:
 
     @property
     def missing_signers(self) -> list[Address]:
+        """Who still has to sign."""
         return [address for address in self.signers if address not in self.signatures]
 
     @property
@@ -91,6 +92,7 @@ class Transaction:
         return bytes(self.to_solders())
 
     def to_solders(self, allow_unsigned: bool = False) -> VersionedTransaction:
+        """The same transaction for the ``solders`` package."""
         if not allow_unsigned:
             self._check_signed()
         empty = Signature(bytes(64))

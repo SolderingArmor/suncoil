@@ -118,6 +118,9 @@ class BodyWriter:
                 self.emit(f"{self.place(items, mutable=True)[0]}.extend({value}.as_slice()){at(s.span)};")
             case ir.Clear():
                 self.emit(f"{self.place(self.settled(s.items), mutable=True)[0]}.clear();")
+            case ir.Raise():
+                message = string(f"{place_name(s.span)}: {s.error.message}")
+                self.emit(f"return Err(rt::fail(rt::err({s.error.code}), {message}));")
             case ir.Require():
                 message = string(f"{place_name(s.span)}: {s.error.message}")
                 self.emit(f"rt::require({self.bare(s.cond)}, {s.error.code}, {message})?;")

@@ -20,7 +20,7 @@ except ImportError as error:
 
 from ..address import Address
 from .chain import AccountInfo, Chain, Receipt, TransactionFailed
-from .cluster import Cluster, RpcError
+from .cluster import Cluster, RpcError, TransactionExpired
 from .codec import Record
 from .instructions import (
     AccountMeta, Instruction, compute_unit_limit, compute_unit_price, create_account, memo, transfer,
@@ -38,6 +38,6 @@ PublicKey = Address
 __all__ = [
     "AccountInfo", "AccountMeta", "AccountType", "Address", "Chain", "Cluster", "Instruction", "Keypair",
     "LAMPORTS_PER_SOL", "LocalChain", "LookupTable", "MintInfo", "Program", "PublicKey", "Receipt", "Record",
-    "RpcError", "Signature", "TokenAccountInfo", "Transaction", "TransactionFailed", "compute_unit_limit",
-    "compute_unit_price", "create_account", "memo", "sol", "to_sol", "token_address", "transfer",
+    "RpcError", "Signature", "TokenAccountInfo", "Transaction", "TransactionExpired", "TransactionFailed",
+    "compute_unit_limit", "compute_unit_price", "create_account", "memo", "sol", "to_sol", "token_address", "transfer",
 ]

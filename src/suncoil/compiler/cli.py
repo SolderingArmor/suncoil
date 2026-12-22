@@ -11,7 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from ..project import ProjectError, default_program, ensure_program_keypair, find_root
+from ..project import ProjectError, default_program, ensure_program_keypair, find_root, read_idl
 from . import ir
 from .build import TOOLS_VERSION, BuildError, build, emit, output_folder
 from .diagnostics import CompileError
@@ -46,7 +46,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {error}", file=sys.stderr)
         return BUILD_ERROR
     except OSError as error:
-        print(f"error: cannot read {error.filename}: {error.strerror}", file=sys.stderr)
+        print(f"error: {error.filename or 'the system'}: {error.strerror or error}", file=sys.stderr)
         return USAGE_ERROR
 
 
@@ -172,7 +172,7 @@ def write_client(args: argparse.Namespace) -> int:
     """From a program, or from the IDL (``.json``) of any Anchor program."""
     path = _program_path(args)
     if path.suffix == ".json":
-        idl: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+        idl = read_idl(path)
         name = str(idl["metadata"]["name"])
     else:
         idl, name = generate_idl(compile_file(path), str(ensure_program_keypair(path))), path.stem

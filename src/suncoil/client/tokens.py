@@ -11,6 +11,7 @@ from .instructions import AccountMeta, Instruction
 from .keys import AddressLike, to_address
 
 MINT_SIZE = 82
+TOKEN_ACCOUNT_SIZE = 165
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,9 @@ class MintInfo:
 
     @classmethod
     def decode(cls, data: bytes) -> MintInfo:
+        """Read the data of a mint."""
+        if len(data) < MINT_SIZE or len(data) == TOKEN_ACCOUNT_SIZE:
+            raise ValueError("this account is not a mint")
         supply = int.from_bytes(data[36:44], "little")
         return cls(supply, data[44], _optional_address(data, 0), _optional_address(data, 46))
 
@@ -38,6 +42,9 @@ class TokenAccountInfo:
 
     @classmethod
     def decode(cls, data: bytes) -> TokenAccountInfo:
+        """Read the data of a token account."""
+        if len(data) < TOKEN_ACCOUNT_SIZE:
+            raise ValueError("this is not a token account")
         return cls(Address(data[:32]), Address(data[32:64]), int.from_bytes(data[64:72], "little"))
 
 
