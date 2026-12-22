@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import keyword
 import re
 from pathlib import Path
@@ -20,7 +21,7 @@ dependencies = []
 [dependency-groups]
 dev = ["suncoil[test]", "mypy"]
 
-[tool.suncoil]
+{source}[tool.suncoil]
 program = "{module}.py"
 
 [tool.mypy]
@@ -28,6 +29,12 @@ strict = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+"""
+
+SOURCE = """\
+[tool.uv.sources]
+suncoil = {{ path = {path}, editable = true }}  # this computer's copy
+
 """
 
 GITIGNORE = """\
@@ -42,7 +49,7 @@ target/
 README = """\
 # {name}
 
-A Solana program written with [Suncoil](https://pypi.org/project/suncoil/).
+A Solana program written in Python with Suncoil.
 
 ```bash
 uv run suncoil check     # find mistakes
@@ -57,6 +64,15 @@ def templates_folder() -> Path:
     """The example programs: packaged as templates, or in the repository."""
     packaged = _PACKAGE / "templates"
     return packaged if packaged.is_dir() else _PACKAGE.parents[1] / "examples"
+
+
+def source_setting() -> str:
+    """Where a new project finds Suncoil: in the repository that this command
+    runs from, or (the setting is empty) in the package index."""
+    repository = _PACKAGE.parents[1]
+    if not (repository / "pyproject.toml").is_file() or (_PACKAGE / "templates").is_dir():
+        return ""
+    return SOURCE.format(path=json.dumps(str(repository), ensure_ascii=False))
 
 
 def template_names() -> list[str]:
@@ -79,7 +95,7 @@ def create(name: str, template: str, parent: Path) -> Path:
     # The test refers to the program by its file name.
     test_text = test.read_text(encoding="utf-8").replace(f"{template}.py", f"{module}.py")
     files = {
-        "pyproject.toml": PYPROJECT.format(name=name, module=module),
+        "pyproject.toml": PYPROJECT.format(name=name, module=module, source=source_setting()),
         ".gitignore": GITIGNORE,
         "README.md": README.format(name=name),
         f"{module}.py": source.read_text(encoding="utf-8"),

@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import ast
+import os
 import re
 from pathlib import Path
 
 import pytest
+import reference
 
 from suncoil.client import LocalChain
 from suncoil.compiler.build import find_cargo_build_sbf
@@ -14,14 +16,18 @@ from suncoil.compiler.frontend import compile_source
 
 ROOT = Path(__file__).resolve().parents[1]
 GUIDE = ROOT / "docs/GUIDE.md"
-BLOCKS = [(path.name, block) for path in (ROOT / "README.md", GUIDE)
+TUTORIAL = ROOT / "docs/TUTORIAL.md"
+COOKBOOK = ROOT / "docs/COOKBOOK.md"
+RUST_FILE = "pub fn square_root(value: u64) -> Result<u64, ProgramError> { Ok(value) }"
+BLOCKS = [(path.name, block) for path in (ROOT / "README.md", GUIDE, TUTORIAL, COOKBOOK)
           for block in re.findall(r"```python\n(.*?)```", path.read_text(encoding="utf-8"), re.DOTALL)]
 
 
 @pytest.mark.parametrize("block", [b for _, b in BLOCKS], ids=[f"{n}-{i}" for i, (n, _) in enumerate(BLOCKS)])
-def test_code_is_valid(block: str) -> None:
+def test_code_is_valid(block: str, tmp_path: Path) -> None:
     if "@instruction" in block:
-        compile_source(block, "example.py")
+        (tmp_path / "math.rs").write_text(RUST_FILE)
+        compile_source(block, str(tmp_path / "example.py"))
     else:
         ast.parse(block)
 
@@ -41,12 +47,63 @@ def test_guide_test_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chain:
     run(chain)
 
 
+def _tutorial_steps() -> list[tuple[str, str]]:
+    """Each test of the tutorial, with the program that is above it."""
+    steps: list[tuple[str, str]] = []
+    program = ""
+    for name, block in BLOCKS:
+        if name != TUTORIAL.name:
+            continue
+        if "@instruction" in block:
+            program = block
+        elif "def test_" in block:
+            steps.append((program, block))
+    return steps
+
+
+@pytest.mark.skipif(find_cargo_build_sbf() is None, reason="cargo-build-sbf not installed")
+@pytest.mark.parametrize("step", range(4))
+def test_tutorial(step: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chain: LocalChain) -> None:
+    steps = _tutorial_steps()
+    assert len(steps) == 4
+    program, test = steps[step]
+    (tmp_path / "piggy.py").write_text(program)
+    monkeypatch.chdir(tmp_path)
+    names: dict[str, object] = {}
+    exec(test, names)
+    (run,) = [value for name, value in names.items() if name.startswith("test_")]
+    assert callable(run)
+    run(chain)
+
+
+def test_reference_is_up_to_date() -> None:
+    text = reference.render()
+    if os.environ.get("SUNCOIL_UPDATE_GOLDEN"):
+        reference.REFERENCE.write_text(text, encoding="utf-8")
+    assert reference.REFERENCE.read_text(encoding="utf-8") == text, "SUNCOIL_UPDATE_GOLDEN=1 updates it"
+
+
+def test_reference_has_every_error() -> None:
+    runtime = (ROOT / "src/suncoil/runtime/src/errors.rs").read_text(encoding="utf-8")
+    assert {int(code) for code in re.findall(r"pub const \w+: u32 = (\d+)", runtime)} == set(reference.RUNTIME_ERRORS)
+    compiler = "".join(p.read_text(encoding="utf-8") for p in (ROOT / "src/suncoil/compiler").glob("*.py"))
+    assert set(re.findall(r"\bSC0\d{3}\b", compiler)) == set(reference.COMPILE_ERRORS)
+
+
+def _sections(text: str) -> set[str]:
+    headings = re.findall(r"^#+ (.*)$", text, re.MULTILINE)
+    return {re.sub(r"[^\w -]", "", heading.lower()).replace(" ", "-") for heading in headings}
+
+
 def test_links() -> None:
-    """Links between files, and to sections of the guide, lead somewhere."""
-    for path in [ROOT / "README.md", *(ROOT / "docs").rglob("*.md")]:
+    """Links between files, and to sections, lead somewhere."""
+    for path in [ROOT / "README.md", ROOT / "examples/README.md", *(ROOT / "docs").rglob("*.md")]:
         text = path.read_text(encoding="utf-8")
         for link in re.findall(r"\]\(([^)#\s]+)(?:#[^)]*)?\)", text):
             assert "://" in link or (path.parent / link).exists(), f"{path.name}: {link}"
-    guide = GUIDE.read_text(encoding="utf-8")
-    sections = {re.sub(r"[^\w -]", "", s.lower()).replace(" ", "-") for s in re.findall(r"^#+ (.*)$", guide, re.MULTILINE)}
-    assert set(re.findall(r"\]\(#([^)]+)\)", guide)) <= sections
+        assert set(re.findall(r"\]\(#([^)]+)\)", text)) <= _sections(text), path.name
+
+
+def test_examples_are_listed() -> None:
+    index = (ROOT / "examples/README.md").read_text(encoding="utf-8")
+    assert {p.name for p in (ROOT / "examples").glob("*.py")} == set(re.findall(r"\]\((\w+\.py)\)", index))

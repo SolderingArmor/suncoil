@@ -36,16 +36,20 @@ Read before working:
   `rustbody.py` (Rust), `idl.py`, `typescript.py` with `client_runtime.ts`,
   `build.py`, `cli.py`. The compiler must not need any package.
 - The user-facing API is `src/suncoil/__init__.py` (in programs) and
-  `src/suncoil/client/` (tests, scripts). Document changes in `docs/GUIDE.md`,
-  whose code is tested.
+  `src/suncoil/client/` (tests, scripts). Document changes in `docs/GUIDE.md`.
+  All code in README, `docs/GUIDE.md`, `docs/TUTORIAL.md` and
+  `docs/COOKBOOK.md` is tested. `docs/REFERENCE.md` is generated from
+  docstrings and `tests/reference.py`, which also explains every error code.
 - Runtime crate: `src/suncoil/runtime/` (`suncoil-rt`), copied into every
   generated crate. Test it with `cargo test` there. Dependency changes
   update its `Cargo.lock`, which pins every generated build.
 - Every example in `examples/` has golden IR and Rust files in
-  `tests/compiler/golden/`, a test in `examples/tests/`, and must pass
-  `mypy --strict`. `suncoil new` uses the examples as templates.
-- `SUNCOIL_UPDATE_GOLDEN=1 uv run pytest tests/compiler` accepts new golden
-  files; review their diff.
+  `tests/compiler/golden/`, a test in `examples/tests/`, a line in
+  `examples/README.md`, and must pass `mypy --strict`. `suncoil new` uses the examples as templates.
+- `SUNCOIL_UPDATE_GOLDEN=1 uv run pytest tests/compiler tests/test_docs.py`
+  accepts new golden files and updates the reference; review their diff.
+- An error says what is wrong, where, and what to do. Users never see a
+  traceback of the compiler.
 - Every diagnostic has a test in `tests/compiler/test_diagnostics.py`.
 
 ## Next step

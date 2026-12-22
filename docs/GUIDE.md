@@ -9,7 +9,8 @@ More complete programs are in [examples/](../examples/), each with tests.
 - [Values](#values)
 - [SOL](#sol) and [tokens](#tokens)
 - [Other programs](#other-programs)
-- [Events, logs and errors](#events-logs-and-errors)
+- [Events and logs](#events-and-logs)
+- [Errors](#errors)
 - [Tests](#tests)
 - [Clients](#clients)
 - [Deploy](#deploy)
@@ -17,14 +18,29 @@ More complete programs are in [examples/](../examples/), each with tests.
 
 ## Start
 
-You need Python 3.11 or newer and the
-[Solana CLI](https://solana.com/docs/intro/installation).
+New to Solana? The [tutorial](TUTORIAL.md) explains everything step by step.
+
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/) and the
+[Solana CLI](https://solana.com/docs/intro/installation). Suncoil is not in
+the Python package index yet: install it from its repository. In the folder
+with this repository:
 
 ```bash
-suncoil new bank --template vault   # or counter, coin, escrow, multisig, voting
+uv tool install --editable ".[test]"
+suncoil doctor                      # is everything there?
+```
+
+Then, anywhere:
+
+```bash
+suncoil new bank --template vault   # or another one of the examples
 cd bank
 uv run suncoil test
 ```
+
+The templates are the [examples](../examples/README.md). The
+[cookbook](COOKBOOK.md) has short solutions for common tasks, the
+[reference](REFERENCE.md) every function and every error.
 
 | Command | What it does |
 |---|---|
@@ -285,7 +301,7 @@ def square_root(value: u64) -> u64: ...
 
 `math.rs` then has `pub fn square_root(value: u64) -> Result<u64, ProgramError>`.
 
-## Events, logs and errors
+## Events and logs
 
 ```python
 from suncoil import Address, Signer, emit, event, instruction, u64
@@ -302,6 +318,32 @@ def pay(who: Signer, amount: u64) -> None:
     print(f"paying {amount}")
     emit(Paid(who=who.key, amount=amount))
 ```
+
+## Errors
+
+`require(condition, "message")`, `assert condition, "message"` and `raise` with
+any exception of Python stop the program:
+
+```python
+from suncoil import instruction, require, u64
+
+
+@instruction
+def order(count: u64) -> None:
+    require(count > 0, "order something")
+    if count > 100:
+        raise ValueError("we do not have that many")
+```
+
+A failure undoes everything the transaction did, in all programs. So there is
+no `try` in programs: check first, with `if`. What Suncoil checks by itself
+fails in the same way: numbers that get too large or negative, division by
+zero, an index outside a list, a full list, `None` where a value is needed, and
+accounts that are not what their parameter says.
+
+The message must be fixed text, because clients know it from the program's IDL.
+To see values, `print` them first; the logs are part of the error. Each
+message has a code, from 6000 on, in the order of the program.
 
 Failures say what happened and where:
 
@@ -420,7 +462,7 @@ pays and is the only one that can upgrade the program.
   enough.
 - Text and lists need a maximum size, because an account's size is fixed when
   it is created.
-- Not available: floating-point numbers, inheritance, exceptions, dicts (use
+- Not available: floating-point numbers, inheritance, `try`, dicts (use
   one account per key, found by its seeds), enums whose variants hold values,
   and optional accounts (use a list of accounts).
 - Programs do not run as plain Python; tests run the compiled program.

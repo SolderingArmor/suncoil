@@ -1,0 +1,543 @@
+# Cookbook
+
+Short programs for common tasks. All of them compile as they are; copy what
+you need. New here? Start with the [tutorial](TUTORIAL.md).
+
+- [Settings that only an admin changes](#settings-that-only-an-admin-changes)
+- [Hand over ownership safely](#hand-over-ownership-safely)
+- [One account per user](#one-account-per-user)
+- [A list in an account](#a-list-in-an-account)
+- [Split a payment](#split-a-payment)
+- [Percentages](#percentages)
+- [Once a day](#once-a-day)
+- [Keep a secret until later](#keep-a-secret-until-later)
+- [Only holders of a token](#only-holders-of-a-token)
+- [Create a token](#create-a-token)
+- [Tokens held by a program](#tokens-held-by-a-program)
+- [Errors](#errors)
+- [Any number of accounts](#any-number-of-accounts)
+- [Call another Anchor or Suncoil program](#call-another-anchor-or-suncoil-program)
+- [Read data of another program](#read-data-of-another-program)
+- [Pause a program](#pause-a-program)
+- [Add a field later](#add-a-field-later)
+- [Use Rust](#use-rust)
+
+## Settings that only an admin changes
+
+With constant seeds there is one such account for the whole program. The
+first caller becomes the admin, so call `set_up` right after deploying, or fix
+who may do it with `At(...)` as here.
+
+```python
+from typing import Annotated
+
+from suncoil import Address, At, Init, Mut, Payer, Seed, Signer, account, instruction, require, u16
+
+DEPLOYER: Address = Address("7wzPJoUZCdZbCNkgxFrvfHJuzL8pRGFCMGiqEsnjJAJT")  # put your own here
+
+
+@account
+class Settings:
+    admin: Address
+    fee: u16
+
+    def seeds(self) -> tuple[Seed, ...]:
+        return ("settings",)
+
+
+@instruction
+def set_up(admin: Annotated[Payer, At(DEPLOYER)], settings: Init[Settings]) -> None:
+    settings.admin = admin.key
+
+
+@instruction
+def set_fee(admin: Signer, settings: Mut[Settings], fee: u16) -> None:
+    require(settings.admin == admin.key, "only the admin can do this")
+    require(fee <= 1000, "at most 10 %")
+    settings.fee = fee
+```
+
+## Hand over ownership safely
+
+In two steps, so that a mistyped address does not lock everybody out.
+
+```python
+from suncoil import Address, Init, Mut, Payer, Signer, account, instruction, require
+
+
+@account
+class Shop:
+    owner: Address
+    next_owner: Address | None
+
+
+@instruction
+def open(owner: Payer, shop: Init[Shop]) -> None:
+    shop.owner = owner.key
+
+
+@instruction
+def offer_to(owner: Signer, shop: Mut[Shop], next_owner: Address) -> None:
+    require(shop.owner == owner.key, "not your shop")
+    shop.next_owner = next_owner
+
+
+@instruction
+def take_over(next_owner: Signer, shop: Mut[Shop]) -> None:
+    require(shop.next_owner == next_owner.key, "the shop was not offered to you")
+    shop.owner = next_owner.key
+    shop.next_owner = None
+```
+
+## One account per user
+
+This is what a `dict` is in other programs: the seeds are the key.
+`InitIfNeeded` creates the account when it is used for the first time.
+
+```python
+from suncoil import Address, InitIfNeeded, Payer, Seed, account, instruction, u64
+
+
+@account
+class Score:
+    player: Address
+    points: u64
+
+    def seeds(self) -> tuple[Seed, ...]:
+        return ("score", self.player)
+
+
+@instruction
+def play(player: Payer, score: InitIfNeeded[Score]) -> None:
+    score.player = player.key
+    score.points += 10
+```
+
+`program.Score.get(player=alice)` reads one of them, and `program.Score.all()`
+all.
+
+## A list in an account
+
+```python
+from typing import Annotated
+
+from suncoil import Address, Init, Max, Mut, Payer, Signer, account, instruction, require, u64
+
+
+@account
+class Team:
+    captain: Address
+    members: Annotated[list[Address], Max(20)]
+
+
+@instruction
+def found(captain: Payer, team: Init[Team]) -> None:
+    team.captain = captain.key
+
+
+@instruction
+def add(captain: Signer, team: Mut[Team], member: Address) -> None:
+    require(team.captain == captain.key, "not your team")
+    require(member not in team.members, "already in the team")
+    team.members.append(member)
+
+
+@instruction
+def remove(captain: Signer, team: Mut[Team], position: u64) -> None:
+    """The last member takes the free place."""
+    require(team.captain == captain.key, "not your team")
+    team.members[position] = team.members[len(team.members) - 1]
+    team.members.pop()
+```
+
+For more than some hundred entries, use one account per entry.
+
+## Split a payment
+
+```python
+from suncoil import Mut, Signer, Wallet, instruction, transfer_lamports, u64
+
+
+@instruction
+def pay(buyer: Mut[Signer], seller: Mut[Wallet], artist: Mut[Wallet], price: u64) -> None:
+    for_artist = price // 20  # 5 %
+    transfer_lamports(buyer, artist, for_artist)
+    transfer_lamports(buyer, seller, price - for_artist)
+```
+
+Compute the last part as the rest, so that nothing is lost when rounding. In
+a real shop, also check who `seller` and `artist` are: the buyer
+chooses the accounts.
+
+## Percentages
+
+There are no floating-point numbers. Use hundredths of a percent ("basis
+points"), multiply first, and use `u128` in between.
+
+```python
+from suncoil import instruction, u16, u64, u128
+
+
+def share(amount: u64, basis_points: u16) -> u64:
+    """``basis_points`` of 10,000: 250 is 2.5 %."""
+    return u64(u128(amount) * u128(basis_points) // 10_000)
+
+
+@instruction
+def fee(amount: u64) -> u64:
+    return share(amount, 250)
+```
+
+## Once a day
+
+```python
+from suncoil import Address, InitIfNeeded, Payer, Seed, account, i64, instruction, now, require, u64
+
+DAY: i64 = 86_400
+
+
+@account
+class Reward:
+    user: Address
+    last: i64
+    points: u64
+
+    def seeds(self) -> tuple[Seed, ...]:
+        return ("reward", self.user)
+
+
+@instruction
+def claim(user: Payer, reward: InitIfNeeded[Reward]) -> None:
+    require(now() >= reward.last + DAY, "come back tomorrow")
+    reward.user = user.key
+    reward.last = now()
+    reward.points += 1
+```
+
+## Keep a secret until later
+
+Everything on the chain is public. To play rock, paper, scissors, store a hash
+first, and the move when both players have chosen. The random `salt` keeps
+others from trying all moves.
+
+```python
+from typing import Annotated
+
+from suncoil import (
+    Address, Exactly, Init, Mut, Payer, Signer, account, instruction, require, sha256, u8,
+)
+
+
+@account
+class Move:
+    player: Address
+    hidden: Annotated[bytes, Exactly(32)]
+    shown: u8 | None
+
+
+@instruction
+def choose(player: Payer, move: Init[Move], hidden: Annotated[bytes, Exactly(32)]) -> None:
+    move.player = player.key
+    move.hidden = hidden
+
+
+@instruction
+def show(player: Signer, move: Mut[Move], choice: u8, salt: Annotated[bytes, Exactly(32)]) -> None:
+    require(move.player == player.key, "not your move")
+    require(sha256(player.key, choice, salt) == move.hidden, "this is not what you chose")
+    move.shown = choice
+```
+
+In Python: `hashlib.sha256(player.address + bytes([choice]) + salt).digest()`.
+
+**Random numbers:** the time or the last block are not random, because
+others can influence or predict them. Use a scheme like this one, or an
+oracle made for it.
+
+## Only holders of a token
+
+```python
+from typing import Annotated
+
+from suncoil import Address, Signer, TokenAccount, instruction, require
+
+MEMBER_TOKEN: Address = Address("So11111111111111111111111111111111111111112")  # put your own here
+
+
+@instruction
+def enter(visitor: Signer, membership: TokenAccount) -> None:
+    require(membership.owner == visitor.key, "not your token account")
+    require(membership.mint == MEMBER_TOKEN, "the wrong token")
+    require(membership.amount > 0, "members only")
+    print("welcome")
+```
+
+All three checks are necessary.
+
+## Create a token
+
+The program itself is the mint authority: only `reward` creates tokens.
+
+```python
+from suncoil import (
+    Address, AnyAccount, Init, Mint, Mut, Payer, Seed, Signer, account, address_of, create_mint, create_token_account,
+    instruction, mint_tokens, require,
+)
+
+
+@account
+class Bakery:
+    owner: Address
+    cookie: Address
+
+    def seeds(self) -> tuple[Seed, ...]:
+        return ("bakery",)
+
+
+@instruction
+def open(owner: Payer, bakery: Init[Bakery], cookie: Mut[Signer]) -> None:
+    """``cookie`` is a new keypair: the address of the token."""
+    create_mint(owner, cookie, address_of(bakery), 6)
+    bakery.owner = owner.key
+    bakery.cookie = cookie.key
+
+
+@instruction
+def reward(owner: Payer, bakery: Bakery, cookie: Mut[Mint], guest: AnyAccount, tokens: Mut[AnyAccount]) -> None:
+    require(bakery.owner == owner.key, "only the baker gives cookies")
+    require(bakery.cookie == cookie.key, "not our cookies")
+    create_token_account(owner, tokens, guest, cookie)
+    mint_tokens(cookie, tokens, bakery, 1_000_000)  # one cookie, with 6 decimals
+```
+
+## Tokens held by a program
+
+A token account can belong to an account of your program. The program then
+signs for it by itself. `tokens` is found with
+`token_address(safe_address, mint)` in the client.
+
+```python
+from suncoil import (
+    Address, AnyAccount, Init, Mint, Mut, Payer, Seed, Signer, TokenAccount, account, address_of, create_token_account,
+    instruction, require, transfer_tokens, u64,
+)
+
+
+@account
+class Safe:
+    owner: Address
+
+    def seeds(self) -> tuple[Seed, ...]:
+        return ("safe", self.owner)
+
+
+@instruction
+def open(owner: Payer, safe: Init[Safe], mint: Mint, tokens: Mut[AnyAccount]) -> None:
+    safe.owner = owner.key
+    create_token_account(owner, tokens, safe, mint)
+
+
+@instruction
+def withdraw(owner: Signer, safe: Safe, tokens: Mut[TokenAccount], target: Mut[TokenAccount], amount: u64) -> None:
+    require(safe.owner == owner.key, "not your safe")
+    require(tokens.owner == address_of(safe), "wrong account")
+    transfer_tokens(tokens, target, safe, amount)
+```
+
+## Errors
+
+`raise` and `require` do the same. Either way the transaction stops, and all
+that it did is undone.
+
+```python
+from suncoil import Mut, Signer, Wallet, instruction, require, transfer_lamports, u64
+
+
+@instruction
+def tip(guest: Mut[Signer], waiter: Mut[Wallet], amount: u64) -> None:
+    require(amount > 0, "the tip is empty")
+    if amount > 1_000_000_000:
+        print(f"tip: {amount}")  # shown with the error
+        raise ValueError("more than one SOL is surely a mistake")
+    transfer_lamports(guest, waiter, amount)
+```
+
+In a script, `TransactionFailed` has the parts of the error:
+
+```python
+from suncoil.client import Cluster, Keypair, RpcError, TransactionExpired, TransactionFailed
+
+cluster = Cluster("devnet", payer=Keypair.load())
+bar = cluster.load("bar.py")
+try:
+    bar.tip(guest=cluster.payer, waiter=Keypair(), amount=5_000_000_000)
+except TransactionFailed as error:  # a program said no; nothing has changed
+    print(error.message)  # more than one SOL is surely a mistake
+    print(error.place, error.code, error.logs)
+except TransactionExpired:  # it never ran: you can try again
+    print("try again")
+except RpcError as error:  # no connection, or no answer
+    if error.signature is not None:
+        print("it may have run, look it up first:", error.signature)
+```
+
+## Any number of accounts
+
+```python
+from suncoil import AnyAccount, Mut, Signer, instruction, require, transfer_lamports, u64
+
+
+@instruction
+def pay_all(payer: Mut[Signer], amount: u64, people: list[Mut[AnyAccount]]) -> None:
+    require(len(people) > 0, "nobody to pay")
+    for person in people:
+        transfer_lamports(payer, person, amount)
+```
+
+In the client: `program.pay_all(payer=alice, amount=5, people=[bob, carol])`.
+A transaction has room for about 30 accounts; with a `LookupTable`, for more.
+
+## Call another Anchor or Suncoil program
+
+The instruction is selected by `discriminator("global:<name>")`. Then come
+its accounts and arguments, in the order of its declaration.
+
+```python
+from typing import Annotated
+
+from suncoil import Address, AnyAccount, At, Mut, Program, Signer, discriminator, instruction, invoke, u64
+
+COUNTER: Address = Address("7wzPJoUZCdZbCNkgxFrvfHJuzL8pRGFCMGiqEsnjJAJT")  # the program you call
+
+
+@instruction
+def add_ten(authority: Signer, counter: Mut[AnyAccount], program: Annotated[Program, At(COUNTER)]) -> None:
+    amount: u64 = 10
+    invoke(program, accounts=[authority, counter], data=(discriminator("global:increment"), amount))
+```
+
+Without `At(...)`, the caller could pass a program of their own.
+
+## Read data of another program
+
+`read(account, offset, type)`. Data of Anchor and Suncoil programs starts with
+8 bytes that name the type; then the fields follow each other.
+
+```python
+from suncoil import Address, AnyAccount, discriminator, instruction, owner_of, read, require, u64
+
+COUNTER: Address = Address("7wzPJoUZCdZbCNkgxFrvfHJuzL8pRGFCMGiqEsnjJAJT")  # the program that owns the data
+COUNTER_TYPE: u64 = 0x197CFDBCF504B0FF
+
+
+@instruction
+def is_popular(counter: AnyAccount) -> bool:
+    require(owner_of(counter) == COUNTER, "not data of the counter program")
+    require(read(counter, 0, u64) == COUNTER_TYPE, "not a counter")
+    count = read(counter, 8 + 32, u64)  # after the type and an Address
+    return count > 100
+```
+
+`COUNTER_TYPE` comes from the name of the type:
+`int.from_bytes(hashlib.sha256(b"account:Counter").digest()[:8], "little")`.
+
+Always check the owner: anyone can create an account with any data.
+
+## Pause a program
+
+```python
+from suncoil import Address, Init, Mut, Payer, Seed, Signer, account, instruction, require
+
+
+@account
+class Switch:
+    admin: Address
+    paused: bool
+
+    def seeds(self) -> tuple[Seed, ...]:
+        return ("switch",)
+
+    def require_running(self) -> None:
+        require(not self.paused, "paused for maintenance")
+
+
+@instruction
+def set_up(admin: Payer, switch: Init[Switch]) -> None:
+    switch.admin = admin.key
+
+
+@instruction
+def set_paused(admin: Signer, switch: Mut[Switch], paused: bool) -> None:
+    require(switch.admin == admin.key, "only the admin can do this")
+    switch.paused = paused
+
+
+@instruction
+def work(switch: Switch) -> None:
+    switch.require_running()
+    print("working")
+```
+
+## Add a field later
+
+The size of an account is fixed when it is created, so an `@account` class
+must not change once accounts exist. The simplest way is a second account
+next to the first, with the same seeds and another word:
+
+```python
+from suncoil import Address, InitIfNeeded, Payer, Seed, account, instruction, u64
+
+
+@account
+class Profile:  # exists already: do not change it
+    user: Address
+
+    def seeds(self) -> tuple[Seed, ...]:
+        return ("profile", self.user)
+
+
+@account
+class ProfileExtra:
+    user: Address
+    level: u64
+
+    def seeds(self) -> tuple[Seed, ...]:
+        return ("profile-extra", self.user)
+
+
+@instruction
+def level_up(user: Payer, profile: Profile, extra: InitIfNeeded[ProfileExtra]) -> None:
+    assert profile.user == user.key, "not your profile"
+    extra.user = user.key
+    extra.level += 1
+```
+
+If you expect changes, reserve room from the start:
+`reserved: Annotated[bytes, Exactly(64)]`.
+
+## Use Rust
+
+For what the language does not have. Next to the program, in `math.rs`:
+
+```rust
+use suncoil_rt::ProgramError;
+
+/// The integer square root.
+pub fn square_root(value: u64) -> Result<u64, ProgramError> {
+    Ok(value.isqrt())
+}
+```
+
+```python
+from suncoil import instruction, rust, u64
+
+
+@rust("math.rs")
+def square_root(value: u64) -> u64:
+    raise NotImplementedError
+
+
+@instruction
+def root(value: u64) -> u64:
+    return square_root(value)
+```

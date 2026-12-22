@@ -39,7 +39,7 @@ packages = ["src/suncoil"]
 [tool.pytest.ini_options]
 testpaths = ["tests", "examples"]
 addopts = "--import-mode=importlib"  # test files in different folders can have the same name
-pythonpath = ["tests/backend", "tests/compiler"]
+pythonpath = ["tests", "tests/backend", "tests/compiler"]
 
 [tool.mypy]
 strict = true

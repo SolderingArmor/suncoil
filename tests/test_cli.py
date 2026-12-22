@@ -4,6 +4,7 @@ tests/backend and tests/client."""
 from __future__ import annotations
 
 import json
+import tomllib
 import subprocess
 import sys
 from pathlib import Path
@@ -57,6 +58,27 @@ def test_new_never_overwrites(folder: Path, capsys: pytest.CaptureFixture[str]) 
 def test_no_program(folder: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["check"]) == 2
     assert "which program?" in capsys.readouterr().err
+
+
+def test_new_project_finds_suncoil(folder: Path) -> None:
+    """From a repository: Suncoil is not in the package index."""
+    main(["new", "bank"])
+    settings = tomllib.loads((folder / "bank/pyproject.toml").read_text())
+    assert settings["tool"]["uv"]["sources"]["suncoil"] == {"path": str(ROOT), "editable": True}
+
+
+@pytest.mark.parametrize("arguments, text", [
+    (["check", "missing.py"], "missing.py: No such file"),
+    (["check", "binary.py"], "binary.py is not a text file in UTF-8"),
+    (["client", "wrong.json"], "wrong.json is not an IDL"),
+    (["deploy", "missing.py", "--cluster", "devnett"], "unknown cluster `devnett`"),
+])
+def test_errors_without_traceback(folder: Path, arguments: list[str], text: str,
+                                  capsys: pytest.CaptureFixture[str]) -> None:
+    (folder / "binary.py").write_bytes(b"\xff\xfe")
+    (folder / "wrong.json").write_text("{}")
+    assert main(arguments) != 0
+    assert text in capsys.readouterr().err
 
 
 def test_idl_and_client(folder: Path, capsys: pytest.CaptureFixture[str]) -> None:

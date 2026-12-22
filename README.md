@@ -66,24 +66,37 @@ Linux.
 
 ## Try it
 
-You need Python 3.11+, [uv](https://docs.astral.sh/uv/) and the
-[Solana CLI](https://solana.com/docs/intro/installation). In this repository:
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/) and the
+[Solana CLI](https://solana.com/docs/intro/installation). Suncoil is not in
+the Python package index yet: install it from its repository. In the folder
+with this repository:
 
 ```bash
-uv sync
-uv run suncoil doctor                       # is everything installed?
-uv run suncoil check examples/vault.py
-uv run pytest examples                      # build and test all examples
+uv tool install --editable ".[test]"
+suncoil doctor                      # is everything there?
+```
+
+Then, anywhere:
+
+```bash
+suncoil new bank --template vault   # or another one of the examples
+cd bank
+uv run suncoil test
 ```
 
 ## Documentation
 
-- **Guide: [docs/GUIDE.md](docs/GUIDE.md)**
-- Examples with tests: [examples/](examples/)
-- Design: [docs/DESIGN.md](docs/DESIGN.md)
-- Decisions: [docs/decisions/](docs/decisions/)
-- Prior art and lessons learned: [docs/research/landscape-2026-12.md](docs/research/landscape-2026-12.md)
-- Back-end spike: [spikes/0001-backend](spikes/0001-backend/README.md)
+- **[Tutorial](docs/TUTORIAL.md): your first program, step by step.** No
+  knowledge of Solana needed.
+- [Examples](examples/README.md): ten programs with tests, from a counter to
+  a token swap
+- [Cookbook](docs/COOKBOOK.md): short solutions for common tasks
+- [Guide](docs/GUIDE.md): the whole language, tests, clients, deployment
+- [Reference](docs/REFERENCE.md): every function, and every error with its
+  cause
+
+For contributors: [design](docs/DESIGN.md), [decisions](docs/decisions/),
+[prior art and lessons learned](docs/research/landscape-2026-12.md).
 
 ## License
 
