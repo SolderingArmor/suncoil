@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from . import ir
 from .diagnostics import Span
 from .idioms import is_simple, placed
-from .typed import Literal
+from .typed import Literal, without_none
 from .types import I64, U64, ArrayType, BoolType, IntType, ListType, TextType, ValueType
 
 if TYPE_CHECKING:
@@ -62,12 +62,12 @@ class Texts:
         """The name of the method if ``node`` calls one of text."""
         if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute) or node.func.attr not in _METHODS:
             return None
-        return node.func.attr if isinstance(self.checker.type_of(node.func.value), TextType) else None
+        return node.func.attr if isinstance(without_none(self.checker.type_of(node.func.value)), TextType) else None
 
     def type_of(self, node: ast.Call, name: str) -> ValueType | None:
         """The type of the result of a method. For text, only its kind counts."""
         assert isinstance(node.func, ast.Attribute)
-        t = self.checker.type_of(node.func.value)
+        t = without_none(self.checker.type_of(node.func.value))
         if name in ("count", "index"):
             return U64
         if name == "find":

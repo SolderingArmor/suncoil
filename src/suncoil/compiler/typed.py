@@ -34,6 +34,12 @@ def is_mutable(t: ValueType) -> bool:
     return isinstance(t, StructType)
 
 
+def without_none(t: ValueType | None) -> ValueType | None:
+    """``T`` for ``T | None``: mypy accepts an operation of ``T`` only where
+    the program has checked that the value is not None."""
+    return t.item if isinstance(t, OptionType) else t
+
+
 def has_order(value_type: ValueType) -> bool:
     """True if ``<`` works: numbers, and everything made of bytes, which is
     ordered like in Python, by the first byte that differs."""

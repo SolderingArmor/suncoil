@@ -274,9 +274,15 @@ class Closures:
             return False
         if self.checker.idioms.is_constant(argument):
             return True
+        if isinstance(argument, ast.Attribute) and is_simple(argument):
+            calls = [n for n in ast.walk(body) if isinstance(n, ast.Call)]
+            t = self.checker.type_of(argument)  # a list that no function can put another one in the place of
+            return t is not None and is_mutable(t) and not any(self.checker.called_function(call) for call in calls)
         if not isinstance(argument, ast.Name) or any(isinstance(n, ast.NamedExpr) for arg in args for n in ast.walk(arg)):
             return False
-        return argument.id in self.checker.accounts or is_simple(body)  # an account is never another one
+        # An account, list or struct is the same object wherever it is named.
+        t = self.checker.type_of(argument)
+        return argument.id in self.checker.accounts or is_simple(body) or (t is not None and is_mutable(t))
 
     # ---- nested functions --------------------------------------------------
 

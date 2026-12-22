@@ -276,12 +276,15 @@ class BodyWriter:
         if isinstance(s.items.type, TextType):
             self.for_characters(s)
             return
-        if is_variable(ir.root(s.items)) and not isinstance(s.items, ir.Unwrap):
+        if is_variable(ir.root(s.items)):
             lines: list[str] = []
             pinned = self.pinned(s.items, lines, unchanged=(ir.IntConst, ir.Arg))  # the body can change a variable
             for line in lines:
                 self.emit(line)
-            items = self.place(pinned)[0]
+            if isinstance(pinned, ir.Unwrap):
+                items = f"rt::some({postfix(self.place(pinned.value)[0])}.as_ref()){at(pinned.span)}"
+            else:
+                items = self.place(pinned)[0]
         else:
             self.emit(f"let items = {self.bare(s.items)};")
             items = "items"
@@ -513,7 +516,7 @@ class BodyWriter:
             case ir.Local():
                 return f"l_{e.name}", False
             case ir.Arg():
-                return f"arg_{e.param.name}", False
+                return f"arg_{e.param.name}", e.param.is_changed and not self.is_instruction
             case ir.ConstantList():
                 return list_name(e.name), False
             case ir.FieldRef():
@@ -846,6 +849,7 @@ class BodyWriter:
             return f"native::{f.native}::{native_ident(f.name)}({', '.join(self.bare(v) for v in values)}){at(e.span)}"
         # Evaluate computed arguments before borrowing account data.
         lets: list[str] = []
+        changed: dict[int, ir.Expr] = {}
         args = ["program_id"]
         if e.receiver is not None:
             args += [f"a_{e.receiver.name}"] if f.uses_self_account else []
@@ -855,14 +859,33 @@ class BodyWriter:
                 args.append(f"a_{a.name}")
                 if a.account is not None and isinstance(p := f.params[i], ir.AccountParam) and p.account is not None:
                     args.append(f"&mut *d_{a.name}")
+            elif isinstance(p := f.params[i], ir.DataParam) and p.is_changed:
+                changed[len(args)] = self.changed_place(a, i, lets)
+                args.append("")
             elif isinstance(a, _SIMPLE):
                 args.append(self.expr(a))
             else:
                 lets.append(f"let value_{i} = {self.bare(a)}; ")
                 args.append(f"value_{i}")
+        accounts = [root.account.name for place in changed.values() if isinstance(root := ir.root(place), ir.FieldRef)]
+        for name in sorted({name for name in accounts if accounts.count(name) > 1}):
+            lets.append(f"let d_{name} = &mut *d_{name}; ")  # so that two of its fields can be borrowed
+        for position, place in changed.items():
+            text, is_ref = self.place(place, mutable=True)
+            is_variable_ref = is_ref and isinstance(place, ir.Arg)
+            args[position] = f"&mut *{text}" if is_variable_ref else text if is_ref else f"&mut {text}"
         args += [program_view(kind) for kind in f.programs]
         text = f"{function_name(f)}({', '.join(args)})?"
         return f"{{ {''.join(lets)}{text} }}" if lets else text
+
+    def changed_place(self, e: ir.Expr, number: int, lets: list[str]) -> ir.Expr:
+        """What a function changes: a place whose indexes are evaluated, or
+        a new value in a variable."""
+        if is_variable(ir.root(e)):
+            return self.pinned(e, lets)
+        name = f"value_{number}"
+        lets.append(f"let mut l_{name} = {self.bare(e)}; ")
+        return ir.Local(name, e.type, e.span)
 
     def bare(self, e: ir.Expr) -> str:
         """``e`` in a position that needs no parentheses."""

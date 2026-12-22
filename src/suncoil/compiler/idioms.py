@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, TypeVar
 
 from . import ir
 from .diagnostics import Span
-from .typed import Literal, has_order, is_mutable
+from .typed import Literal, has_order, is_mutable, without_none
 from .types import (
     BOOL, I64, U64, ArrayType, BoolType, EnumType, IntType, ListType, OptionType, TextType, TupleType, ValueType,
 )
@@ -204,7 +204,8 @@ class Idioms:
         if variable is None:
             self.give_up(targets)
             return
-        t = variable.type
+        t = without_none(variable.type)
+        assert t is not None
         if star is not None:
             yield from self.unpack_star(targets, star, name, t, value, s)
             return
@@ -232,7 +233,10 @@ class Idioms:
         """Fails if a list has not as many items as there are names."""
         span = Span.of(node)
         text = f"this list needs {'exactly' if kind is ir.CompareKind.EQ else 'at least'} {count} items"
-        condition = ir.Compare(kind, ir.Length(ir.Local(name, t, span), span), ir.IntConst(count, U64, span), span)
+        variable = self.checker.lookup(name)
+        items = self.checker.plain(ir.Local(name, variable.type if variable is not None else t, span))
+        assert not isinstance(items, Literal)
+        condition = ir.Compare(kind, ir.Length(items, span), ir.IntConst(count, U64, span), span)
         return placed(Step(lambda: ir.Require(condition, self.checker.fe.error_for(text), span)), node)
 
     def unpack_star(
@@ -874,11 +878,12 @@ class Idioms:
             known = [room for room in rooms if room is not None]
             return min(known) if known and len(known) == len(rooms) else None
         items = self.checker.quiet_value(source)
-        if items is not None and isinstance(items.type, TextType):
-            return max(items.type.max, 1)
-        if items is None or not isinstance(items.type, (ListType, ArrayType)):
-            return None
-        return items.type.max if isinstance(items.type, ListType) else items.type.count
+        t = without_none(items.type) if items is not None else None
+        if isinstance(t, TextType):
+            return max(t.max, 1)
+        if isinstance(t, ListType):
+            return t.max
+        return t.count if isinstance(t, ArrayType) else None
 
     @staticmethod
     def is_filter(target: ast.expr, value: ast.expr) -> bool:
@@ -1025,7 +1030,7 @@ class Idioms:
         if isinstance(source, (ast.GeneratorExp, ast.ListComp)) and (t is not None or limit is not None):
             value = self.comprehension(source, t, limit or 0)
         else:
-            value = self.checker.value(source)
+            value = self.checker.known(source)
         if value is None:
             return None
         found = value.type

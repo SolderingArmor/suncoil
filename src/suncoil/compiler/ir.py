@@ -188,6 +188,7 @@ class DataParam:
     type: ValueType
     span: Span
     is_fixed: bool = False
+    is_changed: bool = False  # the function changes this list or struct of its caller
 
 
 @dataclass
@@ -274,7 +275,8 @@ class Function:
         accounts = [p for p in self.params if isinstance(p, AccountParam)]
         if self.self_ is not None:
             accounts.append(self.self_)
-        return bool(self.programs) or any(a.writable for a in accounts)
+        changes_value = any(isinstance(p, DataParam) and p.is_changed for p in self.params)
+        return changes_value or bool(self.programs) or any(a.writable for a in accounts)
 
 
 @dataclass
@@ -884,7 +886,7 @@ Expr = (
     | Compute | Zero | NotEmpty | ViewCall | Join | Padded | EnumNumber | EnumOfNumber | NumberBytes | Hash | FindAddress | Call | IntCall | BinOp | Neg | Invert | Compare | BoolOp | Not | Convert | IfExpr
 )
 
-Place = FieldRef | StructField | Index | Local
+Place = FieldRef | StructField | Index | Local | Unwrap
 """Expressions that can be assigned to."""
 
 

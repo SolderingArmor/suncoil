@@ -670,6 +670,69 @@ def test_idioms(body: str, code: str | None, fragment: str) -> None:
     assert fragment in d.message
 
 
+CHANGING = """
+@struct
+class Point:
+    x: u64
+    def move(self) -> None:
+        self.x += 1
+
+ORIGIN: Point = Point(1)
+
+def add(items: Annotated[list[u64], Max(4)], n: u64) -> None:
+    items.append(n)
+
+def both(items: Annotated[list[u64], Max(4)], others: Annotated[list[u64], Max(4)]) -> u64:
+    items.append(1)
+    return u64(len(others))
+
+def with_account(counter: Mut[Counter], items: Annotated[list[u64], Max(4)]) -> None:
+    items.append(counter.count)
+
+def show(counter: Counter) -> None:
+    {}
+"""
+"""Functions that change a list or struct of their caller."""
+CHANGING_CASES = [
+    ("add(counter.items, 1)", None, ""),
+    ("add(ORIGIN, 1)", "SC0305", "expected list"),
+    ("ORIGIN.move()", "SC0411", "`ORIGIN` cannot be changed, but `ORIGIN.move` changes `self`"),
+    ("small: Annotated[list[u64], Max(2)] = [1]\nadd(small, 1)", "SC0305", "expected list[u64] (at most 4), found list[u64] (at most 2)"),
+    ("x = both(counter.items, counter.items)", "SC0418", "`both` changes `items`, which is also in `others`"),
+    ("a = counter.items\nx = both(counter.items, a)", "SC0418", "`both` changes `items`, which is also in `others`"),
+    ("with_account(counter, counter.items)", "SC0418", "which is also in the account `counter`"),
+    ("a = counter.items\nadd(a, 1)", "SC0411", "`a` is a copy"),
+    ("def g(n: Annotated[list[u64], Max(4)] | None) -> None:\n    if n is not None:\n        n.append(1)\ng(counter.items)",
+     "SC0305", "`g` changes `n`, so it needs exactly"),
+    ("a = counter.items\nadd(counter.items, 1)\nx = a[0]", "SC0422", "`a` is a copy of `counter.items`, which has changed"),
+    ("a: Annotated[list[u64], Max(4)] = [amount, 1]\nb = Point(1)\ncounter.items = a[:]\nb.move()", None, ""),
+    ("points: Annotated[list[Point], Max(4)] = [Point(1), Point(2)]\nfor p in points:\n    p.move()", "SC0411", "`p` is a copy"),
+    ("def f(items: Annotated[list[u64], Max(4)]) -> None:\n    counter.items = items\n    items.append(1)\nf([1])", "SC0411", ""),
+    ("points: Annotated[list[Point], Max(4)] = [Point(1), Point(2)]\ndef f(p: Point, q: Point) -> None:\n    p.x = q.x\nf(points[0], points.pop(0))",
+     "SC0420", "another argument of `f` changes `points`"),
+    ("def f(*n: u64) -> None:\n    n.append(1)\nf(1)", "SC0411", "`n` cannot be changed"),
+    ("def f(n: Annotated[list[u64], Max(4)]) -> None:\n    n = [1]\nf([1])", "SC0410", "cannot assign to parameter"),
+    ("def f(n: Annotated[bytes, Max(4)]) -> None:\n    n += b'a'\nf(b'a')", "SC0410", "cannot assign to parameter"),
+]
+
+
+@pytest.mark.parametrize("body, code, fragment", CHANGING_CASES, ids=[c[0] for c in CHANGING_CASES])
+def test_functions_that_change_arguments(body: str, code: str | None, fragment: str) -> None:
+    source = body_source(body).replace("\nLIMIT:", CHANGING.format("pass") + "\nLIMIT:")
+    if code is None:
+        compile_source(source)
+        return
+    d = one(errors(source))
+    assert d.code == code, d.message
+    assert fragment in d.message
+
+
+def test_change_of_a_list_in_a_read_only_account() -> None:
+    d = one(errors(body_source("pass").replace("\nLIMIT:", CHANGING.format("add(counter.items, 1)") + "\nLIMIT:")))
+    assert d.code == "SC0411"
+    assert "it is read-only" in d.message
+
+
 DEFINITION_CASES = [
     ("def f(x: u64 = 1, y: u64 = 2) -> u64:\n    return x + y\n", None, ""),
     ("def f(x: u64, y: Annotated[list[u64], Max(2)] = []) -> u64:\n    return x\n", "SC0404", "must be a constant"),
@@ -681,7 +744,7 @@ DEFINITION_CASES = [
     ("def f() -> tuple[u64, u64]:\n    return 1, 2\ndef g() -> u64:\n    t = f()\n    return t[2]\n", "SC0306", "must be a number in it"),
     ("@struct\nclass P:\n    a: u64\n    def twice(self) -> u64:\n        return self.a * 2\n", None, ""),
     ("@struct\nclass P:\n    a: u64\n    def a(self) -> u64:\n        return 1\n", "SC0203", "defined more than once"),
-    ("@struct\nclass P:\n    a: u64\n    def set(self) -> None:\n        self.a = 1\n", "SC0411", "cannot be changed"),
+    ("@struct\nclass P:\n    a: u64\n    def set(self) -> None:\n        self.a = 1\n", None, ""),
     ("@struct\nclass P:\n    a: u64\n    def __eq__(self) -> bool:\n        return True\n", "SC0405", "special method"),
     ("@struct\nclass P:\n    a: u64\n    def b(self) -> u64:\n        return self.b()\n", "SC0419", "calls itself"),
     ("@struct\nclass P:\n    a: u64 = 1\n    b: u64\n", "SC0404", "needs a default value"),

@@ -17,7 +17,7 @@ from .diagnostics import Span
 from .idioms import Idioms, Step, placed
 from .texts import CHARACTER, Texts
 from .names import ACCOUNT_INFO, ACTIONS, ADDRESSES, FULL_WIDTH, FUNCTIONS, HASHES, SUNCOIL_NAMES, WRAPPING, Action
-from .typed import Literal, Typed, has_order, is_mutable, is_temporary, shown_name
+from .typed import Literal, Typed, has_order, is_mutable, is_temporary, shown_name, without_none
 from .types import (
     ADDRESS, BOOL, I64, INT_TYPES, U8, U64, AddressType, ArrayType, BoolType, EnumType, IntType, ListType, OptionType,
     StructType, TextType, TupleType, ValueType,
@@ -357,6 +357,8 @@ def path_of(place: ir.Expr) -> PlacePath | None:
     match place:
         case ir.Local():
             return ("", place.name)
+        case ir.Arg():
+            return (f"@{place.param.name}",)
         case ir.FieldRef():
             return (place.account.name, place.field.name)
         case ir.ConstantList():
@@ -389,6 +391,11 @@ def path_of_argument(place: ir.Expr) -> PlacePath:
 def overlaps(a: PlacePath, b: PlacePath) -> bool:
     """True if one of the places may be, or be inside, the other one."""
     return all(x == y or "*" in (x, y) for x, y in zip(a, b))
+
+
+def _any_item(path: PlacePath) -> PlacePath:
+    """``path`` with ``*`` for each index."""
+    return tuple("*" if part.isdigit() else part for part in path)
 
 
 def describe_path(path: PlacePath) -> str:
@@ -769,7 +776,7 @@ class BodyChecker:
         if isinstance(node, ast.Name) and node.id in self.fe.enums and self.fe.visible(node.id):
             enum, span = self.fe.enums[node.id], Span.of(node)
             return ir.ListNew(ArrayType(enum, len(enum.variants)), [ir.EnumConst(v, enum, span) for v in enum.variants], span)
-        value = self.value(node)
+        value = self.known(node)
         if value is None or not isinstance(value.type, TupleType):
             return value
         parts = self.tuple_parts(value)
@@ -1362,21 +1369,30 @@ class BodyChecker:
             self.diag.error("SC0302", f"operator `{_symbol(s.op)}=` is not supported", s,
                             hint="use //= for integer division" if isinstance(s.op, ast.Div) else None)
             return None
-        current: ir.Place | None
+        current: ir.Expr | None
         if isinstance(s.target, ast.Name):
             variable = self.lookup(s.target.id)
-            if variable is None:
+            parameter = self.args.get(s.target.id)
+            grows = isinstance(s.op, ast.Add) and parameter is not None and isinstance(parameter.type, ListType) \
+                and not parameter.type.is_bytes
+            if variable is None and not grows:
                 if s.target.id in self.accounts or s.target.id in self.args:
                     self.check_new_name(s.target.id, s.target)
                 else:
                     self.undefined(s.target)
                 return None
-            current = ir.Local(s.target.id, variable.type, Span.of(s.target))
+            if variable is not None:
+                current = ir.Local(s.target.id, variable.type, Span.of(s.target))
+            else:
+                assert parameter is not None
+                current = ir.Arg(parameter, Span.of(s.target))  # Python adds to the list of the caller
         else:
             current = self.place(s.target)
         if current is None:
             self.report_errors(s.value)
             return None
+        if isinstance(current.type, OptionType):
+            current = ir.Unwrap(current, current.type.item, current.span)
         if op is ir.BinOpKind.ADD and isinstance(current.type, (ListType, TextType)):
             added = self.extension(current.type, s.value, current)
             if added is None or not self.check_mutable(current, s.target):
@@ -1387,7 +1403,7 @@ class BodyChecker:
                 self.check_replaced(path_of(current), s.target)  # `+=` makes a new `bytes`
             self.changed(current, in_list=is_mutable(current.type))
             return ir.Extend(current, added, Span.of(s))
-        if not isinstance(current.type, IntType):
+        if not isinstance(current.type, IntType) or not isinstance(current, ir.Place):
             self.diag.error("SC0302", f"`{_symbol(s.op)}=` needs an integer, not {current.type}", s.target)
             return None
         new = self.arithmetic(op, current, s.value, s)
@@ -1458,10 +1474,11 @@ class BodyChecker:
             if variable is not None:
                 variable.changes.append(node)
             return True
+        if isinstance(root, ir.Arg) and is_mutable(root.type) and not root.param.is_fixed:
+            root.param.is_changed = True  # it is a list or struct of the caller
+            return True
         if not isinstance(root, ir.FieldRef):
             hint = f"copy it into a local first: `x = {root.param.name}`" if isinstance(root, ir.Arg) else None
-            if isinstance(root, ir.Arg) and root.param.name == "self":
-                hint = "a method of a @struct class only reads it; return the new value, or change it where it is stored"
             self.diag.error("SC0411", f"`{text}` cannot be changed", node, hint=hint)
             return False
         acct = root.account
@@ -1557,7 +1574,7 @@ class BodyChecker:
     def reorder(self, func: ast.Attribute, call: ast.Call) -> ir.Stmt | None:
         """``items.sort()`` and ``items.reverse()``"""
         self.bases.add(func.value)
-        items = self.value(func.value)
+        items = self.known(func.value)
         if items is None:
             return None
         if not isinstance(items.type, (ListType, ArrayType)) or items.type.is_bytes:
@@ -1628,7 +1645,7 @@ class BodyChecker:
 
     def position(self, call: ast.Call, func: ast.Attribute) -> ir.Position | None:
         """``items.index(value)``, and the parts of ``items.count(value)``"""
-        items = self.value(func.value)
+        items = self.known(func.value)
         bound = self.bind(call, func.attr, ["value"])
         if items is None or bound is None:
             return None
@@ -1644,7 +1661,7 @@ class BodyChecker:
     def growing_list(self, node: ast.expr, what: str) -> ir.Expr | None:
         """A list with a ``Max`` size that may be changed here."""
         self.bases.add(node)
-        items = self.value(node)
+        items = self.known(node)
         if items is None:
             return None
         if not isinstance(items.type, ListType) or items.type.is_bytes:
@@ -1868,8 +1885,7 @@ class BodyChecker:
         """The method in ``value.method``, for a struct or Enum variant."""
         if not any(name == func.attr for _, name in self.fe.struct_methods):
             return None
-        t = self.type_of(func.value)
-        t = t.item if isinstance(t, OptionType) else t
+        t = without_none(self.type_of(func.value))
         return self.fe.struct_methods.get((t.name, func.attr)) if isinstance(t, (StructType, EnumType)) else None
 
     def type_of(self, node: ast.expr) -> ValueType | None:
@@ -2066,6 +2082,7 @@ class BodyChecker:
             return None
         bound, call = {**given, **bound}, whole
         args: list[ir.Expr | ir.AccountParam] = []
+        found_at: list[tuple[PlacePath, int, ast.expr]] = []  # places to change, and what had changed before each
         for p in function.params:
             if p.name not in bound:
                 default = self.fe.default_value(function.key, p.name)
@@ -2077,10 +2094,20 @@ class BodyChecker:
             arg = self.account_argument(p, node, text) if isinstance(p, ir.AccountParam) else self.expect(node, p.type)
             if arg is None:
                 return None
+            if isinstance(p, ir.DataParam) and p.is_changed and not isinstance(arg, ir.AccountParam) \
+                    and not self.check_changed_argument(p, arg, node, text):
+                return None
             if isinstance(arg, ir.AccountParam) and arg.account is not None and (arg in args or arg is receiver):
                 self.diag.error("SC0418", f"`{arg.name}` is passed to `{text}` twice", node)
                 return None
             args.append(arg)
+            path = path_of(arg) if not isinstance(arg, ir.AccountParam) else None
+            if path is not None and isinstance(p, ir.DataParam) and p.is_changed:
+                found_at.append((path, len(self.object_changes), node))
+        if not all(self.check_still_there(*found, text) for found in found_at):
+            return None
+        if not self.check_overlap(info, receiver, args, bound, text):
+            return None
         self.take_over_effects(info, receiver, args, call)
         if info.calls_programs:
             self.calls_program(call, *function.programs)
@@ -2088,6 +2115,65 @@ class BodyChecker:
             self.withdraws = True
             self.flow = self.flow.merge(Flow(withdrawn=text))
         return ir.Call(function, receiver, args, Span.of(call))
+
+    def check_changed_argument(self, p: ir.DataParam, arg: ir.Expr, node: ast.expr, text: str) -> bool:
+        """A function changes this argument, so it must get the list or struct
+        itself."""
+        if isinstance(ir.root(arg), (ir.Local, ir.FieldRef, ir.Arg)):
+            self.bases.add(node)
+            return self.check_mutable(arg, node)
+        is_place = isinstance(node, (ast.Name, ast.Attribute)) or (
+            isinstance(node, ast.Subscript) and not isinstance(node.slice, ast.Slice))
+        if not is_place and self.is_fresh(arg):
+            return True  # nobody else sees the change
+        found = self.type_of(node)
+        if found is not None and found != p.type:
+            self.diag.error("SC0305", f"`{text}` changes `{p.name}`, so it needs exactly {p.type}, not {found}", node,
+                            hint="give both the same type")
+        else:
+            self.diag.error("SC0411", f"`{ast.unparse(node)}` cannot be changed, but `{text}` changes `{p.name}`", node,
+                            hint="pass a variable")
+        return False
+
+    def check_still_there(self, path: PlacePath, change_count: int, node: ast.expr, text: str) -> bool:
+        """Python finds the object before it evaluates the other arguments;
+        the program finds it after them, so they must not move it."""
+        for change, _ in self.object_changes[change_count:]:
+            is_replaced = is_inside(path, change.place) and (path != change.place or not change.in_list)
+            if is_replaced:
+                self.diag.error("SC0420", f"another argument of `{text}` changes `{describe_path(change.place)}`, "
+                                          f"which has `{ast.unparse(node)}`", node,
+                                hint="evaluate the other argument first, into a variable")
+                return False
+        return True
+
+    def check_overlap(
+        self, info: FunctionInfo, receiver: ir.AccountParam | None, args: list[ir.Expr | ir.AccountParam],
+        nodes: dict[str, ast.expr], text: str,
+    ) -> bool:
+        """In Python, a function sees its changes of one argument also in
+        another one that is, or contains, the same object."""
+        accounts = {a.name for a in args if isinstance(a, ir.AccountParam)} | ({receiver.name} if receiver is not None else set())
+        pairs = list(zip(info.function.params, args))
+        for p, a in pairs:
+            if isinstance(a, ir.AccountParam) or not isinstance(p, ir.DataParam) or not p.is_changed:
+                continue
+            path = path_of(a)
+            if path is None:
+                continue
+            others = [(q.name, o.place) for q, b in pairs if q is not p and not isinstance(b, ir.AccountParam)
+                      for o in self.origins(b)]
+            same = [origin.place for origin in self.origins(a)]
+            found = next((name for name, other in others for place in [path, *same]
+                          if overlaps(_any_item(place), _any_item(other))), None)
+            if path[0] in accounts or found is not None:
+                other = f"`{found}`" if found is not None else f"the account `{path[0]}`"
+                node = nodes.get(p.name)
+                self.diag.error("SC0418", f"`{text}` changes `{p.name}`, which is also in {other}", node or info.node,
+                                hint="pass only one of them, and what else it needs as numbers" if found is not None else
+                                f"let it change `{path[0]}` directly")
+                return False
+        return True
 
     def take_over_effects(
         self, info: FunctionInfo, receiver: ir.AccountParam | None, args: list[ir.Expr | ir.AccountParam], call: ast.Call,
@@ -2099,12 +2185,18 @@ class BodyChecker:
             accounts["self"] = receiver.name
             if info.reads_bump:
                 self.read_bump(receiver, call)
-        for account, *rest in info.replaces:
-            if account in accounts:
-                self.check_replaced((accounts[account], *rest), call)
-        changes = [replace(c, place=(accounts[c.place[0]], *c.place[1:])) for c in info.changes if c.place[0] in accounts]
+        places: dict[str, PlacePath] = {name: (account,) for name, account in accounts.items()}
         for p, a in zip(info.function.params, args):
-            if not isinstance(a, ir.AccountParam):
+            path = path_of(a) if not isinstance(a, ir.AccountParam) else None
+            if isinstance(p, ir.DataParam) and p.is_changed and path is not None:
+                places[f"@{p.name}"] = path
+        for account, *rest in info.replaces:
+            if account in places:
+                self.check_replaced((*places[account], *rest), call)
+        changes = [replace(c, place=(*places[c.place[0]], *c.place[1:])) for c in info.changes if c.place[0] in places]
+        for p, a in zip(info.function.params, args):
+            is_itself = isinstance(p, ir.DataParam) and p.is_changed  # it sees the changes
+            if not isinstance(a, ir.AccountParam) and not is_itself:
                 self.check_argument_kept(p.name, self.origins(a), changes, info, call)
         for change in changes:
             self.apply_change(change)
@@ -2692,6 +2784,14 @@ class BodyChecker:
                             hint=f"write e.g. `u64({ast.unparse(node)})`")
             return None
         return typed
+
+    def known(self, node: ast.expr) -> ir.Expr | None:
+        """The value of ``node`` for an operation that None does not have.
+        None aborts."""
+        value = self.value(node)
+        plain = self.plain(value) if value is not None else None
+        assert not isinstance(plain, Literal)
+        return plain
 
     def expect(self, node: ast.expr, t: ValueType) -> ir.Expr | None:
         """Check ``node`` and give it type ``t`` (literals adapt)."""
@@ -3423,7 +3523,7 @@ class BodyChecker:
                 tests.append(checked)
             found: ir.Expr = ir.BoolOp("or", tests, span)
         else:
-            items = self.value(right)
+            items = self.known(right)
             if items is None:
                 return None
             if isinstance(items.type, TupleType) and self.tuple_parts(items) is not None:
@@ -3818,7 +3918,7 @@ class BodyChecker:
             return ir.TransactionInfo("count", transaction, [], U64, Span.of(node))
         if isinstance(arg, ast.Attribute) and arg.attr == "accounts" and self.gives_instruction(arg.value):
             return self.instruction_info("account_count", arg.value, [], U64, node)
-        items = self.value(arg)
+        items = self.known(arg)
         if items is None:
             return None
         if isinstance(items.type, TextType):

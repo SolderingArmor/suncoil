@@ -265,7 +265,7 @@ class _Generator:
         loaded: list[ir.AccountParam] = []
         for p in f.params:
             if isinstance(p, ir.DataParam):
-                params.append(f"arg_{p.name}: {rust_type(p.type)}")
+                params.append(f"arg_{p.name}: {'&mut ' if p.is_changed else ''}{rust_type(p.type)}")
                 continue
             params.append(f"mut a_{p.name}: AccountView")
             if p.account is not None:
@@ -348,7 +348,7 @@ class _Generator:
         self.emit("let mut args = rt::Args::new(data);", 1)
         for arg in ix.args:
             place = string(f"argument `{arg.name}`")
-            self.emit(f"let arg_{arg.name}: {rust_type(arg.type)} = args.read().at({place})?;", 1)
+            self.emit(f"let {'mut ' if arg.is_changed else ''}arg_{arg.name}: {rust_type(arg.type)} = args.read().at({place})?;", 1)
         self.emit(f"args.finish().at({string(f'arguments of `{ix.name}`')})?;", 1)
 
     def accounts(self, ix: ir.Instruction) -> None:

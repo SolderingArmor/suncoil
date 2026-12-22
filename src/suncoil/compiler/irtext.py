@@ -64,7 +64,7 @@ def _function(title: str, f: ir.Function) -> list[str]:
     if f.self_ is not None:
         out.append(f"  account {_param(f.self_)}")
     for p in f.params:
-        out.append(f"  account {_param(p)}" if isinstance(p, ir.AccountParam) else f"  arg {p.name}: {p.type}")
+        out.append(f"  account {_param(p)}" if isinstance(p, ir.AccountParam) else f"  arg {p.name}: {'changed ' if p.is_changed else ''}{p.type}")
     if f.programs:
         out.append(f"  calls {', '.join(kind.value for kind in f.programs)}")
     if f.returns is not None:

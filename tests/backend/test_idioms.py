@@ -176,6 +176,36 @@ class Bag:
     def plus(self, *more: u64, times: u64 = 1) -> u64:
         return (self.size + sum(more)) * times
 
+def add_all(items: Annotated[list[u16], Max(5)], n: u8) -> None:
+    if len(items) < 5:
+        items.append(u16(n))
+    items[0] = items[0] // 2
+
+def raise_pair(pair: Pair, by: i64 = 1) -> None:
+    pair.b += by
+
+def raise_first(pairs: Annotated[list[Pair], Max(4)], by: i64 = 5) -> None:
+    raise_pair(pairs[0], by)
+    pairs[0].a = 3
+
+def swap_items(a: Annotated[list[u16], Max(5)], b: Annotated[list[u16], Max(5)]) -> None:
+    a[0], b[0] = b[0], a[0]
+
+def take_last(items: Annotated[list[u16], Max(5)]) -> u16:
+    return items.pop()
+
+def extend_by(items: Annotated[list[u16], Max(5)]) -> None:
+    items += [8]
+
+@struct
+class Counter:
+    total: u64
+    steps: Annotated[list[u64], Max(3)]
+
+    def up(self, by: u64 = 1) -> None:
+        self.total += by
+        self.steps.append(by)
+
 @contextmanager
 def unchanged(state: Mut[State]) -> Iterator[None]:
     before = state.count
@@ -477,6 +507,38 @@ ALL_CASES = {
     "best character": 'best: Annotated[str, Max(4)] = "0"\nfor c in str(x):\n    if c > best:\n        best = c\nreturn i64(ord(best))',
     "text in lists": 'names: Annotated[list[Annotated[str, Max(8)]], Max(4)] = ["b", str(z), "é"]\nnames.sort()\n'
                      'names.sort(key=lambda n: len(n))\nstate.text = "".join(names)\nreturn i64(len(names[0]))',
+    # functions that change what they get
+    "change a list of the caller": "add_all(state.numbers, z)\nadd_all(state.box.items, 3)\nitems = state.numbers[:]\nadd_all(items, 1)\n"
+                                   "return i64(sum(items)) * 100 + i64(len(state.numbers))",
+    "change a struct of the caller": "p = Pair(z, 5)\nraise_pair(p, 3)\nraise_pair(p)\nraise_pair(state.pair, y % 9)\nraise_pair(state.box.pair)\nreturn p.b",
+    "change an item": "raise_pair(state.pairs[1], 4)\nraise_pair(state.pairs[-1])\nraise_pair(state.pairs[u64(z) % 3])\nreturn state.pairs[1].b",
+    "change through two functions": "raise_first(state.pairs, 2)\nlocal = deepcopy(state.pairs)\nraise_first(local)\nreturn local[0].b * 100 + state.pairs[0].b",
+    "change two fields": "swap_items(state.numbers, state.box.items)\na: Annotated[list[u16], Max(5)] = [state.numbers[0], 9]\nb = state.box.items[:]\nswap_items(a, b)\nreturn i64(a[0]) * 10 + i64(b[0])",
+    "changed argument after an index with a call": "raise_pair(state.pairs[state.bump(1) % 2], i64(state.bump(1)) % 7)\nreturn i64(state.count)",
+    "a function that takes and returns": "n = take_last(state.numbers) + take_last(state.numbers)\nreturn i64(n) * 10 + i64(len(state.numbers))",
+    "method that changes a struct": "c = Counter(u64(z), [])\nc.up()\nc.up(5)\nc.up(by=c.total)\nreturn i64(c.total) * 10 + i64(len(c.steps))",
+    "add in place": "extend_by(state.numbers)\nreturn i64(len(state.numbers))",
+    "nested function changes a list": "items = state.numbers[:]\ndef push(n: u16) -> None:\n    items.append(n)\npush(4)\nif z > 5:\n    push(u16(z))\n"
+                                      "return i64(sum(items)) * 10 + i64(len(items))",
+    "lambda changes a list": "last = lambda items: items.pop()\na = last(state.numbers)\nb = last(state.numbers)\nreturn i64(a) * 1000 + i64(b)",
+    "change a new list": "return i64(take_last([1, u16(z)]))",
+    "loop with a function that changes": "for i in range(len(state.pairs)):\n    raise_pair(state.pairs[i], i64(i))\nreturn state.pairs[1].b",
+    "change a list to its end": "for i in range(z % 7):\n    add_all(state.numbers, u8(i))\nreturn 1",
+    "change an optional list": "def push(items: Annotated[list[u16], Max(5)] | None) -> None:\n    if items is not None:\n        items.append(3)\n"
+                               "        items.sort(reverse=True)\nitems: Annotated[list[u16], Max(5)] | None = [1, 2]\npush(items)\npush(None)\n"
+                               "if items is None:\n    return 0\nreturn i64(items[0]) * 10 + i64(len(items))",
+    "loop over an optional list": "m: Annotated[list[u16], Max(5)] | None = state.numbers[:] if z > 3 else None\nif m is None:\n    return -1\n"
+                                  "t: u16 = 0\nfor a in m:\n    t += a % 9\n    if len(m) < 4:\n        m.append(a // 2)\n"
+                                  "m += [7]\ndel m[0]\nm[0] = 1\nif 7 in m:\n    t += u16(m.index(7) + m.count(7))\n"
+                                  "return i64(t + sum(m) + max(m)) + i64(len(sorted(m)) + len([a for a in m]))",
+    "optional text and number": "t: Annotated[str, Max(8)] | None = 'ab' if z > 3 else None\nn: u64 | None = u64(z) if z > 5 else None\n"
+                                "if t is None:\n    return -1\nk = len(t.upper()) + t.count('a')\nfor c in t:\n    k += 1 if c in t else 3\n"
+                                "if n is None:\n    return i64(k)\nn += k\nn *= 2\nreturn i64(n)",
+    "unpack an optional list": "m: Annotated[list[u16], Max(5)] | None = [1, u16(z)]\nif m is None:\n    return 0\na, b = m\nc, *d = m\nreturn i64(a + b * 10 + c) + i64(len(d))",
+    "loop over a changed argument": "def halve(items: Annotated[list[u16], Max(5)]) -> None:\n    for i, item in enumerate(items):\n        items[i] = item // 2\n"
+                                    "halve(state.numbers)\nreturn i64(sum(state.numbers))",
+    "change items of two lists": "def swap(a: Pair, b: Pair) -> None:\n    a.b, b.b = b.b, a.b\nswap(state.pairs[z % 2], state.box.pair)\nreturn state.box.pair.b",
+    "clear a list": "def reset(items: Annotated[list[u16], Max(5)]) -> None:\n    del items[:]\n    items += [1, 2]\n    items[0] = 7\n    items.sort(reverse=True)\nreset(state.numbers)\nreturn i64(state.numbers[0])",
 }
 ARGUMENTS = [(0, 0, 0), (1, -1, 1), (7, 5, 2), (300, -321, 5), (2**64 - 1, 2**63 - 1, 7), (12, -7, 9), (40, 99, 200), (5, 5, 255)]
 
