@@ -1,0 +1,49 @@
+program coin
+
+account Shop  # 49 bytes, PDA
+  seeds (b'shop', self.coin)
+  [0..8] discriminator
+  [8..40] coin: Address
+  [40..48] price: u64
+  [48..49] bump: u8  # implicit
+
+instruction open_shop  # 5403913c4f5d819d
+  account creator: signer [signer, writable, payer]
+  account shop: Shop [writable, init]
+  account coin: signer [signer, writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  arg price: u64
+  require (arg.price > 0u64) else error 6000
+  CreateMint(payer=creator, mint=coin, authority=shop.key, decimals=0u8)
+  shop.coin = coin.key
+  shop.price = arg.price
+
+instruction buy  # 66063d1201daebea
+  account buyer: signer [signer, writable, payer]
+  account shop: Shop [writable]
+  account coin: mint [writable]
+  account tokens: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  arg amount: u64
+  require (shop.coin == coin.key) else error 6001
+  CreateTokenAccount(payer=buyer, account=tokens, owner=buyer, mint=coin)
+  TransferLamports(source=buyer, target=shop, amount=(arg.amount * shop.price):u64)
+  mint_tokens(accounts=[coin, tokens], authority=shop, amount=arg.amount)
+
+instruction sell  # 33e685a4017f83ad
+  account seller: signer [signer, writable]
+  account shop: Shop [writable]
+  account coin: mint [writable]
+  account tokens: token_account [writable]
+  account token_program: token_program [implicit]
+  arg amount: u64
+  require (shop.coin == coin.key) else error 6001
+  burn_tokens(accounts=[tokens, coin], authority=seller, amount=arg.amount)
+  TransferLamports(source=shop, target=seller, amount=(arg.amount * shop.price):u64)
+
+errors
+  6000: 'the price must be positive'
+  6001: 'wrong coin'

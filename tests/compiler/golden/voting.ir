@@ -1,0 +1,87 @@
+program voting
+
+enum Status: DRAFT, OPEN
+
+struct Option
+  name: str (at most 32 bytes)
+  votes: u64
+
+event Voted
+  poll: Address
+  voter: Address
+  option: u8
+
+account Poll  # 518 bytes, PDA
+  seeds (b'poll', self.author, self.id)
+  [0..8] discriminator
+  [8..40] author: Address
+  [40..48] id: u64
+  [48..] question: str (at most 100 bytes)
+  [after] status: Status
+  [after] ends_at: i64
+  [after] options: list[Option] (at most 8)
+  [after] bump: u8  # implicit
+
+account Vote  # 74 bytes, PDA
+  seeds (b'vote', self.poll, self.voter)
+  [0..8] discriminator
+  [8..40] poll: Address
+  [40..72] voter: Address
+  [72..73] option: u8
+  [73..74] bump: u8  # implicit
+
+method Poll.require_open
+  account self: Poll []
+  require (self.status == Status.OPEN) else error 6000
+  require (now() < self.ends_at) else error 6001
+
+instruction create_poll  # b6ab70ee06db0e6e
+  account author: signer [signer, writable, payer]
+  account poll: Poll [writable, init]
+  account system_program: system_program [implicit]
+  arg id: u64
+  arg question: str (at most 100 bytes)
+  arg ends_at: i64
+  require (arg.ends_at > now()) else error 6002
+  poll.author = author.key
+  poll.id = arg.id
+  poll.question = arg.question
+  poll.ends_at = arg.ends_at
+
+instruction add_option  # e596667f630522c4
+  account author: signer [signer]
+  account poll: Poll [writable]
+  arg id: u64
+  arg name: str (at most 32 bytes)
+  require ((poll.author == author.key) and (poll.id == arg.id)) else error 6003
+  require (poll.status == Status.DRAFT) else error 6004
+  Append(items=poll.options, value=Option(name=arg.name, votes=0u64))
+
+instruction open_poll  # 4d1cd54746c10298
+  account author: signer [signer]
+  account poll: Poll [writable]
+  arg id: u64
+  require ((poll.author == author.key) and (poll.id == arg.id)) else error 6003
+  require (Length(value=poll.options) >= 2u64) else error 6005
+  poll.status = Status.OPEN
+
+instruction vote  # e36e9b17887eac19
+  account voter: signer [signer, writable, payer]
+  account poll: Poll [writable]
+  account ballot: Vote [writable, init]
+  account system_program: system_program [implicit]
+  arg option: u8
+  poll.require_open()
+  poll.options[arg.option].votes = (poll.options[arg.option].votes + 1u64):u64
+  ballot.poll = poll.key
+  ballot.voter = voter.key
+  ballot.option = arg.option
+  emit Voted(poll.key, voter.key, arg.option)
+
+errors
+  6000: 'the poll is not open'
+  6001: 'the poll has ended'
+  6002: 'the end is in the past'
+  6003: 'not your poll'
+  6004: 'the poll is already open'
+  6005: 'a poll needs at least two options'

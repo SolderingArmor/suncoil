@@ -3,28 +3,24 @@ building and running is tested in tests/backend)."""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
+from golden_files import PROGRAMS, check_golden
 
 from suncoil.compiler import build as build_mod
 from suncoil.compiler.cli import main
 from suncoil.compiler.frontend import compile_file, compile_source
-from suncoil.compiler.rust import RUNTIME_DIR, crate_name, discriminator, generate, ident, write_crate
+from suncoil.compiler.rust import RUNTIME_DIR, discriminator, generate, write_crate
+from suncoil.compiler.rustnames import crate_name, ident
 
 ROOT = Path(__file__).resolve().parents[2]
-GOLDEN = Path(__file__).resolve().parent / "golden"
-EXAMPLES = sorted((ROOT / "examples").glob("*.py"))
-# Examples, plus test programs whose generated code is worth reviewing in a diff.
-EXAMPLES += [ROOT / "tests/backend/programs/pdas.py"]
 
 
-@pytest.mark.parametrize("path", EXAMPLES, ids=[p.stem for p in EXAMPLES])
+@pytest.mark.parametrize("path", PROGRAMS, ids=[p.stem for p in PROGRAMS])
 def test_examples_match_golden_rust(path: Path) -> None:
-    lib = generate(compile_file(path), path.read_text(), path.name).files["src/lib.rs"]
-    golden = GOLDEN / f"{path.stem}.rs"
-    assert golden.exists(), f"missing golden file; expected:\n{lib}"
-    assert lib == golden.read_text()
+    check_golden(f"{path.stem}.rs", generate(compile_file(path)).files["src/lib.rs"])
 
 
 def test_discriminators_match_anchor() -> None:
@@ -63,9 +59,9 @@ def fn(s: Signer, impl: Mut[type], ref: u64) -> None:
     impl.loop = not impl.loop
 """, "kw.py")
     lib = generate(p).files["src/lib.rs"]
-    assert "pub struct r#type {" in lib
-    assert "pub r#match: u64," in lib
-    assert "let mut l_move: u64 = d_impl.r#match.py_add(arg_ref)?;" in lib
+    assert "r#type {" in lib
+    assert "r#match: u64," in lib
+    assert "let mut l_move: u64 = d_impl.r#match.py_add(arg_ref).at(\"kw.py:11\")?;" in lib
     assert "d_impl.r#loop = !d_impl.r#loop;" in lib
     assert "fn ix_fn(" in lib
 
@@ -86,10 +82,10 @@ def f(s: Signer, a: Mut[A], n: i64) -> None:
     a.y = u8(n) if n > 0 and n < 256 else 0
 """, "e.py")
     lib = generate(p).files["src/lib.rs"]
-    assert "d_a.x = ((arg_n.py_neg()?).py_floordiv(2i64)?).py_sub(d_a.x.py_mod((-3i64))?)?;" in lib
-    assert "d_a.x = (i64::MIN).py_add(arg_n)?;" in lib
-    assert ("d_a.y = if ((arg_n > 0i64) && (arg_n < 256i64)) { rt::convert::<_, u8>(arg_n)? } else { 0u8 };"
-            in lib)
+    plain = re.sub(r'\.at\("e.py:\d+"\)', "", lib)  # every step that can fail names its line
+    assert "d_a.x = arg_n.py_neg()?.py_floordiv(2i64)?.py_sub(d_a.x.py_mod((-3i64))?)?;" in plain
+    assert "d_a.x = i64::MIN.py_add(arg_n)?;" in plain
+    assert "{ rt::convert::<_, u8>(arg_n)? } else { 0u8 };" in plain
 
 
 def test_write_crate_is_self_contained_and_incremental(tmp_path: Path) -> None:
@@ -147,4 +143,4 @@ def f(p: Payer, a: Init[A]) -> None:
     a.n = 1
 ''', "s.py")
     lib = generate(p).files["src/lib.rs"]
-    assert 'f(&[b"a\\x22b\\x5cc".as_slice(), b"\\xc3\\xa9".as_slice(), &s2])' in lib
+    assert 'f(&[b"a\\x22b\\x5cc".as_slice(), b"\\xc3\\xa9".as_slice(), seed_2.as_slice()])' in lib

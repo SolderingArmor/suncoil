@@ -1,0 +1,604 @@
+"""Rust back end, part 2: statements and expressions of a body → Rust.
+
+Shape of the generated code:
+
+- Names are prefixed by kind (``a_`` account view, ``d_`` account data,
+  ``arg_`` argument, ``l_`` local), so Python names never clash with each
+  other, with Rust keywords or with the generator's own temporaries.
+- Anything that can fail ends in ``.at("file.py:line")?``, which logs the
+  Python line before the transaction aborts.
+- Values are ``Copy``. Reading a place (a variable, field or item) copies it.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Callable, Iterator, Sequence
+from typing import Any
+
+from . import ir
+from .diagnostics import Span
+from .rustnames import byte_string, comment, ident, integer, rust_type, string
+from .types import AddressType, ListType
+
+_CHECKED = {
+    ir.BinOpKind.ADD: "py_add", ir.BinOpKind.SUB: "py_sub", ir.BinOpKind.MUL: "py_mul",
+    ir.BinOpKind.FLOORDIV: "py_floordiv", ir.BinOpKind.MOD: "py_mod",
+    ir.BinOpKind.POW: "py_pow", ir.BinOpKind.SHL: "py_shl",
+}
+_INFO = {
+    ir.Info.LAMPORTS: "{}.lamports()",
+    ir.Info.SIZE: "({}.data_len() as u64)",
+    ir.Info.OWNER: "{}.owner()",
+    ir.Info.IS_SIGNER: "{}.is_signer()",
+    ir.Info.IS_WRITABLE: "{}.is_writable()",
+}
+_TOKEN_CALLS = {"transfer": "transfer", "mint": "mint", "burn": "burn", "close": "close"}
+
+_SIMPLE = (ir.IntConst, ir.BoolConst, ir.Local, ir.Arg, ir.EnumConst)
+"""Expressions without effects, failures or borrows."""
+
+
+class SourceLines:
+    """The program's Python source, for comments in the generated code."""
+
+    def __init__(self, sources: dict[str, str]) -> None:
+        self.lines = {file: text.splitlines() for file, text in sources.items()}
+
+    def at(self, span: Span) -> str | None:
+        lines = self.lines.get(span.file, [])
+        return comment(lines[span.line - 1]) if 1 <= span.line <= len(lines) else None
+
+
+class Constants:
+    """Addresses used in the program, as named Rust constants."""
+
+    def __init__(self) -> None:
+        self.names: dict[bytes, str] = {}
+
+    def address(self, value: bytes) -> str:
+        return self.names.setdefault(value, f"ADDRESS_{len(self.names) + 1}")
+
+
+class BodyWriter:
+    """Writes the body of one instruction or function."""
+
+    def __init__(
+        self, source: SourceLines, constants: Constants, loaded: Sequence[ir.AccountParam], is_instruction: bool,
+    ) -> None:
+        self.source = source
+        self.constants = constants
+        self.loaded = loaded  # program accounts, whose data is held in `d_` variables
+        self.is_instruction = is_instruction
+        self.out: list[str] = []
+        self.indent = 1
+
+    def emit(self, line: str) -> None:
+        self.out.append("    " * self.indent + line)
+
+    def body(self, stmts: list[ir.Stmt], indent: int) -> list[str]:
+        self.indent = indent
+        self.block(stmts)
+        return self.out
+
+    # ---- statements --------------------------------------------------------
+
+    def block(self, stmts: list[ir.Stmt]) -> None:
+        for s in stmts:
+            line = self.source.at(s.span)
+            if line:
+                self.emit(f"// {line}")
+            self.stmt(s)
+
+    def nested(self, head: str, stmts: list[ir.Stmt], first: Sequence[str] = ()) -> None:
+        self.emit(head + " {")
+        self.indent += 1
+        for line in first:
+            self.emit(line)
+        self.block(stmts)
+        self.indent -= 1
+
+    def stmt(self, s: ir.Stmt) -> None:
+        match s:
+            case ir.Let():
+                self.emit(f"let mut l_{s.name}: {rust_type(s.type)} = {self.bare(s.value)};")
+            case ir.Assign():
+                value = self.bare(s.value)
+                if has_effect(s.target):  # Python evaluates the value before the index
+                    self.emit(f"let value = {value};")
+                    value = "value"
+                text, is_ref = self.place(s.target, mutable=True)
+                self.emit(f"{'*' if is_ref else ''}{text} = {value};")
+            case ir.Append():
+                items = self.place(s.items, mutable=True)[0]
+                value = self.simple(s.value, "value")
+                self.emit(f"{items}.append({value}){at(s.span)};")
+            case ir.Extend():
+                items = self.place(s.items, mutable=True)[0]
+                value = self.simple(s.value, "value")
+                self.emit(f"{items}.extend({value}.as_slice()){at(s.span)};")
+            case ir.Clear():
+                self.emit(f"{self.place(s.items, mutable=True)[0]}.clear();")
+            case ir.Require():
+                message = string(f"{place_name(s.span)}: {s.error.message}")
+                self.emit(f"rt::require({self.bare(s.cond)}, {s.error.code}, {message})?;")
+            case ir.If():
+                self.if_chain(s)
+            case ir.While():
+                self.nested(f"while {self.bare(s.cond)}", s.body)
+                self.emit("}")
+            case ir.ForRange():
+                self.nested(f"for mut l_{s.name} in {self.atom(s.start)}..{self.atom(s.stop)}", s.body)
+                self.emit("}")
+            case ir.ForEach():
+                self.for_each(s)
+            case ir.ForAccounts():
+                first = [f"let mut a_{s.account.name} = rest[index];", *self.rest_checks(s.account, s.span)]
+                self.nested("for index in 0..rest.len()", s.body, first)
+                self.emit("}")
+            case ir.LetAccount():
+                self.emit(f"let mut a_{s.account.name} = *rt::item(rest, {self.bare(s.index)}){at(s.span)};")
+                for line in self.rest_checks(s.account, s.span):
+                    self.emit(line)
+            case ir.Break():
+                self.emit("break;")
+            case ir.Continue():
+                self.emit("continue;")
+            case ir.Return():
+                self.return_(s)
+            case ir.ExprStmt():
+                self.emit(f"{self.bare(s.value)};")
+            case ir.Emit():
+                start = f"rt::Buffer::<{8 + sum(v.type.size for v in s.values)}>::new()"
+                values = "".join(f".value({self.bare(v)})" for v in s.values)
+                disc = f"events::{ident(s.event.name)}"
+                self.emit(f"rt::emit({start}.value({disc}){values}.as_slice());")
+            case ir.Print():
+                parts = "".join(f".text({string(p)})" if isinstance(p, str) else f".show({self.bare(p)})"
+                                for p in s.parts)
+                self.emit(f"rt::Line::new(){parts}.print();")
+            case _:
+                self.action(s)
+
+    def if_chain(self, s: ir.If, prefix: str = "") -> None:
+        self.nested(f"{prefix}if {self.bare(s.cond)}", s.then)
+        only = s.else_[0] if len(s.else_) == 1 else None
+        if isinstance(only, ir.If):
+            line = self.source.at(only.span)
+            if line:
+                self.emit(f"    // {line}")
+            self.if_chain(only, prefix="} else ")
+            return
+        if s.else_:
+            self.nested("} else", s.else_)
+        self.emit("}")
+
+    def return_(self, s: ir.Return) -> None:
+        value = self.bare(s.value) if s.value is not None else None
+        if self.is_instruction:
+            # The instruction still has to store its accounts.
+            self.emit(f"break 'body {value};" if value is not None else "break 'body;")
+        else:
+            self.emit(f"return Ok({value if value is not None else '()'});")
+
+    def for_each(self, s: ir.ForEach) -> None:
+        """Looks at the list anew in each round, so the body can change it."""
+        if isinstance(s.items, (ir.FieldRef, ir.StructField, ir.Index, ir.Local, ir.Arg)):
+            items = self.place(self.pinned(s.items, []))[0]
+        else:
+            self.emit(f"let items = {self.bare(s.items)};")
+            items = "items"
+        self.emit("let mut position = 0usize;")
+        first = [f"let mut l_{s.name} = *item;", "position += 1;"]
+        self.nested(f"while let Some(item) = {items}.as_slice().get(position)", s.body, first)
+        self.emit("}")
+
+    def pinned(self, e: ir.Expr, found: list[ir.Expr]) -> ir.Expr:
+        """``e`` with its indexes evaluated once, before the loop."""
+        match e:
+            case ir.Index():
+                base = self.pinned(e.base, found)
+                index = e.index
+                if not isinstance(index, ir.IntConst):
+                    found.append(index)
+                    name = f"{len(found)}"  # `l_1`: not a name a Python variable can have
+                    self.emit(f"let l_{name} = {self.bare(index)};")
+                    index = ir.Local(name, index.type, index.span)
+                return dataclasses.replace(e, base=base, index=index)
+            case ir.StructField():
+                return dataclasses.replace(e, base=self.pinned(e.base, found))
+            case ir.Unwrap():
+                return dataclasses.replace(e, value=self.pinned(e.value, found))
+        return e
+
+    def rest_checks(self, account: ir.AccountParam, span: Span) -> list[str]:
+        """An account from the list is writable if declared so, and is not one
+        whose data this instruction holds (that copy would overwrite it)."""
+        if not account.writable:
+            return []
+        checks = [f"rt::check_writable(&a_{account.name}){at(span)};"]
+        checks += [f"rt::check_distinct(&a_{account.name}, &a_{p.name}){at(span)};" for p in self.loaded if p.writable]
+        return checks
+
+    # ---- calls to programs, lamports, raw data ----
+
+    def simple(self, e: ir.Expr, name: str) -> str:
+        """``e``, evaluated into a variable first unless it is trivial."""
+        if isinstance(e, _SIMPLE):
+            return self.expr(e)
+        self.emit(f"let {name} = {self.bare(e)};")
+        return name
+
+    def signed(self, authority: ir.Authority | None, span: Span, call: Callable[[str], str]) -> None:
+        """Emit ``call(signers)``. ``call`` must not contain expressions that
+        can fail, because it may run inside a closure."""
+        match authority:
+            case ir.PdaAuthority():
+                account = authority.account
+                self.emit(f"let seeds = {self.seed_array(authority.seeds)};")
+                self.emit(f"let bump = rt::find_bump(&a_{account.name}, program_id, &seeds)"
+                          f"{at(span, f'account `{account.name}`')};")
+                self.emit(f"rt::with_pda_signer(&seeds, bump, |signers| {call('signers')}){at(span)};")
+            case ir.AccountParam() if authority.account is not None:
+                data = f"d_{authority.name}"
+                self.emit(f"{data}.with_seeds(|seeds| rt::with_pda_signer(seeds, {data}.bump, "
+                          f"|signers| {call('signers')})){at(span)};")
+            case _:
+                self.emit(f"{call('&[]')}{at(span)};")
+
+    def seed_array(self, seeds: list[ir.Expr]) -> str:
+        """An array of byte slices; computed seeds go to variables first."""
+        parts: list[str] = []
+        for i, seed in enumerate(seeds):
+            if isinstance(seed, ir.TextConst):
+                parts.append(f"{byte_string(seed.value.encode())}.as_slice()")
+            else:
+                name = f"seed_{i}"
+                self.emit(f"let {name} = {self.bare(seed)};" if isinstance(seed.type, AddressType)
+                          else f"let {name} = {self.encoded([(seed, True)])};")
+                parts.append(f"{name}.as_ref()" if isinstance(seed.type, AddressType) else f"{name}.as_slice()")
+        return f"[{', '.join(parts)}]" if parts else "[[0u8; 0].as_slice(); 0]"
+
+    def encoded(self, values: list[tuple[ir.Expr, bool]]) -> str:
+        """A buffer with the values; ``raw`` ones without their length."""
+        size = sum(v.type.size for v, _ in values)
+        parts = "".join(f".{'content' if raw else 'value'}({self.bare(v)})" for v, raw in values)
+        return f"rt::Buffer::<{size}>::new(){parts}"
+
+    def action(self, s: ir.Stmt) -> None:
+        match s:
+            case ir.TransferLamports():
+                amount = self.simple(s.amount, "amount")
+                source = s.source.account if isinstance(s.source, ir.PdaAuthority) else s.source
+                assert isinstance(source, ir.AccountParam)
+                if source.account is not None:
+                    self.emit(f"rt::withdraw(&mut a_{source.name}, &mut a_{s.target.name}, {amount}){at(s.span)};")
+                else:
+                    self.signed(s.source, s.span, lambda signers:
+                                f"rt::transfer(&a_{source.name}, &a_{s.target.name}, {amount}, {signers})")
+            case ir.CloseAccount():
+                self.emit(f"rt::close(&mut a_{s.account.name}, &mut a_{s.target.name}){at(s.span)};")
+            case ir.TokenCall():
+                self.token_call(s)
+            case ir.CreateTokenAccount():
+                accounts = [s.payer.name, s.account.name, s.owner.name, s.mint.name, "system_program", "token_program"]
+                self.emit(f"rt::token::create_account({', '.join('&a_' + a for a in accounts)}){at(s.span)};")
+            case ir.CreateMint():
+                authority = self.simple(s.authority, "authority")
+                decimals = self.simple(s.decimals, "decimals")
+                mint = s.mint.account if isinstance(s.mint, ir.PdaAuthority) else s.mint
+                assert isinstance(mint, ir.AccountParam)
+                self.signed(s.mint, s.span, lambda signers:
+                            f"rt::token::create_mint(&a_{s.payer.name}, &a_{mint.name}, {authority}, {decimals}, "
+                            f"&a_token_program, {signers})")
+            case ir.Invoke():
+                self.invoke(s)
+            case ir.WriteData():
+                offset = self.simple(s.offset, "offset")
+                self.emit(f"rt::write(&mut a_{s.account.name}, {offset}, "
+                          f"{self.encoded([(s.value, False)])}.as_slice()){at(s.span)};")
+            case ir.ResizeData():
+                self.emit(f"rt::resize(&mut a_{s.account.name}, {self.bare(s.size)}){at(s.span)};")
+            case _:
+                raise AssertionError(f"no Rust for {type(s).__name__}")
+
+    def token_call(self, s: ir.TokenCall) -> None:
+        amount = self.simple(s.amount, "amount") if s.amount is not None else None
+        authority = s.authority.account if isinstance(s.authority, ir.PdaAuthority) else s.authority
+        assert isinstance(authority, ir.AccountParam)
+        first, second = (f"&a_{a.name}" for a in s.accounts)
+        function = _TOKEN_CALLS[s.name]
+        args = [first, second, f"&a_{authority.name}"]
+        if s.mint is not None:
+            function = "transfer_checked"
+            args.insert(1, f"&a_{s.mint.name}")
+        if amount is not None:
+            args.append(amount)
+        self.signed(s.authority, s.span, lambda signers: f"rt::token::{function}({', '.join([*args, signers])})")
+
+    def invoke(self, s: ir.Invoke) -> None:
+        # The called program sees, and may change (by calling back), the
+        # accounts of this program, whose data is held in `d_` variables.
+        held = [(a, writable) for a, writable, _ in s.accounts if a.account is not None and a.writable]
+        self.emit(f"let data = {self.encoded(s.data)};")
+        for a, _ in held:
+            self.emit(store(a) + f"{at(s.span)};")
+        passes = ", ".join(f"rt::Pass::new(&a_{a.name}, {_bool(w)}, {_bool(sig)})" for a, w, sig in s.accounts)
+        program = f"&a_{s.program.name}"
+        if s.rest is not None:
+            for a in self.loaded:
+                if a.writable:
+                    self.emit(f"rt::check_not_in(&a_{a.name}, rest)"
+                              f"{at(s.span, f'account `{a.name}` in `{s.rest.name}`')};")
+            signer = s.authority.account if isinstance(s.authority, ir.PdaAuthority) else s.authority
+            authority = f"Some(&a_{signer.name})" if signer is not None else "None"
+            self.signed(s.authority, s.span, lambda signers:
+                        f"rt::invoke_with_rest({program}, &[{passes}], rest, {authority}, data.as_slice(), {signers})")
+        else:
+            self.signed(s.authority, s.span, lambda signers:
+                        f"rt::invoke({program}, [{passes}], data.as_slice(), {signers})")
+        for a, writable in held:
+            if writable:
+                t = data_type(a)
+                self.emit(f"rt::reload(&a_{a.name}, program_id, &{t}::DISCRIMINATOR, d_{a.name}){at(s.span)};")
+
+    # ---- expressions -------------------------------------------------------
+
+    def place(self, e: ir.Expr, mutable: bool = False) -> tuple[str, bool]:
+        """(text, is it a reference): ``e`` without copying it. Fields and
+        methods can follow the text directly."""
+        match e:
+            case ir.Local():
+                return f"l_{e.name}", False
+            case ir.Arg():
+                return f"arg_{e.param.name}", False
+            case ir.FieldRef():
+                return f"d_{e.account.name}.{ident(e.field.name)}", False
+            case ir.StructField():
+                return f"{postfix(self.place(e.base, mutable)[0])}.{ident(e.name)}", False
+            case ir.Index() if mutable:
+                index = self.simple(e.index, "index") if has_effect(e.index) else self.bare(e.index)
+                base = postfix(self.place(e.base, mutable)[0])
+                return f"rt::item_mut({base}.as_mut_slice(), {index}){at(e.span)}", True
+            case ir.Index():
+                base = postfix(self.place(e.base)[0])
+                if has_effect(e.index) or not is_place(e.base):
+                    # Evaluate the index before borrowing the list, and copy the item.
+                    return (f"{{ let index = {self.bare(e.index)}; "
+                            f"let item = *rt::item({base}.as_slice(), index){at(e.span)}; item }}"), False
+                return f"rt::item({base}.as_slice(), {self.bare(e.index)}){at(e.span)}", True
+            case ir.Unwrap() if mutable:
+                return f"rt::some({postfix(self.place(e.value, mutable)[0])}.as_mut()){at(e.span)}", True
+        return self.expr(e), False
+
+    def expr(self, e: ir.Expr) -> str:
+        """The value of ``e``. Compound expressions are parenthesised."""
+        match e:
+            case ir.IntConst():
+                return integer(e.value, e.type)
+            case ir.BoolConst():
+                return "true" if e.value else "false"
+            case ir.AddressConst():
+                return self.constants.address(e.value)
+            case ir.EnumConst():
+                return f"{rust_type(e.type)}::{ident(e.variant)}"
+            case ir.TextConst():
+                return f"rt::Text::<{e.type.max}>::of({string(e.value)})"
+            case ir.BytesConst():
+                if isinstance(e.type, ListType):
+                    return f"rt::List::<u8, {e.type.max}>::of({byte_string(e.value)})"
+                return f"*{byte_string(e.value)}"
+            case ir.NoneConst():
+                return "None"
+            case ir.Local() | ir.Arg() | ir.FieldRef() | ir.StructField() | ir.Index():
+                text, is_ref = self.place(e)
+                return f"*{text}" if is_ref else text
+            case ir.StructNew():
+                fields = ", ".join(f"{ident(n)}: {self.bare(v)}" for (n, _), v in zip(e.type.fields, e.values))
+                return f"({rust_type(e.type)} {{ {fields} }})"
+            case ir.ListNew():
+                items = ", ".join(self.bare(i) for i in e.items)
+                if isinstance(e.type, ListType):
+                    return f"rt::List::<{rust_type(e.type.item)}, {e.type.max}>::of(&[{items}])"
+                return f"[{items}]"
+            case ir.Some():
+                return f"Some({self.bare(e.value)})"
+            case ir.Unwrap():
+                return f"rt::some({self.bare(e.value)}){at(e.span)}"
+            case ir.IsNone():
+                return f"{postfix(self.place(e.value)[0])}.is_none()"
+            case ir.Length():
+                return f"({postfix(self.place(e.value)[0])}.as_slice().len() as u64)"
+            case ir.Contains():
+                item = self.bare(e.item)
+                items = postfix(self.place(e.items)[0])
+                if has_effect(e.item):
+                    return f"{{ let item = {item}; {items}.as_slice().contains(&item) }}"
+                return f"{items}.as_slice().contains(&{self.atom(e.item)})"
+            case ir.Pop():
+                return f"{postfix(self.place(e.items, mutable=True)[0])}.pop(){at(e.span)}"
+            case ir.KeyRef():
+                return f"*a_{e.account.name}.address()"
+            case ir.AccountInfo():
+                return _INFO[e.info].format(f"a_{e.account.name}")
+            case ir.TokenField():
+                prefix = "mint" if e.account.kind is ir.AccountKind.MINT else "account"
+                return f"rt::token::{prefix}_{e.name}(&a_{e.account.name}){at(e.span)}"
+            case ir.ReadData():
+                return f"rt::read::<{rust_type(e.type)}>(&a_{e.account.name}, {self.bare(e.offset)}){at(e.span)}"
+            case ir.ReturnedValue():
+                return (f"rt::returned_value::<{rust_type(e.type)}, {e.type.size}>"
+                        f"(a_{e.program.name}.address()){at(e.span)}")
+            case ir.RuntimeCall():
+                return self.runtime_call(e)
+            case ir.Hash():
+                return f"rt::{e.name}({self.encoded([(v, True) for v in e.values])}.as_slice())"
+            case ir.FindAddress():
+                return self.find_address(e)
+            case ir.Call():
+                return self.call(e)
+            case ir.IntCall():
+                first, *others = e.args
+                if e.name == "abs":
+                    return f"rt::abs({self.bare(first)}){at(e.span)}"
+                return f"{self.atom(first)}.{e.name}({self.bare(others[0])})"
+            case ir.BinOp():
+                if e.op in _CHECKED:
+                    return f"{self.atom(e.left)}.{_CHECKED[e.op]}({self.bare(e.right)}){at(e.span)}"
+                if e.op is ir.BinOpKind.SHR:
+                    return f"{self.atom(e.left)}.py_shr({self.bare(e.right)})"
+                return f"({self.expr(e.left)} {e.op.value} {self.expr(e.right)})"
+            case ir.Neg():
+                return f"{self.atom(e.operand)}.py_neg(){at(e.span)}"
+            case ir.Invert():
+                return f"!{self.atom(e.operand)}"
+            case ir.Compare():
+                left = self.expr(e.left)
+                if has_effect(e.right) and is_place(e.left):
+                    left = f"{{ let left = {left}; left }}"  # copied before the right side changes it
+                return f"({self.operand(left)} {e.op.value} {self.operand(self.expr(e.right))})"
+            case ir.BoolOp():
+                op = " && " if e.op == "and" else " || "
+                return "(" + op.join(self.operand(self.expr(v)) for v in e.values) + ")"
+            case ir.Not():
+                return f"!{self.atom(e.operand)}"
+            case ir.Convert():
+                return f"rt::convert::<_, {e.type.name}>({self.bare(e.operand)}){at(e.span)}"
+            case ir.IfExpr():
+                return f"(if {self.bare(e.cond)} {{ {self.bare(e.then)} }} else {{ {self.bare(e.else_)} }})"
+
+    def runtime_call(self, e: ir.RuntimeCall) -> str:
+        if e.name == "program_id":
+            return "*program_id"
+        if e.name == "rest_length":
+            return "(rest.len() as u64)"
+        return f"rt::{e.name}({', '.join(self.bare(a) for a in e.args)}){at(e.span)}"
+
+    def find_address(self, e: ir.FindAddress) -> str:
+        """The seeds need variables, so this is a block expression."""
+        writer = BodyWriter(self.source, self.constants, self.loaded, self.is_instruction)
+        writer.indent = 0
+        seeds = writer.seed_array(e.seeds)
+        return f"{{ {' '.join([*writer.out, f'rt::find_address(program_id, &{seeds}){at(e.span)}'])} }}"
+
+    def call(self, e: ir.Call) -> str:
+        """A call to a function or method of the program."""
+        f = e.function
+        values = [a for a in e.args if not isinstance(a, ir.AccountParam)]
+        if f.native is not None:
+            return f"native::{f.native}::{ident(f.name)}({', '.join(self.bare(v) for v in values)}){at(e.span)}"
+        # Evaluate computed arguments before borrowing account data.
+        lets: list[str] = []
+        args = ["program_id"]
+        if e.receiver is not None:
+            args.append(f"&mut *d_{e.receiver.name}")
+        for i, a in enumerate(e.args):
+            if isinstance(a, ir.AccountParam):
+                args.append(f"a_{a.name}")
+                if a.account is not None and isinstance(p := f.params[i], ir.AccountParam) and p.account is not None:
+                    args.append(f"&mut *d_{a.name}")
+            elif isinstance(a, _SIMPLE):
+                args.append(self.expr(a))
+            else:
+                lets.append(f"let value_{i} = {self.bare(a)}; ")
+                args.append(f"value_{i}")
+        args += [f"a_{kind.value}" for kind in f.programs]
+        text = f"{function_name(f)}({', '.join(args)})?"
+        return f"{{ {''.join(lets)}{text} }}" if lets else text
+
+    def bare(self, e: ir.Expr) -> str:
+        """``e`` in a position that needs no parentheses."""
+        text = self.expr(e)
+        is_group = text.startswith("(") and not text.startswith("(-") and _is_one_group(text)
+        return text[1:-1] if is_group else text
+
+    def atom(self, e: ir.Expr) -> str:
+        """``e`` as the operand of a unary operator or receiver of a call."""
+        return postfix(self.expr(e))
+
+    @staticmethod
+    def operand(text: str) -> str:
+        """An operand of a binary operator. A block could be read as a statement."""
+        return f"({text})" if text.startswith("{") else text
+
+
+# ---- Helpers ---------------------------------------------------------------
+
+
+def function_name(f: ir.Function) -> str:
+    if f.self_ is not None and f.self_.account is not None:
+        return f"m_{f.self_.account.name}_{f.name}"
+    return f"f_{f.name}"
+
+
+def data_type(p: ir.AccountParam) -> str:
+    assert p.account is not None
+    return f"types::{ident(p.account.name)}"
+
+
+def load(p: ir.AccountParam) -> str:
+    t = data_type(p)
+    return f"rt::load::<{t}>(&a_{p.name}, program_id, &{t}::DISCRIMINATOR)"
+
+
+def store(p: ir.AccountParam) -> str:
+    return f"rt::store(&mut a_{p.name}, &{data_type(p)}::DISCRIMINATOR, d_{p.name})"
+
+
+def place_name(span: Span) -> str:
+    return f"{span.file}:{span.line}"
+
+
+def at(span: Span, detail: str = "") -> str:
+    """Report a failure at a line of the Python source, and return it."""
+    return f".at({string(place_name(span) + (', ' + detail if detail else ''))})?"
+
+
+def children(e: object) -> Iterator[ir.Expr]:
+    """The direct parts of an expression."""
+    for f in dataclasses.fields(e):  # type: ignore[arg-type]  # every IR node is a dataclass
+        value: Any = getattr(e, f.name)
+        for item in value if isinstance(value, list) else [value]:
+            if isinstance(item, ir.Expr):
+                yield item
+
+
+def has_effect(e: ir.Expr) -> bool:
+    """True if evaluating ``e`` may change something."""
+    return isinstance(e, (ir.Call, ir.Pop)) or any(has_effect(c) for c in children(e))
+
+
+def is_place(e: ir.Expr) -> bool:
+    match e:
+        case ir.Local() | ir.Arg() | ir.FieldRef():
+            return True
+        case ir.StructField():
+            return is_place(e.base)
+        case ir.Index():
+            return is_place(e.base) and not has_effect(e.index)
+    return False
+
+
+def postfix(text: str) -> str:
+    """``text`` where ``.method()`` can follow it."""
+    return f"({text})" if text[0] in "*!-{&" else text
+
+
+def _bool(value: bool) -> str:
+    return "true" if value else "false"
+
+
+def _is_one_group(text: str) -> bool:
+    """True for ``(a)`` but not for ``(a) + (b)``; ignores string literals."""
+    depth = 0
+    in_string = escaped = False
+    for i, c in enumerate(text):
+        if in_string:
+            in_string = escaped or c != '"'
+            escaped = c == "\\" and not escaped
+            continue
+        in_string = c == '"'
+        depth += (c == "(") - (c == ")")
+        if depth == 0:
+            return i == len(text) - 1
+    return False

@@ -1,8 +1,10 @@
 """Suncoil: write Solana programs in typed Python.
 
 This module is what Suncoil programs import. The compiler reads program
-source and never imports it, so these definitions exist for editors and type
-checkers (mypy, pyright) and, later, for running programs as plain Python.
+source and never runs it, so most definitions here exist for editors and type
+checkers (mypy, pyright). Functions that need the chain raise ``OnChainOnly``
+when called in plain Python; to run a program, test it with
+``suncoil.client.LocalChain``.
 
 For type checkers the integer types are aliases of ``int``: mypy and pyright
 accept normal arithmetic, and the Suncoil compiler enforces the stricter
@@ -11,32 +13,38 @@ rules (no mixing of integer types, overflow checks).
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated, Callable, TypeVar, Union
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Annotated, Any, Callable, NoReturn, Sequence, TypeVar, Union, dataclass_transform, overload
+
+from .address import Address
 
 __all__ = [
-    "Address",
-    "Init",
-    "Mut",
-    "Payer",
-    "Seed",
-    "Signer",
-    "account",
-    "i8",
-    "i16",
-    "i32",
-    "i64",
-    "i128",
-    "instruction",
-    "require",
-    "u8",
-    "u16",
-    "u32",
-    "u64",
-    "u128",
+    # values
+    "Address", "Exactly", "Max", "i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128",
+    # definitions
+    "account", "event", "instruction", "rust", "struct",
+    # accounts
+    "AnyAccount", "At", "Init", "Mint", "Mut", "Payer", "Program", "Seed", "Signer", "TokenAccount", "Wallet",
+    # checks, logs and time
+    "current_epoch", "current_slot", "emit", "now", "require",
+    # lamports and accounts
+    "address_of", "close_account", "data_size", "find_address", "is_signer", "is_writable", "lamports_of",
+    "minimum_balance", "owner_of", "program_id", "read", "resize", "transfer_lamports", "write",
+    # tokens
+    "burn_tokens", "close_token_account", "create_mint", "create_token_account", "mint_tokens", "transfer_tokens",
+    # calls to other programs
+    "discriminator", "invoke", "raw", "readonly", "returned_value",
+    # arithmetic and hashes
+    "keccak256", "sha256", "wrapping_add", "wrapping_mul", "wrapping_sub",
+    # errors in plain Python
+    "OnChainOnly", "RequireError",
 ]
 
 T = TypeVar("T")
-F = TypeVar("F", bound=Callable[..., None])
+F = TypeVar("F", bound=Callable[..., Any])
+
+
+# ---- Values ----------------------------------------------------------------
 
 if TYPE_CHECKING:
     u8 = int
@@ -77,14 +85,80 @@ else:
     i128 = _int_type("i128", 128, True)
 
 
-class Address(bytes):
-    """A 32-byte Solana address (public key)."""
+@dataclass(frozen=True)
+class Max:
+    """The most a text, bytes or list value can hold:
+    ``Annotated[str, Max(32)]`` (bytes of UTF-8), ``Annotated[list[u64], Max(10)]``."""
+
+    size: int
 
 
-class Signer:
-    """An account that must have signed the transaction."""
+@dataclass(frozen=True)
+class Exactly:
+    """The size of a bytes or list value that never changes:
+    ``Annotated[bytes, Exactly(32)]``, ``Annotated[list[u64], Exactly(4)]``."""
+
+    size: int
+
+
+# ---- Definitions -----------------------------------------------------------
+
+
+def account(cls: type[T]) -> type[T]:
+    """Mark a class as the data layout of an account owned by this program.
+
+    A class may define ``seeds(self) -> tuple[Seed, ...]``; every account of
+    the class then lives at the program-derived address (PDA) of those seeds
+    (ADR 0003). Other methods are ordinary functions on the account."""
+    return cls
+
+
+@dataclass_transform(kw_only_default=False)
+def struct(cls: type[T]) -> type[T]:
+    """Mark a class as a group of values, usable as a field, argument or
+    list item: ``Option(name="yes", votes=0)``."""
+    return dataclass(cls)
+
+
+@dataclass_transform(kw_only_default=False)
+def event(cls: type[T]) -> type[T]:
+    """Mark a class as an event, logged with ``emit(...)``."""
+    return dataclass(cls)
+
+
+@overload
+def instruction(function: F, /) -> F: ...
+@overload
+def instruction(*, discriminator: bytes) -> Callable[[F], F]: ...
+def instruction(function: F | None = None, /, *, discriminator: bytes = b"") -> F | Callable[[F], F]:
+    """Mark a function as an instruction (an entry point of the program).
+
+    ``@instruction(discriminator=b"\\x01")`` sets the bytes that select the
+    instruction, for programs that must follow an existing interface."""
+    return function if function is not None else lambda decorated: decorated
+
+
+def rust(file: str) -> Callable[[F], F]:
+    """The function of the same name in a Rust file next to the program:
+    ``@rust("math.rs")``. Its Python body is ``raise NotImplementedError``."""
+    return lambda function: function
+
+
+# ---- Accounts --------------------------------------------------------------
+
+
+class AnyAccount:
+    """Any account, without checks. The program must check what it needs."""
 
     key: Address
+
+
+class Wallet(AnyAccount):
+    """An account without data, such as a user's wallet."""
+
+
+class Signer(Wallet):
+    """An account that must have signed the transaction."""
 
 
 class Payer(Signer):
@@ -92,10 +166,38 @@ class Payer(Signer):
     It is writable: its lamports pay the rent."""
 
 
+class Program(AnyAccount):
+    """Another program, to call with ``invoke``. Fix its address with
+    ``Annotated[Program, At(address)]``."""
+
+
+class TokenAccount(AnyAccount):
+    """A token account of SPL Token or Token-2022."""
+
+    mint: Address
+    owner: Address
+    amount: u64
+
+
+class Mint(AnyAccount):
+    """A mint of SPL Token or Token-2022."""
+
+    supply: u64
+    decimals: u8
+
+
+@dataclass(frozen=True)
+class At:
+    """The only address an account may have:
+    ``token_program: Annotated[Program, At(TOKEN_PROGRAM)]``."""
+
+    address: Address
+
+
 Seed = Union[str, bytes, int]
-"""One element of an account's ``seeds()``: a string or bytes literal, a
-typed integer constant such as ``u8(1)``, or a field of the account
-(``Address`` is ``bytes``; integer and bool fields are ``int``)."""
+"""One element of the seeds of an address: a string or bytes literal, a
+typed integer such as ``u8(1)``, or a field of the account (``Address`` is
+``bytes``; integer and bool fields are ``int``)."""
 
 
 class _Marker:
@@ -114,18 +216,20 @@ Init = Annotated[T, _Marker("Init")]
 """An account created by this instruction: ``counter: Init[Counter]``."""
 
 
-def account(cls: type[T]) -> type[T]:
-    """Mark a class as the data layout of an account owned by this program.
-
-    A class may define ``seeds(self) -> tuple[Seed, ...]``; every account of
-    the class then lives at the program-derived address (PDA) of those seeds
-    (ADR 0003)."""
-    return cls
+# ---- What programs can do --------------------------------------------------
 
 
-def instruction(fn: F) -> F:
-    """Mark a function as an instruction (an entry point of the program)."""
-    return fn
+class RequireError(Exception):
+    """Raised by ``require`` in plain Python."""
+
+
+class OnChainOnly(Exception):
+    """This function only works inside a compiled program."""
+
+
+def _on_chain_only() -> NoReturn:
+    raise OnChainOnly("this function only works inside a compiled program; "
+                      "to run a program, use suncoil.client.LocalChain")
 
 
 def require(condition: bool, message: str) -> None:
@@ -134,5 +238,199 @@ def require(condition: bool, message: str) -> None:
         raise RequireError(message)
 
 
-class RequireError(Exception):
-    """Raised by ``require`` when running a program as plain Python."""
+def emit(event: object) -> None:
+    """Log an ``@event``, for clients to read: ``emit(Deposited(amount=5))``."""
+    _on_chain_only()
+
+
+def now() -> i64:
+    """The time as Unix seconds, as the validators see it."""
+    _on_chain_only()
+
+
+def current_slot() -> u64:
+    _on_chain_only()
+
+
+def current_epoch() -> u64:
+    _on_chain_only()
+
+
+def program_id() -> Address:
+    """The address of this program."""
+    _on_chain_only()
+
+
+# ---- Lamports and accounts ----
+
+
+def address_of(account: object) -> Address:
+    """The address of an account of this program (others have ``.key``)."""
+    _on_chain_only()
+
+
+def lamports_of(account: object) -> u64:
+    """The balance of an account."""
+    _on_chain_only()
+
+
+def data_size(account: object) -> u64:
+    """The size of an account's data in bytes."""
+    _on_chain_only()
+
+
+def owner_of(account: object) -> Address:
+    """The program that owns an account."""
+    _on_chain_only()
+
+
+def is_signer(account: object) -> bool:
+    """True if the account signed the transaction."""
+    _on_chain_only()
+
+
+def is_writable(account: object) -> bool:
+    """True if the transaction allows changes to the account."""
+    _on_chain_only()
+
+
+def minimum_balance(size: u64) -> u64:
+    """The lamports an account with ``size`` bytes of data must hold."""
+    _on_chain_only()
+
+
+def transfer_lamports(source: object, target: object, amount: u64, *, seeds: tuple[Seed, ...] = ()) -> None:
+    """Move lamports from a signer, from an account of this program (which
+    keeps its rent), or from a PDA without data, given by its ``seeds``."""
+    _on_chain_only()
+
+
+def close_account(account: object, target: object) -> None:
+    """Delete an account of this program and send its lamports to ``target``."""
+    _on_chain_only()
+
+
+def find_address(*seeds: Seed) -> Address:
+    """The program-derived address (PDA) of ``seeds``."""
+    _on_chain_only()
+
+
+def read(account: AnyAccount, offset: u64, type: type[T]) -> T:
+    """Decode a value from an account's data: ``read(price_feed, 8, u64)``."""
+    _on_chain_only()
+
+
+def write(account: AnyAccount, offset: u64, value: object) -> None:
+    """Encode a value into an account's data."""
+    _on_chain_only()
+
+
+def resize(account: AnyAccount, size: u64) -> None:
+    """Change the size of an account's data. The account needs enough
+    lamports for the new size: see ``minimum_balance``."""
+    _on_chain_only()
+
+
+# ---- Tokens ----
+
+
+def transfer_tokens(source: AnyAccount, target: AnyAccount, authority: object, amount: u64, *,
+                    mint: Mint | None = None, seeds: tuple[Seed, ...] = ()) -> None:
+    """Move tokens. ``authority`` owns ``source``: a signer, an account of
+    this program, or a PDA given by its ``seeds``. Token-2022 mints with
+    transfer fees also need ``mint``."""
+    _on_chain_only()
+
+
+def mint_tokens(mint: Mint, target: AnyAccount, authority: object, amount: u64, *,
+                seeds: tuple[Seed, ...] = ()) -> None:
+    """Create new tokens."""
+    _on_chain_only()
+
+
+def burn_tokens(source: TokenAccount, mint: Mint, authority: object, amount: u64, *,
+                seeds: tuple[Seed, ...] = ()) -> None:
+    """Destroy tokens."""
+    _on_chain_only()
+
+
+def create_token_account(payer: Signer, account: AnyAccount, owner: object, mint: AnyAccount) -> None:
+    """Create the associated token account of ``owner``, if it is missing."""
+    _on_chain_only()
+
+
+def close_token_account(account: TokenAccount, target: object, authority: object, *,
+                        seeds: tuple[Seed, ...] = ()) -> None:
+    """Delete an empty token account and send its lamports to ``target``."""
+    _on_chain_only()
+
+
+def create_mint(payer: Signer, mint: AnyAccount, authority: Address, decimals: u8, *,
+                seeds: tuple[Seed, ...] = ()) -> None:
+    """Create a mint at the address of ``mint``: a signer (new keypair) or a
+    PDA given by its ``seeds``."""
+    _on_chain_only()
+
+
+# ---- Calls to other programs ----
+
+
+def invoke(program: Program, accounts: Sequence[object], data: object, *, authority: object = None,
+           seeds: tuple[Seed, ...] = ()) -> None:
+    """Call any program. ``accounts`` are passed with the rights they have
+    here; ``data`` is a tuple of values, encoded one after another. The
+    program signs for ``authority``: an account of its own, or a PDA given
+    by its ``seeds``."""
+    _on_chain_only()
+
+
+def readonly(account: T) -> T:
+    """In ``invoke``: pass an account without the right to change it."""
+    _on_chain_only()
+
+
+def raw(value: T) -> T:
+    """In ``invoke``: text or bytes without their length in front."""
+    _on_chain_only()
+
+
+def discriminator(name: str) -> bytes:
+    """The first 8 bytes of the SHA-256 of ``name``, which select an
+    instruction of an Anchor program: ``discriminator("global:swap")``."""
+    import hashlib
+
+    return hashlib.sha256(name.encode()).digest()[:8]
+
+
+def returned_value(program: Program, type: type[T]) -> T:
+    """What ``program`` returned from the last call."""
+    _on_chain_only()
+
+
+# ---- Arithmetic and hashes ----
+
+
+def wrapping_add(a: int, b: int) -> int:
+    """``a + b`` that wraps around instead of failing on overflow."""
+    _on_chain_only()
+
+
+def wrapping_sub(a: int, b: int) -> int:
+    """``a - b`` that wraps around instead of failing on overflow."""
+    _on_chain_only()
+
+
+def wrapping_mul(a: int, b: int) -> int:
+    """``a * b`` that wraps around instead of failing on overflow."""
+    _on_chain_only()
+
+
+def sha256(*values: object) -> bytes:
+    """The SHA-256 of the values, one after another (text and bytes without
+    their length)."""
+    _on_chain_only()
+
+
+def keccak256(*values: object) -> bytes:
+    """The Keccak-256 of the values, as used by Ethereum."""
+    _on_chain_only()

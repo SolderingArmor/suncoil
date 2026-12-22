@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from .build import BuildError, build, default_out_dir, emit
+from .build import BuildError, build, emit, output_folder
 from .diagnostics import CompileError
 from .frontend import compile_source
 from .irtext import format_program
@@ -39,8 +39,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         program = compile_source(source, str(path))
     except CompileError as e:
-        for d in e.diagnostics:
-            print(d.render(str(path), source) + "\n", file=sys.stderr)
+        print(e.render() + "\n", file=sys.stderr)
         print(f"{len(e.diagnostics)} error(s) in {path}", file=sys.stderr)
         return 1
 
@@ -50,13 +49,13 @@ def main(argv: list[str] | None = None) -> int:
         n = len(program.instructions)
         print(f"{path}: ok ({n} instruction{'' if n == 1 else 's'}, {len(program.accounts)} account type(s))")
     else:
-        out: Path = args.out or default_out_dir(program)
+        out: Path = args.out or output_folder(path)
         if args.command == "emit":
-            emit(program, source, path.name, out)
+            emit(program, out)
             print(f"crate written to {out}")
         else:
             try:
-                result = build(program, source, path.name, out, tools_version=args.tools_version)
+                result = build(program, out, tools_version=args.tools_version)
             except BuildError as e:
                 print(f"error: {e}", file=sys.stderr)
                 return 3

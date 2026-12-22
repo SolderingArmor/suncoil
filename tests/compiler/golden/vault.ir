@@ -1,0 +1,42 @@
+program vault
+
+account Vault  # 49 bytes, PDA
+  seeds (b'vault', self.owner)
+  [0..8] discriminator
+  [8..40] owner: Address
+  [40..48] balance: u64
+  [48..49] bump: u8  # implicit
+
+instruction open  # e4dc9b47c7bd3c2d
+  account owner: signer [signer, writable, payer]
+  account vault: Vault [writable, init]
+  account system_program: system_program [implicit]
+  vault.owner = owner.key
+
+instruction deposit  # f223c68952e1f2b6
+  account owner: signer [signer, writable]
+  account vault: Vault [writable]
+  account system_program: system_program [implicit]
+  arg amount: u64
+  require (vault.owner == owner.key) else error 6000
+  TransferLamports(source=owner, target=vault, amount=arg.amount)
+  vault.balance = (vault.balance + arg.amount):u64
+
+instruction withdraw  # b712469c946da122
+  account owner: signer [signer, writable]
+  account vault: Vault [writable]
+  arg amount: u64
+  require (vault.owner == owner.key) else error 6000
+  require (arg.amount <= vault.balance) else error 6001
+  vault.balance = (vault.balance - arg.amount):u64
+  TransferLamports(source=vault, target=owner, amount=arg.amount)
+
+instruction close  # 62a5c9b16c41ce60
+  account owner: signer [signer, writable]
+  account vault: Vault [writable]
+  require (vault.owner == owner.key) else error 6000
+  CloseAccount(account=vault, target=owner)
+
+errors
+  6000: 'not your vault'
+  6001: 'not enough in the vault'

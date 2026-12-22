@@ -1,8 +1,12 @@
-"""Value types of the Suncoil language."""
+"""Value types of the Suncoil language.
+
+``size`` is the largest Borsh encoding of a type; accounts are created with
+room for it.
+"""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -47,15 +51,100 @@ class AddressType:
 
 
 @dataclass(frozen=True)
-class IntLiteralType:
-    """The type of an integer literal before it meets a concrete int type."""
+class EnumType:
+    """A user's ``Enum`` class: one byte, the index of the variant."""
+
+    name: str
+    variants: tuple[str, ...]
+    size: int = 1
 
     def __str__(self) -> str:
-        return "integer literal"
+        return self.name
 
 
-ValueType = IntType | BoolType | AddressType
-ExprType = ValueType | IntLiteralType
+@dataclass(frozen=True)
+class TextType:
+    """``Annotated[str, Max(n)]``: UTF-8 text of at most ``max`` bytes."""
+
+    max: int
+
+    @property
+    def size(self) -> int:
+        return 4 + self.max
+
+    def __str__(self) -> str:
+        return f"str (at most {self.max} bytes)"
+
+
+@dataclass(frozen=True)
+class ListType:
+    """``Annotated[list[T], Max(n)]``, or ``Annotated[bytes, Max(n)]`` with
+    ``u8`` items."""
+
+    item: ValueType
+    max: int
+    is_bytes: bool = field(default=False, compare=False)  # written as `bytes`, which has no `append`
+
+    @property
+    def size(self) -> int:
+        return 4 + self.max * self.item.size
+
+    def __str__(self) -> str:
+        return f"{'bytes' if self.is_bytes else f'list[{self.item}]'} (at most {self.max})"
+
+
+@dataclass(frozen=True)
+class ArrayType:
+    """``Annotated[list[T], Exactly(n)]``, or ``Annotated[bytes, Exactly(n)]``
+    with ``u8`` items: always ``count`` items, stored without a length."""
+
+    item: ValueType
+    count: int
+    is_bytes: bool = field(default=False, compare=False)
+
+    @property
+    def size(self) -> int:
+        return self.count * self.item.size
+
+    def __str__(self) -> str:
+        return f"{'bytes' if self.is_bytes else f'list[{self.item}]'} (exactly {self.count})"
+
+
+@dataclass(frozen=True)
+class OptionType:
+    """``T | None``."""
+
+    item: ValueType
+
+    @property
+    def size(self) -> int:
+        return 1 + self.item.size
+
+    def __str__(self) -> str:
+        return f"{self.item} | None"
+
+
+@dataclass(frozen=True)
+class StructType:
+    """A ``@struct`` class: named values, stored one after another."""
+
+    name: str
+    fields: tuple[tuple[str, ValueType], ...]
+
+    @property
+    def size(self) -> int:
+        return sum(t.size for _, t in self.fields)
+
+    def field(self, name: str) -> ValueType | None:
+        return next((t for n, t in self.fields if n == name), None)
+
+    def __str__(self) -> str:
+        return self.name
+
+
+ValueType = (
+    IntType | BoolType | AddressType | EnumType | TextType | ListType | ArrayType | OptionType | StructType
+)
 
 INT_TYPES: dict[str, IntType] = {
     name: IntType(name, bits, name.startswith("i"))
@@ -64,6 +153,22 @@ INT_TYPES: dict[str, IntType] = {
         ("i8", 8), ("i16", 16), ("i32", 32), ("i64", 64), ("i128", 128),
     ]
 }
+U8 = INT_TYPES["u8"]
+U64 = INT_TYPES["u64"]
+I64 = INT_TYPES["i64"]
 BOOL = BoolType()
 ADDRESS = AddressType()
-INT_LITERAL = IntLiteralType()
+HASH = ArrayType(U8, 32, is_bytes=True)
+
+
+def has_fixed_size(t: ValueType) -> bool:
+    """True if every value of the type has the same encoded length."""
+    match t:
+        case TextType() | ListType() | OptionType():
+            return False
+        case ArrayType():
+            return has_fixed_size(t.item)
+        case StructType():
+            return all(has_fixed_size(f) for _, f in t.fields)
+        case _:
+            return True

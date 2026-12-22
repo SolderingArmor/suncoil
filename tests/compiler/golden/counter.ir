@@ -5,14 +5,14 @@ account Counter  # 48 bytes
   [8..40] authority: Address
   [40..48] count: u64
 
-instruction initialize
+instruction initialize  # afaf6d1f0d989bed
   account authority: signer [signer, writable, payer]
   account counter: Counter [signer, writable, init]
   account system_program: system_program [implicit]
   counter.authority = authority.key
   counter.count = 0u64
 
-instruction increment
+instruction increment  # 0b12680968ae3b21
   account authority: signer [signer]
   account counter: Counter [writable]
   arg amount: u64

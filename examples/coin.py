@@ -1,0 +1,39 @@
+"""A coin that anyone can buy for SOL at a fixed price, and sell back."""
+
+from suncoil import (
+    Address, AnyAccount, Init, Mint, Mut, Payer, Seed, Signer, TokenAccount, account, address_of, burn_tokens,
+    create_mint, create_token_account, instruction, mint_tokens, require, transfer_lamports, u64,
+)
+
+
+@account
+class Shop:
+    coin: Address
+    price: u64  # lamports for one coin
+
+    def seeds(self) -> tuple[Seed, ...]:
+        return ("shop", self.coin)
+
+
+@instruction
+def open_shop(creator: Payer, shop: Init[Shop], coin: Mut[Signer], price: u64) -> None:
+    """``coin`` is a new keypair; the shop becomes its mint authority."""
+    require(price > 0, "the price must be positive")
+    create_mint(creator, coin, address_of(shop), 0)
+    shop.coin = coin.key
+    shop.price = price
+
+
+@instruction
+def buy(buyer: Payer, shop: Mut[Shop], coin: Mut[Mint], tokens: Mut[AnyAccount], amount: u64) -> None:
+    require(shop.coin == coin.key, "wrong coin")
+    create_token_account(buyer, tokens, buyer, coin)
+    transfer_lamports(buyer, shop, amount * shop.price)
+    mint_tokens(coin, tokens, shop, amount)
+
+
+@instruction
+def sell(seller: Mut[Signer], shop: Mut[Shop], coin: Mut[Mint], tokens: Mut[TokenAccount], amount: u64) -> None:
+    require(shop.coin == coin.key, "wrong coin")
+    burn_tokens(tokens, coin, seller, amount)
+    transfer_lamports(shop, seller, amount * shop.price)

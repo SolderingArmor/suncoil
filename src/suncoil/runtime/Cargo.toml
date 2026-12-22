@@ -10,7 +10,9 @@ name = "suncoil_rt"
 
 [dependencies]
 # Pinned exactly (ADR 0001); the lockfile next to this manifest pins the rest.
-pinocchio = { version = "=0.12.0", features = ["cpi"] }
-pinocchio-system = "=0.7.1"
+pinocchio = { version = "=0.12.0", default-features = false, features = ["cpi", "copy", "sha2", "account-resize"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }
 
 [workspace]

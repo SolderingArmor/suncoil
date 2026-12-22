@@ -18,12 +18,14 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Span:
-    """A source range. Lines are 1-based, columns 0-based (as in ``ast``)."""
+    """A source range. Lines are 1-based, columns 0-based (as in ``ast``).
+    ``file`` is the name of the program's file, such as ``vault.py``."""
 
     line: int
     col: int
     end_line: int
     end_col: int
+    file: str = ""
 
     @staticmethod
     def of(node: ast.AST) -> Span:
@@ -33,7 +35,7 @@ class Span:
         end_col = getattr(node, "end_col_offset", None)
         if end_col is None:
             end_col = col + 1
-        return Span(line, col, end_line, end_col)
+        return Span(line, col, end_line, end_col, getattr(node, "suncoil_file", ""))
 
 
 @dataclass(frozen=True)
@@ -49,14 +51,16 @@ class Diagnostic:
         s = self.span
         out = [f"error[{self.code}]: {self.message}", f"  --> {path}:{s.line}:{s.col + 1}"]
         if 1 <= s.line <= len(lines):
+            # Columns count UTF-8 bytes in `ast`; the excerpt needs characters.
             text = lines[s.line - 1]
             gutter = " " * len(str(s.line))
-            end = s.end_col if s.end_line == s.line else len(text)
-            width = max(1, end - s.col)
+            col = len(text.encode()[:s.col].decode(errors="ignore"))
+            end = len(text.encode()[:s.end_col].decode(errors="ignore")) if s.end_line == s.line else len(text)
+            width = max(1, end - col)
             out += [
                 f"{gutter} |",
                 f"{s.line} | {text}",
-                f"{gutter} | {' ' * s.col}{'^' * width}",
+                f"{gutter} | {' ' * col}{'^' * width}",
             ]
         if self.hint:
             out.append(f"  = help: {self.hint}")
@@ -66,9 +70,14 @@ class Diagnostic:
 class CompileError(Exception):
     """Raised when a program has errors; carries every diagnostic found."""
 
-    def __init__(self, diagnostics: list[Diagnostic]) -> None:
-        super().__init__(f"{len(diagnostics)} error(s)")
+    def __init__(self, diagnostics: list[Diagnostic], sources: dict[str, str] | None = None) -> None:
         self.diagnostics = diagnostics
+        self.sources = sources or {}  # file name -> source, for excerpts
+        super().__init__(f"{len(diagnostics)} error(s)\n\n{self.render()}")
+
+    def render(self) -> str:
+        """Every diagnostic, with excerpts of the source."""
+        return "\n\n".join(d.render(d.span.file, self.sources.get(d.span.file, "")) for d in self.diagnostics)
 
 
 class Diagnostics:

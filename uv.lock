@@ -360,6 +360,15 @@ name = "suncoil"
 version = "0.0.1"
 source = { editable = "." }
 
+[package.optional-dependencies]
+client = [
+    { name = "solders" },
+]
+test = [
+    { name = "pytest" },
+    { name = "solders" },
+]
+
 [package.dev-dependencies]
 dev = [
     { name = "mypy" },
@@ -368,6 +377,12 @@ dev = [
 ]
 
 [package.metadata]
+requires-dist = [
+    { name = "pytest", marker = "extra == 'test'", specifier = ">=8" },
+    { name = "solders", marker = "extra == 'client'", specifier = ">=0.29,<0.30" },
+    { name = "suncoil", extras = ["client"], marker = "extra == 'test'" },
+]
+provides-extras = ["client", "test"]
 
 [package.metadata.requires-dev]
 dev = [

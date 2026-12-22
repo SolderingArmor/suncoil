@@ -1,19 +1,15 @@
-"""Python names that are Rust keywords compile and run (see rust.ident)."""
+"""Python names that are Rust keywords compile and run (see rustnames.ident)."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from pathlib import Path
+from helpers import PROGRAMS
 
-from solders.keypair import Keypair
-from svm import Env, Program, ok
-
-PROGRAM = Path(__file__).resolve().parent / "programs/keywords.py"
+from suncoil.client import Keypair, LocalChain
 
 
-def test_keyword_names(compiled: Callable[[Path], Program]) -> None:
-    env = Env(compiled(PROGRAM))
-    acc = Keypair()
-    ok(env.send(env.p.ix("new", {"self": env.payer.pubkey(), "impl": acc.pubkey()}), env.payer, acc))
-    ok(env.send(env.p.ix("fn", {"s": env.payer.pubkey(), "impl": acc.pubkey()}, ref=21)))
-    assert env.state("type", acc.pubkey()) == {"match": 21, "loop": False, "u8": 42}
+def test_keyword_names(chain: LocalChain) -> None:
+    program = chain.load(PROGRAMS / "keywords.py")
+    alice, account = chain.wallet(), Keypair()
+    chain.send(program.new.instruction(self=alice, impl=account), signers=[alice, account])
+    program.fn(s=alice, impl=account, ref=21)
+    assert program.type.at(account) == {"match": 21, "loop": False, "u8": 42}

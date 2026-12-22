@@ -5,17 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from golden_files import PROGRAMS, check_golden
 
 from suncoil.compiler import ir
 from suncoil.compiler.frontend import compile_file, compile_source
 from suncoil.compiler.irtext import format_program
 from suncoil.compiler.types import ADDRESS, BOOL, INT_TYPES
-
-ROOT = Path(__file__).resolve().parents[2]
-GOLDEN = Path(__file__).resolve().parent / "golden"
-EXAMPLES = sorted((ROOT / "examples").glob("*.py"))
-# Examples, plus test programs whose generated code is worth reviewing in a diff.
-EXAMPLES += [ROOT / "tests/backend/programs/pdas.py"]
 
 HEADER = "from suncoil import Address, Init, Mut, Payer, Seed, Signer, account, instruction, require, u8, u64, i64\n"
 
@@ -37,12 +32,9 @@ def run({params}) -> None:
     return compile_source(src, "test.py").instructions[0]
 
 
-@pytest.mark.parametrize("path", EXAMPLES, ids=[p.stem for p in EXAMPLES])
+@pytest.mark.parametrize("path", PROGRAMS, ids=[p.stem for p in PROGRAMS])
 def test_examples_match_golden_ir(path: Path) -> None:
-    text = format_program(compile_file(path))
-    golden = GOLDEN / f"{path.stem}.ir"
-    assert golden.exists(), f"missing golden file; expected:\n{text}"
-    assert text == golden.read_text()
+    check_golden(f"{path.stem}.ir", format_program(compile_file(path)))
 
 
 def test_account_layout() -> None:
@@ -59,8 +51,8 @@ def noop(a: Signer) -> None:
     pass
 """)
     v = p.accounts[0]
-    assert [(f.name, f.offset) for f in v.fields] == [("owner", 8), ("balance", 40), ("open", 48), ("bump", 49)]
-    assert v.size == 50
+    assert [f.name for f in v.fields] == ["owner", "balance", "open", "bump"]
+    assert v.size == 8 + 32 + 8 + 1 + 1
 
 
 def test_init_adds_payer_and_system_program() -> None:
@@ -82,19 +74,19 @@ def test_read_only_account_flags() -> None:
 def test_literal_adapts_to_context() -> None:
     i = compile_body("counter.small = 255\ncounter.delta = -5")
     a, b = i.body
-    assert isinstance(a, ir.AssignField) and a.value == ir.IntConst(255, INT_TYPES["u8"], a.value.span)
-    assert isinstance(b, ir.AssignField) and isinstance(b.value, ir.IntConst) and b.value.value == -5
+    assert isinstance(a, ir.Assign) and a.value == ir.IntConst(255, INT_TYPES["u8"], a.value.span)
+    assert isinstance(b, ir.Assign) and isinstance(b.value, ir.IntConst) and b.value.value == -5
 
 
 def test_literal_folding_uses_python_semantics() -> None:
     i = compile_body("counter.delta = -7 // 2\ncounter.delta = -7 % 3")
-    values = [s.value.value for s in i.body if isinstance(s, ir.AssignField) and isinstance(s.value, ir.IntConst)]
+    values = [s.value.value for s in i.body if isinstance(s, ir.Assign) and isinstance(s.value, ir.IntConst)]
     assert values == [-4, 2]
 
 
 def test_aug_assign_is_checked_binop() -> None:
     (s,) = compile_body("counter.count += amount").body
-    assert isinstance(s, ir.AssignField)
+    assert isinstance(s, ir.Assign)
     assert isinstance(s.value, ir.BinOp) and s.value.op is ir.BinOpKind.ADD
     assert s.value.type == INT_TYPES["u64"]
 
@@ -111,13 +103,13 @@ counter.count = total
     assert isinstance(let_total, ir.Let) and let_total.type == INT_TYPES["u64"]
     assert isinstance(let_limit, ir.Let) and let_limit.type == INT_TYPES["u64"]
     assert isinstance(req, ir.Require)
-    assert isinstance(assign, ir.AssignLocal)
-    assert isinstance(store, ir.AssignField) and isinstance(store.value, ir.Local)
+    assert isinstance(assign, ir.Assign) and isinstance(assign.target, ir.Local)
+    assert isinstance(store, ir.Assign) and isinstance(store.value, ir.Local)
 
 
 def test_conversion() -> None:
     (s,) = compile_body("counter.count = counter.count + u64(counter.small)").body
-    assert isinstance(s, ir.AssignField) and isinstance(s.value, ir.BinOp)
+    assert isinstance(s, ir.Assign) and isinstance(s.value, ir.BinOp)
     conv = s.value.right
     assert isinstance(conv, ir.Convert) and conv.type == INT_TYPES["u64"]
 
@@ -136,9 +128,9 @@ counter.flag = counter.authority == authority.key or amount != 3
     assert isinstance(if_, ir.If) and isinstance(if_.cond, ir.BoolOp)
     assert isinstance(if_.else_[0], ir.If)
     assert isinstance(if_.else_[0].then[0], ir.Return)
-    assert isinstance(if_.else_[0].else_[0], ir.AssignField)
+    assert isinstance(if_.else_[0].else_[0], ir.Assign)
     assert isinstance(if_.else_[0].else_[0].value, ir.IfExpr)
-    assert isinstance(assign, ir.AssignField) and assign.value.type == BOOL
+    assert isinstance(assign, ir.Assign) and assign.value.type == BOOL
 
 
 def test_require_errors_numbered_and_deduplicated() -> None:
@@ -159,17 +151,17 @@ def b(s: Signer, n: u64) -> None:
 
 def test_signer_key_and_address_args() -> None:
     (s,) = compile_body("counter.authority = new_owner", params="counter: Mut[Counter], new_owner: Address").body
-    assert isinstance(s, ir.AssignField) and s.value.type == ADDRESS
+    assert isinstance(s, ir.Assign) and s.value.type == ADDRESS
 
 
-def test_import_aliases() -> None:
-    p = compile_source("""
-from suncoil import instruction as ix, Signer as S, u64 as U
-@ix
-def f(s: S, n: U) -> None:
-    pass
-""")
-    assert p.instructions[0].args[0].type == INT_TYPES["u64"]
+def test_names_come_from_other_files(tmp_path: Path) -> None:
+    (tmp_path / "shared.py").write_text("from suncoil import u64\nLIMIT: u64 = 7\n")
+    main = tmp_path / "main.py"
+    main.write_text("from shared import LIMIT\nfrom suncoil import instruction, require, u64\n"
+                    "@instruction\ndef f(n: u64) -> None:\n    require(n < LIMIT, 'big')\n")
+    program = compile_file(main)
+    assert program.name == "main"
+    assert set(program.sources) == {"main.py", "shared.py"}
 
 
 def test_docstrings_allowed() -> None:
@@ -212,8 +204,8 @@ def test_pda_account() -> None:
     p = compile_source(PDA_SRC, "test.py")
     (v,) = p.accounts
     assert v.pda
-    assert [(f.name, f.offset, f.implicit) for f in v.fields] == [
-        ("owner", 8, False), ("id", 40, False), ("open", 48, False), ("bump", 49, True)]
+    assert [(f.name, f.implicit) for f in v.fields] == [
+        ("owner", False), ("id", False), ("open", False), ("bump", True)]
     assert v.seeds is not None
     consts = [s.value for s in v.seeds if isinstance(s, ir.SeedBytes)]
     assert consts == [b"vault", b"\x00", b"\x01", b"\xff" * 8]
@@ -226,7 +218,7 @@ def test_pda_init_does_not_sign_and_payer_is_writable() -> None:
     flags = [(a.name, a.signer, a.writable, a.init, a.payer) for a in create.accounts]
     assert flags[:2] == [("payer", True, True, False, True), ("vault", False, True, True, False)]
     # Seed fields can be written when the account is created; the bump can be read.
-    assert [s.field.name for s in create.body if isinstance(s, ir.AssignField)] == ["owner", "id", "open"]
+    assert [s.target.field.name for s in create.body if isinstance(s, ir.Assign) and isinstance(s.target, ir.FieldRef)] == ["owner", "id", "open"]
     assert len(close.body) == 1
 
 

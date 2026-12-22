@@ -1,0 +1,133 @@
+"""``LocalChain``: a Solana chain inside the Python process, for tests."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+from solders.account import Account
+from solders.litesvm import LiteSVM
+from solders.pubkey import Pubkey
+from solders.transaction_metadata import FailedTransactionMetadata, SimulatedTransactionInfo
+
+from ..address import Address
+from ..addresses import SYSTEM_PROGRAM
+from .chain import AccountInfo, Chain, Outcome
+from .keys import AddressLike, Keypair, to_address
+from .transactions import Transaction
+from .units import sol
+
+
+class LocalChain(Chain):
+    """A new, empty chain. It starts in milliseconds and runs programs with
+    the same virtual machine as a validator (LiteSVM). SPL Token, Token-2022
+    and the associated token program are there from the start.
+
+    A wallet of its own pays the fees, so balances in tests are exact."""
+
+    def __init__(self) -> None:
+        super().__init__(Keypair())
+        self.vm = LiteSVM()
+        """The underlying LiteSVM, for what this class does not cover."""
+        assert self.payer is not None
+        self.airdrop(self.payer, sol(1_000_000))
+
+    # ---- accounts ----
+
+    def account(self, address: AddressLike) -> AccountInfo | None:
+        found = self.vm.get_account(_pubkey(address))
+        return _info(found) if found is not None else None
+
+    def program_accounts(self, program: AddressLike) -> dict[Address, AccountInfo]:
+        return {Address(bytes(a)): _info(found) for a, found in self.vm.get_program_accounts(_pubkey(program))}
+
+    def set_account(self, address: AddressLike, account: AccountInfo) -> None:
+        """Put any account on the chain, for example a copy from mainnet or a
+        forged one to test the program's checks."""
+        owner = Pubkey(bytes(account.owner))
+        self.vm.set_account(_pubkey(address), Account(account.lamports, account.data, owner, account.executable))
+
+    def minimum_balance(self, size: int) -> int:
+        return self.vm.minimum_balance_for_rent_exemption(size)
+
+    def airdrop(self, address: AddressLike, lamports: int) -> None:
+        account = self.account(address) or AccountInfo(0, SYSTEM_PROGRAM)
+        self.set_account(address, replace(account, lamports=account.lamports + lamports))
+
+    # ---- time ----
+
+    @property
+    def time(self) -> int:
+        return self.vm.get_clock().unix_timestamp
+
+    @property
+    def slot(self) -> int:
+        return self.vm.get_clock().slot
+
+    def set_time(self, unix_seconds: int) -> None:
+        """Set the clock that programs read with ``now()``."""
+        clock = self.vm.get_clock()
+        clock.unix_timestamp = unix_seconds
+        self.vm.set_clock(clock)
+
+    def advance(self, seconds: int = 0, slots: int = 0) -> None:
+        """Let time pass."""
+        if slots:
+            self.vm.warp_to_slot(self.slot + slots)
+        self.set_time(self.time + seconds)
+
+    # ---- transactions ----
+
+    def latest_blockhash(self) -> bytes:
+        return bytes(self.vm.latest_blockhash())
+
+    def _run(self, transaction: Transaction, simulate: bool) -> Outcome:
+        sent = transaction.to_solders()
+        result = self.vm.simulate_transaction(sent) if simulate else self.vm.send_transaction(sent)
+        # Allows sending the same transaction again.
+        self.vm.expire_blockhash()
+        meta = result if not isinstance(result, (FailedTransactionMetadata, SimulatedTransactionInfo)) else result.meta()
+        returned = bytes(meta.return_data().data)
+        error: str | None = None
+        code: int | None = None
+        if isinstance(result, FailedTransactionMetadata):
+            failure: Any = result.err()
+            inner: Any = getattr(failure, "err", failure)
+            code = getattr(inner, "code", None)
+            error = _words(str(inner if code is None else "the program failed"))
+        return Outcome(list(meta.logs()), meta.compute_units_consumed(), meta.fee(), returned, error, code)
+
+    # ---- programs ----
+
+    def deploy(self, path: str | Path, address: AddressLike | None = None) -> Address:
+        """Put a compiled program (``.so``) on the chain."""
+        target = to_address(address) if address is not None else Keypair().address
+        self.vm.add_program(Pubkey(bytes(target)), Path(path).read_bytes())
+        return target
+
+    def _deploy_source(self, path: Path, address: Address | None) -> tuple[dict[str, Any], Address]:
+        from ..compiler.build import build, output_folder
+        from ..compiler.frontend import compile_file
+        from ..compiler.idl import generate_idl
+
+        program = compile_file(path)
+        result = build(program, output_folder(path), quiet=True)
+        deployed = self.deploy(result.so_path, address)
+        return generate_idl(program, str(deployed)), deployed
+
+
+def _pubkey(address: AddressLike) -> Pubkey:
+    return Pubkey(bytes(to_address(address)))
+
+
+def _info(account: Account) -> AccountInfo:
+    return AccountInfo(account.lamports, Address(bytes(account.owner)), bytes(account.data), account.executable)
+
+
+def _words(text: str) -> str:
+    """``InstructionErrorFieldless.MissingRequiredSignature`` → words."""
+    name = text.rsplit(".", 1)[-1]
+    if not name.isidentifier():
+        return text
+    return "".join(f" {c.lower()}" if c.isupper() else c for c in name).strip()

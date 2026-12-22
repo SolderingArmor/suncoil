@@ -10,7 +10,8 @@ Semantics the back end must preserve:
   out-of-range conversions abort the transaction.
 - ``//`` and ``%`` follow Python semantics (floor division; the remainder has
   the sign of the divisor), so compiled and plain-Python runs agree.
-- ``and``/``or`` short-circuit.
+- ``and``/``or`` short-circuit; operands are evaluated left to right.
+- Values are copied on assignment.
 """
 
 from __future__ import annotations
@@ -19,16 +20,20 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 from .diagnostics import Span
-from .types import BOOL, AddressType, BoolType, IntType, ValueType
+from .types import (
+    ADDRESS, BOOL, HASH, U64, AddressType, ArrayType, BoolType, EnumType, IntType, ListType, OptionType, StructType,
+    TextType, ValueType, has_fixed_size,
+)
 
 # ---- Program structure -----------------------------------------------------
+
+DISCRIMINATOR_SIZE = 8
 
 
 @dataclass
 class Field:
     name: str
     type: ValueType
-    offset: int
     span: Span
     implicit: bool = False  # added by the compiler (the PDA bump)
 
@@ -45,7 +50,8 @@ class SeedBytes:
 @dataclass
 class SeedField:
     """A seed read from a field of the account itself: ``self.owner``.
-    Addresses give 32 bytes, integers their little-endian bytes, bools 1 byte."""
+    Addresses give 32 bytes, integers their little-endian bytes, bools and
+    enums 1 byte, text and bytes their content without the length."""
 
     field: Field
     span: Span
@@ -55,6 +61,21 @@ Seed = SeedBytes | SeedField
 
 MAX_SEEDS = 15  # Solana allows 16 seeds; the bump is the 16th
 MAX_SEED_LEN = 32
+
+
+def seed_size(t: ValueType) -> int | None:
+    """The largest seed a value gives, or None if the type cannot be a seed."""
+    match t:
+        case IntType() | BoolType() | AddressType() | EnumType():
+            return t.size
+        case TextType():
+            return t.max
+        case ListType():
+            return t.max if t.item.size == 1 else None
+        case ArrayType():
+            return t.count if t.item.size == 1 else None
+        case OptionType() | StructType():
+            return None
 
 
 @dataclass
@@ -70,29 +91,58 @@ class AccountDef:
     fields: list[Field]
     span: Span
     seeds: list[Seed] | None = None
+    methods: list[Function] = field(default_factory=list)
 
-    DISCRIMINATOR_SIZE = 8
     BUMP = "bump"
 
     @property
     def pda(self) -> bool:
         return self.seeds is not None
 
-    def seed_fields(self) -> set[str]:
-        return {s.field.name for s in self.seeds or [] if isinstance(s, SeedField)}
-
     @property
     def size(self) -> int:
-        return self.DISCRIMINATOR_SIZE + sum(f.type.size for f in self.fields)
+        """The space of the account: room for the largest value of each field."""
+        return DISCRIMINATOR_SIZE + sum(f.type.size for f in self.fields)
 
     def field(self, name: str) -> Field | None:
         return next((f for f in self.fields if f.name == name), None)
+
+    def offsets(self) -> dict[str, int]:
+        """Byte offsets of the fields that always are at the same place."""
+        offsets: dict[str, int] = {}
+        offset = DISCRIMINATOR_SIZE
+        for f in self.fields:
+            offsets[f.name] = offset
+            if not has_fixed_size(f.type):
+                break
+            offset += f.type.size
+        return offsets
+
+    def seed_fields(self) -> set[str]:
+        return {s.field.name for s in self.seeds or [] if isinstance(s, SeedField)}
+
+
+@dataclass
+class EventDef:
+    """An ``@event`` class. Logged as an Anchor event: 8-byte discriminator
+    ``sha256("event:<Name>")[:8]``, then the Borsh fields."""
+
+    name: str
+    fields: list[DataParam]
+    span: Span
 
 
 class AccountKind(Enum):
     SIGNER = "signer"  # a transaction signer, no data (``Signer`` or ``Payer``)
     PROGRAM_ACCOUNT = "account"  # an account of one of this program's @account types
-    SYSTEM_PROGRAM = "system_program"  # implicit, added for Init
+    WALLET = "wallet"  # any system-owned account (``Wallet``)
+    TOKEN_ACCOUNT = "token_account"  # SPL Token or Token-2022 account
+    MINT = "mint"  # SPL Token or Token-2022 mint
+    PROGRAM = "program"  # any executable account (``Program``)
+    ANY = "any"  # no checks (``AnyAccount``)
+    SYSTEM_PROGRAM = "system_program"  # implicit, for Init and transfers from signers
+    TOKEN_PROGRAM = "token_program"  # implicit, for token calls
+    ASSOCIATED_TOKEN_PROGRAM = "associated_token_program"  # implicit, for create_token_account
 
 
 @dataclass
@@ -103,17 +153,29 @@ class AccountParam:
     name: str
     kind: AccountKind
     account: AccountDef | None  # for PROGRAM_ACCOUNT
-    signer: bool  # keypair Init accounts sign their creation; PDA Init accounts do not
+    span: Span
+    signer: bool = False  # keypair Init accounts sign their creation; PDA Init accounts do not
+    writable: bool = False
+    init: bool = False  # created by this instruction (must be system-owned and empty)
+    payer: bool = False  # a ``Payer``: a writable signer that pays rent for Init accounts
+    implicit: bool = False  # added by the compiler, not written by the user
+    is_self: bool = False  # `self` in a method of an @account class
+    address: bytes | None = None  # the only accepted address, from ``At(...)``
+
+
+@dataclass
+class RestParam:
+    """``rest: list[AnyAccount]``: all accounts after the declared ones."""
+
+    name: str
     writable: bool
-    init: bool  # created by this instruction (must be system-owned and empty)
-    payer: bool  # a ``Payer``: a writable signer that pays rent for Init accounts
-    implicit: bool  # added by the compiler, not written by the user
     span: Span
 
 
 @dataclass
 class DataParam:
-    """An instruction argument, Borsh-decoded from instruction data."""
+    """An argument of an instruction (Borsh-decoded from instruction data) or
+    of a function, or a field of an event."""
 
     name: str
     type: ValueType
@@ -132,15 +194,36 @@ class ErrorDef:
 
 @dataclass
 class Instruction:
-    """An ``@instruction`` function. Discriminator: ``sha256("global:<name>")[:8]``.
-    ``accounts`` is in transaction order: the user's account parameters in
-    source order, then implicit accounts."""
+    """An ``@instruction`` function. Discriminator: ``sha256("global:<name>")[:8]``
+    unless the program sets its own. ``accounts`` is in transaction order: the
+    user's account parameters in source order, then implicit accounts, then
+    ``rest``."""
 
     name: str
+    discriminator: bytes
     accounts: list[AccountParam]
     args: list[DataParam]
+    returns: ValueType | None  # sent as Solana return data
     body: list[Stmt]
     span: Span
+    rest: RestParam | None = None
+    doc: str = ""
+
+
+@dataclass
+class Function:
+    """A helper function, or a method of an ``@account`` class (then ``self_``
+    is the account, writable if the method changes it). ``params`` is in
+    source order. ``native`` names a Rust file that implements it."""
+
+    name: str
+    params: list[AccountParam | DataParam]
+    returns: ValueType | None
+    body: list[Stmt]
+    span: Span
+    self_: AccountParam | None = None
+    native: str | None = None
+    programs: list[AccountKind] = field(default_factory=list)  # programs it calls, passed by the caller
 
 
 @dataclass
@@ -149,6 +232,12 @@ class Program:
     accounts: list[AccountDef]
     instructions: list[Instruction]
     errors: list[ErrorDef]
+    enums: list[EnumType] = field(default_factory=list)
+    structs: list[StructType] = field(default_factory=list)
+    events: list[EventDef] = field(default_factory=list)
+    functions: list[Function] = field(default_factory=list)
+    sources: dict[str, str] = field(default_factory=dict)  # file name -> Python source
+    native: dict[str, str] = field(default_factory=dict)  # module name -> Rust source
 
 
 # ---- Expressions -----------------------------------------------------------
@@ -169,6 +258,40 @@ class BoolConst:
 
 
 @dataclass
+class AddressConst:
+    value: bytes
+    span: Span
+    type: AddressType = ADDRESS
+
+
+@dataclass
+class EnumConst:
+    variant: str
+    type: EnumType
+    span: Span
+
+
+@dataclass
+class TextConst:
+    value: str
+    type: TextType
+    span: Span
+
+
+@dataclass
+class BytesConst:
+    value: bytes
+    type: ArrayType | ListType
+    span: Span
+
+
+@dataclass
+class NoneConst:
+    type: OptionType
+    span: Span
+
+
+@dataclass
 class Local:
     name: str
     type: ValueType
@@ -177,7 +300,7 @@ class Local:
 
 @dataclass
 class Arg:
-    """Reads an instruction argument."""
+    """Reads an argument."""
 
     param: DataParam
     span: Span
@@ -201,12 +324,201 @@ class FieldRef:
 
 
 @dataclass
+class StructField:
+    """Reads ``value.field`` of a struct value."""
+
+    base: Expr
+    name: str
+    type: ValueType
+    span: Span
+
+
+@dataclass
+class Index:
+    """Reads ``items[index]``; an index out of range aborts."""
+
+    base: Expr
+    index: Expr
+    type: ValueType
+    span: Span
+
+
+@dataclass
+class StructNew:
+    type: StructType
+    values: list[Expr]  # in field order
+    span: Span
+
+
+@dataclass
+class ListNew:
+    type: ListType | ArrayType
+    items: list[Expr]
+    span: Span
+
+
+@dataclass
+class Some:
+    """A value where ``T | None`` is expected."""
+
+    value: Expr
+    type: OptionType
+    span: Span
+
+
+@dataclass
+class Unwrap:
+    """An optional value where ``T`` is expected; None aborts."""
+
+    value: Expr
+    type: ValueType
+    span: Span
+
+
+@dataclass
+class IsNone:
+    value: Expr
+    span: Span
+    type: BoolType = BOOL
+
+
+@dataclass
+class Length:
+    """``len(items)``; for text, its length in bytes."""
+
+    value: Expr
+    span: Span
+    type: IntType = U64
+
+
+@dataclass
+class Contains:
+    item: Expr
+    items: Expr
+    span: Span
+    type: BoolType = BOOL
+
+
+@dataclass
+class Pop:
+    """``items.pop()``: removes and returns the last item."""
+
+    items: Expr
+    type: ValueType
+    span: Span
+
+
+@dataclass
 class KeyRef:
-    """Reads an account's address: ``signer.key``."""
+    """Reads an account's address: ``signer.key`` or ``address_of(vault)``."""
 
     account: AccountParam
     span: Span
-    type: AddressType = field(default_factory=AddressType)
+    type: AddressType = ADDRESS
+
+
+class Info(Enum):
+    """Facts about an account that Solana provides."""
+
+    LAMPORTS = "lamports_of"
+    SIZE = "data_size"
+    OWNER = "owner_of"
+    IS_SIGNER = "is_signer"
+    IS_WRITABLE = "is_writable"
+
+
+@dataclass
+class AccountInfo:
+    """Reads ``info`` of an account, always up to date."""
+
+    info: Info
+    account: AccountParam
+    type: ValueType
+    span: Span
+
+
+@dataclass
+class TokenField:
+    """Reads a field of a ``TokenAccount`` or ``Mint``, always up to date."""
+
+    account: AccountParam
+    name: str
+    type: ValueType
+    span: Span
+
+
+@dataclass
+class ReadData:
+    """``read(account, offset, T)``: decodes a value from raw account data."""
+
+    account: AccountParam
+    offset: Expr
+    type: ValueType
+    span: Span
+
+
+@dataclass
+class RuntimeCall:
+    """A library function without account parameters, such as ``now()``."""
+
+    name: str
+    args: list[Expr]
+    type: ValueType
+    span: Span
+
+
+@dataclass
+class ReturnedValue:
+    """``returned_value(program, T)``: what a called program returned."""
+
+    program: AccountParam
+    type: ValueType
+    span: Span
+
+
+@dataclass
+class Hash:
+    """``sha256(...)`` or ``keccak256(...)`` of the encoded values."""
+
+    name: str
+    values: list[Expr]
+    span: Span
+    type: ArrayType = HASH
+
+
+@dataclass
+class FindAddress:
+    """``find_address(*seeds)``: the canonical PDA of the seeds."""
+
+    seeds: list[Expr]
+    span: Span
+    type: AddressType = ADDRESS
+
+
+@dataclass
+class Call:
+    """Calls a helper function, or a method on ``receiver``. Account
+    arguments are given as the caller's ``AccountParam``."""
+
+    function: Function
+    receiver: AccountParam | None
+    args: list[Expr | AccountParam]
+    span: Span
+
+    @property
+    def type(self) -> ValueType:
+        assert self.function.returns is not None  # checked by the front end
+        return self.function.returns
+
+
+@dataclass
+class IntCall:
+    """``min``, ``max``, ``abs`` or ``wrapping_add/sub/mul`` of integers."""
+
+    name: str
+    args: list[Expr]
+    type: IntType
+    span: Span
 
 
 class BinOpKind(Enum):
@@ -215,6 +527,12 @@ class BinOpKind(Enum):
     MUL = "*"
     FLOORDIV = "//"
     MOD = "%"
+    POW = "**"
+    SHL = "<<"
+    SHR = ">>"
+    AND = "&"
+    OR = "|"
+    XOR = "^"
 
 
 @dataclass
@@ -228,6 +546,15 @@ class BinOp:
 
 @dataclass
 class Neg:
+    operand: Expr
+    type: IntType
+    span: Span
+
+
+@dataclass
+class Invert:
+    """``~x`` of a signed integer (as Python: ``-x - 1``)."""
+
     operand: Expr
     type: IntType
     span: Span
@@ -284,7 +611,15 @@ class IfExpr:
     span: Span
 
 
-Expr = IntConst | BoolConst | Local | Arg | FieldRef | KeyRef | BinOp | Neg | Compare | BoolOp | Not | Convert | IfExpr
+Expr = (
+    IntConst | BoolConst | AddressConst | EnumConst | TextConst | BytesConst | NoneConst
+    | Local | Arg | FieldRef | StructField | Index | StructNew | ListNew | Some | Unwrap | IsNone
+    | Length | Contains | Pop | KeyRef | AccountInfo | TokenField | ReadData | RuntimeCall | ReturnedValue
+    | Hash | FindAddress | Call | IntCall | BinOp | Neg | Invert | Compare | BoolOp | Not | Convert | IfExpr
+)
+
+Place = FieldRef | StructField | Index | Local
+"""Expressions that can be assigned to."""
 
 
 # ---- Statements ------------------------------------------------------------
@@ -301,17 +636,31 @@ class Let:
 
 
 @dataclass
-class AssignLocal:
-    name: str
+class Assign:
+    target: Place
     value: Expr
     span: Span
 
 
 @dataclass
-class AssignField:
-    account: AccountParam
-    field: Field
+class Append:
+    items: Expr  # a place
     value: Expr
+    span: Span
+
+
+@dataclass
+class Extend:
+    """``items += value``, for lists, text and bytes."""
+
+    items: Expr  # a place
+    value: Expr
+    span: Span
+
+
+@dataclass
+class Clear:
+    items: Expr  # a place
     span: Span
 
 
@@ -331,8 +680,190 @@ class If:
 
 
 @dataclass
-class Return:
+class While:
+    cond: Expr
+    body: list[Stmt]
     span: Span
 
 
-Stmt = Let | AssignLocal | AssignField | Require | If | Return
+@dataclass
+class ForRange:
+    """``for name in range(start, stop)``."""
+
+    name: str
+    type: IntType
+    start: Expr
+    stop: Expr
+    body: list[Stmt]
+    span: Span
+
+
+@dataclass
+class ForEach:
+    """``for name in items``. As in Python, the loop sees items appended
+    while it runs."""
+
+    name: str
+    items: Expr
+    type: ValueType
+    body: list[Stmt]
+    span: Span
+
+
+@dataclass
+class ForAccounts:
+    """``for account in rest``."""
+
+    account: AccountParam
+    rest: RestParam
+    body: list[Stmt]
+    span: Span
+
+
+@dataclass
+class LetAccount:
+    """``account = rest[index]``"""
+
+    account: AccountParam
+    rest: RestParam
+    index: Expr
+    span: Span
+
+
+@dataclass
+class Break:
+    span: Span
+
+
+@dataclass
+class Continue:
+    span: Span
+
+
+@dataclass
+class Return:
+    value: Expr | None
+    span: Span
+
+
+@dataclass
+class ExprStmt:
+    """A call or ``pop()`` whose value, if any, is not used."""
+
+    value: Call | Pop
+    span: Span
+
+
+@dataclass
+class PdaAuthority:
+    """A PDA without data that this program signs for: its seeds."""
+
+    account: AccountParam
+    seeds: list[Expr]
+
+
+Authority = AccountParam | PdaAuthority
+"""Who authorizes a call: a signer, an account of this program (the program
+signs with its stored seeds), or a PDA given by its seeds."""
+
+
+@dataclass
+class TransferLamports:
+    """From an account of this program: its balance is changed directly and
+    must stay rent-exempt. Otherwise: a System Program call."""
+
+    source: Authority
+    target: AccountParam
+    amount: Expr
+    span: Span
+
+
+@dataclass
+class CloseAccount:
+    """Sends all lamports to ``target`` and deletes the account."""
+
+    account: AccountParam
+    target: AccountParam
+    span: Span
+
+
+@dataclass
+class TokenCall:
+    """An SPL Token call. ``accounts`` are the two accounts in the token
+    program's order. ``mint`` makes a transfer a checked one."""
+
+    name: str  # "transfer" | "mint" | "burn" | "close"
+    accounts: tuple[AccountParam, AccountParam]
+    authority: Authority
+    amount: Expr | None  # None for "close"
+    mint: AccountParam | None
+    span: Span
+
+
+@dataclass
+class CreateTokenAccount:
+    """Creates the associated token account of ``owner`` if it is missing."""
+
+    payer: AccountParam
+    account: AccountParam
+    owner: AccountParam
+    mint: AccountParam
+    span: Span
+
+
+@dataclass
+class CreateMint:
+    payer: AccountParam
+    mint: Authority
+    authority: Expr
+    decimals: Expr
+    span: Span
+
+
+@dataclass
+class Invoke:
+    """Calls any program. ``accounts`` are (account, writable, signer)."""
+
+    program: AccountParam
+    accounts: list[tuple[AccountParam, bool, bool]]
+    rest: RestParam | None  # `*rest`: passed after `accounts`
+    data: list[tuple[Expr, bool]]  # (value, raw): raw text and bytes have no length
+    authority: Authority | None
+    span: Span
+
+
+@dataclass
+class WriteData:
+    """``write(account, offset, value)``: encodes a value into raw data."""
+
+    account: AccountParam
+    offset: Expr
+    value: Expr
+    span: Span
+
+
+@dataclass
+class ResizeData:
+    account: AccountParam
+    size: Expr
+    span: Span
+
+
+@dataclass
+class Emit:
+    event: EventDef
+    values: list[Expr]  # in field order
+    span: Span
+
+
+@dataclass
+class Print:
+    parts: list[str | Expr]
+    span: Span
+
+
+Stmt = (
+    Let | Assign | Append | Extend | Clear | Require | If | While | ForRange | ForEach | ForAccounts | LetAccount | Break | Continue
+    | Return | ExprStmt | TransferLamports | CloseAccount | TokenCall | CreateTokenAccount | CreateMint | Invoke
+    | WriteData | ResizeData | Emit | Print
+)

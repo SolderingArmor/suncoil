@@ -1,0 +1,65 @@
+"""Tests for escrow.py: a swap of 100 gold for 7 silver."""
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from suncoil.client import Address, Keypair, LocalChain, Program, TransactionFailed, token_address
+
+
+class Swap:
+    """Alice offers 100 gold and wants 7 silver, which Bob has."""
+
+    def __init__(self, chain: LocalChain) -> None:
+        self.chain = chain
+        self.escrow: Program = chain.load(Path(__file__).parents[1] / "escrow.py")
+        self.alice, self.bob, self.mint_owner = chain.wallet(), chain.wallet(), chain.wallet()
+        self.gold = chain.create_mint(self.mint_owner)
+        self.silver = chain.create_mint(self.mint_owner)
+        self.alice_gold = chain.mint_tokens(self.gold, self.alice, self.mint_owner, 100)
+        self.bob_silver = chain.mint_tokens(self.silver, self.bob, self.mint_owner, 10)
+        self.alice_silver = chain.create_token_account(self.alice, self.alice, self.silver)
+        self.bob_gold = chain.create_token_account(self.bob, self.bob, self.gold)
+        self.offer: Address = self.escrow.Offer.address(maker=self.alice, id=1)
+        self.safe = token_address(self.offer, self.gold)
+        self.escrow.make_offer(maker=self.alice, offered_mint=self.gold, wanted_mint=self.silver, id=1, wanted_amount=7)
+        self.escrow.fund(maker=self.alice, id=1, offered_mint=self.gold, source=self.alice_gold, safe=self.safe,
+                         amount=100)
+
+    def accept(self, taker: Keypair, **changes: Any) -> None:
+        accounts: dict[str, Any] = {
+            "taker": taker, "maker": self.alice.address, "offer": self.offer, "id": 1, "wanted_mint": self.silver,
+            "safe": self.safe, "payment": self.bob_silver, "maker_receives": self.alice_silver,
+            "taker_receives": self.bob_gold, "expected_amount": 100}
+        self.escrow.accept(**{**accounts, **changes})
+
+
+@pytest.fixture
+def swap(chain: LocalChain) -> Swap:
+    return Swap(chain)
+
+
+def test_swap(swap: Swap) -> None:
+    swap.accept(swap.bob)
+    assert swap.chain.token_balance(swap.gold, swap.bob) == 100
+    assert swap.chain.token_balance(swap.silver, swap.alice) == 7
+    assert not swap.escrow.Offer.exists(maker=swap.alice, id=1)
+    assert swap.chain.account(swap.safe) is None
+
+
+def test_payment_must_reach_the_maker(swap: Swap) -> None:
+    own_account = swap.chain.create_token_account(swap.bob, swap.bob, swap.gold)
+    with pytest.raises(TransactionFailed, match="wrong account"):
+        swap.accept(swap.bob, maker_receives=own_account)
+    with pytest.raises(TransactionFailed, match="wrong safe"):
+        swap.accept(swap.bob, safe=own_account)
+    with pytest.raises(TransactionFailed, match="the offer has changed"):
+        swap.accept(swap.bob, expected_amount=101)
+
+
+def test_cancel(swap: Swap) -> None:
+    with pytest.raises(TransactionFailed, match="not your offer"):
+        swap.escrow.cancel(maker=swap.bob, offer=swap.offer, id=1, safe=swap.safe, refund=swap.bob_gold)
+    swap.escrow.cancel(maker=swap.alice, offer=swap.offer, id=1, safe=swap.safe, refund=swap.alice_gold)
+    assert swap.chain.token_balance(swap.gold, swap.alice) == 100

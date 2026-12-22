@@ -1,0 +1,90 @@
+"""Tokens: addresses, account contents and instructions of SPL Token and
+Token-2022."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from ..address import Address
+from ..addresses import ASSOCIATED_TOKEN_PROGRAM, SYSTEM_PROGRAM, TOKEN_PROGRAM
+from .instructions import AccountMeta, Instruction
+from .keys import AddressLike, to_address
+
+MINT_SIZE = 82
+
+
+@dataclass(frozen=True)
+class MintInfo:
+    """The content of a mint."""
+
+    supply: int
+    decimals: int
+    mint_authority: Address | None
+    freeze_authority: Address | None
+
+    @classmethod
+    def decode(cls, data: bytes) -> MintInfo:
+        supply = int.from_bytes(data[36:44], "little")
+        return cls(supply, data[44], _optional_address(data, 0), _optional_address(data, 46))
+
+
+@dataclass(frozen=True)
+class TokenAccountInfo:
+    """The content of a token account."""
+
+    mint: Address
+    owner: Address
+    amount: int
+
+    @classmethod
+    def decode(cls, data: bytes) -> TokenAccountInfo:
+        return cls(Address(data[:32]), Address(data[32:64]), int.from_bytes(data[64:72], "little"))
+
+
+def token_address(owner: AddressLike, mint: AddressLike, token_program: AddressLike = TOKEN_PROGRAM) -> Address:
+    """The associated token account: where wallets keep tokens of ``mint``."""
+    return Address.derive(ASSOCIATED_TOKEN_PROGRAM, to_address(owner), to_address(token_program), to_address(mint))
+
+
+def initialize_mint(mint: AddressLike, authority: AddressLike, decimals: int, freeze_authority: AddressLike | None = None,
+                    token_program: AddressLike = TOKEN_PROGRAM) -> Instruction:
+    """Turn a new account of the token program into a mint."""
+    freeze = b"\0" if freeze_authority is None else b"\1" + to_address(freeze_authority)
+    data = bytes([20, decimals]) + to_address(authority) + freeze
+    return Instruction(to_address(token_program), [_writable(mint)], data)
+
+
+def create_token_account(payer: AddressLike, owner: AddressLike, mint: AddressLike,
+                         token_program: AddressLike = TOKEN_PROGRAM) -> Instruction:
+    """Create the associated token account of ``owner``, if it is missing."""
+    account = token_address(owner, mint, token_program)
+    accounts = [AccountMeta(to_address(payer), True, True), _writable(account), *(
+        AccountMeta(to_address(a)) for a in (owner, mint, SYSTEM_PROGRAM, token_program))]
+    return Instruction(ASSOCIATED_TOKEN_PROGRAM, accounts, b"\1")
+
+
+def mint_tokens(mint: AddressLike, target: AddressLike, authority: AddressLike, amount: int,
+                token_program: AddressLike = TOKEN_PROGRAM) -> Instruction:
+    """Create tokens in the token account ``target``."""
+    return _call(token_program, 7, mint, target, authority, amount)
+
+
+def transfer_tokens(source: AddressLike, target: AddressLike, authority: AddressLike, amount: int,
+                    token_program: AddressLike = TOKEN_PROGRAM) -> Instruction:
+    """Move tokens between two token accounts."""
+    return _call(token_program, 3, source, target, authority, amount)
+
+
+def _call(program: AddressLike, tag: int, first: AddressLike, second: AddressLike, authority: AddressLike,
+          amount: int) -> Instruction:
+    accounts = [_writable(first), _writable(second), AccountMeta(to_address(authority), signer=True)]
+    return Instruction(to_address(program), accounts, bytes([tag]) + amount.to_bytes(8, "little"))
+
+
+def _writable(account: AddressLike) -> AccountMeta:
+    return AccountMeta(to_address(account), writable=True)
+
+
+def _optional_address(data: bytes, offset: int) -> Address | None:
+    is_set = int.from_bytes(data[offset:offset + 4], "little")
+    return Address(data[offset + 4:offset + 36]) if is_set else None

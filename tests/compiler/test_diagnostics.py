@@ -3,19 +3,32 @@ message and location."""
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
+
 import pytest
 
+from suncoil.compiler import frontend
 from suncoil.compiler.diagnostics import CompileError, Diagnostic
 from suncoil.compiler.frontend import compile_source
 
-HEADER = ("from suncoil import Address, Init, Mut, Payer, Seed, Signer, account, instruction, require, "
-          "u8, u64, i64\n")
+HEADER = ("from suncoil import *\n").replace("*", ", ".join([
+    "Address", "AnyAccount", "At", "Exactly", "Init", "Max", "Mint", "Mut", "Payer", "Program", "Seed", "Signer",
+    "TokenAccount", "Wallet", "account", "address_of", "close_account", "create_mint", "emit", "event", "i64",
+    "instruction", "invoke", "lamports_of", "raw", "read", "require", "rust", "sha256", "struct", "transfer_lamports",
+    "transfer_tokens", "u8", "u64", "write"]))
+HEADER += "from enum import Enum\nfrom typing import Annotated\n"
 ACCOUNT = """
 @account
 class Counter:
     authority: Address
     count: u64
     small: u8
+    maybe: u64 | None
+    items: Annotated[list[u64], Max(4)]
+    title: Annotated[str, Max(8)]
+    grid: Annotated[list[u8], Exactly(2)]
+    blob: Annotated[bytes, Max(4)]
 """
 
 
@@ -26,7 +39,7 @@ def errors(src: str) -> list[Diagnostic]:
 
 
 def body_errors(body: str, params: str = "authority: Signer, counter: Mut[Counter], amount: u64") -> list[Diagnostic]:
-    src = HEADER + ACCOUNT + f"\n@instruction\ndef run({params}) -> None:\n"
+    src = HEADER + ACCOUNT + f"\nLIMIT: u64 = 5\n\n@instruction\ndef run({params}) -> None:\n"
     src += "".join(f"    {line}\n" for line in body.strip("\n").splitlines())
     return errors(src)
 
@@ -38,42 +51,88 @@ def one(diags: list[Diagnostic]) -> Diagnostic:
 
 # (body, code, message fragment)
 BODY_CASES = [
-    ("counter.count += counter.small", "SC0305", "expected u64, found u8"),
+    ("counter.count += counter.small", "SC0302", "cannot combine u64 and u8"),
     ("x = counter.count + counter.small", "SC0302", "cannot combine u64 and u8"),
     ("counter.small = 256", "SC0306", "256 does not fit in u8"),
     ("counter.count = -1", "SC0306", "-1 does not fit in u64"),
     ("x = 5", "SC0307", "cannot infer the integer type of `x`"),
+    ("x = []", "SC0307", "cannot infer the type of this list"),
     ("counter.count = amount / 2", "SC0302", "operator `/` is not supported"),
-    ("counter.count = amount ** 2", "SC0302", "operator `**` is not supported"),
+    ("counter.count = amount @ amount", "SC0302", "operator `@` is not supported"),
     ("counter.count = 1.5", "SC0303", "floating-point"),
-    ("x = 'hi'", "SC0304", "strings are not supported yet"),
     ("counter.count = 1 // 0", "SC0308", "division by zero"),
     ("counter.count = -amount", "SC0302", "cannot negate unsigned u64"),
-    ("require(0 < amount < 10, 'x')", "SC0302", "chained comparisons"),
+    ("x = -counter.title", "SC0302", "cannot negate"),
     ("require(counter.authority < authority.key, 'x')", "SC0302", "only be compared with == and !="),
+    ("require(amount is counter.count, 'x')", "SC0302", "`is` only compares with None"),
+    ("require(amount is None, 'x')", "SC0305", "which is never None"),
+    ("require(amount in counter.count, 'x')", "SC0305", "`in` needs a list"),
     ("require(amount, 'x')", "SC0305", "expected bool, found u64"),
     ("require(amount > 0)", "SC0409", "require takes a condition and a message"),
     ("require(amount > 0, msg)", "SC0409", "must be a string literal"),
     ("require(amount > 0, '')", "SC0409", "cannot be empty"),
+    ("assert amount", "SC0305", "expected bool, found u64"),
+    ("x = ...", "SC0304", "is not supported here"),
     ("x = require(amount > 0, 'x')", "SC0409", "is a statement, not a value"),
     ("amount = 1", "SC0410", "cannot assign to parameter `amount`"),
     ("amount += 1", "SC0410", "cannot assign to parameter `amount`"),
+    ("LIMIT = 1", "SC0410", "cannot assign to `LIMIT`"),
     ("y = undefined", "SC0201", "`undefined` is not defined"),
     ("counter.missing = 1", "SC0303", "`Counter` has no field `missing`"),
     ("x = authority.name", "SC0303", "a Signer has no attribute `name`"),
+    ("x = amount.name", "SC0303", "has no attribute `name`"),
     ("x = counter", "SC0412", "account `counter` cannot be used as a value"),
     ("x = authority", "SC0412", "account `authority` cannot be used as a value"),
-    ("for i in range(3):\n    pass", "SC0102", "a `for` loop is not supported"),
-    ("while True:\n    pass", "SC0102", "a `while` loop is not supported"),
-    ("assert amount > 0", "SC0102", "`assert` is not supported"),
+    ("while amount > 0:\n    pass\nelse:\n    pass", "SC0102", "`else` after a loop"),
+    ("for i in amount:\n    pass", "SC0305", "cannot loop over u64"),
+    ("for i in range(1, 2, 3):\n    pass", "SC0102", "only `range(stop)`"),
+    ("for a, b in counter.items:\n    pass", "SC0102", "needs one variable"),
+    ("break", "SC0101", "outside a loop"),
+    ("try:\n    pass\nexcept Exception:\n    pass", "SC0102", "is not supported"),
+    ("a, b = 1, 2", "SC0101", "only single assignments"),
     ("amount + 1", "SC0101", "has no effect"),
-    ("x = len(amount)", "SC0102", "calling `len` is not supported yet"),
+    ("x = len(amount)", "SC0305", "u64 has no length"),
+    ("x = sorted(counter.items)", "SC0102", "calling `sorted` is not supported"),
     ("x = u8(counter.authority)", "SC0305", "cannot convert Address to u8"),
     ("x = u8(300)", "SC0306", "300 does not fit in u8"),
+    ("x = u8(1, 2)", "SC0409", "exactly one argument"),
     ("if amount > 0:\n    t = amount\ncounter.count = t", "SC0201", "`t` is not defined"),
     ("x: u64 = 1\nx: u64 = 2", "SC0203", "`x` is already defined"),
     ("x = amount\nx = counter.small", "SC0305", "expected u64, found u8"),
+    ("counter.count = None", "SC0305", "None is only possible"),
+    ("counter.count = counter.maybe", None, None),
+    ("counter.title = 'much too long'", "SC0306", "8"),
+    ("counter.grid = [1, 2, 3]", "SC0306", "3 items do not fit"),
+    ("counter.grid[2] = 1", "SC0306", "index 2 is out of range"),
+    ("counter.items[amount - amount + counter.small] = 1", "SC0302", "cannot combine u64 and u8"),
+    ("counter.items[i64(1)] = 1", "SC0305", "an index must be an unsigned integer"),
+    ("x = counter.items[1:2]", "SC0102", "slices are not supported"),
+    ("x = amount[0]", "SC0303", "has no items"),
+    ("counter.items.sort()", "SC0102", "is not supported"),
+    ("items = counter.items\nitems.append(1)", "SC0411", "is a copy"),
+    ("x = Address('nope')", "SC0306", "not a Solana address"),
+    ("print(counter)", "SC0412", "cannot be used as a value"),
+    ("print(f'{amount:x}')", "SC0102", "format options are not supported"),
+    ("print(counter.items)", "SC0305", "cannot print"),
+    ("print(amount, end='')", "SC0409", "no keyword arguments"),
+    ("emit(amount)", "SC0409", "emit"),
+    ("transfer_lamports(authority, counter, amount)", "SC0411", "changes `authority`, which is read-only"),
+    ("transfer_lamports(counter, authority)", "SC0409", "transfer_lamports"),
+    ("transfer_lamports(amount, counter, amount)", "SC0418", "must be an account parameter"),
+    ("close_account(counter, counter)", "SC0418", "`counter`"),
+    ("for i in range(2):\n    close_account(counter, authority)", "SC0417", "outside loops"),
+    ("transfer_tokens(counter, counter, authority, 1)", "SC0418", "must be"),
+    ("run(authority, counter, amount)", "SC0102", "is an instruction and cannot be called"),
     ("counter.count = 1 if amount > 0 else 2", None, None),  # valid: literals adapt to u64
+    ("require(0 < amount < 10, 'x')", None, None),
+    ("counter.maybe = amount", None, None),
+    ("counter.count = 2 ** 63", None, None),
+    ("counter.title += 'x'", None, None),
+    ("counter.title += counter.items", "SC0305", "expected str (at most 8 bytes), found list[u64]"),
+    ("counter.items += amount", "SC0305", "expected list[u64]"),
+    ("counter.blob.append(1)", "SC0303", "bytes (at most 4) has no `append`"),
+    ("counter.blob[0] = 1", "SC0411", "bytes cannot be changed in place"),
+    ("x = bytes(5)", "SC0409", "bytes(...) takes a list of values"),
 ]
 
 
@@ -107,8 +166,7 @@ def test_mixed_int_hint_suggests_conversion() -> None:
 
 def test_error_location() -> None:
     d = one(body_errors("counter.count += 1\ncounter.small = 999"))
-    # header (1) + ACCOUNT (6 lines incl. leading blank) + blank + decorator + def = line 11 is first body line
-    lines = (HEADER + ACCOUNT + "\n@instruction\ndef run(...) -> None:\n").count("\n")
+    lines = (HEADER + ACCOUNT + "\nLIMIT: u64 = 5\n\n@instruction\ndef run(...) -> None:\n").count("\n")
     assert d.span.line == lines + 2
     assert d.span.col == 20
 
@@ -118,19 +176,45 @@ MODULE_CASES = [
     ("from os import path\n", "SC0202", "cannot import from `os`"),
     ("from suncoil import *\n", "SC0202", "is not allowed"),
     ("from suncoil import nothing\n", "SC0201", "`suncoil` has no `nothing`"),
-    ("X = 1\n", "SC0101", "an assignment is not allowed at module level"),
-    ("def helper() -> None:\n    pass\n", "SC0402", "has no Suncoil decorator"),
+    ("from suncoil import sha512\n", "SC0201", "has no `sha512`"),
+    ("X = 1\n", "SC0101", "a constant needs a type annotation"),
+    ("X: u64 = Clock()\n", "SC0102", "calling `Clock` is not supported"),
+    ("if True:\n    pass\n", "SC0101", "not allowed at module level"),
+    ("async def f() -> None:\n    pass\n", "SC0101", "async functions"),
+    ("u64: u64 = 1\n", "SC0203", "shadows an imported name"),
+    ("class E(Enum):\n    A = 1\n", "SC0404", "must count up from 0"),
+    ("class E(Enum):\n    pass\n", "SC0404", "between 1 and 256 variants"),
+    ("@struct\nclass E(Enum):\n    A = 0\n", "SC0402", "takes no decorator"),
+    ("@struct\nclass S:\n    s: S\n", "SC0404", "cannot contain itself"),
+    ("@struct\nclass S:\n    x: u8\n    def f(self) -> None:\n        pass\n", "SC0101", "only account classes"),
+    ("@struct\nclass S:\n    x: Annotated[bytes, Max(3000)]\n", "SC0404", "at most 2000"),
+    ("@account\nclass S:\n    x: Annotated[bytes, Max(20000)]\n", "SC0404", "at most 10240"),
+    ("@account\nclass A:\n    x: Annotated[str, Exactly(3)]\n", "SC0301", "not an exact one"),
+    ("@account\nclass A:\n    x: Annotated[u64, Max(3)]\n", "SC0301", "cannot have a size"),
+    ("@account\nclass A:\n    x: Annotated[str, Max(0)]\n", "SC0301", "must be a positive number"),
+    ("def f(x: u64) -> u64:\n    return f(x)\n@instruction\ndef g() -> None:\n    y = f(1)\n", "SC0419", "calls itself"),
+    ("def f(x: u64) -> u64:\n    if x > 1:\n        return x\n", "SC0416", "must return a u64 on every path"),
+    ("def f(x: u64) -> u64:\n    return\n", "SC0406", "needs a value"),
+    ("def f(a: list[AnyAccount]) -> None:\n    pass\n", "SC0405", "only instructions can take"),
+    ("@rust('nope.rs')\ndef f(x: u64) -> u64: ...\n", "SC0402", "there is no Rust file"),
+    ("@instruction(name='x')\ndef f() -> None:\n    pass\n", "SC0402", "takes only `discriminator"),
+    ("@instruction(discriminator=b'a')\ndef f() -> None:\n    pass\n"
+     "@instruction(discriminator=b'ab')\ndef g() -> None:\n    pass\n", "SC0421", "overlapping discriminators"),
+    ("@instruction\ndef f(a: list[AnyAccount], b: list[AnyAccount]) -> None:\n    pass\n", "SC0405",
+     "only one list of accounts"),
+    ("@instruction\ndef f(p: Annotated[Program, At(5)]) -> None:\n    pass\n", "SC0305", "expected Address"),
+    ("@instruction\ndef f(x: Annotated[bytes, Max(3000)]) -> None:\n    pass\n", "SC0404", "at most 2000"),
     ("class Plain:\n    x: int\n", "SC0402", "has no Suncoil decorator"),
     ("@account\nclass A:\n    x: int\n", "SC0301", "`int` has no fixed size"),
     ("@account\nclass A:\n    x: float\n", "SC0303", "floating-point"),
-    ("@account\nclass A:\n    x: str\n", "SC0301", "`str` is not a supported value type"),
+    ("@account\nclass A:\n    x: str\n", "SC0301", "`str` needs a maximum size"),
     ("@account\nclass A:\n    x: u64 = 0\n", "SC0404", "cannot have a default value"),
     ("@account\nclass A:\n    key: Address\n", "SC0404", "`key` is reserved"),
     ("@account\nclass A:\n    x: u64\n    x: u8\n", "SC0203", "field `x` is defined more than once"),
-    ("@account\nclass A:\n    x: u64\n    def m(self) -> None:\n        pass\n", "SC0101", "methods on account classes"),
+    ("@account\nclass A:\n    x: u64\n    def m(self) -> None:\n        pass\n", None, None),
     ("@account\nclass A(Base):\n    x: u64\n", "SC0101", "cannot inherit"),
-    ("@instruction\ndef f(s: Signer):\n    pass\n", "SC0406", "must be annotated `-> None`"),
-    ("@instruction\ndef f(s: Signer) -> u64:\n    pass\n", "SC0406", "must be annotated `-> None`"),
+    ("@instruction\ndef f(s: Signer):\n    pass\n", "SC0406", "must be annotated `-> None` or"),
+    ("@instruction\ndef f(s: Signer) -> u64:\n    pass\n", "SC0416", "must return a u64"),
     ("@instruction\ndef f(s) -> None:\n    pass\n", "SC0301", "needs a type annotation"),
     ("@instruction\ndef f(s: Signer, n: u64 = 1) -> None:\n    pass\n", "SC0405", "cannot have default values"),
     ("@instruction\ndef f(*args: u64) -> None:\n    pass\n", "SC0405", "only plain parameters"),
@@ -141,12 +225,11 @@ MODULE_CASES = [
     ("@account\nclass A:\n    x: u64\n@instruction\ndef f(p: Payer, q: Payer, a: Init[A]) -> None:\n    pass\n",
      "SC0407", "exactly one `Payer`"),
     ("@instruction\ndef f(s: Mut[Payer]) -> None:\n    pass\n", "SC0408", "`Mut[Payer]` is not supported"),
-    ("@instruction\ndef f(s: Mut[Signer]) -> None:\n    pass\n", "SC0408", "`Mut[Signer]` is not supported"),
-    ("@instruction\ndef f(s: Mut[u64]) -> None:\n    pass\n", "SC0408", "is not an @account class"),
+    ("@instruction\ndef f(s: Mut[u64]) -> None:\n    pass\n", "SC0408", "is not an account type"),
     ("@instruction\ndef f(s: Signer) -> None:\n    pass\n@instruction\ndef f(s: Signer) -> None:\n    pass\n",
      "SC0203", "`f` is defined more than once"),
     ("@account\nclass A:\n    x: u64\n", "SC0401", "has no instructions"),
-    ("@instruction\ndef f(s: Signer) -> None:\n    return 1\n", "SC0406", "do not return values"),
+    ("@instruction\ndef f(s: Signer) -> None:\n    return 1\n", "SC0406", "cannot return a value"),
 ]
 
 
@@ -204,11 +287,69 @@ def test_pda_body_diagnostics(body: str, params: str, code: str, fragment: str) 
     assert fragment in d.message
 
 
-@pytest.mark.parametrize(("src", "code", "fragment"), MODULE_CASES, ids=[c[0].split("\n")[0] + c[1] for c in MODULE_CASES])
-def test_module_diagnostics(src: str, code: str, fragment: str) -> None:
+@pytest.mark.parametrize(("src", "code", "fragment"), MODULE_CASES, ids=[f"{c[0].splitlines()[0]} {c[1]}" for c in MODULE_CASES])
+def test_module_diagnostics(src: str, code: str | None, fragment: str | None) -> None:
+    if code is None:
+        compile_source(HEADER + src + "@instruction\ndef noop() -> None:\n    pass\n")
+        return
     d = one(errors(HEADER + src))
     assert d.code == code
+    assert fragment is not None and fragment in d.message
+
+
+FLOW_CASES = [
+    ("p: Payer, a: Init[P], v: Mut[A]", "transfer_lamports(v, p, 1)", "SC0415", "creates `a`"),
+    ("p: Mut[Signer], v: Mut[A]", "transfer_lamports(v, p, 1)\n    transfer_lamports(p, v, 1)", "SC0415",
+     "before lamports are taken out"),
+    ("p: Mut[Signer], v: Mut[A]", "close_account(v, p)\n    v.n = 1", "SC0417", "already closed"),
+    ("p: Payer, a: Init[A]", "bump(a, a)", "SC0418", "passed to `bump` twice"),
+    ("p: Payer, a: Mut[A]", "bump(a, p)", "SC0418", "must be a"),
+    ("p: Payer, a: A, b: Mut[A]", "bump(a, b)", "SC0411", "which is read-only"),
+    ("p: Payer, a: A", "a.touch()", "SC0411", "which is read-only"),
+    ("p: Payer, a: Init[P]", "x = lamports_of(a)", "SC0418", "is created when the instruction ends"),
+    ("p: Program, a: Signer", "invoke(p, accounts=a, data=raw())", "SC0409", "must be a list of accounts"),
+    ("p: Program, a: Mut[Wallet], b: Signer", "invoke(p, accounts=[b], data=raw(), authority=a, seeds=('x',))",
+     "SC0418", "not in `accounts`"),
+    ("p: Program, a: Mut[Wallet]", "invoke(p, accounts=[a], data=raw(), seeds=('x',))", "SC0409",
+     "`seeds` needs `authority`"),
+    ("a: Mut[Wallet], b: Mut[Wallet]", "transfer_lamports(a, b, 1)", "SC0418", "cannot authorize"),
+    ("a: Mut[Wallet], b: Mut[Wallet]", "transfer_lamports(a, b, 1, seeds=(1,))", "SC0413", "needs a type"),
+    ("a: AnyAccount", "x = read(a, 0, u64)\n    write(a, 0, x)", "SC0411", "read-only"),
+]
+
+
+@pytest.mark.parametrize(("params", "body", "code", "fragment"), FLOW_CASES, ids=[c[1][:40] for c in FLOW_CASES])
+def test_account_use(params: str, body: str, code: str, fragment: str) -> None:
+    src = HEADER + f"""
+@account
+class A:
+    n: u64
+    def touch(self) -> None:
+        self.n += 1
+
+@account
+class P:
+    n: u64
+    def seeds(self) -> tuple[Seed, ...]:
+        return ("p",)
+
+def bump(a: Mut[A], b: Mut[A]) -> None:
+    a.n += 1
+    b.n += 1
+
+@instruction
+def f({params}) -> None:
+    {body}
+"""
+    d = one(errors(src))
+    assert d.code == code
     assert fragment in d.message
+
+
+def test_every_code_is_tested() -> None:
+    folder = Path(frontend.__file__).parent
+    used = {code for path in folder.glob("*.py") for code in re.findall(r'"(SC0\d{3})"', path.read_text())}
+    assert used - set(re.findall(r"SC0\d{3}", Path(__file__).read_text())) == set()
 
 
 def test_syntax_error() -> None:
@@ -225,7 +366,7 @@ def test_unimported_type_hint() -> None:
 
 
 def test_many_errors_reported_in_one_run() -> None:
-    diags = body_errors("counter.small = 999\ncounter.missing = 1\nx = 5\nfor i in []:\n    pass")
+    diags = body_errors("counter.small = 999\ncounter.missing = 1\nx = 5\ntry:\n    pass\nfinally:\n    pass")
     assert [d.code for d in diags] == ["SC0306", "SC0303", "SC0307", "SC0102"]
 
 
@@ -235,8 +376,8 @@ def test_render() -> None:
     text = d.render("counter.py", src)
     assert text == (
         "error[SC0306]: 999 does not fit in u8 (0..=255)\n"
-        "  --> counter.py:11:21\n"
+        "  --> counter.py:18:21\n"
         "   |\n"
-        "11 |     counter.small = 999\n"
+        "18 |     counter.small = 999\n"
         "   |                     ^^^"
     )

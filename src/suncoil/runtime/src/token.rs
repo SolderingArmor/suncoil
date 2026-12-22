@@ -1,0 +1,264 @@
+//! SPL Token accounts and calls. Balances are read from the account each
+//! time, so they are up to date after a transfer.
+
+use crate::errors::{code, ensure};
+use crate::accounts::create;
+use crate::values::{Buffer, Value};
+use pinocchio::{
+    address::Address,
+    cpi::{invoke_signed, Signer},
+    error::ProgramError,
+    instruction::{InstructionAccount, InstructionView},
+    AccountView, ProgramResult,
+};
+
+/// `TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA`
+pub const PROGRAM_ID: Address = Address::new_from_array([
+    6, 221, 246, 225, 215, 101, 161, 147, 217, 203, 225, 70, 206, 235, 121, 172, 28, 180, 133, 237, 95, 91, 55, 145,
+    58, 140, 245, 133, 126, 255, 0, 169,
+]);
+
+/// `TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb`
+pub const PROGRAM_2022_ID: Address = Address::new_from_array([
+    6, 221, 246, 225, 238, 117, 143, 222, 24, 66, 93, 188, 228, 108, 205, 218, 182, 26, 252, 77, 131, 185, 13, 39,
+    254, 189, 249, 40, 216, 161, 139, 252,
+]);
+
+/// `ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL`
+pub const ASSOCIATED_PROGRAM_ID: Address = Address::new_from_array([
+    140, 151, 37, 143, 78, 36, 137, 241, 187, 61, 16, 41, 20, 142, 13, 131, 11, 90, 19, 153, 218, 255, 16, 132, 4,
+    142, 123, 216, 219, 233, 248, 89,
+]);
+
+const ACCOUNT_SIZE: usize = 165;
+const ACCOUNT_STATE: usize = 108;
+const MINT_SIZE: usize = 82;
+const MINT_INITIALIZED: usize = 45;
+
+// Token-2022 accounts with extensions are longer; the byte after the base
+// layout then says what they are. A multisig has a length of its own.
+const TYPE_OFFSET: usize = ACCOUNT_SIZE;
+const TYPE_MINT: u8 = 1;
+const TYPE_ACCOUNT: u8 = 2;
+const MULTISIG_SIZE: usize = 355;
+
+const TRANSFER: u8 = 3;
+const MINT_TO: u8 = 7;
+const BURN: u8 = 8;
+const CLOSE_ACCOUNT: u8 = 9;
+const TRANSFER_CHECKED: u8 = 12;
+const INITIALIZE_MINT: u8 = 20;
+const CREATE_IDEMPOTENT: u8 = 1;
+
+#[inline(always)]
+fn is_token_program(address: &Address) -> bool {
+    address == &PROGRAM_ID || address == &PROGRAM_2022_ID
+}
+
+/// SPL Token or Token-2022.
+#[inline(always)]
+pub fn check_program(a: &AccountView) -> ProgramResult {
+    ensure(is_token_program(a.address()), code::INVALID_PROGRAM_ID)
+}
+
+#[inline(always)]
+pub fn check_associated_program(a: &AccountView) -> ProgramResult {
+    ensure(a.address() == &ASSOCIATED_PROGRAM_ID, code::INVALID_PROGRAM_ID)
+}
+
+/// Checks that `a` is an initialized token account.
+#[inline(always)]
+pub fn check_account(a: &AccountView) -> ProgramResult {
+    check(a, ACCOUNT_SIZE, ACCOUNT_STATE, TYPE_ACCOUNT)
+}
+
+/// Checks that `a` is an initialized mint.
+#[inline(always)]
+pub fn check_mint(a: &AccountView) -> ProgramResult {
+    check(a, MINT_SIZE, MINT_INITIALIZED, TYPE_MINT)
+}
+
+#[inline(always)]
+fn check(a: &AccountView, size: usize, initialized: usize, extended_type: u8) -> ProgramResult {
+    let owner = a.owner();
+    ensure(is_token_program(&owner), code::ACCOUNT_OWNED_BY_WRONG_PROGRAM)?;
+    let data = a.try_borrow()?;
+    let extended = owner == PROGRAM_2022_ID
+        && data.len() != MULTISIG_SIZE
+        && data.get(TYPE_OFFSET).is_some_and(|account_type| *account_type == extended_type);
+    ensure(data.len() == size || extended, code::ACCOUNT_DID_NOT_DESERIALIZE)?;
+    ensure(data[initialized] != 0, code::ACCOUNT_NOT_INITIALIZED)
+}
+
+#[inline(always)]
+fn read<T: Value>(a: &AccountView, offset: usize) -> Result<T, ProgramError> {
+    crate::accounts::read(a, offset as u64)
+}
+
+/// `TokenAccount.mint`
+#[inline(always)]
+pub fn account_mint(a: &AccountView) -> Result<Address, ProgramError> {
+    read(a, 0)
+}
+
+/// `TokenAccount.owner`
+#[inline(always)]
+pub fn account_owner(a: &AccountView) -> Result<Address, ProgramError> {
+    read(a, 32)
+}
+
+/// `TokenAccount.amount`
+#[inline(always)]
+pub fn account_amount(a: &AccountView) -> Result<u64, ProgramError> {
+    read(a, 64)
+}
+
+/// `Mint.supply`
+#[inline(always)]
+pub fn mint_supply(a: &AccountView) -> Result<u64, ProgramError> {
+    read(a, 36)
+}
+
+/// `Mint.decimals`
+#[inline(always)]
+pub fn mint_decimals(a: &AccountView) -> Result<u8, ProgramError> {
+    read(a, 44)
+}
+
+/// Calls the token program that owns `first`.
+#[inline(always)]
+fn call(
+    data: &[u8],
+    first: &AccountView,
+    second: &AccountView,
+    authority: &AccountView,
+    signers: &[Signer],
+) -> ProgramResult {
+    let accounts = [
+        InstructionAccount::writable(first.address()),
+        InstructionAccount::writable(second.address()),
+        InstructionAccount::readonly_signer(authority.address()),
+    ];
+    let program = first.owner();
+    let instruction = InstructionView { program_id: &program, accounts: &accounts, data };
+    invoke_signed(&instruction, &[first, second, authority], signers)
+}
+
+#[inline(always)]
+fn amount_data(tag: u8, amount: u64) -> Buffer<9> {
+    Buffer::new().value(tag).value(amount)
+}
+
+/// `transfer_tokens(source, target, authority, amount)`
+#[inline(always)]
+pub fn transfer(
+    source: &AccountView,
+    target: &AccountView,
+    authority: &AccountView,
+    amount: u64,
+    signers: &[Signer],
+) -> ProgramResult {
+    call(amount_data(TRANSFER, amount).as_slice(), source, target, authority, signers)
+}
+
+/// `transfer_tokens(source, target, authority, amount, mint=mint)`. Token-2022
+/// mints with transfer fees require the mint.
+#[inline(always)]
+pub fn transfer_checked(
+    source: &AccountView,
+    mint: &AccountView,
+    target: &AccountView,
+    authority: &AccountView,
+    amount: u64,
+    signers: &[Signer],
+) -> ProgramResult {
+    let data = Buffer::<10>::new().value(TRANSFER_CHECKED).value(amount).value(mint_decimals(mint)?);
+    let accounts = [
+        InstructionAccount::writable(source.address()),
+        InstructionAccount::readonly(mint.address()),
+        InstructionAccount::writable(target.address()),
+        InstructionAccount::readonly_signer(authority.address()),
+    ];
+    let program = source.owner();
+    let instruction = InstructionView { program_id: &program, accounts: &accounts, data: data.as_slice() };
+    invoke_signed(&instruction, &[source, mint, target, authority], signers)
+}
+
+/// `mint_tokens(mint, target, authority, amount)`
+#[inline(always)]
+pub fn mint(
+    mint: &AccountView,
+    target: &AccountView,
+    authority: &AccountView,
+    amount: u64,
+    signers: &[Signer],
+) -> ProgramResult {
+    call(amount_data(MINT_TO, amount).as_slice(), mint, target, authority, signers)
+}
+
+/// `burn_tokens(source, mint, authority, amount)`
+#[inline(always)]
+pub fn burn(
+    source: &AccountView,
+    mint: &AccountView,
+    authority: &AccountView,
+    amount: u64,
+    signers: &[Signer],
+) -> ProgramResult {
+    call(amount_data(BURN, amount).as_slice(), source, mint, authority, signers)
+}
+
+/// `close_token_account(account, target, authority)`: the rent goes to `target`.
+#[inline(always)]
+pub fn close(
+    account: &AccountView,
+    target: &AccountView,
+    authority: &AccountView,
+    signers: &[Signer],
+) -> ProgramResult {
+    call(&[CLOSE_ACCOUNT], account, target, authority, signers)
+}
+
+/// `create_token_account(payer, account, owner, mint)`: creates the
+/// associated token account of `owner` for `mint`, if it does not exist yet.
+#[inline(always)]
+pub fn create_account(
+    payer: &AccountView,
+    account: &AccountView,
+    owner: &AccountView,
+    mint: &AccountView,
+    system_program: &AccountView,
+    token_program: &AccountView,
+) -> ProgramResult {
+    let accounts = [
+        InstructionAccount::writable_signer(payer.address()),
+        InstructionAccount::writable(account.address()),
+        InstructionAccount::readonly(owner.address()),
+        InstructionAccount::readonly(mint.address()),
+        InstructionAccount::readonly(system_program.address()),
+        InstructionAccount::readonly(token_program.address()),
+    ];
+    let instruction =
+        InstructionView { program_id: &ASSOCIATED_PROGRAM_ID, accounts: &accounts, data: &[CREATE_IDEMPOTENT] };
+    invoke_signed(&instruction, &[payer, account, owner, mint, system_program, token_program], &[])
+}
+
+/// `create_mint(payer, mint, authority, decimals)`: `mint` signs, or is a
+/// PDA the program signs for.
+#[inline(always)]
+pub fn create_mint(
+    payer: &AccountView,
+    mint: &AccountView,
+    authority: Address,
+    decimals: u8,
+    token_program: &AccountView,
+    signers: &[Signer],
+) -> ProgramResult {
+    create(payer, mint, mint.lamports(), MINT_SIZE, token_program.address(), signers)?;
+    let no_freeze_authority = false;
+    let data = Buffer::<35>::new().value(INITIALIZE_MINT).value(decimals).value(authority).value(no_freeze_authority);
+    let accounts = [InstructionAccount::writable(mint.address())];
+    let instruction =
+        InstructionView { program_id: token_program.address(), accounts: &accounts, data: data.as_slice() };
+    invoke_signed(&instruction, &[mint], &[])
+}

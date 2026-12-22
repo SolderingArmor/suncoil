@@ -1,0 +1,86 @@
+program escrow
+
+account Offer  # 121 bytes, PDA
+  seeds (b'offer', self.maker, self.id)
+  [0..8] discriminator
+  [8..40] maker: Address
+  [40..48] id: u64
+  [48..80] offered_mint: Address
+  [80..112] wanted_mint: Address
+  [112..120] wanted_amount: u64
+  [120..121] bump: u8  # implicit
+
+instruction make_offer  # d66261233b0c2cb2
+  account maker: signer [signer, writable, payer]
+  account offer: Offer [writable, init]
+  account offered_mint: mint []
+  account wanted_mint: mint []
+  account system_program: system_program [implicit]
+  arg id: u64
+  arg wanted_amount: u64
+  require (arg.wanted_amount > 0u64) else error 6000
+  offer.maker = maker.key
+  offer.id = arg.id
+  offer.offered_mint = offered_mint.key
+  offer.wanted_mint = wanted_mint.key
+  offer.wanted_amount = arg.wanted_amount
+
+instruction fund  # dabc6fdd9871ae07
+  account maker: signer [signer, writable, payer]
+  account offer: Offer []
+  account offered_mint: mint []
+  account source: token_account [writable]
+  account safe: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  arg id: u64
+  arg amount: u64
+  require ((offer.maker == maker.key) and (offer.id == arg.id)) else error 6001
+  require (offer.offered_mint == offered_mint.key) else error 6002
+  CreateTokenAccount(payer=maker, account=safe, owner=offer, mint=offered_mint)
+  transfer_tokens(accounts=[source, safe], authority=maker, amount=arg.amount)
+
+instruction accept  # 419646d885066b04
+  account taker: signer [signer, writable, payer]
+  account maker: wallet [writable]
+  account offer: Offer [writable]
+  account wanted_mint: mint []
+  account safe: token_account [writable]
+  account payment: token_account [writable]
+  account maker_receives: token_account [writable]
+  account taker_receives: token_account [writable]
+  account token_program: token_program [implicit]
+  arg id: u64
+  arg expected_amount: u64
+  require ((offer.maker == maker.key) and (offer.id == arg.id)) else error 6003
+  require (offer.wanted_mint == wanted_mint.key) else error 6002
+  require ((safe.owner == offer.key) and (safe.mint == offer.offered_mint)) else error 6004
+  require ((maker_receives.owner == offer.maker) and (maker_receives.mint == offer.wanted_mint)) else error 6005
+  require (safe.amount >= arg.expected_amount) else error 6006
+  transfer_tokens(accounts=[payment, maker_receives], authority=taker, amount=offer.wanted_amount)
+  transfer_tokens(accounts=[safe, taker_receives], authority=offer, amount=safe.amount)
+  close_tokens(accounts=[safe, maker], authority=offer)
+  CloseAccount(account=offer, target=maker)
+
+instruction cancel  # e8dbdf29dbecdcbe
+  account maker: signer [signer, writable]
+  account offer: Offer [writable]
+  account safe: token_account [writable]
+  account refund: token_account [writable]
+  account token_program: token_program [implicit]
+  arg id: u64
+  require ((offer.maker == maker.key) and (offer.id == arg.id)) else error 6001
+  require ((safe.owner == offer.key) and (safe.mint == offer.offered_mint)) else error 6004
+  transfer_tokens(accounts=[safe, refund], authority=offer, amount=safe.amount)
+  close_tokens(accounts=[safe, maker], authority=offer)
+  CloseAccount(account=offer, target=maker)
+
+errors
+  6000: 'ask for something in return'
+  6001: 'not your offer'
+  6002: 'wrong mint'
+  6003: 'wrong maker'
+  6004: 'wrong safe'
+  6005: 'wrong account'
+  6006: 'the offer has changed'

@@ -1,0 +1,104 @@
+program tokens
+
+account Pool  # 73 bytes, PDA
+  seeds (b'pool', self.owner)
+  [0..8] discriminator
+  [8..40] owner: Address
+  [40..72] mint: Address
+  [72..73] bump: u8  # implicit
+
+instruction open  # e4dc9b47c7bd3c2d
+  account owner: signer [signer, writable, payer]
+  account pool: Pool [writable, init]
+  account mint: mint []
+  account system_program: system_program [implicit]
+  pool.owner = owner.key
+  pool.mint = mint.key
+
+instruction open_account  # 65985bf3b024bd65
+  account owner: signer [signer, writable, payer]
+  account pool: Pool []
+  account tokens: any [writable]
+  account mint: mint []
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  require ((pool.owner == owner.key) and (pool.mint == mint.key)) else error 6000
+  CreateTokenAccount(payer=owner, account=tokens, owner=pool, mint=mint)
+
+instruction put  # 8fccc4eb2f821560
+  account owner: signer [signer]
+  account source: token_account [writable]
+  account target: token_account [writable]
+  account token_program: token_program [implicit]
+  arg amount: u64
+  let before: u64 = target.amount
+  transfer_tokens(accounts=[source, target], authority=owner, amount=arg.amount)
+  require (target.amount == (before + arg.amount):u64) else error 6001
+
+instruction take  # 95e23468068ee627
+  account owner: signer [signer]
+  account pool: Pool []
+  account mint: mint []
+  account source: token_account [writable]
+  account target: token_account [writable]
+  account token_program: token_program [implicit]
+  arg amount: u64
+  require (pool.owner == owner.key) else error 6002
+  require ((source.mint == pool.mint) and (target.owner == owner.key)) else error 6003
+  transfer_tokens(accounts=[source, target], authority=pool, amount=arg.amount, mint=mint)
+
+instruction finish  # 434aaa847de9b625
+  account owner: signer [signer, writable]
+  account pool: Pool []
+  account source: token_account [writable]
+  account token_program: token_program [implicit]
+  require (pool.owner == owner.key) else error 6002
+  close_tokens(accounts=[source, owner], authority=pool)
+
+instruction new_coin  # 500dfaca767a027b
+  account payer: signer [signer, writable, payer]
+  account coin: any [writable]
+  account minter: wallet []
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  arg decimals: u8
+  CreateMint(payer=payer, mint=coin with seeds ['coin', payer.key], authority=minter.key, decimals=arg.decimals)
+
+instruction new_coin_at_keypair  # 2cd3ca43276d4e78
+  account payer: signer [signer, writable, payer]
+  account coin: signer [signer, writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  arg decimals: u8
+  CreateMint(payer=payer, mint=coin, authority=payer.key, decimals=arg.decimals)
+
+instruction issue  # be0162d65163def7
+  account payer: signer [signer, writable, payer]
+  account coin: mint [writable]
+  account minter: wallet []
+  account tokens: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  arg amount: u64
+  CreateTokenAccount(payer=payer, account=tokens, owner=payer, mint=coin)
+  mint_tokens(accounts=[coin, tokens], authority=minter with seeds ['minter'], amount=arg.amount)
+  require (coin.supply >= arg.amount) else error 6004
+
+instruction destroy  # 9d28600387cb8f4a
+  account owner: signer [signer]
+  account coin: mint [writable]
+  account tokens: token_account [writable]
+  account token_program: token_program [implicit]
+  arg amount: u64
+  returns u64
+  burn_tokens(accounts=[tokens, coin], authority=owner, amount=arg.amount)
+  return coin.supply
+
+errors
+  6000: 'wrong pool'
+  6001: 'balance not updated'
+  6002: 'not your pool'
+  6003: 'wrong account'
+  6004: 'supply not updated'

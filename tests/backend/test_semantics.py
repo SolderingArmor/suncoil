@@ -6,17 +6,14 @@ from __future__ import annotations
 import itertools
 import random
 from collections.abc import Callable
-from pathlib import Path
+from dataclasses import replace
 from typing import Any
 
 import pytest
-from solders.instruction import Instruction
-from solders.keypair import Keypair
-from svm import Env, Program, custom_error, error_name, ok
+from helpers import PROGRAMS, fails, tamper
 
+from suncoil.client import Keypair, LocalChain
 from suncoil.compiler.types import INT_TYPES, IntType
-
-PROGRAM = Path(__file__).resolve().parent / "programs/semantics.py"
 
 OPS: list[Callable[[int, int], int]] = [
     lambda a, b: a + b,
@@ -28,24 +25,26 @@ OPS: list[Callable[[int, int], int]] = [
 ]
 
 
-class Semantics(Env):
-    def __init__(self, program: Program) -> None:
-        super().__init__(program)
-        self.results = Keypair()
-        ok(self.send(self.p.ix("create", {"owner": self.payer.pubkey(), "results": self.results.pubkey()}),
-                     self.payer, self.results))
+class Semantics:
+    """The program with one ``Results`` account, which every case overwrites."""
 
-    def run(self, name: str, **args: Any) -> Any:
-        return self.send(self.p.ix(name, {"results": self.results.pubkey()}, **args))
+    def __init__(self) -> None:
+        self.chain = LocalChain()
+        self.program = self.chain.load(PROGRAMS / "semantics.py")
+        self.owner = self.chain.wallet()
+        self.results = Keypair()
+        self.program.create(owner=self.owner, results=self.results)
+
+    def run(self, name: str, **args: Any) -> None:
+        getattr(self.program, name)(results=self.results, **args)
 
     def get(self, field: str) -> Any:
-        return self.state("Results", self.results.pubkey())[field]
+        return self.program.Results.at(self.results)[field]
 
 
 @pytest.fixture(scope="module")
-def env(compiled: Callable[[Path], Program]) -> Semantics:
-    # One environment for the module: every case overwrites the fields it checks.
-    return Semantics(compiled(PROGRAM))
+def env() -> Semantics:
+    return Semantics()
 
 
 def edges(t: IntType) -> list[int]:
@@ -61,12 +60,12 @@ def expected(op: int, a: int, b: int, t: IntType) -> int | None:
 
 
 def check(env: Semantics, ix: str, field: str, t: IntType, op: int, a: int, b: int) -> None:
-    res = env.run(ix, op=op, a=a, b=b)
     want = expected(op, a, b, t)
     if want is None:
-        assert error_name(res).endswith("ArithmeticOverflow"), (ix, op, a, b)
+        with fails(None, "arithmetic overflow, or division by zero"):
+            env.run(ix, op=op, a=a, b=b)
     else:
-        ok(res)
+        env.run(ix, op=op, a=a, b=b)
         assert env.get(field) == want, (ix, op, a, b)
 
 
@@ -92,17 +91,17 @@ def test_arithmetic_random(env: Semantics) -> None:
 
 @pytest.mark.parametrize("v", [0, 1, 255, 256, -1, -(2**63), 2**63 - 1])
 def test_checked_conversion(env: Semantics, v: int) -> None:
-    res = env.run("convert", v=v)
     if 0 <= v <= 255:
-        ok(res)
+        env.run("convert", v=v)
         assert (env.get("small"), env.get("wide")) == (v, v * 2)
     else:
-        assert custom_error(res) == 4102
+        with fails(4102):
+            env.run("convert", v=v)
 
 
 @pytest.mark.parametrize(("a", "b", "f"), list(itertools.product([0, 100, 101], [0, 101], [False, True])))
 def test_logic(env: Semantics, a: int, b: int, f: bool) -> None:
-    ok(env.run("logic", a=a, b=b, f=f))
+    env.run("logic", a=a, b=b, f=f)
     total = a if f else b
     assert env.get("flag") == (total > 100 and not f or a == b)
     assert env.get("last") == total
@@ -110,44 +109,35 @@ def test_logic(env: Semantics, a: int, b: int, f: bool) -> None:
 
 @pytest.mark.parametrize(("x", "stored"), [(5, 0), (10, 0), (11, 11)])
 def test_return_still_stores(env: Semantics, x: int, stored: int) -> None:
-    ok(env.run("early_return", x=x))
+    env.run("early_return", x=x)
     assert env.get("last") == stored
 
 
 def test_require_user_error(env: Semantics) -> None:
-    ok(env.run("early_return", x=20))
-    ok(env.send(env.p.ix("guarded", {"owner": env.payer.pubkey(), "results": env.results.pubkey()})))
+    env.run("early_return", x=20)
+    env.run("guarded", owner=env.owner)
     assert env.get("last") == 21
-    other = env.funded()
-    res = env.send(env.p.ix("guarded", {"owner": other.pubkey(), "results": env.results.pubkey()}), other)
-    assert custom_error(res) == 6000
+    with fails(6000, "not the owner"):
+        env.run("guarded", owner=env.chain.wallet())
     assert env.get("last") == 21
-
-
-def test_duplicate_account_rejected(env: Semantics) -> None:
-    r = env.results.pubkey()
-    assert custom_error(env.send(env.p.ix("copy", {"source": r, "target": r}))) == 2040
 
 
 def test_copy_between_accounts(env: Semantics) -> None:
     second = Keypair()
-    ok(env.send(env.p.ix("create", {"owner": env.payer.pubkey(), "results": second.pubkey()}), env.payer, second))
-    ok(env.run("early_return", x=42))
-    ok(env.send(env.p.ix("copy", {"source": env.results.pubkey(), "target": second.pubkey()})))
-    assert env.state("Results", second.pubkey())["last"] == 42
+    env.program.create(owner=env.owner, results=second)
+    env.run("early_return", x=42)
+    env.program.copy(source=env.results, target=second)
+    assert env.program.Results.at(second).last == 42
+    with fails(2040, "accounts `source` and `target`: the same account was passed twice"):
+        env.program.copy(source=second, target=second)
 
 
-def test_invalid_bool_argument(env: Semantics) -> None:
-    i = env.p.ix("logic", {"results": env.results.pubkey()}, a=1, b=2, f=True)
-    data = bytes(i.data)[:-1] + b"\x02"
-    assert custom_error(env.send(Instruction(env.p.program_id, data, i.accounts))) == 102
-
-
-def test_invalid_bool_in_account(env: Semantics) -> None:
-    fake = Keypair().pubkey()
-    raw = bytearray(env.p.raw("Results", owner=env.payer.pubkey()))
-    flag = env.p.account_def("Results").field("flag")
-    assert flag is not None
-    raw[flag.offset] = 2
-    env.plant(fake, env.p.program_id, bytes(raw))
-    assert custom_error(env.send(env.p.ix("early_return", {"results": fake}, x=1))) == 3003
+def test_invalid_bools(env: Semantics) -> None:
+    instruction = env.program.logic.instruction(results=env.results, a=1, b=2, f=True)
+    with fails(102):
+        env.chain.send(replace(instruction, data=instruction.data[:-1] + b"\x02"))
+    fake = Keypair().address
+    flag = 8 + 32 + 8 + 1 + 1
+    tamper(env.chain, env.results.address, lambda data: data[:flag] + b"\x02" + data[flag + 1:], target=fake)
+    with fails(3003):
+        env.program.early_return(results=fake, x=1)

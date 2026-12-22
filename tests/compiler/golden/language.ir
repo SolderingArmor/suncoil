@@ -1,0 +1,240 @@
+program language
+
+enum Status: OPEN, PAUSED, DONE
+
+struct Item
+  name: str (at most 12 bytes)
+  votes: u32
+  voter: Address | None
+
+struct Results
+  power: u64
+  left: u64
+  right: i64
+  bits: u64
+  flipped: i64
+  smallest: u64
+  distance: i64
+  wrapped: u64
+  between: bool
+  member: bool
+  hashed: bytes (exactly 32)
+
+account Data  # 480 bytes
+  [0..8] discriminator
+  [8..9] status: Status
+  [9..] title: str (at most 20 bytes)
+  [after] blob: bytes (at most 16)
+  [after] digest: bytes (exactly 32)
+  [after] items: list[Item] (at most 4)
+  [after] grid: list[u16] (exactly 4)
+  [after] maybe: u64 | None
+  [after] big: u128
+  [after] signed: i128
+  [after] numbers: list[u64] (at most 8)
+  [after] best: Item | None
+  [after] total: u64
+
+method Data.add
+  account self: Data [writable]
+  arg amount: u64
+  returns u64
+  self.total = (self.total + arg.amount):u64
+  return self.total
+
+method Data.is_done
+  account self: Data []
+  returns bool
+  return (self.status == Status.DONE)
+
+function largest
+  arg numbers: list[u64] (at most 8)
+  returns u64
+  let best: u64 = 0u64
+  for number: u64 in arg.numbers:
+    if (number > best):
+      best = number
+  return best
+
+function bump_twice
+  account data: Data [writable]
+  arg amount: u64
+  data.add(arg.amount):u64
+  data.add(data.total):u64
+
+function len_of
+  arg chunk: bytes (at most 16)
+  returns u8
+  return u8(Length(value=arg.chunk))
+
+instruction create  # 181ec828051c0777
+  account payer: signer [signer, writable, payer]
+  account data: Data [signer, writable, init]
+  account system_program: system_program [implicit]
+  arg title: str (at most 20 bytes)
+  data.title = arg.title
+  data.status = Status.OPEN
+
+instruction set_values  # 9d5febd7f73a79ef
+  account data: Data [writable]
+  arg status: Status
+  arg blob: bytes (at most 16)
+  arg maybe: u64 | None
+  arg big: u128
+  arg signed: i128
+  arg grid: list[u16] (exactly 4)
+  arg best: Item | None
+  data.status = arg.status
+  data.blob = arg.blob
+  data.maybe = arg.maybe
+  data.big = arg.big
+  data.signed = arg.signed
+  data.grid = arg.grid
+  data.best = arg.best
+  data.digest = sha256(arg.blob, arg.status, arg.big)
+
+instruction add_item  # e1264f93748e9339
+  account data: Data [writable]
+  arg name: str (at most 12 bytes)
+  Append(items=data.items, value=Item(name=arg.name, votes=0u32, voter=None))
+
+instruction vote  # e36e9b17887eac19
+  account voter: signer [signer, writable, payer]
+  account data: Data [writable]
+  arg index: u8
+  arg times: u32
+  data.items[arg.index].votes = (data.items[arg.index].votes + arg.times):u32
+  data.items[arg.index].voter = Some(value=voter.key)
+
+instruction remove_item  # 0464accf01c21abe
+  account data: Data [writable]
+  returns u32
+  let last: Item = Pop(items=data.items)
+  return last.votes
+
+instruction use_maybe  # b6e044cd25d8dede
+  account data: Data [writable]
+  if (not IsNone(value=data.maybe)):
+    data.total = (Unwrap(value=data.maybe) + 1u64):u64
+  else:
+    data.total = 0u64
+
+instruction force_maybe  # 39bb6d64372fd754
+  account data: Data [writable]
+  let value: u64 | None = data.maybe
+  require (not IsNone(value=value)) else error 6000
+  data.total = Unwrap(value=value)
+
+instruction unwrap_best  # e2fcca0340498f07
+  account data: Data [writable]
+  if (not IsNone(value=data.best)):
+    Unwrap(value=data.best).votes = (Unwrap(value=data.best).votes + 1u32):u32
+
+instruction loops  # 28b0e5640f3acf5c
+  account data: Data [writable]
+  arg count: u64
+  Clear(items=data.numbers)
+  for i: u64 in 0u64..arg.count:
+    if (i == 2u64):
+      Continue()
+    if (i > 6u64):
+      Break()
+    Append(items=data.numbers, value=(i * i):u64)
+  let total: u64 = 0u64
+  let left: u64 = Length(value=data.numbers)
+  while (left > 0u64):
+    left = (left - 1u64):u64
+    total = (total + data.numbers[left]):u64
+  data.total = total
+  for i: u32 in 1u32..4u32:
+    data.grid[i] = u16(i)
+
+instruction grow_while_looping  # 56d5ecf570fd4698
+  account data: Data [writable]
+  data.numbers = [1u64]
+  for number: u64 in data.numbers:
+    if (number < 5u64):
+      Append(items=data.numbers, value=(number + 1u64):u64)
+
+instruction helpers  # 8a31e40e9e9d39e6
+  account data: Data [writable]
+  arg amount: u64
+  returns u64
+  data.total = 0u64
+  bump_twice(data, arg.amount)
+  data.numbers = [3u64, arg.amount, 7u64]
+  return (largest(data.numbers):u64 + data.add(1u64):u64):u64
+
+instruction order  # 1a7c30337e42640f
+  account data: Data [writable]
+  data.total = 1u64
+  data.total = (data.total + data.add(10u64):u64):u64
+  require (data.total == 12u64) else error 6001
+  require (data.total != data.add(1u64):u64) else error 6002
+  data.numbers = [0u64, 0u64, 0u64]
+  data.total = 1u64
+  data.numbers[data.add(1u64):u64] = data.total
+  require (data.numbers[2u64] == 1u64) else error 6003
+
+instruction operators  # 2f4b7d89a7613377
+  arg a: u64
+  arg b: u8
+  arg s: i64
+  returns Results
+  return Results(power=(arg.a ** u32(arg.b)):u64, left=(arg.a << u32(arg.b)):u64, right=(arg.s >> u32(arg.b)):i64, bits=((arg.a & 12u64):u64 | (arg.a ^ 5u64):u64):u64, flipped=Invert(operand=arg.s), smallest=min(arg.a, 100u64), distance=abs(arg.s), wrapped=wrapping_mul(wrapping_sub(0u64, arg.a), wrapping_add(arg.a, 1u64)), between=((1u64 < arg.a) and (arg.a <= 1024u64)), member=((arg.a == 1u64) or (arg.a == 2u64) or (arg.a == 2048u64)), hashed=sha256('x', arg.a))
+
+instruction contains  # 9399e8b156c450f8
+  account data: Data [writable]
+  arg number: u64
+  returns bool
+  return (Contains(item=arg.number, items=data.numbers) and (not data.is_done():bool) and (data.title != 'sun'))
+
+instruction failing  # acdbab506894d211
+  account data: Data [writable]
+  arg kind: u8
+  arg index: u64
+  if (arg.kind == 0u8):
+    data.total = data.numbers[arg.index]
+  else:
+    if (arg.kind == 1u8):
+      Clear(items=data.numbers)
+      Pop(items=data.numbers)
+    else:
+      if (arg.kind == 2u8):
+        while True:
+          Append(items=data.numbers, value=1u64)
+      else:
+        if (arg.kind == 3u8):
+          data.total = ((data.total - 1u64):u64 - arg.index):u64
+        else:
+          data.grid[arg.index] = 1u16
+
+instruction short  # 07
+  account data: Data [writable]
+  data.total = 7u64
+
+instruction countdown  # 5c50fe1c4e90e0e6
+  arg start: i64
+  returns i64
+  let lowest: i64 = arg.start
+  for i: i64 in -3i64..arg.start:
+    lowest = min(lowest, i)
+  return lowest
+
+instruction join  # ce37026a71dc11a3
+  account data: Data [writable]
+  arg text: str (at most 20 bytes)
+  arg chunk: bytes (at most 16)
+  Extend(items=data.title, value='-')
+  Extend(items=data.title, value=arg.text)
+  Extend(items=data.blob, value=arg.chunk)
+  Extend(items=data.blob, value=[1u8, len_of(arg.chunk):u8])
+  Extend(items=data.blob, value=b'end')
+  Extend(items=data.numbers, value=[1u64, 2u64])
+  Extend(items=data.numbers, value=data.numbers)
+
+errors
+  6000: 'nothing there'
+  6001: 'left side first'
+  6002: 'compares the old value'
+  6003: 'value before target'

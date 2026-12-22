@@ -1,0 +1,92 @@
+"""Moving lamports, closing accounts and PDAs without data."""
+
+from __future__ import annotations
+
+import pytest
+from helpers import PROGRAMS, fails
+
+from suncoil.client import Address, Keypair, LocalChain, Program, sol
+
+
+@pytest.fixture
+def bank(chain: LocalChain) -> Program:
+    return chain.load(PROGRAMS / "lamports.py")
+
+
+@pytest.fixture
+def alice(chain: LocalChain) -> Keypair:
+    return chain.wallet(sol(100))
+
+
+def test_deposit_and_withdraw(chain: LocalChain, bank: Program, alice: Keypair) -> None:
+    rent = chain.minimum_balance(49)
+    bank.open(owner=alice, amount=sol(2))
+    vault = bank.Vault.address(owner=alice)
+    assert chain.balance(vault) == rent + sol(2), "a deposit made at creation does not pay the rent"
+    bank.deposit(owner=alice, amount=sol(1))
+    bank.withdraw(owner=alice, amount=sol(3))
+    assert (chain.balance(vault), chain.balance(alice)) == (rent, sol(100) - rent)
+    assert bank.Vault.get(owner=alice).deposited == 0
+
+
+def test_withdraw_too_much(bank: Program, alice: Keypair) -> None:
+    bank.open(owner=alice, amount=5)
+    with fails(None, "arithmetic overflow"):
+        bank.withdraw(owner=alice, amount=6)
+    with fails(2005, "rent-exempt minimum"):
+        bank.drain(owner=alice)
+
+
+def test_strangers_cannot_withdraw(chain: LocalChain, bank: Program, alice: Keypair) -> None:
+    bank.open(owner=alice, amount=5)
+    with fails(6000, "not your vault"):
+        bank.withdraw(owner=chain.wallet(), vault=bank.Vault.address(owner=alice), amount=1)
+
+
+def test_close_and_reopen(chain: LocalChain, bank: Program, alice: Keypair) -> None:
+    bank.open(owner=alice, amount=5)
+    vault = bank.Vault.address(owner=alice)
+    bank.close(owner=alice, really=False)
+    assert bank.Vault.get(owner=alice).deposited == 0
+    bank.close(owner=alice, really=True)
+    assert not bank.Vault.exists(owner=alice)
+    assert (chain.balance(vault), chain.balance(alice)) == (0, sol(100))
+    bank.open(owner=alice, amount=1)
+    assert bank.Vault.get(owner=alice).deposited == 1
+
+
+def test_closed_account_cannot_be_revived(chain: LocalChain, bank: Program, alice: Keypair) -> None:
+    """Refunding the rent in the same transaction must not bring the data back."""
+    from suncoil.client.instructions import transfer
+
+    bank.open(owner=alice, amount=5)
+    vault = bank.Vault.address(owner=alice)
+    chain.send(bank.close.instruction(owner=alice, really=True), transfer(alice, vault, sol(1)), signers=[alice])
+    account = chain.account(vault)
+    assert account is not None and account.data == b"" and account.owner == bytes(32)
+    with fails(3007):
+        bank.withdraw(owner=alice, amount=0)
+
+
+def test_pda_without_data(chain: LocalChain, bank: Program, alice: Keypair) -> None:
+    pot = Address.derive(bank.address, "pot", alice.address)
+    bank.pot_in(player=alice, pot=pot, amount=sol(1))
+    bank.pot_out(player=alice, pot=pot, amount=sol(1))
+    assert (chain.balance(pot), chain.balance(alice)) == (0, sol(100))
+    thief = chain.wallet()
+    bank.pot_in(player=alice, pot=pot, amount=sol(1))
+    with fails(2006, "account `pot`"):
+        bank.pot_out(player=thief, pot=pot, amount=sol(1))
+
+
+def test_account_facts(bank: Program, alice: Keypair) -> None:
+    bank.open(owner=alice, amount=0)
+    bank.facts(vault=bank.Vault.address(owner=alice), other=Keypair().address, who=alice)
+
+
+def test_list_of_accounts(chain: LocalChain, bank: Program, alice: Keypair) -> None:
+    people = [chain.wallet(sol(1)).address for _ in range(5)]
+    bank.share(source=alice, amount=5_000_003, targets=people)
+    assert [chain.balance(p) - sol(1) for p in people] == [1_000_003, *[1_000_000] * 4]
+    with fails(None, "division by zero"):
+        bank.share(source=alice, amount=5, targets=[])

@@ -1,0 +1,177 @@
+"""``Cluster``: a real chain, over JSON-RPC."""
+
+from __future__ import annotations
+
+import base64
+import json
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+from .. import base58
+from ..address import Address
+from ..addresses import CLOCK_SYSVAR
+from .chain import AccountInfo, Chain, Outcome
+from .keys import AddressLike, Keypair, Signature, to_address
+from .transactions import Transaction
+
+URLS = {
+    "localhost": "http://127.0.0.1:8899",
+    "devnet": "https://api.devnet.solana.com",
+    "testnet": "https://api.testnet.solana.com",
+    "mainnet": "https://api.mainnet-beta.solana.com",
+}
+_TOO_MANY_REQUESTS = 429
+
+
+class RpcError(Exception):
+    """The cluster could not answer a request."""
+
+    def __init__(self, message: str, code: int | None = None, data: Any = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.data = data
+
+
+class Cluster(Chain):
+    """A cluster by name (``"devnet"``, ``"testnet"``, ``"mainnet"``,
+    ``"localhost"``) or RPC address. ``payer`` pays the transaction fees::
+
+        cluster = Cluster("devnet", payer=Keypair.load())
+    """
+
+    def __init__(self, url: str = "localhost", payer: Keypair | None = None, commitment: str = "confirmed",
+                 timeout: float = 60) -> None:
+        super().__init__(payer)
+        self.url = URLS.get(url, url)
+        self.commitment = commitment
+        self.timeout = timeout
+        self._rent: dict[int, int] = {}
+
+    def request(self, method: str, *params: Any) -> Any:
+        """Any call of Solana's JSON-RPC interface; gives its ``result``."""
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
+        request = urllib.request.Request(self.url, body, {"Content-Type": "application/json", "User-Agent": "suncoil"})
+        for wait in (1, 2, 4, 8, None):
+            try:
+                with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                    answer = json.load(response)
+                break
+            except urllib.error.HTTPError as error:
+                if error.code != _TOO_MANY_REQUESTS or wait is None:
+                    raise RpcError(f"{method}: {self.url} answered {error.code} {error.reason}") from None
+                time.sleep(wait)
+            except (urllib.error.URLError, TimeoutError) as error:
+                raise RpcError(f"{method}: cannot reach {self.url}: {getattr(error, 'reason', error)}") from None
+        if "error" in answer:
+            problem = answer["error"]
+            raise RpcError(f"{method}: {problem.get('message')}", problem.get("code"), problem.get("data"))
+        return answer["result"]
+
+    # ---- accounts ----
+
+    def _options(self, **more: Any) -> dict[str, Any]:
+        return {"commitment": self.commitment, **more}
+
+    def account(self, address: AddressLike) -> AccountInfo | None:
+        value = self.request("getAccountInfo", str(to_address(address)), self._options(encoding="base64"))["value"]
+        return _info(value) if value is not None else None
+
+    def program_accounts(self, program: AddressLike) -> dict[Address, AccountInfo]:
+        found = self.request("getProgramAccounts", str(to_address(program)), self._options(encoding="base64"))
+        return {Address(entry["pubkey"]): _info(entry["account"]) for entry in found}
+
+    def minimum_balance(self, size: int) -> int:
+        if size not in self._rent:
+            self._rent[size] = self.request("getMinimumBalanceForRentExemption", size)
+        return self._rent[size]
+
+    def airdrop(self, address: AddressLike, lamports: int) -> None:
+        signature = self.request("requestAirdrop", str(to_address(address)), lamports, self._options())
+        self._wait(signature, None)
+
+    @property
+    def time(self) -> int:
+        clock = self.account(CLOCK_SYSVAR)
+        assert clock is not None
+        return int.from_bytes(clock.data[32:40], "little", signed=True)
+
+    @property
+    def slot(self) -> int:
+        return int(self.request("getSlot", self._options()))
+
+    # ---- transactions ----
+
+    def latest_blockhash(self) -> bytes:
+        return base58.decode(self.request("getLatestBlockhash", self._options())["value"]["blockhash"])
+
+    def _run(self, transaction: Transaction, simulate: bool) -> Outcome:
+        encoded = base64.b64encode(bytes(transaction)).decode()
+        if simulate:
+            options = self._options(encoding="base64", sigVerify=True)
+            return _outcome(self.request("simulateTransaction", encoded, options)["value"], "logs", "unitsConsumed")
+        height = self.request("getBlockHeight", self._options())
+        try:
+            options = {"encoding": "base64", "preflightCommitment": self.commitment}
+            signature = self.request("sendTransaction", encoded, options)
+        except RpcError as error:
+            # The cluster simulates first, and reports a failure this way.
+            if isinstance(error.data, dict) and error.data.get("err") is not None:
+                return _outcome(error.data, "logs", "unitsConsumed")
+            raise
+        self._wait(signature, height + 150)  # a blockhash is valid for 150 blocks
+        options = self._options(encoding="base64", maxSupportedTransactionVersion=0)
+        for _ in range(20):
+            found = self.request("getTransaction", signature, options)
+            if found is not None:
+                return _outcome(found["meta"], "logMessages", "computeUnitsConsumed")
+            time.sleep(0.5)
+        raise RpcError(f"transaction {signature} was accepted, but its result is not available")
+
+    def _wait(self, signature: str, last_block: int | None) -> None:
+        """Wait until the transaction is in a block, or cannot be any more."""
+        deadline = time.monotonic() + max(self.timeout, 90)
+        reached = ("confirmed", "finalized") if self.commitment != "finalized" else ("finalized",)
+        while time.monotonic() < deadline:
+            status = self.request("getSignatureStatuses", [signature])["value"][0]
+            if status is not None and status["confirmationStatus"] in reached:
+                return
+            if status is None and last_block is not None:
+                if self.request("getBlockHeight", self._options()) > last_block:
+                    break
+            time.sleep(0.4)
+        raise RpcError(f"transaction {Signature(signature)} was not confirmed in time; it may be safe to send it again")
+
+    # ---- programs ----
+
+    def _deploy_source(self, path: Path, address: Address | None) -> tuple[dict[str, Any], Address]:
+        from ..compiler.frontend import compile_file
+        from ..compiler.idl import generate_idl
+        from ..project import program_address
+
+        program = compile_file(path)
+        deployed = address or program_address(path)
+        if deployed is None:
+            raise ValueError(f"the address of {path.name} is not known: pass `address=...`, or run `suncoil deploy` first")
+        return generate_idl(program, str(deployed)), deployed
+
+
+def _info(value: dict[str, Any]) -> AccountInfo:
+    data = base64.b64decode(value["data"][0])
+    return AccountInfo(value["lamports"], Address(value["owner"]), data, value["executable"])
+
+
+def _outcome(meta: dict[str, Any], logs: str, units: str) -> Outcome:
+    returned = base64.b64decode(meta["returnData"]["data"][0]) if meta.get("returnData") else b""
+    failure = meta.get("err")
+    error: str | None = None
+    code: int | None = None
+    if failure is not None:
+        error = json.dumps(failure)
+        if isinstance(failure, dict) and "InstructionError" in failure:
+            _, reason = failure["InstructionError"]
+            code = reason.get("Custom") if isinstance(reason, dict) else None
+            error = "the program failed" if code is not None else str(reason)
+    return Outcome(meta.get(logs) or [], meta.get(units) or 0, meta.get("fee") or 0, returned, error, code)

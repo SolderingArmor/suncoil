@@ -1,0 +1,85 @@
+"""Test program: moving lamports, closing accounts, PDAs without data."""
+
+from suncoil import (
+    Address, AnyAccount, Init, Mut, Payer, Seed, Signer, Wallet, account, address_of, close_account, data_size,
+    find_address, instruction, is_signer, is_writable, lamports_of, minimum_balance, owner_of, program_id, require,
+    transfer_lamports, u64,
+)
+
+
+@account
+class Vault:
+    owner: Address
+    deposited: u64
+
+    def seeds(self) -> tuple[Seed, ...]:
+        return ("vault", self.owner)
+
+
+def pay(source: Mut[Vault], target: Mut[Wallet], amount: u64) -> None:
+    source.deposited -= amount
+    transfer_lamports(source, target, amount)
+
+
+@instruction
+def open(owner: Payer, vault: Init[Vault], amount: u64) -> None:
+    vault.owner = owner.key
+    vault.deposited = amount
+    transfer_lamports(owner, vault, amount)
+
+
+@instruction
+def deposit(owner: Mut[Signer], vault: Mut[Vault], amount: u64) -> None:
+    require(vault.owner == owner.key, "not your vault")
+    transfer_lamports(owner, vault, amount)
+    vault.deposited += amount
+
+
+@instruction
+def withdraw(owner: Mut[Signer], vault: Mut[Vault], amount: u64) -> None:
+    require(vault.owner == owner.key, "not your vault")
+    pay(vault, owner, amount)
+
+
+@instruction
+def drain(owner: Mut[Signer], vault: Mut[Vault]) -> None:
+    """Takes too much: the vault would lose its rent."""
+    require(vault.owner == owner.key, "not your vault")
+    transfer_lamports(vault, owner, lamports_of(vault))
+
+
+@instruction
+def close(owner: Mut[Signer], vault: Mut[Vault], really: bool) -> None:
+    require(vault.owner == owner.key, "not your vault")
+    vault.deposited = 0
+    if really:
+        close_account(vault, owner)
+
+
+@instruction
+def pot_in(player: Mut[Signer], pot: Mut[Wallet], amount: u64) -> None:
+    require(pot.key == find_address("pot", player.key), "wrong pot")
+    transfer_lamports(player, pot, amount)
+
+
+@instruction
+def pot_out(player: Mut[Signer], pot: Mut[Wallet], amount: u64) -> None:
+    transfer_lamports(pot, player, amount, seeds=("pot", player.key))
+
+
+@instruction
+def facts(vault: Vault, other: AnyAccount, who: Signer) -> None:
+    require(owner_of(vault) == program_id(), "owner")
+    require(data_size(vault) == 49, "size")
+    require(lamports_of(vault) >= minimum_balance(49), "balance")
+    require(address_of(vault) == find_address("vault", vault.owner), "address")
+    require(not is_signer(other) and not is_writable(other) and is_signer(who), "rights")
+
+
+@instruction
+def share(source: Mut[Signer], amount: u64, targets: list[Mut[AnyAccount]]) -> None:
+    each = amount // len(targets)
+    for target in targets:
+        transfer_lamports(source, target, each)
+    first = targets[0]
+    transfer_lamports(source, first, amount % len(targets))

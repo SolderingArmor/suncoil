@@ -1,4 +1,7 @@
-"""Front end: Python source → resolved, type-checked ``ir.Program``.
+"""Front end, part 1: Python source → resolved, type-checked ``ir.Program``.
+
+This part handles the module level: imports, constants, classes and function
+signatures. Part 2 (``body``) checks the code inside functions.
 
 The compiler never imports or runs the user's program; it reads the AST
 produced by Python's own parser. Errors are collected (not raised one by
@@ -8,24 +11,49 @@ one) so a single run reports as many problems as possible.
 from __future__ import annotations
 
 import ast
-from dataclasses import dataclass
+import hashlib
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import ir
+from .body import BodyChecker, describe, is_docstring, suggest
 from .diagnostics import CompileError, Diagnostics, Span
-from .types import ADDRESS, BOOL, INT_TYPES, AddressType, BoolType, IntType, ValueType
-
-SUNCOIL_NAMES = frozenset(
-    {*INT_TYPES, "Address", "Signer", "Payer", "Seed", "Mut", "Init", "account", "instruction", "require"}
+from .names import DECORATORS, STANDARD_NAMES, SUNCOIL_NAMES
+from .types import (
+    ADDRESS, BOOL, INT_TYPES, U8, ArrayType, BoolType, EnumType, IntType, ListType, OptionType, StructType, TextType,
+    ValueType,
 )
-ACCOUNT_WRAPPERS = frozenset({"Mut", "Init"})
+
 RESERVED_FIELDS = frozenset({"key"})
 FIRST_USER_ERROR = 6000
+MAX_VALUE_SIZE = 2000
+"""Structs, events and arguments live on the stack, whose frames have 4096 bytes."""
+MAX_ACCOUNT_SIZE = 10240
+"""The most bytes Solana lets a program create at once."""
+MAX_LOADED_SIZE = 30000
+"""Accounts are held on the heap, which has 32 KB."""
+
+_IMPLICIT = {
+    ir.AccountKind.SYSTEM_PROGRAM: "system_program",
+    ir.AccountKind.TOKEN_PROGRAM: "token_program",
+    ir.AccountKind.ASSOCIATED_TOKEN_PROGRAM: "associated_token_program",
+}
+_LIBRARY_ACCOUNTS = {
+    "Signer": ir.AccountKind.SIGNER,
+    "Payer": ir.AccountKind.SIGNER,
+    "Wallet": ir.AccountKind.WALLET,
+    "TokenAccount": ir.AccountKind.TOKEN_ACCOUNT,
+    "Mint": ir.AccountKind.MINT,
+    "Program": ir.AccountKind.PROGRAM,
+    "AnyAccount": ir.AccountKind.ANY,
+}
 
 
 def compile_source(source: str, path: str = "<program>") -> ir.Program:
     """Compile Suncoil source to IR. Raises ``CompileError`` on any error."""
-    return _Frontend(source, path).run()
+    return Frontend(source, path).run()
 
 
 def compile_file(path: str | Path) -> ir.Program:
@@ -33,249 +61,394 @@ def compile_file(path: str | Path) -> ir.Program:
     return compile_source(p.read_text(encoding="utf-8"), str(p))
 
 
-# ---- Helpers ---------------------------------------------------------------
+@dataclass
+class Module:
+    """One Python file of the program."""
+
+    file: str
+    imports: dict[str, str] = field(default_factory=dict)  # local name -> suncoil name
+    names: set[str] = field(default_factory=set)  # the program's own names usable in this file
+    constants: list[ast.AnnAssign] = field(default_factory=list)
+    classes: list[ast.ClassDef] = field(default_factory=list)
+    functions: list[ast.FunctionDef] = field(default_factory=list)
 
 
 @dataclass
-class _Lit:
-    """An integer literal (or literal-only expression) not yet given a type."""
+class FunctionInfo:
+    """A function while it is being checked, and its effects on callers."""
 
-    value: int
-    span: Span
-
-
-_Typed = ir.Expr | _Lit
-
-
-def _plural(n: int, word: str) -> str:
-    return f"{n} {word}{'' if n == 1 else 's'}"
+    function: ir.Function
+    node: ast.FunctionDef
+    module: Module
+    state: str = "new"  # "new" | "checking" | "done"
+    calls_programs: bool = False
+    withdraws: bool = False
 
 
-_BINOPS: dict[type[ast.operator], ir.BinOpKind] = {
-    ast.Add: ir.BinOpKind.ADD,
-    ast.Sub: ir.BinOpKind.SUB,
-    ast.Mult: ir.BinOpKind.MUL,
-    ast.FloorDiv: ir.BinOpKind.FLOORDIV,
-    ast.Mod: ir.BinOpKind.MOD,
-}
-
-_CMPOPS: dict[type[ast.cmpop], ir.CompareKind] = {
-    ast.Eq: ir.CompareKind.EQ,
-    ast.NotEq: ir.CompareKind.NE,
-    ast.Lt: ir.CompareKind.LT,
-    ast.LtE: ir.CompareKind.LE,
-    ast.Gt: ir.CompareKind.GT,
-    ast.GtE: ir.CompareKind.GE,
-}
-
-
-def _fold(op: ir.BinOpKind, a: int, b: int) -> int:
-    """Literal arithmetic with Python semantics (matches ir semantics)."""
-    match op:
-        case ir.BinOpKind.ADD:
-            return a + b
-        case ir.BinOpKind.SUB:
-            return a - b
-        case ir.BinOpKind.MUL:
-            return a * b
-        case ir.BinOpKind.FLOORDIV:
-            return a // b
-        case ir.BinOpKind.MOD:
-            return a % b
-
-
-def _compare_consts(op: ir.CompareKind, a: int, b: int) -> bool:
-    match op:
-        case ir.CompareKind.EQ:
-            return a == b
-        case ir.CompareKind.NE:
-            return a != b
-        case ir.CompareKind.LT:
-            return a < b
-        case ir.CompareKind.LE:
-            return a <= b
-        case ir.CompareKind.GT:
-            return a > b
-        case ir.CompareKind.GE:
-            return a >= b
-
-
-# ---- Module level ----------------------------------------------------------
-
-
-class _Frontend:
+class Frontend:
     def __init__(self, source: str, path: str) -> None:
         self.source = source
-        self.path = path
+        self.path = Path(path)
         self.diag = Diagnostics()
-        self.imports: dict[str, str] = {}  # local name -> suncoil name
+        self.sources: dict[str, str] = {}
+        self.modules: dict[str, Module] = {}
+        self.module = Module("")
+        self.enums: dict[str, EnumType] = {}
+        self.structs: dict[str, StructType] = {}
+        self.pending_structs: dict[str, tuple[ast.ClassDef, Module]] = {}
+        self.constants: dict[str, ir.Expr] = {}
         self.accounts: dict[str, ir.AccountDef] = {}
+        self.events: dict[str, ir.EventDef] = {}
+        self.functions: dict[str, FunctionInfo] = {}
+        self.methods: dict[tuple[str, str], FunctionInfo] = {}
+        self.instruction_names: set[str] = set()
         self.errors: dict[str, ir.ErrorDef] = {}
+        self.native: dict[str, str] = {}
+
+    # ---- the whole program ----
 
     def run(self) -> ir.Program:
+        self.load(self.source, self.path.name)
+        if self.diag:
+            raise CompileError(self.diag.items, self.sources)
+
+        accounts: list[tuple[ast.ClassDef, Module]] = []
+        methods: list[tuple[ir.AccountDef, ast.FunctionDef, Module]] = []
+        events: list[tuple[ast.ClassDef, Module]] = []
+        for module in self.modules.values():
+            with self.inside(module):
+                for cls in module.classes:
+                    kind = self.class_kind(cls)
+                    if kind == "enum":
+                        self.enum_class(cls)
+                    elif kind == "struct":
+                        self.pending_structs[cls.name] = (cls, module)
+                    elif kind == "account":
+                        accounts.append((cls, module))
+                    elif kind == "event":
+                        events.append((cls, module))
+        for module in self.modules.values():
+            with self.inside(module):
+                for node in module.constants:
+                    self.constant(node)
+        for name in list(self.pending_structs):
+            self.struct_type(name)
+        for cls, module in accounts:
+            with self.inside(module):
+                acct, nodes = self.account_class(cls)
+            self.accounts[acct.name] = acct
+            methods += [(acct, node, module) for node in nodes]
+        for cls, module in events:
+            with self.inside(module):
+                fields = [ir.DataParam(n, t, Span.of(node)) for n, t, node in self.plain_fields(cls)]
+                self.events[cls.name] = ir.EventDef(cls.name, fields, Span.of(cls))
+
+        instructions: list[tuple[ast.FunctionDef, Module]] = []
+        for module in self.modules.values():
+            for fn in module.functions:
+                with self.inside(module):
+                    if self.function_kind(fn) == "instruction":
+                        self.instruction_names.add(fn.name)
+                        instructions.append((fn, module))
+                    else:
+                        self.functions[fn.name] = self.signature(fn, None)
+        for acct, method, module in methods:
+            with self.inside(module):
+                info = self.signature(method, acct)
+            self.methods[acct.name, method.name] = info
+            acct.methods.append(info.function)
+        for info in [*self.functions.values(), *self.methods.values()]:
+            self.check_function(info)
+
+        checked: list[ir.Instruction] = []
+        for fn, module in instructions:
+            with self.inside(module):
+                checked.append(self.instruction(fn))
+        self.check_discriminators(checked)
+        if not checked and not self.diag:
+            self.diag.error("SC0401", "the program has no instructions", Span(1, 0, 1, 1, self.path.name),
+                            hint="add a function decorated with @instruction")
+        if self.diag:
+            raise CompileError(self.diag.items, self.sources)
+        return ir.Program(
+            name=self.path.stem,
+            accounts=list(self.accounts.values()),
+            instructions=checked,
+            errors=list(self.errors.values()),
+            enums=list(self.enums.values()),
+            structs=list(self.structs.values()),
+            events=list(self.events.values()),
+            functions=[info.function for info in self.functions.values()],
+            sources=self.sources,
+            native=self.native,
+        )
+
+    def check_discriminators(self, instructions: list[ir.Instruction]) -> None:
+        """No instruction may be hidden by an earlier one with a shorter or
+        equal discriminator."""
+        for i, a in enumerate(instructions):
+            for b in instructions[i + 1:]:
+                if a.discriminator.startswith(b.discriminator) or b.discriminator.startswith(a.discriminator):
+                    self.diag.error("SC0421", f"`{b.name}` and `{a.name}` have overlapping discriminators", b.span)
+
+    @contextmanager
+    def inside(self, module: Module) -> Iterator[None]:
+        """Resolve names as seen in ``module``."""
+        previous, self.module = self.module, module
+        yield
+        self.module = previous
+
+    # ---- files and imports ----
+
+    def load(self, source: str, file: str) -> None:
+        """Parse one file, and the program's files it imports."""
+        self.sources[file] = source
         try:
-            tree = ast.parse(self.source, filename=self.path)
+            tree = ast.parse(source, filename=file)
         except SyntaxError as e:
             line = e.lineno or 1
             col = (e.offset or 1) - 1
-            self.diag.error("SC0100", f"invalid Python syntax: {e.msg}", Span(line, col, line, col + 1))
-            raise CompileError(self.diag.items) from None
-
-        classes: list[ast.ClassDef] = []
-        functions: list[ast.FunctionDef] = []
-        for i, stmt in enumerate(tree.body):
-            if i == 0 and _is_docstring(stmt):
-                continue
-            if isinstance(stmt, ast.ImportFrom):
-                self._import_from(stmt)
-            elif isinstance(stmt, ast.Import):
-                self.diag.error(
-                    "SC0202",
-                    "use `from suncoil import ...`",
-                    stmt,
-                    hint="for example: from suncoil import account, instruction, u64",
-                )
-            elif isinstance(stmt, ast.ClassDef):
-                classes.append(stmt)
-            elif isinstance(stmt, ast.FunctionDef):
-                functions.append(stmt)
-            elif isinstance(stmt, ast.AsyncFunctionDef):
-                self.diag.error("SC0101", "async functions are not supported", stmt)
-            else:
-                self.diag.error(
-                    "SC0101",
-                    f"{_describe(stmt)} is not allowed at module level",
-                    stmt,
-                    hint="a program contains imports, @account classes and @instruction functions",
-                )
-
-        names: dict[str, ast.AST] = {}
-        defs: list[ast.ClassDef | ast.FunctionDef] = [*classes, *functions]
-        for node in defs:
-            if node.name in names:
-                self.diag.error("SC0203", f"`{node.name}` is defined more than once", node)
-            elif node.name in self.imports:
-                self.diag.error("SC0203", f"`{node.name}` shadows an imported name", node)
-            names[node.name] = node
-
-        for cls in classes:
-            acct = self._account_class(cls)
-            if acct is not None:
-                self.accounts[acct.name] = acct
-
-        instructions = [ins for fn in functions if (ins := self._instruction(fn)) is not None]
-        if not instructions and not self.diag:
-            self.diag.error(
-                "SC0401",
-                "the program has no instructions",
-                Span(1, 0, 1, 1),
-                hint="add a function decorated with @instruction",
-            )
-        if self.diag:
-            raise CompileError(self.diag.items)
-        return ir.Program(
-            name=Path(self.path).stem,
-            accounts=list(self.accounts.values()),
-            instructions=instructions,
-            errors=list(self.errors.values()),
-        )
-
-    def _import_from(self, stmt: ast.ImportFrom) -> None:
-        if stmt.module != "suncoil" or stmt.level != 0:
-            self.diag.error(
-                "SC0202",
-                f"cannot import from `{'.' * stmt.level}{stmt.module or ''}`",
-                stmt,
-                hint="programs can only import from `suncoil`",
-            )
+            self.diag.error("SC0100", f"invalid Python syntax: {e.msg}", Span(line, col, line, col + 1, file))
             return
-        for alias in stmt.names:
-            if alias.name == "*":
-                self.diag.error("SC0202", "`from suncoil import *` is not allowed", stmt,
-                                hint="import the names you use explicitly")
-            elif alias.name not in SUNCOIL_NAMES:
-                self.diag.error("SC0201", f"`suncoil` has no `{alias.name}`", alias)
-            else:
-                self.imports[alias.asname or alias.name] = alias.name
+        for node in ast.walk(tree):
+            node.suncoil_file = file  # type: ignore[attr-defined]  # read by Span.of
+        module = Module(file)
+        with self.inside(module):
+            for i, stmt in enumerate(tree.body):
+                if not (i == 0 and is_docstring(stmt)):
+                    self.top_level(stmt, module)
+            self.definitions(module)
+        self.modules[file] = module
 
-    def _resolve(self, node: ast.expr) -> str | None:
-        """The suncoil name a Name node refers to, if any."""
+    def top_level(self, stmt: ast.stmt, module: Module) -> None:
+        if isinstance(stmt, ast.ImportFrom):
+            self.import_from(stmt)
+        elif isinstance(stmt, ast.Import):
+            self.diag.error("SC0202", "use `from suncoil import ...`", stmt,
+                            hint="for example: from suncoil import account, instruction, u64")
+        elif isinstance(stmt, ast.ClassDef):
+            module.classes.append(stmt)
+        elif isinstance(stmt, ast.FunctionDef):
+            module.functions.append(stmt)
+        elif isinstance(stmt, ast.AsyncFunctionDef):
+            self.diag.error("SC0101", "async functions are not supported", stmt)
+        elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.value is not None:
+            module.constants.append(stmt)
+        elif isinstance(stmt, ast.Assign):
+            self.diag.error("SC0101", "a constant needs a type annotation", stmt,
+                            hint="for example: FEE: u64 = 5")
+        else:
+            self.diag.error("SC0101", f"{describe(stmt)} is not allowed at module level", stmt,
+                            hint="a program contains imports, constants, classes and functions")
+
+    def definitions(self, module: Module) -> None:
+        """Collect the names a file defines; the program shares one set of names."""
+        nodes: list[tuple[str, ast.AST]] = [(c.target.id, c) for c in module.constants if isinstance(c.target, ast.Name)]
+        nodes += [(cls.name, cls) for cls in module.classes]
+        nodes += [(fn.name, fn) for fn in module.functions]
+        for name, node in nodes:
+            other = next((m.file for m in self.modules.values() if name in self.own_names(m)), None)
+            if name in module.names and other is None:
+                self.diag.error("SC0203", f"`{name}` is defined more than once", node)
+            elif other is not None:
+                self.diag.error("SC0203", f"`{name}` is already defined in {other}", node,
+                                hint="names must be unique in the whole program")
+            elif name in module.imports:
+                self.diag.error("SC0203", f"`{name}` shadows an imported name", node)
+            module.names.add(name)
+
+    @staticmethod
+    def own_names(module: Module) -> set[str]:
+        names = {cls.name for cls in module.classes} | {fn.name for fn in module.functions}
+        return names | {c.target.id for c in module.constants if isinstance(c.target, ast.Name)}
+
+    def import_from(self, stmt: ast.ImportFrom) -> None:
+        module_name = stmt.module or ""
+        if module_name in STANDARD_NAMES and stmt.level == 0:
+            known = STANDARD_NAMES[module_name]
+            for alias in stmt.names:
+                if alias.name in known:
+                    self.module.imports[alias.asname or alias.name] = alias.name
+                elif module_name == "suncoil" and alias.name == "*":
+                    self.diag.error("SC0202", "`from suncoil import *` is not allowed", stmt,
+                                    hint="import the names you use explicitly")
+                else:
+                    self.diag.error("SC0201", f"`{module_name}` has no `{alias.name}`" if module_name == "suncoil"
+                                    else f"`{alias.name}` from `{module_name}` is not supported", alias,
+                                    hint=suggest(alias.name, known))
+            return
+        file = self.path.parent / f"{module_name}.py"
+        if stmt.level > 1 or "." in module_name or module_name == "__future__" or not file.is_file():
+            if module_name == "__future__":
+                return
+            self.diag.error("SC0202", f"cannot import from `{'.' * stmt.level}{module_name}`", stmt,
+                            hint="programs can import from `suncoil`, and from other files in the same folder")
+            return
+        if file.name not in self.modules and file.name not in self.sources:
+            self.load(file.read_text(encoding="utf-8"), file.name)
+        source_module = self.modules.get(file.name)
+        for alias in stmt.names:
+            if alias.asname is not None and alias.asname != alias.name:
+                self.diag.error("SC0202", f"`{alias.name}` cannot be renamed", alias,
+                                hint="only names from `suncoil` can be imported with `as`")
+            elif source_module is not None and alias.name not in source_module.names:
+                self.diag.error("SC0201", f"`{module_name}` has no `{alias.name}`", alias,
+                                hint=suggest(alias.name, source_module.names))
+            else:
+                self.module.names.add(alias.name)
+
+    def resolve(self, node: ast.expr) -> str | None:
+        """The library name a Name node refers to, if any."""
         if isinstance(node, ast.Name):
-            return self.imports.get(node.id)
+            return self.module.imports.get(node.id)
         return None
 
-    def _decorator(self, node: ast.ClassDef | ast.FunctionDef, wanted: str) -> bool:
-        decs = node.decorator_list
-        if len(decs) == 1 and self._resolve(decs[0]) == wanted:
-            return True
-        if not decs:
-            kind = "class" if isinstance(node, ast.ClassDef) else "function"
-            hint = "decorate it with @account" if kind == "class" else (
-                "decorate it with @instruction; helper functions are not supported yet"
-            )
-            self.diag.error("SC0402", f"{kind} `{node.name}` has no Suncoil decorator", node, hint=hint)
+    def visible(self, name: str) -> bool:
+        """True if the program defines ``name`` and this file can use it."""
+        return name in self.module.names
+
+    def is_global(self, name: str) -> bool:
+        return name in self.module.names or name in self.module.imports
+
+    # ---- decorators ----
+
+    def class_kind(self, cls: ast.ClassDef) -> str | None:
+        if any(self.resolve(b) == "Enum" for b in cls.bases):
+            if cls.decorator_list:
+                self.diag.error("SC0402", "an Enum class takes no decorator", cls.decorator_list[0])
+            return "enum"
+        names = [self.resolve(d) for d in cls.decorator_list]
+        if len(names) == 1 and names[0] in ("account", "event", "struct"):
+            if cls.bases or cls.keywords:
+                self.diag.error("SC0101", f"{names[0]} classes cannot inherit from other classes",
+                                cls.bases[0] if cls.bases else cls)
+            return names[0]
+        if not names:
+            self.diag.error("SC0402", f"class `{cls.name}` has no Suncoil decorator", cls,
+                            hint="use @account for data stored in an account, @struct for a group of values, "
+                                 "or @event for something the program logs")
         else:
-            self.diag.error(
-                "SC0402",
-                f"`{node.name}` must have exactly one decorator, @{wanted}",
-                decs[0],
-                hint=f"make sure `{wanted}` is imported from suncoil",
-            )
-        return False
+            self.decorator_error(cls)
+        return None
 
-    # ---- @account classes ----
+    def function_kind(self, fn: ast.FunctionDef) -> str:
+        if not fn.decorator_list:
+            return "function"
+        decorator = fn.decorator_list[0]
+        name = self.resolve(decorator.func if isinstance(decorator, ast.Call) else decorator)
+        if len(fn.decorator_list) == 1 and name == "instruction":
+            return "instruction"
+        if len(fn.decorator_list) == 1 and name == "rust" and isinstance(decorator, ast.Call):
+            return "function"
+        self.decorator_error(fn)
+        return "function"
 
-    def _account_class(self, cls: ast.ClassDef) -> ir.AccountDef | None:
-        if not self._decorator(cls, "account"):
-            return None
-        if cls.bases or cls.keywords:
-            self.diag.error("SC0101", "account classes cannot inherit from other classes", cls.bases[0] if cls.bases else cls)
-        fields: list[ir.Field] = []
-        offset = ir.AccountDef.DISCRIMINATOR_SIZE
-        seeds_fn: ast.FunctionDef | None = None
+    def decorator_error(self, node: ast.ClassDef | ast.FunctionDef) -> None:
+        decorator = node.decorator_list[0]
+        name = decorator.id if isinstance(decorator, ast.Name) else ""
+        hint = f"add `from suncoil import {name}`" if name in DECORATORS else (
+            "supported: @account, @struct, @event for classes; @instruction, @rust(\"file.rs\") for functions")
+        self.diag.error("SC0402", f"`{node.name}` must have exactly one Suncoil decorator", decorator, hint=hint)
+
+    # ---- classes ----
+
+    def enum_class(self, cls: ast.ClassDef) -> None:
+        variants: list[str] = []
         for i, stmt in enumerate(cls.body):
-            if i == 0 and _is_docstring(stmt):
+            if (i == 0 and is_docstring(stmt)) or isinstance(stmt, ast.Pass):
                 continue
-            if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
-                name = stmt.target.id
-                if stmt.value is not None:
-                    self.diag.error("SC0404", f"field `{name}` cannot have a default value", stmt.value,
-                                    hint="account fields are set by instructions")
-                if name in RESERVED_FIELDS:
-                    self.diag.error("SC0404", f"`{name}` is reserved and cannot be a field name", stmt.target)
-                    continue
-                if any(f.name == name for f in fields):
-                    self.diag.error("SC0203", f"field `{name}` is defined more than once", stmt.target)
-                    continue
-                t = self._value_type(stmt.annotation)
-                if t is not None:
-                    fields.append(ir.Field(name, t, offset, Span.of(stmt)))
-                    offset += t.size
-            elif isinstance(stmt, ast.Pass):
+            is_variant = (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1
+                          and isinstance(stmt.targets[0], ast.Name))
+            if not is_variant or not isinstance(stmt, ast.Assign) or not isinstance(stmt.targets[0], ast.Name):
+                self.diag.error("SC0404", f"{describe(stmt)} is not allowed in an Enum class", stmt,
+                                hint="an Enum lists its variants, e.g. `OPEN = 0`")
                 continue
-            elif isinstance(stmt, ast.FunctionDef) and stmt.name == "seeds":
-                if seeds_fn is not None:
-                    self.diag.error("SC0203", "`seeds` is defined more than once", stmt)
-                seeds_fn = stmt
-            elif isinstance(stmt, ast.FunctionDef):
-                self.diag.error("SC0101", "methods on account classes are not supported yet", stmt,
-                                hint="only `seeds(self)` is supported (it makes the account a PDA); "
-                                     "other methods are planned in roadmap step 6")
+            if not (isinstance(stmt.value, ast.Constant) and stmt.value.value == len(variants)
+                    and type(stmt.value.value) is int):
+                self.diag.error("SC0404", "Enum values must count up from 0", stmt.value,
+                                hint=f"write `{stmt.targets[0].id} = {len(variants)}`; the number is what gets stored")
+            variants.append(stmt.targets[0].id)
+        if not 1 <= len(variants) <= 256:
+            self.diag.error("SC0404", f"`{cls.name}` needs between 1 and 256 variants", cls)
+        self.enums[cls.name] = EnumType(cls.name, tuple(variants))
+
+    def struct_type(self, name: str) -> StructType | None:
+        """The type of a @struct class, defined on first use."""
+        if name in self.structs:
+            return self.structs[name]
+        cls, module = self.pending_structs[name]
+        placeholder = StructType(name, ())
+        self.structs[name] = placeholder
+        with self.inside(module):
+            fields = tuple((n, t) for n, t, _ in self.plain_fields(cls))
+        if any(_contains(t, placeholder) for _, t in fields):
+            self.diag.error("SC0404", f"`{name}` cannot contain itself", cls)
+        del self.structs[name]  # keep definition order: inner structs first
+        self.structs[name] = StructType(name, fields)
+        return self.structs[name]
+
+    def plain_fields(self, cls: ast.ClassDef) -> list[tuple[str, ValueType, ast.AST]]:
+        """The fields of a class that only declares fields."""
+        fields, methods = self.class_fields(cls, MAX_VALUE_SIZE)
+        for node in methods:
+            self.diag.error("SC0101", "only account classes can have methods", node, hint="write a function instead")
+        return fields
+
+    def class_fields(self, cls: ast.ClassDef, limit: int) -> tuple[list[tuple[str, ValueType, ast.AST]], list[ast.FunctionDef]]:
+        fields: list[tuple[str, ValueType, ast.AST]] = []
+        seen: set[str] = set()
+        methods: list[ast.FunctionDef] = []
+        for i, stmt in enumerate(cls.body):
+            if (i == 0 and is_docstring(stmt)) or isinstance(stmt, ast.Pass):
+                continue
+            if isinstance(stmt, ast.FunctionDef):
+                methods.append(stmt)
+                continue
+            if not (isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name)):
+                self.diag.error("SC0404", f"{describe(stmt)} is not allowed in this class", stmt,
+                                hint="declare fields with their type, e.g. `count: u64`")
+                continue
+            name = stmt.target.id
+            if stmt.value is not None:
+                self.diag.error("SC0404", f"field `{name}` cannot have a default value", stmt.value,
+                                hint="account fields start as zero and are set by instructions")
+            if name in RESERVED_FIELDS:
+                self.diag.error("SC0404", f"`{name}` is reserved and cannot be a field name", stmt.target)
+            elif name in seen:
+                self.diag.error("SC0203", f"field `{name}` is defined more than once", stmt.target)
             else:
-                self.diag.error("SC0404", f"{_describe(stmt)} is not allowed in an account class", stmt,
-                                hint="an account class only declares fields, e.g. `count: u64`")
+                seen.add(name)
+                t = self.value_type(stmt.annotation)
+                if t is not None:
+                    fields.append((name, t, stmt))
+        size = sum(t.size for _, t, _ in fields)
+        if size > limit:
+            self.diag.error("SC0404", f"`{cls.name}` needs {size} bytes; at most {limit} are supported", cls,
+                            hint="split it into several accounts, or keep large data in an `AnyAccount` "
+                                 "and use read(...) and write(...)")
+        return fields, methods
+
+    def account_class(self, cls: ast.ClassDef) -> tuple[ir.AccountDef, list[ast.FunctionDef]]:
+        """The account type, and its methods except ``seeds``."""
+        plain, methods = self.class_fields(cls, MAX_ACCOUNT_SIZE)
+        fields = [ir.Field(name, t, Span.of(node)) for name, t, node in plain]
+        acct = ir.AccountDef(cls.name, fields, Span.of(cls))
+        for i, method in enumerate(methods):
+            if any(m.name == method.name for m in methods[:i]) or acct.field(method.name) is not None:
+                self.diag.error("SC0203", f"`{method.name}` is defined more than once", method)
+        seeds_fn = next((m for m in methods if m.name == "seeds"), None)
         if seeds_fn is None:
-            return ir.AccountDef(cls.name, fields, Span.of(cls))
-        seeds = self._seeds(cls.name, seeds_fn, fields)
-        bump = next((f for f in fields if f.name == ir.AccountDef.BUMP), None)
+            return acct, methods
+        acct.seeds = self.seeds(cls.name, seeds_fn, fields)
+        bump = acct.field(ir.AccountDef.BUMP)
         if bump is not None:
             self.diag.error("SC0404", f"`{ir.AccountDef.BUMP}` is reserved in a PDA account class", bump.span,
                             hint="the bump of a PDA is stored automatically in a field named `bump`")
         else:
-            fields.append(ir.Field(ir.AccountDef.BUMP, INT_TYPES["u8"], offset, Span.of(seeds_fn), implicit=True))
-        return ir.AccountDef(cls.name, fields, Span.of(cls), seeds)
+            fields.append(ir.Field(ir.AccountDef.BUMP, U8, Span.of(seeds_fn), implicit=True))
+        return acct, [m for m in methods if m.name != "seeds"]
 
-    def _seeds(self, cls: str, fn: ast.FunctionDef, fields: list[ir.Field]) -> list[ir.Seed]:
+    def seeds(self, cls: str, fn: ast.FunctionDef, fields: list[ir.Field]) -> list[ir.Seed]:
         """``def seeds(self) -> tuple[Seed, ...]: return (...)`` (ADR 0003)."""
         a = fn.args
         if (fn.decorator_list or [x.arg for x in a.args] != ["self"] or a.posonlyargs or a.kwonlyargs
@@ -284,71 +457,83 @@ class _Frontend:
         ret = fn.returns
         if not (isinstance(ret, ast.Subscript) and isinstance(ret.value, ast.Name) and ret.value.id == "tuple"
                 and isinstance(ret.slice, ast.Tuple) and len(ret.slice.elts) == 2
-                and self._resolve(ret.slice.elts[0]) == "Seed"
+                and self.resolve(ret.slice.elts[0]) == "Seed"
                 and isinstance(ret.slice.elts[1], ast.Constant) and ret.slice.elts[1].value is Ellipsis):
             self.diag.error("SC0413", "`seeds` must be annotated `-> tuple[Seed, ...]`", ret or fn,
                             hint="import `Seed` from suncoil")
-        body = fn.body[1:] if fn.body and _is_docstring(fn.body[0]) else fn.body
+        body = fn.body[1:] if fn.body and is_docstring(fn.body[0]) else fn.body
         if len(body) != 1 or not isinstance(body[0], ast.Return) or not isinstance(body[0].value, ast.Tuple):
             self.diag.error("SC0413", "`seeds` must contain a single `return (...)` of a tuple",
                             body[0] if body else fn, hint='for example: return ("vault", self.owner)')
             return []
-        elts = body[0].value.elts
-        if len(elts) > ir.MAX_SEEDS:
-            self.diag.error("SC0413", f"too many seeds: {len(elts)} (at most {ir.MAX_SEEDS})", body[0].value,
+        elements = body[0].value.elts
+        if len(elements) > ir.MAX_SEEDS:
+            self.diag.error("SC0413", f"too many seeds: {len(elements)} (at most {ir.MAX_SEEDS})", body[0].value,
                             hint="Solana allows 16 seeds per address, and the bump is one of them")
         by_name = {f.name: f for f in fields}
-        seeds: list[ir.Seed] = []
-        for e in elts:
-            seed = self._seed(cls, e, by_name)
-            if seed is None:
-                continue
-            size = len(seed.value) if isinstance(seed, ir.SeedBytes) else seed.field.type.size
-            if size > ir.MAX_SEED_LEN:
-                self.diag.error("SC0413", f"a seed can be at most {ir.MAX_SEED_LEN} bytes; this one is {size}", e)
-                continue
-            seeds.append(seed)
-        return seeds
+        seeds = [self.seed(cls, e, by_name) for e in elements]
+        return [s for s in seeds if s is not None]
 
-    def _seed(self, cls: str, e: ast.expr, fields: dict[str, ir.Field]) -> ir.Seed | None:
+    def seed(self, cls: str, e: ast.expr, fields: dict[str, ir.Field]) -> ir.Seed | None:
         span = Span.of(e)
-        if isinstance(e, ast.Constant) and isinstance(e.value, str):
-            return ir.SeedBytes(e.value.encode(), span)
-        if isinstance(e, ast.Constant) and isinstance(e.value, bytes):
-            return ir.SeedBytes(e.value, span)
-        if isinstance(e, ast.Constant) and isinstance(e.value, int) and not isinstance(e.value, bool):
-            self.diag.error("SC0413", "an integer seed needs a type", e,
-                            hint=f"give its width, e.g. `u8({e.value})`; its little-endian bytes are the seed")
-            return None
-        type_name = self._resolve(e.func) if isinstance(e, ast.Call) else None
-        if isinstance(e, ast.Call) and type_name in INT_TYPES and len(e.args) == 1 and not e.keywords:
-            t = INT_TYPES[type_name]
-            arg = e.args[0]
-            neg = isinstance(arg, ast.UnaryOp) and isinstance(arg.op, ast.USub)
-            lit = arg.operand if isinstance(arg, ast.UnaryOp) and neg else arg
-            if isinstance(lit, ast.Constant) and type(lit.value) is int:
-                v = -lit.value if neg else lit.value
-                if not t.fits(v):
-                    self.diag.error("SC0306", f"{v} does not fit in {t} ({t.min}..={t.max})", arg)
-                    return None
-                return ir.SeedBytes(v.to_bytes(t.size, "little", signed=t.signed), span)
         if isinstance(e, ast.Attribute) and isinstance(e.value, ast.Name) and e.value.id == "self":
             f = fields.get(e.attr)
             if f is None:
                 names = ", ".join(fields) or "none"
                 self.diag.error("SC0303", f"`{cls}` has no field `{e.attr}`", e, hint=f"fields: {names}")
                 return None
+            size = ir.seed_size(f.type)
+            if size is None:
+                self.diag.error("SC0413", f"a {f.type} cannot be a seed", e)
+                return None
+            if size > ir.MAX_SEED_LEN:
+                self.diag.error("SC0413", f"a seed can be at most {ir.MAX_SEED_LEN} bytes; this one is up to {size}", e)
+                return None
             return ir.SeedField(f, span)
-        self.diag.error("SC0413", f"`{ast.unparse(e)}` cannot be a seed", e,
-                        hint='a seed is a string or bytes literal, a typed constant such as `u8(1)`, '
-                             'or a field of the account, e.g. `self.owner`')
-        return None
+        checker = BodyChecker(self, [], [])
+        value = checker.constant_seed(e)
+        return ir.SeedBytes(value, span) if value is not None else None
 
-    def _value_type(self, node: ast.expr) -> ValueType | None:
+    # ---- constants and types ----
+
+    def constant(self, node: ast.AnnAssign) -> None:
+        assert isinstance(node.target, ast.Name) and node.value is not None
+        name = node.target.id
+        t = self.value_type(node.annotation)
+        if t is None:
+            return
+        value = BodyChecker(self, [], []).expect(node.value, t)
+        if value is None:
+            return
+        constant_kinds = (ir.IntConst, ir.BoolConst, ir.AddressConst, ir.EnumConst, ir.TextConst, ir.BytesConst)
+        if not isinstance(value, constant_kinds):
+            self.diag.error("SC0404", f"`{name}` must be a constant value", node.value,
+                            hint="numbers, True/False, text, bytes, Address(\"...\"), Enum variants, "
+                                 "and arithmetic on them")
+            return
+        self.constants[name] = value
+
+    def value_type(self, node: ast.expr) -> ValueType | None:
         """A type usable for fields, arguments and locals."""
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+            if isinstance(node.right, ast.Constant) and node.right.value is None:
+                item = self.value_type(node.left)
+                return OptionType(item) if item is not None else None
+        if isinstance(node, ast.Subscript) and self.resolve(node.value) == "Annotated":
+            return self.annotated_type(node)
         if isinstance(node, ast.Name):
+            name = self.resolve(node)
             if node.id == "bool":
                 return BOOL
+            if name in INT_TYPES:
+                return INT_TYPES[name]
+            if name == "Address":
+                return ADDRESS
+            if self.visible(node.id):
+                if node.id in self.enums:
+                    return self.enums[node.id]
+                if node.id in self.pending_structs:
+                    return self.struct_type(node.id)
             if node.id == "int":
                 self.diag.error("SC0301", "`int` has no fixed size", node,
                                 hint="use a sized integer type such as u64 (unsigned) or i64 (signed)")
@@ -357,103 +542,277 @@ class _Frontend:
                 self.diag.error("SC0303", "floating-point numbers are not supported", node,
                                 hint="use integers, e.g. amounts in the smallest unit")
                 return None
-            name = self.imports.get(node.id)
-            if name in INT_TYPES:
-                return INT_TYPES[name]
-            if name == "Address":
-                return ADDRESS
-            if node.id in INT_TYPES or node.id == "Address":
+            if node.id in ("str", "bytes", "list"):
+                example = {"str": "Annotated[str, Max(32)]", "bytes": "Annotated[bytes, Max(64)]",
+                           "list": "Annotated[list[u64], Max(10)]"}[node.id]
+                self.diag.error("SC0301", f"`{node.id}` needs a maximum size", node,
+                                hint=f"accounts have a fixed space; write e.g. `{example}`")
+                return None
+            if node.id in SUNCOIL_NAMES and name is None:
                 self.diag.error("SC0201", f"`{node.id}` is not imported", node,
                                 hint=f"add `from suncoil import {node.id}`")
                 return None
         self.diag.error("SC0301", f"`{ast.unparse(node)}` is not a supported value type", node,
-                        hint="supported: u8…u128, i8…i128, bool, Address")
+                        hint="supported: u8…u128, i8…i128, bool, Address, Enum and @struct classes, `T | None`, "
+                             "and str, bytes and list with a size, e.g. `Annotated[str, Max(32)]`")
         return None
 
-    # ---- @instruction functions ----
-
-    def _instruction(self, fn: ast.FunctionDef) -> ir.Instruction | None:
-        if not self._decorator(fn, "instruction"):
+    def annotated_type(self, node: ast.Subscript) -> ValueType | None:
+        """``Annotated[str | bytes | list[T], Max(n) | Exactly(n)]``"""
+        parts = node.slice.elts if isinstance(node.slice, ast.Tuple) else []
+        limit = parts[1] if len(parts) == 2 else None
+        kind = self.resolve(limit.func) if isinstance(limit, ast.Call) else None
+        if not isinstance(limit, ast.Call) or kind not in ("Max", "Exactly") or len(limit.args) != 1:
+            self.diag.error("SC0301", "expected a type and its size", node,
+                            hint="for example: Annotated[str, Max(32)] or Annotated[list[u64], Exactly(4)]")
             return None
+        count = self.constant_int(limit.args[0])
+        if count is None:
+            return None
+        base = parts[0]
+        if isinstance(base, ast.Name) and base.id == "str":
+            if kind == "Exactly":
+                self.diag.error("SC0301", "text has a maximum size, not an exact one", limit, hint="use Max(...)")
+                return None
+            return TextType(count)
+        item: ValueType | None = None
+        if isinstance(base, ast.Name) and base.id == "bytes":
+            item = U8
+        elif isinstance(base, ast.Subscript) and isinstance(base.value, ast.Name) and base.value.id == "list":
+            item = self.value_type(base.slice)
+            if item is None:
+                return None
+        if item is None:
+            self.diag.error("SC0301", f"`{ast.unparse(base)}` cannot have a size", base,
+                            hint="only str, bytes and list[...] take Max(...) or Exactly(...)")
+            return None
+        is_bytes = isinstance(base, ast.Name)
+        return ListType(item, count, is_bytes) if kind == "Max" else ArrayType(item, count, is_bytes)
+
+    def constant_int(self, node: ast.expr) -> int | None:
+        value = self.constants.get(node.id) if isinstance(node, ast.Name) and self.visible(node.id) else None
+        if isinstance(value, ir.IntConst) and value.value > 0:
+            return value.value
+        if isinstance(node, ast.Constant) and type(node.value) is int and node.value > 0:
+            return node.value
+        self.diag.error("SC0301", "a size must be a positive number or an integer constant", node)
+        return None
+
+    # ---- functions ----
+
+    def signature(self, fn: ast.FunctionDef, owner: ir.AccountDef | None) -> FunctionInfo:
+        """A helper function or method; its body is checked later."""
+        self_: ir.AccountParam | None = None
+        arguments = self.plain_arguments(fn)
+        if owner is not None:
+            if fn.decorator_list:
+                self.diag.error("SC0402", "methods take no decorator", fn.decorator_list[0])
+            if not arguments or arguments[0].arg != "self":
+                self.diag.error("SC0405", "the first parameter of a method is `self`", fn)
+            arguments = arguments[1:]
+            self_ = ir.AccountParam("self", ir.AccountKind.PROGRAM_ACCOUNT, owner, Span.of(fn), is_self=True)
+        params: list[ir.AccountParam | ir.DataParam] = []
+        for arg in arguments:
+            p = self.param(arg)
+            if isinstance(p, ir.RestParam) or (isinstance(p, ir.AccountParam) and p.init):
+                self.diag.error("SC0405", "only instructions can take new accounts or a list of accounts", arg)
+            elif p is not None:
+                params.append(p)
+        returns = self.return_type(fn)
+        function = ir.Function(fn.name, params, returns, [], Span.of(fn), self_)
+        info = FunctionInfo(function, fn, self.module)
+        if owner is None and fn.decorator_list:
+            self.native_function(info, fn.decorator_list[0])
+        return info
+
+    def native_function(self, info: FunctionInfo, decorator: ast.expr) -> None:
+        """``@rust("file.rs")``: the function of the same name in a Rust file."""
+        info.state = "done"
+        path = decorator.args[0] if isinstance(decorator, ast.Call) and len(decorator.args) == 1 else None
+        if not (isinstance(path, ast.Constant) and isinstance(path.value, str)):
+            self.diag.error("SC0402", "@rust takes the name of a Rust file", decorator, hint='for example: @rust("math.rs")')
+            return
+        file = self.path.parent / path.value
+        if file.suffix != ".rs" or not file.stem.isidentifier() or not file.is_file():
+            self.diag.error("SC0402", f"there is no Rust file `{path.value}` next to the program", path)
+            return
+        for p in info.function.params:
+            if isinstance(p, ir.AccountParam):
+                self.diag.error("SC0405", "Rust functions take values, not accounts", p.span)
+        self.native[file.stem] = file.read_text(encoding="utf-8")
+        info.function.native = file.stem
+
+    def check_function(self, info: FunctionInfo) -> None:
+        """Check a body once, before the first function that calls it, so its
+        effects are known to the callers."""
+        if info.state != "new":
+            return
+        info.state = "checking"
+        function = info.function
+        with self.inside(info.module):
+            accounts = [p for p in function.params if isinstance(p, ir.AccountParam)]
+            values = [p for p in function.params if isinstance(p, ir.DataParam)]
+            if function.self_ is not None:
+                accounts.append(function.self_)
+            checker = BodyChecker(self, accounts, values, returns=function.returns)
+            function.body = checker.whole_body(info.node)
+        function.programs = sorted(checker.programs, key=lambda kind: kind.value)
+        info.calls_programs = checker.calls_programs
+        info.withdraws = checker.withdraws
+        info.state = "done"
+
+    def return_type(self, fn: ast.FunctionDef) -> ValueType | None:
+        if fn.returns is None:
+            self.diag.error("SC0406", "the function must be annotated `-> None` or with the type it returns", fn,
+                            hint="for example: def run(owner: Signer) -> None:")
+            return None
+        if isinstance(fn.returns, ast.Constant) and fn.returns.value is None:
+            return None
+        return self.value_type(fn.returns)
+
+    def plain_arguments(self, fn: ast.FunctionDef) -> list[ast.arg]:
         a = fn.args
         extra = [*a.posonlyargs, *a.kwonlyargs, *([a.vararg] if a.vararg else []), *([a.kwarg] if a.kwarg else [])]
         for arg in extra:
             self.diag.error("SC0405", "only plain parameters are supported", arg)
         for d in a.defaults:
             self.diag.error("SC0405", "parameters cannot have default values", d)
-        if fn.returns is None or not (isinstance(fn.returns, ast.Constant) and fn.returns.value is None):
-            self.diag.error("SC0406", "an instruction must be annotated `-> None`", fn.returns or fn,
-                            hint="instructions do not return values")
+        return a.args
 
+    # ---- instructions ----
+
+    def instruction(self, fn: ast.FunctionDef) -> ir.Instruction:
         accounts: list[ir.AccountParam] = []
         args: list[ir.DataParam] = []
-        for arg in a.args:
-            if arg.annotation is None:
-                self.diag.error("SC0301", f"parameter `{arg.arg}` needs a type annotation", arg)
-                continue
-            p = self._param(arg, arg.annotation)
+        rest: ir.RestParam | None = None
+        for arg in self.plain_arguments(fn):
+            p = self.param(arg)
             if isinstance(p, ir.AccountParam):
                 accounts.append(p)
             elif isinstance(p, ir.DataParam):
                 args.append(p)
-
+            elif isinstance(p, ir.RestParam):
+                if rest is not None:
+                    self.diag.error("SC0405", "an instruction can take only one list of accounts", arg)
+                rest = p
         inits = [p for p in accounts if p.init]
         if inits:
-            payers = [p for p in accounts if p.payer]
-            if not payers:
-                self.diag.error("SC0407", f"`{inits[0].name}` is created here, but no `Payer` pays for it",
-                                inits[0].span, hint="add a parameter such as `payer: Payer`")
-            for extra_payer in payers[1:]:
-                self.diag.error("SC0407", "an instruction that creates accounts has exactly one `Payer`",
-                                extra_payer.span, hint=f"`{payers[0].name}` already pays; declare this one as `Signer`")
-            accounts.append(ir.AccountParam(
-                "system_program", ir.AccountKind.SYSTEM_PROGRAM, None,
-                signer=False, writable=False, init=False, payer=False, implicit=True, span=Span.of(fn),
-            ))
+            self.check_payer(accounts, inits)
+        self.check_sizes(fn, accounts, args)
+        returns = self.return_type(fn)
+        checker = BodyChecker(self, accounts, args, returns=returns, rest=rest, is_instruction=True)
+        body = checker.whole_body(fn)
+        programs = set(checker.programs)
+        if inits:
+            programs.add(ir.AccountKind.SYSTEM_PROGRAM)
+        for kind, name in _IMPLICIT.items():
+            if kind in programs:
+                if any(p.name == name for p in accounts):
+                    self.diag.error("SC0203", f"the parameter `{name}` is added automatically", fn,
+                                    hint="remove it from the parameters")
+                accounts.append(ir.AccountParam(name, kind, None, Span.of(fn), implicit=True))
+        return ir.Instruction(fn.name, self.discriminator(fn), accounts, args, returns, body, Span.of(fn), rest,
+                              ast.get_docstring(fn) or "")
 
-        body = _BodyChecker(self, accounts, args).block(fn.body, docstring_ok=True)
-        return ir.Instruction(fn.name, accounts, args, body, Span.of(fn))
+    def check_payer(self, accounts: list[ir.AccountParam], inits: list[ir.AccountParam]) -> None:
+        payers = [p for p in accounts if p.payer]
+        if not payers:
+            self.diag.error("SC0407", f"`{inits[0].name}` is created here, but no `Payer` pays for it",
+                            inits[0].span, hint="add a parameter such as `payer: Payer`")
+        for extra in payers[1:]:
+            self.diag.error("SC0407", "an instruction that creates accounts has exactly one `Payer`",
+                            extra.span, hint=f"`{payers[0].name}` already pays; declare this one as `Signer`")
 
-    def _param(self, arg: ast.arg, ann: ast.expr) -> ir.AccountParam | ir.DataParam | None:
+    def check_sizes(self, fn: ast.FunctionDef, accounts: list[ir.AccountParam], args: list[ir.DataParam]) -> None:
+        loaded = sum(p.account.size for p in accounts if p.account is not None)
+        if loaded > MAX_LOADED_SIZE:
+            self.diag.error("SC0404", f"the accounts of `{fn.name}` need {loaded} bytes together; "
+                                      f"at most {MAX_LOADED_SIZE} are supported", fn,
+                            hint="use fewer or smaller accounts in one instruction")
+        size = sum(a.type.size for a in args)
+        if size > MAX_VALUE_SIZE:
+            self.diag.error("SC0404", f"the arguments of `{fn.name}` can need {size} bytes together; "
+                                      f"at most {MAX_VALUE_SIZE} are supported", fn,
+                            hint="a transaction has at most 1232 bytes; send large data in parts")
+
+    def discriminator(self, fn: ast.FunctionDef) -> bytes:
+        """The bytes that select the instruction: Anchor's, or the ones given
+        in ``@instruction(discriminator=b"...")``."""
+        decorator = fn.decorator_list[0]
+        if isinstance(decorator, ast.Call):
+            keyword = decorator.keywords[0] if len(decorator.keywords) == 1 and not decorator.args else None
+            value = keyword.value if keyword is not None and keyword.arg == "discriminator" else None
+            if isinstance(value, ast.Constant) and isinstance(value.value, bytes) and value.value:
+                return value.value
+            self.diag.error("SC0402", "@instruction takes only `discriminator=b\"...\"`", decorator)
+        return hashlib.sha256(f"global:{fn.name}".encode()).digest()[:ir.DISCRIMINATOR_SIZE]
+
+    # ---- parameters ----
+
+    def param(self, arg: ast.arg) -> ir.AccountParam | ir.DataParam | ir.RestParam | None:
         span = Span.of(arg)
+        ann = arg.annotation
+        if ann is None:
+            self.diag.error("SC0301", f"parameter `{arg.arg}` needs a type annotation", arg)
+            return None
+        if (isinstance(ann, ast.Subscript) and isinstance(ann.value, ast.Name) and ann.value.id == "list"
+                and self.resolve(_without_mut(self, ann.slice)) == "AnyAccount"):
+            return ir.RestParam(arg.arg, writable=isinstance(ann.slice, ast.Subscript), span=span)
+
         wrapper: str | None = None
         inner = ann
-        if isinstance(ann, ast.Subscript):
-            wrapper = self._resolve(ann.value)
-            if wrapper not in ACCOUNT_WRAPPERS:
-                self.diag.error("SC0301", f"`{ast.unparse(ann)}` is not a supported parameter type", ann)
-                return None
+        if isinstance(ann, ast.Subscript) and self.resolve(ann.value) in ("Mut", "Init"):
+            wrapper = self.resolve(ann.value)
             inner = ann.slice
-            if not isinstance(inner, ast.Name):
-                self.diag.error("SC0301", f"`{wrapper}[...]` takes one account class", inner,
-                                hint=f"for example: {wrapper}[Counter]")
-                return None
+        address: bytes | None = None
+        if isinstance(inner, ast.Subscript) and self.resolve(inner.value) == "Annotated":
+            fixed = self.fixed_address(inner)
+            if fixed is not None:
+                inner, address = fixed
 
-        signer_kind = self._resolve(inner) if isinstance(inner, ast.Name) else None
-        if signer_kind in ("Signer", "Payer"):
-            if wrapper is not None:
-                self.diag.error("SC0408", f"`{wrapper}[{signer_kind}]` is not supported", ann,
-                                hint="a signer that pays for created accounts is declared as `Payer`")
+        library_name = self.resolve(inner)
+        if library_name in _LIBRARY_ACCOUNTS:
+            kind = _LIBRARY_ACCOUNTS[library_name]
+            is_payer = library_name == "Payer"
+            if wrapper == "Init":
+                hints = {"TokenAccount": "take `Mut[AnyAccount]` and call create_token_account(...)",
+                         "Mint": "take `Mut[AnyAccount]` or `Mut[Signer]` and call create_mint(...)"}
+                self.diag.error("SC0408", f"`Init[{library_name}]` is not supported", ann,
+                                hint=hints.get(library_name, "`Init` creates accounts of this program's @account types"))
                 return None
-            payer = signer_kind == "Payer"
-            return ir.AccountParam(arg.arg, ir.AccountKind.SIGNER, None, signer=True, writable=payer,
-                                   init=False, payer=payer, implicit=False, span=span)
+            if wrapper == "Mut" and is_payer:
+                self.diag.error("SC0408", "`Mut[Payer]` is not supported", ann, hint="a `Payer` is always writable")
+                return None
+            return ir.AccountParam(arg.arg, kind, None, span, signer=kind is ir.AccountKind.SIGNER,
+                                   writable=is_payer or wrapper == "Mut", payer=is_payer, address=address)
 
-        if isinstance(inner, ast.Name) and inner.id in self.accounts:
+        if isinstance(inner, ast.Name) and inner.id in self.accounts and self.visible(inner.id):
             acct = self.accounts[inner.id]
             init = wrapper == "Init"
-            return ir.AccountParam(
-                arg.arg, ir.AccountKind.PROGRAM_ACCOUNT, acct,
-                # A new keypair account signs its creation; a PDA is signed for by the program.
-                signer=init and not acct.pda, writable=wrapper is not None, init=init, payer=False,
-                implicit=False, span=span,
-            )
+            # A new keypair account signs its creation; a PDA is signed for by the program.
+            return ir.AccountParam(arg.arg, ir.AccountKind.PROGRAM_ACCOUNT, acct, span, signer=init and not acct.pda,
+                                   writable=wrapper is not None, init=init)
 
         if wrapper is not None:
-            self.diag.error("SC0408", f"`{ast.unparse(inner)}` is not an @account class", inner)
+            self.diag.error("SC0408", f"`{ast.unparse(inner)}` is not an account type", inner,
+                            hint=f"for example: {wrapper}[Counter], where Counter is an @account class")
             return None
-        t = self._value_type(ann)
+        t = self.value_type(ann)
         return ir.DataParam(arg.arg, t, span) if t is not None else None
+
+    def fixed_address(self, node: ast.Subscript) -> tuple[ast.expr, bytes] | None:
+        """``Annotated[Program, At(address)]``: only this address is accepted."""
+        parts = node.slice.elts if isinstance(node.slice, ast.Tuple) else []
+        limit = parts[1] if len(parts) == 2 else None
+        if not isinstance(limit, ast.Call) or self.resolve(limit.func) != "At" or len(limit.args) != 1:
+            return None
+        value = BodyChecker(self, [], []).expect(limit.args[0], ADDRESS)
+        if value is None:
+            return parts[0], bytes(32)  # already reported
+        if not isinstance(value, ir.AddressConst):
+            self.diag.error("SC0404", "At(...) takes a constant address", limit)
+            return None
+        return parts[0], value.value
 
     def error_for(self, message: str) -> ir.ErrorDef:
         if message not in self.errors:
@@ -461,488 +820,15 @@ class _Frontend:
         return self.errors[message]
 
 
-def _is_docstring(stmt: ast.stmt) -> bool:
-    return isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str)
+def _without_mut(frontend: Frontend, node: ast.expr) -> ast.expr:
+    if isinstance(node, ast.Subscript) and frontend.resolve(node.value) == "Mut":
+        return node.slice
+    return node
 
 
-def _describe(node: ast.AST) -> str:
-    names = {
-        ast.Assign: "an assignment", ast.AnnAssign: "an assignment", ast.AugAssign: "an assignment",
-        ast.For: "a `for` loop", ast.While: "a `while` loop", ast.Try: "`try`", ast.With: "`with`",
-        ast.Expr: "an expression", ast.If: "an `if` statement", ast.Raise: "`raise`",
-        ast.Assert: "`assert`", ast.Delete: "`del`", ast.Global: "`global`", ast.Nonlocal: "`nonlocal`",
-        ast.Match: "`match`", ast.Import: "an import", ast.ImportFrom: "an import",
-    }
-    return names.get(type(node), f"`{type(node).__name__}`")
-
-
-# ---- Instruction bodies ----------------------------------------------------
-
-
-_PLANNED = {
-    ast.For: "loops are planned in a later version",
-    ast.While: "loops are planned in a later version",
-    ast.Assert: "use require(condition, \"message\") instead",
-    ast.Raise: "use require(condition, \"message\") to abort",
-    ast.Try: "failures abort the whole transaction; there is nothing to catch",
-}
-
-
-class _BodyChecker:
-    def __init__(self, fe: _Frontend, accounts: list[ir.AccountParam], args: list[ir.DataParam]) -> None:
-        self.fe = fe
-        self.diag = fe.diag
-        self.accounts = {p.name: p for p in accounts}
-        self.args = {p.name: p for p in args}
-        self.scopes: list[dict[str, ValueType]] = []
-
-    # ---- statements ----
-
-    def block(self, stmts: list[ast.stmt], docstring_ok: bool = False) -> list[ir.Stmt]:
-        self.scopes.append({})
-        out: list[ir.Stmt] = []
-        for i, s in enumerate(stmts):
-            if docstring_ok and i == 0 and _is_docstring(s):
-                continue
-            r = self.stmt(s)
-            if r is not None:
-                out.append(r)
-        self.scopes.pop()
-        return out
-
-    def stmt(self, s: ast.stmt) -> ir.Stmt | None:
-        span = Span.of(s)
-        if isinstance(s, ast.Pass):
-            return None
-        if isinstance(s, ast.Return):
-            if s.value is not None:
-                self.diag.error("SC0406", "instructions do not return values", s.value)
-            return ir.Return(span)
-        if isinstance(s, ast.Expr):
-            if isinstance(s.value, ast.Call) and self.fe._resolve(s.value.func) == "require":
-                return self.require(s.value)
-            self.diag.error("SC0101", "this expression has no effect", s,
-                            hint="only require(...) can be used as a statement")
-            return None
-        if isinstance(s, ast.If):
-            cond = self.bool_expr(s.test)
-            then = self.block(s.body)
-            else_ = self.block(s.orelse)
-            return ir.If(cond, then, else_, span) if cond is not None else None
-        if isinstance(s, ast.Assign):
-            if len(s.targets) != 1 or not isinstance(s.targets[0], (ast.Name, ast.Attribute)):
-                self.diag.error("SC0101", "only single assignments like `x = ...` are supported", s)
-                return None
-            return self.assign(s.targets[0], s.value, None, span)
-        if isinstance(s, ast.AnnAssign):
-            if not isinstance(s.target, ast.Name) or s.value is None:
-                self.diag.error("SC0101", "annotated assignments need a variable and a value, e.g. `x: u64 = 0`", s)
-                return None
-            t = self.fe._value_type(s.annotation)
-            if t is None:
-                return None
-            return self.assign(s.target, s.value, t, span)
-        if isinstance(s, ast.AugAssign):
-            return self.aug_assign(s)
-        hint = _PLANNED.get(type(s), "not supported in Suncoil programs yet")
-        self.diag.error("SC0102", f"{_describe(s)} is not supported", s, hint=hint)
-        return None
-
-    def require(self, call: ast.Call) -> ir.Stmt | None:
-        if len(call.args) != 2 or call.keywords:
-            self.diag.error("SC0409", "require takes a condition and a message", call,
-                            hint='for example: require(amount > 0, "amount must be positive")')
-            return None
-        msg_node = call.args[1]
-        if not (isinstance(msg_node, ast.Constant) and isinstance(msg_node.value, str)):
-            self.diag.error("SC0409", "the require message must be a string literal", msg_node)
-            return None
-        if not msg_node.value:
-            self.diag.error("SC0409", "the require message cannot be empty", msg_node)
-            return None
-        cond = self.bool_expr(call.args[0])
-        if cond is None:
-            return None
-        return ir.Require(cond, self.fe.error_for(msg_node.value), Span.of(call))
-
-    def lookup_local(self, name: str) -> ValueType | None:
-        for scope in reversed(self.scopes):
-            if name in scope:
-                return scope[name]
-        return None
-
-    def assign(self, target: ast.Name | ast.Attribute, value: ast.expr, ann: ValueType | None, span: Span) -> ir.Stmt | None:
-        if isinstance(target, ast.Attribute):
-            dest = self.field_target(target)
-            if dest is None:
-                self.expr(value)  # still report errors on the right-hand side
-                return None
-            acct, fld = dest
-            v = self.expect(value, fld.type)
-            return ir.AssignField(acct, fld, v, span) if v is not None else None
-
-        name = target.id
-        if name in self.accounts or name in self.args:
-            self.diag.error("SC0410", f"cannot assign to parameter `{name}`", target,
-                            hint=f"parameters are read-only; copy it into a local, e.g. `n = {name}`"
-                            if name in self.args else "parameters are read-only")
-            return None
-        if name in self.fe.imports or name in ("True", "False", "None"):
-            self.diag.error("SC0410", f"cannot assign to `{name}`", target)
-            return None
-        existing = self.lookup_local(name)
-        if existing is not None:
-            if ann is not None:
-                self.diag.error("SC0203", f"`{name}` is already defined", target,
-                                hint="annotate a variable only where it is first assigned")
-                return None
-            v = self.expect(value, existing)
-            return ir.AssignLocal(name, v, span) if v is not None else None
-
-        if ann is not None:
-            v = self.expect(value, ann)
-            t: ValueType = ann
-        else:
-            typed = self.expr(value)
-            if typed is None:
-                return None
-            if isinstance(typed, _Lit):
-                self.diag.error("SC0307", f"cannot infer the integer type of `{name}`", target,
-                                hint=f"annotate it, e.g. `{name}: u64 = {ast.unparse(value)}`")
-                return None
-            v, t = typed, typed.type
-        if v is None:
-            return None
-        self.scopes[-1][name] = t
-        return ir.Let(name, t, v, span)
-
-    def aug_assign(self, s: ast.AugAssign) -> ir.Stmt | None:
-        op = _BINOPS.get(type(s.op))
-        if op is None:
-            self.diag.error("SC0302", f"operator `{_op_symbol(s.op)}=` is not supported", s,
-                            hint="supported: +=, -=, *=, //=, %=")
-            return None
-        span = Span.of(s)
-        target = s.target
-        if isinstance(target, ast.Attribute):
-            dest = self.field_target(target)
-            if dest is None:
-                self.expr(s.value)  # still report errors on the right-hand side
-                return None
-            acct, fld = dest
-            current: ir.Expr = ir.FieldRef(acct, fld, Span.of(target))
-        elif isinstance(target, ast.Name):
-            if target.id in self.accounts or target.id in self.args:
-                self.diag.error("SC0410", f"cannot assign to parameter `{target.id}`", target,
-                                hint="parameters are read-only; copy it into a local first")
-                return None
-            t = self.lookup_local(target.id)
-            if t is None:
-                self.diag.error("SC0201", f"`{target.id}` is not defined", target)
-                return None
-            current = ir.Local(target.id, t, Span.of(target))
-        else:
-            self.diag.error("SC0101", "unsupported assignment target", target)
-            return None
-        if not isinstance(current.type, IntType):
-            self.diag.error("SC0302", f"`{_op_symbol(s.op)}=` needs an integer, not {current.type}", target)
-            return None
-        rhs = self.expect(s.value, current.type)
-        if rhs is None:
-            return None
-        new = ir.BinOp(op, current, rhs, current.type, span)
-        if isinstance(current, ir.FieldRef):
-            return ir.AssignField(current.account, current.field, new, span)
-        assert isinstance(current, ir.Local)
-        return ir.AssignLocal(current.name, new, span)
-
-    def field_target(self, target: ast.Attribute) -> tuple[ir.AccountParam, ir.Field] | None:
-        ref = self.attribute(target)
-        if ref is None:
-            return None
-        if not isinstance(ref, ir.FieldRef):
-            self.diag.error("SC0411", f"`{ast.unparse(target)}` cannot be assigned", target)
-            return None
-        acct = ref.account
-        assert acct.account is not None
-        if not acct.writable:
-            self.diag.error("SC0411", f"cannot write to `{acct.name}`: it is read-only", target,
-                            hint=f"declare the parameter as `{acct.name}: Mut[{acct.account.name}]`")
-            return None
-        if ref.field.implicit:
-            self.diag.error("SC0411", f"`{ast.unparse(target)}` cannot be assigned", target,
-                            hint="the bump of a PDA is set automatically when the account is created")
-            return None
-        if ref.field.name in acct.account.seed_fields() and not acct.init:
-            self.diag.error("SC0414", f"cannot change `{ast.unparse(target)}`: it is a seed of the account's address",
-                            target, hint=f"seed fields are set when the account is created (`Init[{acct.account.name}]`) "
-                                         "and never change")
-            return None
-        return acct, ref.field
-
-    # ---- expressions ----
-
-    def bool_expr(self, node: ast.expr) -> ir.Expr | None:
-        return self.expect(node, BOOL)
-
-    def expect(self, node: ast.expr, t: ValueType) -> ir.Expr | None:
-        """Check ``node`` and give it type ``t`` (literals adapt)."""
-        if isinstance(node, ast.IfExp):
-            # The expected type flows into both branches: `x: u8 = 1 if c else 2`.
-            cond = self.bool_expr(node.test)
-            then, else_ = self.expect(node.body, t), self.expect(node.orelse, t)
-            if cond is None or then is None or else_ is None:
-                return None
-            return ir.IfExpr(cond, then, else_, t, Span.of(node))
-        typed = self.expr(node)
-        if typed is None:
-            return None
-        return self.coerce(typed, t, node)
-
-    def coerce(self, typed: _Typed, t: ValueType, node: ast.AST) -> ir.Expr | None:
-        if isinstance(typed, _Lit):
-            if not isinstance(t, IntType):
-                self.diag.error("SC0305", f"expected {t}, found an integer", node)
-                return None
-            if not t.fits(typed.value):
-                self.diag.error("SC0306", f"{typed.value} does not fit in {t} ({t.min}..={t.max})", node)
-                return None
-            return ir.IntConst(typed.value, t, typed.span)
-        if typed.type != t:
-            hint = f"convert explicitly: {t}({ast.unparse(node)})" if (
-                isinstance(t, IntType) and isinstance(typed.type, IntType)) else None
-            self.diag.error("SC0305", f"expected {t}, found {typed.type}", node, hint=hint)
-            return None
-        return typed
-
-    def expr(self, node: ast.expr) -> _Typed | None:
-        span = Span.of(node)
-        if isinstance(node, ast.Constant):
-            v = node.value
-            if isinstance(v, bool):
-                return ir.BoolConst(v, span)
-            if isinstance(v, int):
-                return _Lit(v, span)
-            if isinstance(v, float):
-                self.diag.error("SC0303", "floating-point numbers are not supported", node,
-                                hint="use integers, e.g. amounts in the smallest unit")
-            elif isinstance(v, str):
-                self.diag.error("SC0304", "strings are not supported yet", node,
-                                hint="string literals can only be require(...) messages for now")
-            else:
-                self.diag.error("SC0304", f"`{ast.unparse(node)}` is not supported here", node)
-            return None
-        if isinstance(node, ast.Name):
-            return self.name(node)
-        if isinstance(node, ast.Attribute):
-            return self.attribute(node)
-        if isinstance(node, ast.BinOp):
-            return self.binop(node)
-        if isinstance(node, ast.UnaryOp):
-            return self.unary(node)
-        if isinstance(node, ast.Compare):
-            return self.compare(node)
-        if isinstance(node, ast.BoolOp):
-            values = [self.bool_expr(v) for v in node.values]
-            if any(v is None for v in values):
-                return None
-            return ir.BoolOp("and" if isinstance(node.op, ast.And) else "or", [v for v in values if v], span)
-        if isinstance(node, ast.IfExp):
-            return self.if_expr(node)
-        if isinstance(node, ast.Call):
-            return self.call(node)
-        self.diag.error("SC0102", f"`{ast.unparse(node)}` is not supported", node)
-        return None
-
-    def name(self, node: ast.Name) -> _Typed | None:
-        span = Span.of(node)
-        t = self.lookup_local(node.id)
-        if t is not None:
-            return ir.Local(node.id, t, span)
-        if node.id in self.args:
-            return ir.Arg(self.args[node.id], span)
-        if node.id in self.accounts:
-            p = self.accounts[node.id]
-            hint = f"use `{node.id}.key` for its address" if p.kind is ir.AccountKind.SIGNER else (
-                f"use one of its fields, e.g. `{node.id}.{p.account.fields[0].name}`"
-                if p.account and p.account.fields else None)
-            self.diag.error("SC0412", f"account `{node.id}` cannot be used as a value", node, hint=hint)
-            return None
-        if node.id in ("True", "False"):
-            return ir.BoolConst(node.id == "True", span)
-        if node.id in self.fe.imports:
-            self.diag.error("SC0412", f"`{node.id}` cannot be used as a value", node)
-            return None
-        self.diag.error("SC0201", f"`{node.id}` is not defined", node)
-        return None
-
-    def attribute(self, node: ast.Attribute) -> ir.Expr | None:
-        span = Span.of(node)
-        if not (isinstance(node.value, ast.Name) and node.value.id in self.accounts):
-            if isinstance(node.value, ast.Name) and (node.value.id in self.args or self.lookup_local(node.value.id)):
-                self.diag.error("SC0303", f"`{node.value.id}` has no attribute `{node.attr}`", node)
-            else:
-                self.diag.error("SC0102", f"`{ast.unparse(node)}` is not supported", node,
-                                hint="attributes can only be read from account parameters")
-            return None
-        p = self.accounts[node.value.id]
-        if p.kind is ir.AccountKind.SIGNER:
-            if node.attr == "key":
-                return ir.KeyRef(p, span)
-            self.diag.error("SC0303", f"a {self.signer_word(p)} has no attribute `{node.attr}`", node,
-                            hint=f"use `{p.name}.key` for its address")
-            return None
-        assert p.account is not None
-        fld = p.account.field(node.attr)
-        if fld is None:
-            if node.attr == "key":
-                self.diag.error("SC0303", "`.key` of a program account is not supported yet", node)
-            else:
-                names = ", ".join(f.name for f in p.account.fields) or "none"
-                self.diag.error("SC0303", f"`{p.account.name}` has no field `{node.attr}`", node,
-                                hint=f"fields: {names}")
-            return None
-        return ir.FieldRef(p, fld, span)
-
-    @staticmethod
-    def signer_word(p: ir.AccountParam) -> str:
-        return "Payer" if p.payer else "Signer"
-
-    def unify_ints(self, a: _Typed, b: _Typed, node: ast.AST, what: str, na: ast.expr, nb: ast.expr) -> tuple[ir.Expr, ir.Expr] | None:
-        """Bring two operands to one type; a literal adapts to the other side."""
-        if isinstance(a, _Lit) and not isinstance(b, _Lit):
-            ca = self.coerce(a, b.type, na)
-            return (ca, b) if ca is not None else None
-        if isinstance(b, _Lit) and not isinstance(a, _Lit):
-            cb = self.coerce(b, a.type, nb)
-            return (a, cb) if cb is not None else None
-        assert not isinstance(a, _Lit) and not isinstance(b, _Lit)
-        if a.type != b.type:
-            hint = None
-            if isinstance(a.type, IntType) and isinstance(b.type, IntType):
-                wide, narrow = (a.type, nb) if a.type.bits >= b.type.bits else (b.type, na)
-                hint = f"convert explicitly, e.g. {wide}({ast.unparse(narrow)})"
-            self.diag.error("SC0302", f"cannot combine {a.type} and {b.type} in `{what}`", node, hint=hint)
-            return None
-        return a, b
-
-    def binop(self, node: ast.BinOp) -> _Typed | None:
-        op = _BINOPS.get(type(node.op))
-        if op is None:
-            hint = "use // for integer division" if isinstance(node.op, ast.Div) else (
-                "supported: +, -, *, //, %")
-            self.diag.error("SC0302", f"operator `{_op_symbol(node.op)}` is not supported", node, hint=hint)
-            return None
-        left, right = self.expr(node.left), self.expr(node.right)
-        if left is None or right is None:
-            return None
-        span = Span.of(node)
-        if isinstance(left, _Lit) and isinstance(right, _Lit):
-            if op in (ir.BinOpKind.FLOORDIV, ir.BinOpKind.MOD) and right.value == 0:
-                self.diag.error("SC0308", "division by zero", node)
-                return None
-            return _Lit(_fold(op, left.value, right.value), span)
-        pair = self.unify_ints(left, right, node, op.value, node.left, node.right)
-        if pair is None:
-            return None
-        l, r = pair
-        if not isinstance(l.type, IntType):
-            self.diag.error("SC0302", f"`{op.value}` needs integers, not {l.type}", node)
-            return None
-        return ir.BinOp(op, l, r, l.type, span)
-
-    def unary(self, node: ast.UnaryOp) -> _Typed | None:
-        span = Span.of(node)
-        if isinstance(node.op, ast.Not):
-            b = self.bool_expr(node.operand)
-            return ir.Not(b, span) if b is not None else None
-        if isinstance(node.op, ast.USub):
-            v = self.expr(node.operand)
-            if v is None:
-                return None
-            if isinstance(v, _Lit):
-                return _Lit(-v.value, span)
-            if not isinstance(v.type, IntType):
-                self.diag.error("SC0302", f"cannot negate {v.type}", node)
-                return None
-            if not v.type.signed:
-                self.diag.error("SC0302", f"cannot negate unsigned {v.type}", node,
-                                hint="use a signed type such as i64, or subtract")
-                return None
-            return ir.Neg(v, v.type, span)
-        self.diag.error("SC0302", f"operator `{_op_symbol(node.op)}` is not supported", node)
-        return None
-
-    def compare(self, node: ast.Compare) -> _Typed | None:
-        if len(node.ops) != 1:
-            self.diag.error("SC0302", "chained comparisons are not supported yet", node,
-                            hint="split it: `a < b and b < c`")
-            return None
-        op = _CMPOPS.get(type(node.ops[0]))
-        if op is None:
-            self.diag.error("SC0302", f"operator `{_op_symbol(node.ops[0])}` is not supported", node,
-                            hint="supported: ==, !=, <, <=, >, >=")
-            return None
-        rnode = node.comparators[0]
-        left, right = self.expr(node.left), self.expr(rnode)
-        if left is None or right is None:
-            return None
-        span = Span.of(node)
-        if isinstance(left, _Lit) and isinstance(right, _Lit):
-            return ir.BoolConst(_compare_consts(op, left.value, right.value), span)
-        pair = self.unify_ints(left, right, node, op.value, node.left, rnode)
-        if pair is None:
-            return None
-        l, r = pair
-        if isinstance(l.type, (BoolType, AddressType)) and op not in (ir.CompareKind.EQ, ir.CompareKind.NE):
-            self.diag.error("SC0302", f"{l.type} values can only be compared with == and !=", node)
-            return None
-        return ir.Compare(op, l, r, span)
-
-    def if_expr(self, node: ast.IfExp) -> _Typed | None:
-        cond = self.bool_expr(node.test)
-        a, b = self.expr(node.body), self.expr(node.orelse)
-        if cond is None or a is None or b is None:
-            return None
-        if isinstance(a, _Lit) and isinstance(b, _Lit):
-            self.diag.error("SC0307", "cannot infer the integer type of this expression", node,
-                            hint="annotate the variable it is assigned to, e.g. `x: u64 = ...`")
-            return None
-        pair = self.unify_ints(a, b, node, "if/else", node.body, node.orelse)
-        if pair is None:
-            return None
-        return ir.IfExpr(cond, pair[0], pair[1], pair[0].type, Span.of(node))
-
-    def call(self, node: ast.Call) -> _Typed | None:
-        name = self.fe._resolve(node.func)
-        span = Span.of(node)
-        if name in INT_TYPES:
-            t = INT_TYPES[name]
-            if len(node.args) != 1 or node.keywords:
-                self.diag.error("SC0409", f"{t}(...) takes exactly one argument", node)
-                return None
-            v = self.expr(node.args[0])
-            if v is None:
-                return None
-            if isinstance(v, _Lit):
-                return self.coerce(v, t, node.args[0])
-            if not isinstance(v.type, IntType):
-                self.diag.error("SC0305", f"cannot convert {v.type} to {t}", node)
-                return None
-            return v if v.type == t else ir.Convert(v, t, span)
-        if name == "require":
-            self.diag.error("SC0409", "require(...) is a statement, not a value", node)
-            return None
-        fn = ast.unparse(node.func)
-        self.diag.error("SC0102", f"calling `{fn}` is not supported yet", node,
-                        hint="v0 supports integer conversions such as u64(x) and require(...)")
-        return None
-
-
-def _op_symbol(op: ast.AST) -> str:
-    return {
-        ast.Div: "/", ast.Pow: "**", ast.LShift: "<<", ast.RShift: ">>", ast.BitOr: "|",
-        ast.BitXor: "^", ast.BitAnd: "&", ast.MatMult: "@", ast.Invert: "~", ast.UAdd: "+",
-        ast.Is: "is", ast.IsNot: "is not", ast.In: "in", ast.NotIn: "not in",
-        ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.FloorDiv: "//", ast.Mod: "%",
-    }.get(type(op), type(op).__name__)
+def _contains(t: ValueType, wanted: StructType) -> bool:
+    if isinstance(t, (ListType, ArrayType, OptionType)):
+        return _contains(t.item, wanted)
+    if isinstance(t, StructType):
+        return t == wanted or any(_contains(f, wanted) for _, f in t.fields)
+    return False

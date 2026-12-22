@@ -15,7 +15,7 @@ account Config  # 18 bytes, PDA
   [9..17] value: u64
   [17..18] bump: u8  # implicit
 
-instruction open_vault
+instruction open_vault  # b5f8e44306af25a7
   account owner: signer [signer, writable, payer]
   account vault: Vault [writable, init]
   account system_program: system_program [implicit]
@@ -23,14 +23,14 @@ instruction open_vault
   vault.owner = owner.key
   vault.id = arg.id
 
-instruction deposit
+instruction deposit  # f223c68952e1f2b6
   account owner: signer [signer]
   account vault: Vault [writable]
   arg amount: u64
   require (vault.owner == owner.key) else error 6000
   vault.balance = (vault.balance + arg.amount):u64
 
-instruction init_config
+instruction init_config  # 17eb73e8a86001e7
   account payer: signer [signer, writable, payer]
   account config: Config [writable, init]
   account system_program: system_program [implicit]
@@ -41,7 +41,7 @@ instruction init_config
     return
   config.value = arg.value
 
-instruction mirror
+instruction mirror  # 55658cdf660a9319
   account vault: Vault []
   account config: Config [writable]
   config.value = vault.balance

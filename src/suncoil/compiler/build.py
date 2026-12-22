@@ -2,21 +2,28 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
+import re
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..project import find_root
 from . import ir
-from .rust import GeneratedCrate, generate, write_crate
+from .rust import RUNTIME_DIR, GeneratedCrate, generate, write_crate
 
 # Where the Solana installer puts its tools when they are not on PATH.
 SOLANA_BIN = Path.home() / ".local/share/solana/install/active_release/bin"
 
 
+STACK_ERROR = re.compile(r"Function \S*?((?:ix|f|m)_\w+?)(?:17h[0-9a-f]{16}E)? (?:overflows|Stack offset)")
+
+
 class BuildError(Exception):
-    pass
+    """The program could not be built; the message says what to do."""
 
 
 @dataclass
@@ -25,12 +32,13 @@ class BuildResult:
     so_path: Path
 
 
-def default_out_dir(program: ir.Program) -> Path:
-    return Path("target") / "suncoil" / program.name
+def output_folder(program: Path) -> Path:
+    """Where the crate of a program file goes, unless told otherwise."""
+    return find_root(program.parent) / "target" / "suncoil" / program.stem
 
 
-def emit(program: ir.Program, source: str, source_name: str, out: Path) -> GeneratedCrate:
-    crate = generate(program, source, source_name)
+def emit(program: ir.Program, out: Path) -> GeneratedCrate:
+    crate = generate(program)
     write_crate(crate, out)
     return crate
 
@@ -45,13 +53,16 @@ def find_cargo_build_sbf() -> str | None:
 
 def build(
     program: ir.Program,
-    source: str,
-    source_name: str,
     out: Path,
     tools_version: str | None = None,
     quiet: bool = False,
 ) -> BuildResult:
-    crate = emit(program, source, source_name, out)
+    crate = emit(program, out)
+    so = out / "target" / "deploy" / f"{crate.name}.so"
+    fingerprint = _fingerprint(crate, tools_version)
+    stamp = out / "target" / "suncoil.sha256"
+    if so.is_file() and stamp.is_file() and stamp.read_text(encoding="utf-8") == _built(fingerprint, so):
+        return BuildResult(out, so)
     tool = find_cargo_build_sbf()
     if tool is None:
         raise BuildError(
@@ -61,11 +72,36 @@ def build(
     cmd = [tool, "--manifest-path", str(out / "Cargo.toml")]
     if tools_version:
         cmd += ["--tools-version", tools_version]
-    r = subprocess.run(cmd, capture_output=quiet, text=True)
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    output = r.stdout + r.stderr
     if r.returncode != 0:
-        detail = f"\n{r.stdout}{r.stderr}" if quiet else ""
-        raise BuildError(f"cargo-build-sbf failed (exit {r.returncode}) for the crate in {out}{detail}")
-    so = out / "target" / "deploy" / f"{crate.name}.so"
+        raise BuildError(f"cargo-build-sbf failed (exit {r.returncode}) for the crate in {out}\n{output}")
+    too_large = sorted(set(STACK_ERROR.findall(output)))
+    if too_large:
+        # cargo-build-sbf reports this, but succeeds; the program would crash.
+        so.unlink(missing_ok=True)
+        raise BuildError(
+            f"too much data at once in {', '.join(f'`{name}`' for name in too_large)}: a function has 4096 bytes "
+            "for its accounts, arguments and variables. Use smaller `Max(...)` sizes or fewer accounts in one "
+            "instruction, move work into functions, or keep large data in an `AnyAccount` and use read(...) "
+            "and write(...)."
+        )
+    if not quiet:
+        print(output, file=sys.stderr, end="")
     if not so.is_file():
         raise BuildError(f"build finished but {so} is missing")
+    stamp.write_text(_built(fingerprint, so), encoding="utf-8")
     return BuildResult(out, so)
+
+
+def _fingerprint(crate: GeneratedCrate, tools_version: str | None) -> str:
+    """Changes with everything that goes into a build."""
+    digest = hashlib.sha256(repr((sorted(crate.files.items()), tools_version, find_cargo_build_sbf())).encode())
+    for path in [RUNTIME_DIR / "Cargo.lock", RUNTIME_DIR / "Cargo.toml", *sorted((RUNTIME_DIR / "src").glob("*.rs"))]:
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def _built(fingerprint: str, so: Path) -> str:
+    """What the stamp of an up-to-date build says."""
+    return f"{fingerprint} {hashlib.sha256(so.read_bytes()).hexdigest()}"

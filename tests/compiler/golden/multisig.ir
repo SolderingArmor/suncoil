@@ -1,0 +1,94 @@
+program multisig
+
+account Group  # 382 bytes, PDA
+  seeds (b'group', self.creator, self.id)
+  [0..8] discriminator
+  [8..40] creator: Address
+  [40..48] id: u64
+  [48..] owners: list[Address] (at most 10)
+  [after] threshold: u8
+  [after] proposals: u64
+  [after] bump: u8  # implicit
+
+account Proposal  # 1437 bytes, PDA
+  seeds (b'proposal', self.group, self.number)
+  [0..8] discriminator
+  [8..40] group: Address
+  [40..48] number: u64
+  [48..80] program: Address
+  [80..] accounts: list[Address] (at most 16)
+  [after] data: bytes (at most 512)
+  [after] approvals: list[Address] (at most 10)
+  [after] bump: u8  # implicit
+
+instruction create_group  # 4f3c9e863dc738f8
+  account creator: signer [signer, writable, payer]
+  account group: Group [writable, init]
+  account system_program: system_program [implicit]
+  arg id: u64
+  arg owners: list[Address] (at most 10)
+  arg threshold: u8
+  require ((arg.threshold > 0u8) and (u64(arg.threshold) <= Length(value=arg.owners))) else error 6000
+  for i: u64 in 0u64..Length(value=arg.owners):
+    for j: u64 in 0u64..i:
+      require (arg.owners[i] != arg.owners[j]) else error 6001
+  group.creator = creator.key
+  group.id = arg.id
+  group.owners = arg.owners
+  group.threshold = arg.threshold
+
+instruction propose  # 5dfd52a87621665a
+  account owner: signer [signer, writable, payer]
+  account group: Group [writable]
+  account proposal: Proposal [writable, init]
+  account system_program: system_program [implicit]
+  arg program: Address
+  arg accounts: list[Address] (at most 16)
+  arg data: bytes (at most 512)
+  require Contains(item=owner.key, items=group.owners) else error 6002
+  proposal.group = group.key
+  proposal.number = group.proposals
+  proposal.program = arg.program
+  proposal.accounts = arg.accounts
+  proposal.data = arg.data
+  Append(items=proposal.approvals, value=owner.key)
+  group.proposals = (group.proposals + 1u64):u64
+
+instruction approve  # 454ad9247375614c
+  account owner: signer [signer]
+  account group: Group []
+  account proposal: Proposal [writable]
+  require (proposal.group == group.key) else error 6003
+  require Contains(item=owner.key, items=group.owners) else error 6002
+  require (not Contains(item=owner.key, items=proposal.approvals)) else error 6004
+  Append(items=proposal.approvals, value=owner.key)
+
+instruction execute  # 82ddf29a0dc1bd1d
+  account group: Group []
+  account wallet: wallet []
+  account proposal: Proposal [writable]
+  account proposer: wallet [writable]
+  account program: program []
+  rest accounts
+  require (proposal.group == group.key) else error 6003
+  require (Length(value=proposal.approvals) >= u64(group.threshold)) else error 6005
+  require (program.key == proposal.program) else error 6006
+  require (proposer.key == proposal.approvals[0u64]) else error 6007
+  require (rest_length() == Length(value=proposal.accounts)) else error 6008
+  for i: u64 in 0u64..rest_length():
+    let account given = accounts[i]
+    require (given.key == proposal.accounts[i]) else error 6009
+  Invoke(program=program, accounts=[], rest=accounts, data=[[proposal.data, True]], authority=wallet with seeds ['wallet', group.key])
+  CloseAccount(account=proposal, target=proposer)
+
+errors
+  6000: 'the threshold must be between 1 and the owners'
+  6001: 'an owner is listed twice'
+  6002: 'not an owner'
+  6003: 'proposal of another group'
+  6004: 'already approved'
+  6005: 'not enough approvals'
+  6006: 'wrong program'
+  6007: 'the rent goes back to the proposer'
+  6008: 'wrong number of accounts'
+  6009: 'wrong account'

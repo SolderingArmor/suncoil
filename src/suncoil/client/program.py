@@ -1,0 +1,286 @@
+"""``Program``: call a program by the names in its source."""
+
+from __future__ import annotations
+
+import difflib
+from collections.abc import Iterable, Mapping
+from typing import TYPE_CHECKING, Any
+
+from ..address import Address
+from ..addresses import TOKEN_2022_PROGRAM, TOKEN_PROGRAM
+from .chain import Chain, Receipt
+from .codec import Codec, Record
+from .instructions import AccountMeta, Instruction
+from .keys import AddressLike, Keypair, to_address
+
+if TYPE_CHECKING:
+    from enum import Enum
+
+
+class Program:
+    """A client for one program, made from its IDL with ``chain.load(...)``.
+
+    Every instruction is a method, and every account type an attribute::
+
+        receipt = bank.deposit(owner=alice, amount=5)
+        vault = bank.Vault.get(owner=alice)
+        print(vault.balance)
+    """
+
+    def __init__(self, idl: dict[str, Any], chain: Chain, address: Address) -> None:
+        self.idl = idl
+        self.chain = chain
+        self.address = address
+        self.name = str(idl["metadata"]["name"])
+        self.codec = Codec(idl.get("types", []))
+        self.errors = {e["code"]: e.get("msg") or e["name"] for e in idl.get("errors", [])}
+        extra = idl["metadata"].get("suncoil", {})
+        self.instructions = {
+            i["name"]: InstructionCall(self, i, extra.get("rest", {}).get(i["name"])) for i in idl["instructions"]}
+        self.accounts = {
+            a["name"]: AccountType(self, a["name"], bytes(a["discriminator"]), extra.get("seeds", {}).get(a["name"]))
+            for a in idl.get("accounts", [])}
+        self._events = {bytes(e["discriminator"]): e["name"] for e in idl.get("events", [])}
+
+    def __getattr__(self, name: str) -> Any:
+        """An instruction, account type, ``Enum`` or struct of the program."""
+        if name.startswith("__") or "codec" not in self.__dict__:
+            raise AttributeError(name)
+        if name in self.instructions:
+            return self.instructions[name]
+        if name in self.accounts:
+            return self.accounts[name]
+        if name in self.codec.enums:
+            enum: type[Enum] = self.codec.enums[name]
+            return enum
+        if name in self.codec.types:
+            return Record
+        known = [*self.instructions, *self.accounts, *self.codec.types]
+        raise AttributeError(f"{self.name} has no `{name}`{_suggestion(name, known)}")
+
+    def __dir__(self) -> list[str]:
+        return [*super().__dir__(), *self.instructions, *self.accounts, *self.codec.types]
+
+    def __repr__(self) -> str:
+        return f"<Program {self.name} at {self.address}>"
+
+    def decode_event(self, data: bytes) -> Record | None:
+        """An event from the log; its name is under ``"event"``."""
+        name = self._events.get(data[:8])
+        if name is None:
+            return None
+        fields, _ = self.codec.decode({"defined": {"name": name}}, data, 8)
+        return Record({"event": name, **fields})
+
+
+class InstructionCall:
+    """An instruction of a program. Calling it sends a transaction."""
+
+    def __init__(self, program: Program, idl: Mapping[str, Any], rest: Mapping[str, Any] | None) -> None:
+        self._program = program
+        self._idl = idl
+        self._rest = rest
+        self.__doc__ = "\n".join([self.usage, "", *idl.get("docs", [])]).strip()
+
+    @property
+    def usage(self) -> str:
+        """The names to pass; those in brackets are found automatically."""
+        names = [f"[{a['name']}]" if self._is_known(a) else a["name"] for a in self._idl["accounts"]]
+        names += [f"{a['name']}: {_type_text(a['type'])}" for a in self._idl["args"]]
+        names += [f"[{self._rest['name']}]"] if self._rest else []
+        return f"{self._idl['name']}({', '.join(names)})"
+
+    @staticmethod
+    def _is_known(account: Mapping[str, Any]) -> bool:
+        return "address" in account or "pda" in account or account["name"] == "token_program"
+
+    def __call__(self, /, **values: Any) -> Receipt:
+        """Send the instruction in a transaction of its own. Keypairs passed
+        as accounts sign it. Two more options are ``signers=[keypair]`` for
+        other signatures, and ``fee_payer=keypair``."""
+        return self._send(values, simulate=False)
+
+    def simulate(self, /, **values: Any) -> Receipt:
+        """Run the instruction without changing the chain."""
+        return self._send(values, simulate=True)
+
+    def _names(self) -> list[str]:
+        """The names of the program's own parameters."""
+        names = [entry["name"] for entry in [*self._idl["accounts"], *self._idl["args"]]]
+        return [*names, self._rest["name"]] if self._rest else names
+
+    def _send(self, given: dict[str, Any], simulate: bool) -> Receipt:
+        # A parameter of the program may have the name of an option, and then comes first.
+        options = {name: given[name] for name in ("signers", "fee_payer") if name in given and name not in self._names()}
+        values = {name: value for name, value in given.items() if name not in options}
+        signers: Iterable[Keypair] = options.get("signers", ())
+        fee_payer: Keypair | None = options.get("fee_payer")
+        instruction = self.instruction(**values)
+        flat = [v for value in values.values() for v in (value if isinstance(value, (list, tuple)) else [value])]
+        needed = {a.address for a in instruction.accounts if a.signer}
+        keypairs = [*signers, *(v for v in flat if isinstance(v, Keypair) and v.address in needed)]
+        chain = self._program.chain
+        send = chain.simulate if simulate else chain.send
+        receipt = send(instruction, signers=keypairs, fee_payer=fee_payer)
+        returns = self._idl.get("returns")
+        if returns is None or receipt.returned is None:
+            return receipt
+        # Solana cuts zero bytes at the end of returned data.
+        returned, _ = self._program.codec.decode(returns, receipt.returned + bytes(1024))
+        return Receipt(receipt.signature, receipt.logs, receipt.units, receipt.fee, receipt.events, returned)
+
+    def instruction(self, /, **values: Any) -> Instruction:
+        """The instruction alone, to send several in one transaction:
+        ``chain.send(bank.open.instruction(...), bank.deposit.instruction(...), signers=[alice])``."""
+        name = self._idl["name"]
+        known = self._names()
+        for given in values:
+            if given not in known:
+                raise TypeError(f"{name} has no parameter `{given}`{_suggestion(given, known)}\nusage: {self.usage}")
+        for arg in self._idl["args"]:
+            if arg["name"] not in values:
+                raise TypeError(f"{name} needs `{arg['name']}` ({_type_text(arg['type'])})\nusage: {self.usage}")
+        codec = self._program.codec
+        data = bytes(self._idl["discriminator"])
+        for arg in self._idl["args"]:
+            data += codec.encode(arg["type"], values[arg["name"]], arg["name"])
+        accounts = [AccountMeta(address, bool(a.get("signer")), bool(a.get("writable")))
+                    for a, address in zip(self._idl["accounts"], self._addresses(values).values())]
+        if self._rest:
+            for item in values.get(self._rest["name"], ()):
+                accounts.append(item if isinstance(item, AccountMeta) else AccountMeta(
+                    to_address(item), isinstance(item, Keypair), bool(self._rest["writable"])))
+        return Instruction(self._program.address, accounts, data)
+
+    def _addresses(self, values: Mapping[str, Any]) -> dict[str, Address]:
+        """The address of every account, in order."""
+        found: dict[str, Address] = {}
+        for a in self._idl["accounts"]:
+            if a["name"] in values:
+                found[a["name"]] = to_address(values[a["name"]])
+            elif "address" in a:
+                found[a["name"]] = Address(a["address"])
+        for a in self._idl["accounts"]:
+            name = a["name"]
+            if name in found:
+                continue
+            if "pda" in a:
+                found[name] = self._derive(a["pda"], values, found, name)
+            elif name == "token_program":
+                found[name] = self._token_program(found.values())
+            else:
+                hint = " (its address cannot be found automatically)" if not a.get("signer") else ""
+                raise TypeError(f"{self._idl['name']} needs the account `{name}`{hint}\nusage: {self.usage}")
+        return {a["name"]: found[a["name"]] for a in self._idl["accounts"]}
+
+    def _derive(self, pda: Mapping[str, Any], values: Mapping[str, Any], found: Mapping[str, Address],
+                name: str) -> Address:
+        types = {a["name"]: a["type"] for a in self._idl["args"]}
+        seeds: list[bytes] = []
+        for seed in pda["seeds"]:
+            path = seed.get("path", "")
+            if seed["kind"] == "const":
+                seeds.append(bytes(seed["value"]))
+            elif seed["kind"] == "arg" and path in types:
+                seeds.append(seed_bytes(self._program.codec, types[path], values[path]))
+            elif path in found:
+                seeds.append(found[path])
+            else:
+                raise TypeError(f"{self._idl['name']} needs the account `{path or name}`\nusage: {self.usage}")
+        program = pda.get("program")
+        owner = Address(bytes(program["value"])) if program and program["kind"] == "const" else self._program.address
+        return Address.derive(owner, *seeds)
+
+    def _token_program(self, others: Iterable[Address]) -> Address:
+        """Token-2022 if one of the passed accounts belongs to it."""
+        chain = self._program.chain
+        for address in others:
+            account = chain.account(address)
+            if account is not None and account.owner == TOKEN_2022_PROGRAM:
+                return TOKEN_2022_PROGRAM
+        return TOKEN_PROGRAM
+
+    def __repr__(self) -> str:
+        return f"<{self._program.name}.{self.usage}>"
+
+
+class AccountType:
+    """An ``@account`` class of a program: finds and reads its accounts."""
+
+    def __init__(self, program: Program, name: str, discriminator: bytes, seeds: list[dict[str, Any]] | None) -> None:
+        self._program = program
+        self.name = name
+        self.discriminator = discriminator
+        self._seeds = seeds
+
+    def address(self, /, **fields: Any) -> Address:
+        """The address of the account with these seed fields:
+        ``bank.Vault.address(owner=alice)``."""
+        if self._seeds is None:
+            raise TypeError(f"{self.name} accounts have no seeds; use the address they were created with")
+        names = [s["path"] for s in self._seeds if s["kind"] == "field"]
+        if set(fields) != set(names):
+            raise TypeError(f"{self.name}.address takes {', '.join(names) or 'no fields'}")
+        seeds = [bytes(s["value"]) if s["kind"] == "const"
+                 else seed_bytes(self._program.codec, s["type"], fields[s["path"]]) for s in self._seeds]
+        return Address.derive(self._program.address, *seeds)
+
+    def at(self, address: AddressLike) -> Record:
+        """Read the account at ``address``."""
+        account = self._program.chain.account(address)
+        if account is None:
+            raise LookupError(f"there is no account at {to_address(address)}")
+        if account.owner != self._program.address or account.data[:8] != self.discriminator:
+            raise ValueError(f"the account at {to_address(address)} is not a {self.name} of {self._program.name}")
+        return self.decode(account.data)
+
+    def get(self, /, **fields: Any) -> Record:
+        """Read the account with these seed fields: ``bank.Vault.get(owner=alice)``."""
+        return self.at(self.address(**fields))
+
+    def exists(self, /, **fields: Any) -> bool:
+        """True if the account with these seed fields exists."""
+        account = self._program.chain.account(self.address(**fields))
+        return account is not None and account.owner == self._program.address
+
+    def all(self) -> dict[Address, Record]:
+        """Every account of this type, by address."""
+        accounts = self._program.chain.program_accounts(self._program.address)
+        return {address: self.decode(account.data) for address, account in accounts.items()
+                if account.data[:8] == self.discriminator}
+
+    def decode(self, data: bytes) -> Record:
+        """The fields in an account's data."""
+        record, _ = self._program.codec.decode({"defined": {"name": self.name}}, data, 8)
+        assert isinstance(record, Record)
+        return record
+
+    def encode(self, /, **fields: Any) -> bytes:
+        """The data of an account with these fields, for ``set_account`` in
+        tests. Text and lists with room to grow need padding with zeros."""
+        return self.discriminator + self._program.codec.encode({"defined": {"name": self.name}}, fields, self.name)
+
+    def __repr__(self) -> str:
+        return f"<account type {self.name} of {self._program.name}>"
+
+
+def seed_bytes(codec: Codec, t: Any, value: Any) -> bytes:
+    """A value as a seed: like Borsh, but text and bytes without length."""
+    encoded = codec.encode(t, value, "seed")
+    return encoded[4:] if t in ("string", "bytes") else encoded
+
+
+def _type_text(t: Any) -> str:
+    if isinstance(t, str):
+        return {"pubkey": "Address", "string": "str"}.get(t, t)
+    (kind, inner), = t.items()
+    if kind == "defined":
+        return str(inner["name"] if isinstance(inner, Mapping) else inner)
+    if kind == "option":
+        return f"{_type_text(inner)} | None"
+    return f"list[{_type_text(inner[0] if kind == 'array' else inner)}]"
+
+
+def _suggestion(name: str, known: Iterable[str]) -> str:
+    close = difflib.get_close_matches(name, list(known), n=1)
+    return f"; did you mean `{close[0]}`?" if close else ""

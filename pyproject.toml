@@ -6,14 +6,22 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = []
 
+[project.optional-dependencies]
+# For suncoil.client: signatures and the local chain (LiteSVM). The compiler needs nothing.
+client = ["solders>=0.29,<0.30"]
+test = ["suncoil[client]", "pytest>=8"]
+
 [project.scripts]
 suncoil = "suncoil.compiler.cli:main"
+
+[project.entry-points.pytest11]
+suncoil = "suncoil.pytest_plugin"
 
 [dependency-groups]
 dev = [
     "pytest>=8",
     "mypy>=1.13",
-    "solders==0.29.0",  # LiteSVM for back-end tests; audited 2026-12-04 (spike 0001)
+    "solders==0.29.0",  # for suncoil.client; audited 2026-12-04 (spike 0001)
 ]
 
 [build-system]
@@ -24,8 +32,10 @@ build-backend = "hatchling.build"
 packages = ["src/suncoil"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "examples"]
 
 [tool.mypy]
 strict = true
-files = ["src/suncoil"]
+files = ["src/suncoil", "examples"]
+explicit_package_bases = true
+mypy_path = "src"
