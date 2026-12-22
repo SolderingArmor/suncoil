@@ -1,0 +1,72 @@
+program swap
+
+account Pool  # 169 bytes, PDA
+  seeds (b'pool', self.owner, self.mint_a, self.mint_b)
+  [0..8] discriminator
+  [8..40] owner: Address
+  [40..72] mint_a: Address
+  [72..104] mint_b: Address
+  [104..136] vault_a: Address
+  [136..168] vault_b: Address
+  [168..169] bump: u8  # implicit
+
+method Pool.is_pair
+  account self: Pool []
+  arg first: Address
+  arg second: Address
+  returns bool
+  return (((arg.first == self.vault_a) and (arg.second == self.vault_b)) or ((arg.first == self.vault_b) and (arg.second == self.vault_a)))
+
+instruction create_pool  # e992d18ecf6840bc
+  account owner: signer [signer, writable, payer]
+  account pool: Pool [writable, init]
+  account mint_a: mint []
+  account mint_b: mint []
+  account vault_a: any [writable]
+  account vault_b: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  require (mint_a.key != mint_b.key) else error 6000
+  CreateTokenAccount(payer=owner, account=vault_a, owner=pool, mint=mint_a)
+  CreateTokenAccount(payer=owner, account=vault_b, owner=pool, mint=mint_b)
+  pool.owner = owner.key
+  pool.mint_a = mint_a.key
+  pool.mint_b = mint_b.key
+  pool.vault_a = vault_a.key
+  pool.vault_b = vault_b.key
+
+instruction swap  # f8c69e91e17587c8
+  account trader: signer [signer]
+  account pool: Pool []
+  account vault_in: token_account [writable]
+  account vault_out: token_account [writable]
+  account source: token_account [writable]
+  account target: token_account [writable]
+  account token_program: token_program [implicit]
+  arg amount: u64
+  arg at_least: u64
+  returns u64
+  require pool.is_pair(vault_in.key, vault_out.key):bool else error 6001
+  let after_fee: u128 = (u128(arg.amount) * 997u128):u128
+  let received: u64 = u64(((u128(vault_out.amount) * after_fee):u128 // ((u128(vault_in.amount) * 1000u128):u128 + after_fee):u128):u128)
+  require ((received > 0u64) and (received >= arg.at_least)) else error 6002
+  transfer_tokens(accounts=[source, vault_in], authority=trader, amount=arg.amount)
+  transfer_tokens(accounts=[vault_out, target], authority=pool, amount=received)
+  return received
+
+instruction withdraw  # b712469c946da122
+  account owner: signer [signer]
+  account pool: Pool []
+  account vault: token_account [writable]
+  account target: token_account [writable]
+  account token_program: token_program [implicit]
+  arg amount: u64
+  require (pool.owner == owner.key) else error 6003
+  transfer_tokens(accounts=[vault, target], authority=pool, amount=arg.amount)
+
+errors
+  6000: 'a pool needs two different tokens'
+  6001: 'wrong vaults'
+  6002: 'the price has changed'
+  6003: 'not your pool'

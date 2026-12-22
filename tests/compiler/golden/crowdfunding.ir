@@ -1,0 +1,77 @@
+program crowdfunding
+
+account Campaign  # 74 bytes, PDA
+  seeds (b'campaign', self.creator, self.id)
+  [0..8] discriminator
+  [8..40] creator: Address
+  [40..48] id: u64
+  [48..56] goal: u64
+  [56..64] raised: u64
+  [64..72] ends_at: i64
+  [72..73] collected: bool
+  [73..74] bump: u8  # implicit
+
+account Pledge  # 81 bytes, PDA
+  seeds (b'pledge', self.campaign, self.backer)
+  [0..8] discriminator
+  [8..40] campaign: Address
+  [40..72] backer: Address
+  [72..80] amount: u64
+  [80..81] bump: u8  # implicit
+
+instruction start  # 3e0f75ec2f01598b
+  account creator: signer [signer, writable, payer]
+  account campaign: Campaign [writable, init]
+  account system_program: system_program [implicit]
+  arg id: u64
+  arg goal: u64
+  arg ends_at: i64
+  require (arg.goal > 0u64) else error 6000
+  require (arg.ends_at > now()) else error 6001
+  campaign.creator = creator.key
+  campaign.id = arg.id
+  campaign.goal = arg.goal
+  campaign.ends_at = arg.ends_at
+
+instruction back  # 01906db16e837c00
+  account backer: signer [signer, writable, payer]
+  account campaign: Campaign [writable]
+  account pledge: Pledge [writable, init, may_exist]
+  account system_program: system_program [implicit]
+  arg amount: u64
+  require (now() < campaign.ends_at) else error 6002
+  pledge.campaign = campaign.key
+  pledge.backer = backer.key
+  pledge.amount = (pledge.amount + arg.amount):u64
+  campaign.raised = (campaign.raised + arg.amount):u64
+  TransferLamports(source=backer, target=campaign, amount=arg.amount)
+
+instruction collect  # d02fc29b116252ec
+  account creator: signer [signer, writable]
+  account campaign: Campaign [writable]
+  require (campaign.creator == creator.key) else error 6003
+  require (now() >= campaign.ends_at) else error 6004
+  require (campaign.raised >= campaign.goal) else error 6005
+  require (not campaign.collected) else error 6006
+  campaign.collected = True
+  TransferLamports(source=campaign, target=creator, amount=campaign.raised)
+
+instruction leave  # 3bea946c6b95ad70
+  account backer: signer [signer, writable]
+  account campaign: Campaign [writable]
+  account pledge: Pledge [writable]
+  require ((pledge.campaign == campaign.key) and (pledge.backer == backer.key)) else error 6007
+  require (now() >= campaign.ends_at) else error 6004
+  if (campaign.raised < campaign.goal):
+    TransferLamports(source=campaign, target=backer, amount=pledge.amount)
+  CloseAccount(account=pledge, target=backer)
+
+errors
+  6000: 'the goal must be positive'
+  6001: 'the end is in the past'
+  6002: 'the campaign has ended'
+  6003: 'not your campaign'
+  6004: 'the campaign is still running'
+  6005: 'the goal was not reached'
+  6006: 'already collected'
+  6007: 'not your pledge'

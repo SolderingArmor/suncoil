@@ -1,0 +1,68 @@
+program vesting
+
+account Schedule  # 137 bytes, PDA
+  seeds (b'schedule', self.funder, self.receiver, self.mint)
+  [0..8] discriminator
+  [8..40] funder: Address
+  [40..72] receiver: Address
+  [72..104] mint: Address
+  [104..112] total: u64
+  [112..120] claimed: u64
+  [120..128] starts_at: i64
+  [128..136] ends_at: i64
+  [136..137] bump: u8  # implicit
+
+method Schedule.released
+  account self: Schedule []
+  returns u64
+  if (now() <= self.starts_at):
+    return 0u64
+  if (now() >= self.ends_at):
+    return self.total
+  let passed: u128 = u128((now() - self.starts_at):i64)
+  let duration: u128 = u128((self.ends_at - self.starts_at):i64)
+  return u64(((u128(self.total) * passed):u128 // duration):u128)
+
+instruction create  # 181ec828051c0777
+  account funder: signer [signer, writable, payer]
+  account receiver: any []
+  account mint: mint []
+  account schedule: Schedule [writable, init]
+  account source: token_account [writable]
+  account safe: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  arg total: u64
+  arg starts_at: i64
+  arg ends_at: i64
+  require (arg.starts_at < arg.ends_at) else error 6000
+  schedule.funder = funder.key
+  schedule.receiver = receiver.key
+  schedule.mint = mint.key
+  schedule.total = arg.total
+  schedule.starts_at = arg.starts_at
+  schedule.ends_at = arg.ends_at
+  CreateTokenAccount(payer=funder, account=safe, owner=schedule, mint=mint)
+  transfer_tokens(accounts=[source, safe], authority=funder, amount=arg.total)
+
+instruction claim  # 3ec6d6c1d59f6cd2
+  account receiver: signer [signer]
+  account schedule: Schedule [writable]
+  account safe: token_account [writable]
+  account target: token_account [writable]
+  account token_program: token_program [implicit]
+  returns u64
+  require (schedule.receiver == receiver.key) else error 6001
+  require ((safe.owner == schedule.key) and (safe.mint == schedule.mint)) else error 6002
+  let amount: u64 = (schedule.released():u64 - schedule.claimed):u64
+  require (amount > 0u64) else error 6003
+  schedule.claimed = (schedule.claimed + amount):u64
+  transfer_tokens(accounts=[safe, target], authority=schedule, amount=amount)
+  return amount
+
+errors
+  6000: 'the end must be after the start'
+  6001: 'not your tokens'
+  6002: 'wrong safe'
+  6003: 'nothing to claim yet'

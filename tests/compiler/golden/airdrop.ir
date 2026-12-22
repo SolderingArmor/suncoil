@@ -1,0 +1,59 @@
+program airdrop
+
+account Airdrop  # 105 bytes, PDA
+  seeds (b'airdrop', self.creator, self.mint)
+  [0..8] discriminator
+  [8..40] creator: Address
+  [40..72] mint: Address
+  [72..104] root: bytes (exactly 32)
+  [104..105] bump: u8  # implicit
+
+account Claimed  # 73 bytes, PDA
+  seeds (b'claimed', self.airdrop, self.receiver)
+  [0..8] discriminator
+  [8..40] airdrop: Address
+  [40..72] receiver: Address
+  [72..73] bump: u8  # implicit
+
+instruction create  # 181ec828051c0777
+  account creator: signer [signer, writable, payer]
+  account airdrop: Airdrop [writable, init]
+  account mint: mint []
+  account safe: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  arg root: bytes (exactly 32)
+  airdrop.creator = creator.key
+  airdrop.mint = mint.key
+  airdrop.root = arg.root
+  CreateTokenAccount(payer=creator, account=safe, owner=airdrop, mint=mint)
+
+instruction claim  # 3ec6d6c1d59f6cd2
+  account receiver: signer [signer, writable, payer]
+  account airdrop: Airdrop []
+  account claimed: Claimed [writable, init]
+  account safe: token_account [writable]
+  account target: token_account [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  arg amount: u64
+  arg position: u32
+  arg proof: list[bytes (exactly 32)] (at most 20)
+  let current: bytes (exactly 32) = sha256('leaf', receiver.key, arg.amount)
+  let place: u32 = arg.position
+  for neighbour: bytes (exactly 32) in arg.proof:
+    if ((place % 2u32):u32 == 0u32):
+      current = sha256('node', current, neighbour)
+    else:
+      current = sha256('node', neighbour, current)
+    place = (place // 2u32):u32
+  require (current == airdrop.root) else error 6000
+  claimed.airdrop = airdrop.key
+  claimed.receiver = receiver.key
+  require ((safe.owner == airdrop.key) and (safe.mint == airdrop.mint)) else error 6001
+  transfer_tokens(accounts=[safe, target], authority=airdrop, amount=arg.amount)
+
+errors
+  6000: 'this is not in the airdrop'
+  6001: 'wrong safe'
