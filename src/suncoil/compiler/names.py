@@ -69,8 +69,8 @@ ADDRESSES: dict[str, bytes] = {name: value for name, value in vars(addresses).it
 STANDARD_NAMES: dict[str, frozenset[str]] = {
     "suncoil": SUNCOIL_NAMES,
     "suncoil.addresses": frozenset(ADDRESSES),
-    "typing": frozenset({"Annotated"}),
-    "enum": frozenset({"Enum"}),
+    "typing": frozenset({"Annotated", "ClassVar", "Self"}),
+    "enum": frozenset({"Enum", "auto"}),
     "math": frozenset({"isqrt"}),
     "copy": frozenset({"deepcopy"}),
 }

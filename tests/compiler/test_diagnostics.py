@@ -10,7 +10,7 @@ import pytest
 
 from suncoil.compiler import frontend
 from suncoil.compiler.diagnostics import CompileError, Diagnostic
-from suncoil.compiler.frontend import compile_source
+from suncoil.compiler.frontend import compile_file, compile_source
 from suncoil.compiler.rust import generate
 
 HEADER = ("from suncoil import *\n").replace("*", ", ".join([
@@ -105,7 +105,9 @@ BODY_CASES = [
     ("raise print('x')", "SC0409", "raise takes an exception"),
     ("raise ValueError(f'{amount}')", "SC0409", "must be a string literal"),
     ("raise ValueError('')", "SC0409", "cannot be empty"),
-    ("raise ValueError('x') from None", "SC0409", "raise takes an exception"),
+    ("raise ValueError('x') from None", None, None),
+    ("raise ValueError('x') from amount", "SC0409", "raise takes an exception"),
+    ("raise ValueError", "SC0409", "raise takes an exception"),
     ("raise ValueError('x')", None, None),
     ("a, b = amount, 1, 2", "SC0306", "3 values for 2 names"),
     ("amount + 1", "SC0101", "has no effect"),
@@ -201,12 +203,18 @@ MODULE_CASES = [
     ("from suncoil import *\n", "SC0202", "is not allowed"),
     ("from suncoil import nothing\n", "SC0201", "`suncoil` has no `nothing`"),
     ("from suncoil import sha512\n", "SC0201", "has no `sha512`"),
-    ("X = 1\n", "SC0101", "a constant needs a type annotation"),
+    ("X, Y = 1, 2\n", "SC0101", "a constant is one name"),
+    ("X = [1, 2]\n", "SC0307", "cannot infer the type"),
+    ("X = other\n", "SC0201", "`other` is not defined"),
     ("X: u64 = Clock()\n", "SC0102", "calling `Clock` is not supported"),
     ("if True:\n    pass\n", "SC0101", "not allowed at module level"),
     ("async def f() -> None:\n    pass\n", "SC0101", "async functions"),
     ("u64: u64 = 1\n", "SC0203", "shadows an imported name"),
-    ("class E(Enum):\n    A = 1\n", "SC0404", "must count up from 0"),
+    ("class E(Enum):\n    A = 'a'\n", "SC0404", "must be an integer"),
+    ("class E(Enum):\n    A = 1\n    B = 1\n", "SC0404", "`A` has the value 1 already"),
+    ("class E(Enum):\n    A = 1\n    A = 2\n", "SC0203", "`A` is defined more than once"),
+    ("class E(Enum):\n    A = -1\n    B = 18446744073709551615\n", "SC0306", "do not fit in u64 or i64"),
+    ("class E(Enum):\n    A = 1\n    def A(self) -> u8:\n        return 1\n", "SC0203", "`A` is defined more than once"),
     ("class E(Enum):\n    pass\n", "SC0404", "between 1 and 256 variants"),
     ("@struct\nclass E(Enum):\n    A = 0\n", "SC0402", "takes no decorator"),
     ("@struct\nclass S:\n    s: S\n", "SC0404", "cannot contain itself"),
@@ -237,7 +245,7 @@ MODULE_CASES = [
     ("@event\nclass A:\n    key: Address\n", "SC0404", "`key` is reserved"),
     ("@account\nclass A:\n    x: u64\n    x: u8\n", "SC0203", "field `x` is defined more than once"),
     ("@account\nclass A:\n    x: u64\n    def m(self) -> None:\n        pass\n", None, None),
-    ("@account\nclass A(Base):\n    x: u64\n", "SC0101", "cannot inherit"),
+    ("@account\nclass A(Base):\n    x: u64\n", "SC0101", "can only inherit from classes of the program"),
     ("@instruction\ndef f(s: Signer):\n    pass\n", "SC0406", "must be annotated `-> None` or"),
     ("@instruction\ndef f(s: Signer) -> u64:\n    pass\n", "SC0416", "must return a u64"),
     ("@instruction\ndef f(s) -> None:\n    pass\n", "SC0301", "needs a type annotation"),
@@ -919,3 +927,64 @@ def test_render() -> None:
         "20 |     counter.small = 999\n"
         "   |                     ^^^"
     )
+
+
+CLASS_CASES = [
+    ("@account\nclass A(S, E):\n    x: u64\n", "SC0101", "can inherit from one class"),
+    ("@struct\nclass A(Later):\n    x: u64\n\n@struct\nclass Later:\n    y: u64\n", "SC0201", "is defined after"),
+    ("@struct\nclass A(A):\n    x: u64\n", "SC0201", "is defined after"),
+    ("@struct\nclass A(Counter):\n    x: u64\n", "SC0101", "a @struct class cannot inherit from `Counter`"),
+    ("@event\nclass A(Counter):\n    x: u64\n", "SC0101", "an @event class cannot inherit from `Counter`"),
+    ("@account\nclass A(E):\n    x: u64\n", "SC0101", "cannot inherit from `E`"),
+    ("@struct\nclass A(S):\n    y: u64\n", "SC0404", "needs a default value"),
+    ("@struct\nclass A(S):\n    def m(self) -> u64:\n        return super().other()\n", "SC0102", "calling `super().other` is not supported"),
+    ("@struct\nclass A(S):\n    @classmethod\n    def new(cls) -> S:\n        return cls(1)\n", "SC0305", "expected S, found A"),
+    ("@account\nclass A:\n    LIMIT: u64 = 5\n", "SC0404", "cannot have a default value"),
+    ("@account\nclass A:\n    x: u64\n    LIMIT = now\n", "SC0201", "`now` is not defined"),
+    ("@account\nclass A:\n    x: u64\n    LIMIT = isqrt(u64(4))\n", "SC0404", "`A.LIMIT` must be a constant value"),
+    ("@struct\nclass A:\n    x: u64\n    @property\n    def m(self) -> None:\n        pass\n", "SC0406", "must return a value"),
+    ("@struct\nclass A:\n    x: u64\n    @property\n    def m(self, y: u64) -> u64:\n        return y\n", "SC0405", "no parameters"),
+    ("@account\nclass A:\n    x: u64\n    @property\n    def m(self) -> u64:\n        self.x += 1\n        return 1\n",
+     "SC0405", "the property `m` changes something"),
+    ("@struct\nclass A:\n    x: u64\n    @m.setter\n    def m(self, y: u64) -> None:\n        pass\n", "SC0402", "cannot have the decorator"),
+    ("@struct\nclass A:\n    x: u64\n    @classmethod\n    def m() -> u64:\n        return 1\n", "SC0405", "is `cls`"),
+    ("@struct\nclass A:\n    x: u64\n    def m() -> u64:\n        return 1\n", "SC0405", "is `self`"),
+    ("def f(s: S) -> u64:\n    return S.LIMIT\n", "SC0303", "the class `S` has no constant `LIMIT`"),
+    ("def f(s: S) -> u64:\n    return s.half()\n", "SC0409", "`s.half` is a property"),
+    ("def f(s: S) -> u64:\n    return S.half\n", "SC0303", "has no constant `half`"),
+    ("class Poor(Exception):\n    code = 5\n", "SC0404", "is not allowed in an exception class"),
+    ("class Poor(Exception):\n    pass\n\ndef f() -> None:\n    raise Poor(1)\n", "SC0409", "must be a string literal"),
+    ("class Poor(Exception):\n    pass\n\ndef f() -> None:\n    raise Poor\n", None, ""),
+]
+
+
+@pytest.mark.parametrize(("src", "code", "fragment"), CLASS_CASES)
+def test_classes(src: str, code: str | None, fragment: str) -> None:
+    before = "class E(Enum):\n    A = 0\n\n@struct\nclass S:\n    x: u64 = 1\n    @property\n    def half(self) -> u64:\n        return self.x // 2\n\n"
+    after = "\n@instruction\ndef run(payer: Payer) -> None:\n    pass\n"
+    if code is None:
+        compile_source(HEADER + ACCOUNT + before + src + after, "test.py")
+        return
+    error = one(errors(HEADER + ACCOUNT + before + src + after))
+    assert (error.code, fragment in error.message) == (code, True), error
+
+
+def test_an_inherited_error_is_reported_once() -> None:
+    src = "@struct\nclass A:\n    x: u64\n    def m(self) -> u64:\n        return self.y\n\n@struct\nclass B(A):\n    z: u64\n"
+    assert "has no attribute `y`" in one(errors(HEADER + src + "\n@instruction\ndef run(p: Payer) -> None:\n    pass\n")).message
+
+
+def test_a_class_inherits_from_another_file(tmp_path: Path) -> None:
+    (tmp_path / "base.py").write_text(
+        "from typing import Annotated, ClassVar, Self\nfrom suncoil import Address, Max, struct, u64\nROOM = 3\n@struct\nclass Owned:\n"
+        "    LIMIT: ClassVar[u64] = ROOM\n    owner: Address\n    tags: Annotated[str, Max(ROOM)]\n"
+        "    def room(self) -> u64:\n        return ROOM + self.LIMIT\n"
+        "    @classmethod\n    def of(cls, owner: Address) -> Self:\n        return cls(owner, \"\")\n")
+    main = tmp_path / "main.py"
+    main.write_text(
+        "from base import Owned\nfrom suncoil import Init, Payer, Seed, account, instruction, struct, u64\n"
+        "@struct\nclass Item(Owned):\n    pass\n@account\nclass Vault(Owned):\n    PREFIX = \"vault\"\n    count: u64\n"
+        "    def seeds(self) -> tuple[Seed, ...]:\n        return (self.PREFIX, self.owner)\n"
+        "@instruction\ndef run(payer: Payer, vault: Init[Vault]) -> None:\n    vault.owner = Item.of(payer.key).owner\n    vault.count = vault.room()\n")
+    program = compile_file(main)
+    assert [field.name for field in program.accounts[0].fields] == ["owner", "tags", "count", "bump"]

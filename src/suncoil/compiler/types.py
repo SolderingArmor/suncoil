@@ -52,11 +52,24 @@ class AddressType:
 
 @dataclass(frozen=True)
 class EnumType:
-    """A user's ``Enum`` class: one byte, the index of the variant."""
+    """A user's ``Enum`` class: one byte, the index of the variant.
+    ``numbers`` are the values of the variants, if they do not count up
+    from 0."""
 
     name: str
     variants: tuple[str, ...]
+    numbers: tuple[int, ...] = ()
     size: int = 1
+
+    @property
+    def values(self) -> tuple[int, ...]:
+        """``value`` of each variant."""
+        return self.numbers or tuple(range(len(self.variants)))
+
+    @property
+    def value_type(self) -> IntType:
+        """The type of ``value``: the first one that has room for all."""
+        return next((t for t in (U8, U64, I64) if all(t.fits(value) for value in self.values)), I64)
 
     def __str__(self) -> str:
         return self.name

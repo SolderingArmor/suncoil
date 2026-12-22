@@ -91,7 +91,9 @@ class Diagnostics:
 
     def error(self, code: str, message: str, node: ast.AST | Span, hint: str | None = None) -> None:
         span = node if isinstance(node, Span) else Span.of(node)
-        self.items.append(Diagnostic(code, message, span, hint))
+        found = Diagnostic(code, message, span, hint)
+        if found not in self.items:  # code that classes inherit is checked for each of them
+            self.items.append(found)
 
     def __bool__(self) -> bool:
         return bool(self.items)

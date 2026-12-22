@@ -4,7 +4,6 @@ method bodies → typed IR. Part 1 (``frontend``) handles the module level."""
 from __future__ import annotations
 
 import ast
-import builtins
 import difflib
 import hashlib
 from collections.abc import Callable, Iterable, Sequence
@@ -1573,8 +1572,12 @@ class BodyChecker:
     def raise_(self, s: ast.Raise) -> ir.Stmt | None:
         """``raise ValueError("message")``, with any exception of Python."""
         call = s.exc
+        no_cause = s.cause is None or (isinstance(s.cause, ast.Constant) and s.cause.value is None)
+        name = call.func if isinstance(call, ast.Call) and not call.args and not call.keywords else call
+        if isinstance(name, ast.Name) and self.fe.visible(name.id) and name.id in self.fe.exceptions and no_cause:
+            return ir.Raise(self.fe.error_for(self.fe.exceptions[name.id]), Span.of(s))
         is_valid = isinstance(call, ast.Call) and self.is_exception(call.func) and len(call.args) == 1 \
-            and not call.keywords and s.cause is None
+            and not call.keywords and no_cause
         if not is_valid:
             self.diag.error("SC0409", "raise takes an exception of Python with a message", s,
                             hint='for example: raise ValueError("the amount is too large")')
@@ -1584,10 +1587,7 @@ class BodyChecker:
         return ir.Raise(self.fe.error_for(text), Span.of(s)) if text is not None else None
 
     def is_exception(self, node: ast.expr) -> bool:
-        if not isinstance(node, ast.Name) or self.fe.is_global(node.id):
-            return False
-        found = getattr(builtins, node.id, None)
-        return isinstance(found, type) and issubclass(found, Exception)
+        return isinstance(node, ast.Name) and self.fe.is_exception(node.id)
 
     def error_message(self, node: ast.expr) -> str | None:
         """The text of an error. It is part of the program, and has a code."""
@@ -1662,19 +1662,48 @@ class BodyChecker:
     # ---- calls to the program's own functions ------------------------------
 
     def method_of(self, func: ast.Attribute) -> FunctionInfo | None:
-        account = self.accounts.get(func.value.id) if isinstance(func.value, ast.Name) else None
+        """The method in ``account.method`` or ``Class.method``."""
+        if not isinstance(func.value, ast.Name):
+            return None
+        name = func.value.id
+        if self.lookup(name) is None and name not in self.args and name in self.fe.class_nodes and self.fe.visible(name):
+            found = self.fe.struct_methods.get((name, func.attr))
+            return found if found is not None and found.is_static else None
+        account = self.accounts.get(name)
         if account is None or account.account is None:
             return None
-        return self.fe.methods.get((account.account.name, func.attr))
+        key = (account.account.name, func.attr)
+        return self.fe.methods.get(key) or self.fe.struct_methods.get(key)
 
     def struct_method(self, func: ast.Attribute) -> FunctionInfo | None:
-        """The method in ``value.method``, for a value of a @struct class."""
-        if not any(name == func.attr for _, name in self.fe.struct_methods) or not _is_pure(func.value):
+        """The method in ``value.method``, for a struct or Enum variant."""
+        if not any(name == func.attr for _, name in self.fe.struct_methods):
             return None
-        value = self.quiet_value(func.value)
-        t = value.type if value is not None else None
+        t = self.type_of(func.value)
         t = t.item if isinstance(t, OptionType) else t
-        return self.fe.struct_methods.get((t.name, func.attr)) if isinstance(t, StructType) else None
+        return self.fe.struct_methods.get((t.name, func.attr)) if isinstance(t, (StructType, EnumType)) else None
+
+    def type_of(self, node: ast.expr) -> ValueType | None:
+        """The type of a value, also if it is the result of a call, which
+        cannot be looked at twice."""
+        if _is_pure(node):
+            value = self.quiet_value(node)
+            return value.type if value is not None else None
+        if isinstance(node, ast.Call):
+            info = self.called_function(node)
+            if info is not None:
+                return info.function.returns
+            if isinstance(node.func, ast.Attribute) and node.func.attr == "pop":
+                items = self.type_of(node.func.value)
+                return items.item if isinstance(items, ListType) else None
+            name = node.func.id if isinstance(node.func, ast.Name) and self.fe.visible(node.func.id) else ""
+            return self.fe.structs.get(name) or self.fe.enums.get(name)
+        if isinstance(node, (ast.Attribute, ast.Subscript)):
+            t = self.type_of(node.value)
+            if isinstance(node, ast.Attribute):
+                return t.field(node.attr) if isinstance(t, StructType) else None
+            return t.item if isinstance(t, (ListType, ArrayType)) and not isinstance(node.slice, ast.Slice) else None
+        return None
 
     def own_method(self, func: ast.Attribute) -> FunctionInfo | None:
         """A method that the program defines, for an account or a value."""
@@ -1692,7 +1721,7 @@ class BodyChecker:
         errors, reads = len(self.diag.items), len(self.copy_reads)
         kept = (set(self.value_reads), self.reads_bump, self.uses_self_account, self.uses_self_state)
         typed = self.expr(node)
-        del self.diag.items[errors:]
+        self.diag.items[errors:] = [error for error in self.diag.items[errors:] if error in self.fe.kept]
         del self.copy_reads[reads:]
         self.value_reads, self.reads_bump, self.uses_self_account, self.uses_self_state = kept
         return typed
@@ -1743,17 +1772,32 @@ class BodyChecker:
         func = node.func
         if isinstance(func, ast.Name):
             return _INSTEAD_OF_CALL.get(func.id)
+        if isinstance(func, ast.Name) and func.id == "super":
+            return "`super().name(...)` calls a method that the base class has"
+        if isinstance(func, ast.Attribute) and ast.unparse(func.value) == "super()":
+            return f"the base class has no method `{func.attr}`"
         if isinstance(func, ast.Attribute) and any(name == func.attr for _, name in self.fe.struct_methods):
             return f"assign `{ast.unparse(func.value)}` to a variable first"
         return _INSTEAD_OF_CALL.get(f".{func.attr}") if isinstance(func, ast.Attribute) else None
 
-    def user_call(self, call: ast.Call) -> ir.Call | None:
+    def property_value(self, node: ast.Attribute) -> ir.Call | None:
+        """``vault.total``, where ``total`` is a method with ``@property``."""
+        return self.user_call(placed(ast.Call(node, [], []), node), is_property=True)
+
+    def is_property(self, node: ast.Attribute) -> bool:
+        found = self.own_method(node)
+        return found is not None and found.is_property
+
+    def user_call(self, call: ast.Call, is_property: bool = False) -> ir.Call | None:
         """A call to a function or method of the program. None if there is no
         such function, or after reporting an error."""
         info = self.called_function(call)
         if info is None:
             return None
         text = ast.unparse(call.func)
+        if info.is_property and not is_property:
+            self.diag.error("SC0409", f"`{text}` is a property, not a method", call, hint=f"write `{text}`")
+            return None
         if info.state == "checking":
             self.diag.error("SC0419", f"`{text}` calls itself", call,
                             hint="recursion is not supported, because Solana's call stack is small; use a loop")
@@ -1775,7 +1819,7 @@ class BodyChecker:
                 self.use_self(receiver, info.uses_state)
         names = [p.name for p in function.params]
         given = {}
-        if function.owner is not None and isinstance(call.func, ast.Attribute):
+        if function.owner is not None and not info.is_static and isinstance(call.func, ast.Attribute):
             names.remove("self")
             given = {"self": call.func.value}
         bound = self.bind(call, text, [n for n in names if (function.title, n) not in self.fe.defaults],
@@ -2053,7 +2097,7 @@ class BodyChecker:
 
     def constant_seed(self, node: ast.expr) -> bytes | None:
         """The bytes of a constant in ``seeds()`` of an account class."""
-        is_constant = isinstance(node, (ast.Constant, ast.Name)) or (
+        is_constant = isinstance(node, (ast.Constant, ast.Name, ast.Attribute)) or (
             isinstance(node, ast.Call) and (self.fe.resolve(node.func) or "") in {*INT_TYPES, "Address"})
         value = self.typed_value(node, "an integer seed") if is_constant else None
         data: bytes | None = None
@@ -2457,6 +2501,9 @@ class BodyChecker:
             hint = f"convert explicitly: {t}({ast.unparse(node)})"
         elif t == BOOL:
             hint = condition_hint(typed.type, ast.unparse(node))
+        elif isinstance(t, StructType) and isinstance(typed.type, StructType) and self.fe.inherits(typed.type.name, t.name):
+            hint = f"a `{typed.type}` is no `{t}` here, because each type has a fixed size; for `cls(...)` in a class " \
+                   "method, return `Self` (from typing)"
         self.diag.error("SC0305", f"expected {t}, found {typed.type}", node, hint=hint)
         return None
 
@@ -2574,10 +2621,9 @@ class BodyChecker:
                 hint = f"use one of its fields, or `address_of({node.id})` for its address"
             self.diag.error("SC0412", f"account `{node.id}` cannot be used as a value", node, hint=hint)
             return None
-        if self.fe.visible(node.id) and node.id in self.fe.constants:
-            return replace(self.fe.constants[node.id], span=span)
-        if self.fe.visible(node.id) and node.id in self.fe.constant_lists:
-            return ir.ConstantList(node.id, self.fe.constant_lists[node.id].type, span)
+        constant = self.fe.constant_value(node.id, span) if self.fe.visible(node.id) else None
+        if constant is not None:
+            return constant
         if self.fe.visible(node.id) and node.id in self.fe.broken_constants:
             return None  # already reported
         library_name = self.fe.resolve(node)
@@ -2600,9 +2646,25 @@ class BodyChecker:
         hint = f"add `from suncoil import {node.id}`" if node.id in SUNCOIL_NAMES else suggest(node.id, known)
         self.diag.error("SC0201", f"`{node.id}` is not defined", node, hint=hint)
 
-    def attribute(self, node: ast.Attribute) -> ir.Expr | None:
+    def class_attribute(self, cls: str, node: ast.Attribute) -> Typed | None:
+        """A constant of a class: ``Vault.LIMIT``, or ``vault.LIMIT``."""
+        return self.fe.constant_value(f"{cls}.{node.attr}", Span.of(node))
+
+    def attribute(self, node: ast.Attribute) -> Typed | None:
         span = Span.of(node)
         base = node.value
+        if isinstance(base, ast.Name) and self.lookup(base.id) is None and self.fe.visible(base.id) \
+                and self.fe.kinds.get(base.id) in ("account", "event", "struct"):
+            constant = self.class_attribute(base.id, node)
+            if constant is None and f"{base.id}.{node.attr}" not in self.fe.broken_constants:
+                names = [name.partition(".")[2] for name in (*self.fe.constants, *self.fe.constant_lists)
+                         if name.startswith(f"{base.id}.")]
+                self.diag.error("SC0303", f"the class `{base.id}` has no constant `{node.attr}`", node,
+                                hint=suggest(node.attr, names) or (f"constants: {', '.join(names)}" if names else
+                                                                   "fields belong to one account or value, not to the class"))
+            return constant
+        if self.is_property(node):
+            return self.property_value(node)
         if isinstance(base, ast.Name) and base.id in self.fe.enums and self.fe.visible(base.id):
             enum = self.fe.enums[base.id]
             if node.attr not in enum.variants:
@@ -2622,9 +2684,12 @@ class BodyChecker:
         t = unwrapped.type
         if isinstance(t, EnumType) and node.attr == "value":
             if isinstance(unwrapped, ir.EnumConst):
-                return ir.IntConst(t.variants.index(unwrapped.variant), U8, span)
-            return ir.EnumNumber(unwrapped, span)
+                return ir.IntConst(t.values[t.variants.index(unwrapped.variant)], t.value_type, span)
+            return ir.EnumNumber(unwrapped, span, t.value_type)
         field_type = t.field(node.attr) if isinstance(t, StructType) else None
+        constant = self.class_attribute(t.name, node) if field_type is None and isinstance(t, StructType) else None
+        if constant is not None:
+            return constant
         if field_type is None:
             fields = [n for n, _ in t.fields] if isinstance(t, StructType) else []
             self.diag.error("SC0303", f"`{ast.unparse(base)}` ({t}) has no attribute `{node.attr}`", node,
@@ -2632,7 +2697,7 @@ class BodyChecker:
             return None
         return ir.StructField(unwrapped, node.attr, field_type, span)
 
-    def account_attribute(self, p: ir.AccountParam, node: ast.Attribute) -> ir.Expr | None:
+    def account_attribute(self, p: ir.AccountParam, node: ast.Attribute) -> Typed | None:
         span = Span.of(node)
         if p.account is None:
             if node.attr == "key":
@@ -2652,8 +2717,11 @@ class BodyChecker:
             self.read_bump(p, node)
         if fld is not None:
             return ir.FieldRef(p, fld, span)
-        if (p.account.name, node.attr) in self.fe.broken_fields:
-            return None  # its type is reported already
+        constant = self.class_attribute(p.account.name, node)
+        is_broken = (p.account.name, node.attr) in self.fe.broken_fields \
+            or f"{p.account.name}.{node.attr}" in self.fe.broken_constants
+        if constant is not None or is_broken:
+            return constant  # if there is none, that is reported already
         names = [f.name for f in p.account.fields]
         hint = suggest(node.attr, names) or f"fields: {', '.join(names) or 'none'}"
         if node.attr == "key":
@@ -3193,10 +3261,10 @@ class BodyChecker:
             return None
         number = self.plain(typed)
         if isinstance(number, (Literal, ir.IntConst)):
-            if not 0 <= number.value < len(enum.variants):
+            if number.value not in enum.values:
                 self.diag.error("SC0306", f"`{enum}` has no variant with the value {number.value}", node)
                 return None
-            return ir.EnumConst(enum.variants[number.value], enum, Span.of(node))
+            return ir.EnumConst(enum.variants[enum.values.index(number.value)], enum, Span.of(node))
         if not isinstance(number.type, IntType):
             self.diag.error("SC0305", f"{enum}(...) takes an integer, not {number.type}", bound["value"])
             return None

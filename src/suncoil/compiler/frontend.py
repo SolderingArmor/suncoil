@@ -11,6 +11,7 @@ one) so a single run reports as many problems as possible.
 from __future__ import annotations
 
 import ast
+import builtins
 import hashlib
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -22,9 +23,13 @@ from ..addresses import INSTRUCTIONS_SYSVAR
 from ..project import ProjectError
 from . import ir
 from .body import BodyChecker, Change, PlacePath, describe, is_docstring, suggest
+from .classes import (
+    class_method, inherited, is_constant, is_inherited, makes_objects, member_name, with_full_names,
+)
 from .diagnostics import CompileError, Diagnostic, Diagnostics, Span
+from .idioms import placed
 from .names import DECORATORS, STANDARD_NAMES, SUNCOIL_NAMES
-from .typed import is_mutable
+from .typed import Literal, Typed, is_mutable
 from .types import (
     ADDRESS, BOOL, INT_TYPES, U8, ArrayType, BoolType, EnumType, IntType, ListType, OptionType, StructType, TextType,
     TupleType, ValueType, memory_layout,
@@ -110,6 +115,8 @@ class FunctionInfo:
     replaces: set[PlacePath] = field(default_factory=set)  # fields of its accounts that get a new value
     reads_bump: bool = False  # of its own account
     uses_state: bool = False  # its account must exist on the chain already
+    is_property: bool = False
+    is_static: bool = False  # a method without `self`
 
 
 @dataclass
@@ -136,7 +143,12 @@ class Frontend:
         self.broken_types: set[str] = set()  # classes without a decorator
         self.broken_fields: set[tuple[str, str]] = set()  # class and name of those without a valid type
         self.pending_structs: dict[str, tuple[ast.ClassDef, Module]] = {}
-        self.constants: dict[str, ir.Expr] = {}
+        self.constants: dict[str, Typed] = {}  # those of classes as `Class.NAME`
+        self.class_nodes: dict[str, tuple[ast.ClassDef, Module]] = {}
+        self.kinds: dict[str, str | None] = {}  # of classes
+        self.flat_classes: dict[str, ast.ClassDef | None] = {}  # None while bases are looked up
+        self.exceptions: dict[str, str] = {}  # classes, and the message of an error without one
+        self.kept: list[Diagnostic] = []  # errors in functions, which are found only once
         self.constant_lists: dict[str, ir.Expr] = {}
         self.aliases: dict[str, tuple[ast.expr, Module]] = {}  # with the file whose names it uses
         self.broken_constants: set[str] = set()
@@ -152,6 +164,7 @@ class Frontend:
         self.instruction_calls: list[tuple[ir.InstructionCalls, ast.Call]] = []
         self.errors: dict[str, ir.ErrorDef] = {}
         self.native: dict[str, str] = {}
+        self.own_class = ""  # what `Self` means in a signature
 
     # ---- the whole program ----
 
@@ -164,31 +177,31 @@ class Frontend:
         methods: list[tuple[ir.AccountDef, ast.FunctionDef, Module]] = []
         events: list[tuple[ast.ClassDef, Module]] = []
         for module in self.modules.values():
+            self.class_nodes |= {cls.name: (cls, module) for cls in module.classes}
+        for name, (cls, module) in self.class_nodes.items():
             with self.inside(module):
-                for cls in module.classes:
-                    kind = self.class_kind(cls)
-                    if kind == "enum":
-                        self.enum_class(cls)
-                    elif kind == "struct":
-                        self.pending_structs[cls.name] = (cls, module)
-                    elif kind == "account":
-                        accounts.append((cls, module))
-                    elif kind == "event":
-                        events.append((cls, module))
+                self.kinds[name] = self.class_kind(cls)
+        for name, (cls, module) in self.class_nodes.items():
+            kind = self.kinds[name]
+            cls = self.flat_class(name)
+            if kind == "enum":
+                with self.inside(module):
+                    self.enum_class(cls)
+            elif kind == "struct":
+                self.pending_structs[name] = (cls, module)
+            elif kind == "account":
+                accounts.append((cls, module))
+            elif kind == "event":
+                events.append((cls, module))
         for module in self.modules.values():
-            with self.inside(module):
-                for node in module.constants:
-                    if isinstance(node, ast.AnnAssign):
-                        self.constant(node)
-                    else:
-                        self.alias(node)
+            self.module_constants(module)
         for name in list(self.pending_structs):
             self.struct_type(name)
         for cls, module in accounts:
             with self.inside(module):
                 acct, nodes = self.account_class(cls)
             self.accounts[acct.name] = acct
-            methods += [(acct, node, module) for node in nodes]
+            methods += [(acct, node, self.module_of(node)) for node in nodes if not self.is_only_for_values(node)]
         for cls, module in events:
             with self.inside(module):
                 fields = [ir.DataParam(n, t, Span.of(node)) for n, t, node in self.plain_fields(cls)]
@@ -206,11 +219,14 @@ class Frontend:
         for acct, method, module in methods:
             with self.inside(module):
                 info = self.signature(method, acct)
-            self.methods[acct.name, method.name] = info
-            acct.methods.append(info.function)
+            if info.is_static:
+                self.struct_methods[acct.name, method.name] = info
+            else:
+                self.methods[acct.name, method.name] = info
+                acct.methods.append(info.function)
         for owner, method, module in self.pending_methods:
             with self.inside(module):
-                self.struct_methods[owner, method.name] = self.signature(method, self.structs[owner])
+                self.struct_methods[owner, method.name] = self.signature(method, self.structs.get(owner) or self.enums[owner])
         for owner, name in self.defaults:
             self.default_value(owner, name)
         for info in [*self.functions.values(), *self.methods.values(), *self.struct_methods.values()]:
@@ -327,20 +343,29 @@ class Frontend:
             self.diag.error("SC0101", "async functions are not supported", stmt)
         elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.value is not None:
             module.constants.append(stmt)
-        elif self.is_alias(stmt):
+        elif isinstance(stmt, ast.Assign) and member_name(stmt) is not None:
             module.constants.append(stmt)
         elif isinstance(stmt, ast.Assign):
-            self.diag.error("SC0101", "a constant needs a type annotation", stmt,
-                            hint="for example: FEE: u64 = 5")
+            self.diag.error("SC0101", "a constant is one name and its value", stmt, hint="for example: FEE: u64 = 5")
         else:
             self.diag.error("SC0101", f"{describe(stmt)} is not allowed at module level", stmt,
                             hint="a program contains imports, constants, classes and functions")
 
     def is_alias(self, stmt: ast.stmt) -> TypeGuard[ast.Assign]:
-        """``Hash = Annotated[bytes, Exactly(32)]``"""
-        if not isinstance(stmt, ast.Assign) or len(stmt.targets) != 1 or not isinstance(stmt.targets[0], ast.Name):
+        """``Hash = Annotated[bytes, Exactly(32)]``, ``Amount = u64``, ``Limit = u64 | None``"""
+        return isinstance(stmt, ast.Assign) and self.is_type(stmt.value)
+
+    def is_type(self, node: ast.expr) -> bool:
+        """True for an expression that names a type of values."""
+        if isinstance(node, ast.Subscript):
+            return self.resolve(node.value) in ("Annotated", "Mut", "Init", "InitIfNeeded")
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+            return self.is_type(node.left)
+        if not isinstance(node, ast.Name):
             return False
-        return isinstance(stmt.value, ast.Subscript) and self.resolve(stmt.value.value) == "Annotated"
+        is_library_type = self.resolve(node) in {*INT_TYPES, "Address", *_LIBRARY_ACCOUNTS}
+        is_own_type = self.visible(node.id) and (node.id in self.class_nodes or node.id in self.aliases)
+        return is_library_type or is_own_type or (node.id == "bool" and not self.is_global("bool"))
 
     def alias(self, stmt: ast.Assign) -> None:
         """Remember a name for a type. It is checked first, so it cannot
@@ -430,6 +455,76 @@ class Frontend:
 
     # ---- decorators ----
 
+    def module_of(self, node: ast.AST) -> Module:
+        """The file of ``node``. Classes can inherit code from other files."""
+        return self.modules[Span.of(node).file]
+
+    def is_exception(self, name: str, seen: frozenset[str] = frozenset()) -> bool:
+        """True for an exception of Python, or a class based on one."""
+        if name in seen:
+            return False
+        if name in self.class_nodes and self.visible(name):
+            bases = self.class_nodes[name][0].bases
+            return any(isinstance(b, ast.Name) and self.is_exception(b.id, seen | {name}) for b in bases)
+        found = getattr(builtins, name, None)
+        return isinstance(found, type) and issubclass(found, Exception) and not self.is_global(name)
+
+    def exception_class(self, cls: ast.ClassDef) -> None:
+        """``class TooPoor(Exception)``, with a docstring as its message."""
+        for i, stmt in enumerate(cls.body):
+            is_ellipsis = isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and stmt.value.value is Ellipsis
+            if not (i == 0 and is_docstring(stmt)) and not isinstance(stmt, ast.Pass) and not is_ellipsis:
+                self.diag.error("SC0404", f"{describe(stmt)} is not allowed in an exception class", stmt,
+                                hint="it can have a docstring, which is the message of `raise` without one")
+        self.exceptions[cls.name] = " ".join((ast.get_docstring(cls) or cls.name).split())
+
+    def flat_class(self, name: str) -> ast.ClassDef:
+        """The class with everything it inherits; see ``classes.py``."""
+        cls, module = self.class_nodes[name]
+        found = self.flat_classes.get(name)
+        if found is not None:
+            return found
+        self.flat_classes[name] = None
+        flat = cls
+        kind = self.kinds[name]
+        if kind in ("account", "event", "struct"):
+            flat = with_full_names(cls)
+            with self.inside(module):
+                base = self.base_of(cls, kind) if cls.bases or cls.keywords else None
+            if base is not None:
+                flat = inherited(flat, self.flat_class(base))
+        self.flat_classes[name] = flat
+        return flat
+
+    def inherits(self, name: str, base: str) -> bool:
+        """True if ``base`` is a base class of ``name``, directly or not."""
+        bases = self.class_nodes[name][0].bases if name in self.class_nodes else []
+        return any(isinstance(b, ast.Name) and (b.id == base or self.inherits(b.id, base)) for b in bases)
+
+    def base_of(self, cls: ast.ClassDef, kind: str) -> str | None:
+        """The class that ``cls`` inherits from. None after an error."""
+        base = cls.bases[0] if len(cls.bases) == 1 and not cls.keywords else None
+        if base is None:
+            self.diag.error("SC0101", f"`{cls.name}` can inherit from one class", cls.bases[0] if cls.bases else cls,
+                            hint="put the values of the others into fields")
+            return None
+        name = base.id if isinstance(base, ast.Name) and self.visible(base.id) else ""
+        if name not in self.kinds:
+            self.diag.error("SC0101", f"{kind} classes can only inherit from classes of the program", base)
+            return None
+        if self.kinds[name] is None:
+            return None  # reported already
+        if self.kinds[name] not in (kind, "struct"):
+            self.diag.error("SC0101", f"{'an' if kind[0] in 'ae' else 'a'} @{kind} class cannot inherit from `{name}`", base,
+                            hint=f"the base must be a @struct{f' or @{kind}' if kind != 'struct' else ''} class")
+            return None
+        other = self.class_nodes[name][0]
+        is_later = Span.of(other).file == Span.of(cls).file and other.lineno >= cls.lineno
+        if is_later or (name in self.flat_classes and self.flat_classes[name] is None):
+            self.diag.error("SC0201", f"`{name}` is defined after `{cls.name}`", base, hint="put the base class first")
+            return None
+        return name
+
     def class_kind(self, cls: ast.ClassDef) -> str | None:
         if any(self.resolve(b) == "Enum" for b in cls.bases):
             if cls.decorator_list:
@@ -437,16 +532,14 @@ class Frontend:
             return "enum"
         names = [self.resolve(d) for d in cls.decorator_list]
         if len(names) == 1 and names[0] in ("account", "event", "struct"):
-            if cls.bases or cls.keywords:
-                self.diag.error("SC0101", f"{names[0]} classes cannot inherit from other classes",
-                                cls.bases[0] if cls.bases else cls)
             return names[0]
+        if not names and self.is_exception(cls.name):
+            self.exception_class(cls)
+            return "exception"
         if not names:
             self.broken_types.add(cls.name)
             hint = "use @account for data stored in an account, @struct for a group of values, " \
                    "or @event for something the program logs"
-            if any(isinstance(b, ast.Name) and b.id.endswith(("Error", "Exception")) for b in cls.bases):
-                hint = "write `raise ValueError(\"what is wrong\")`; each message gets an error code of its own"
             self.diag.error("SC0402", f"class `{cls.name}` has no Suncoil decorator", cls, hint=hint)
         else:
             self.decorator_error(cls)
@@ -475,8 +568,12 @@ class Frontend:
 
     def enum_class(self, cls: ast.ClassDef) -> None:
         variants: list[str] = []
+        numbers: list[int] = []
         for i, stmt in enumerate(cls.body):
             if (i == 0 and is_docstring(stmt)) or isinstance(stmt, ast.Pass):
+                continue
+            if isinstance(stmt, ast.FunctionDef):
+                self.pending_methods.append((cls.name, stmt, self.module))
                 continue
             is_variant = (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1
                           and isinstance(stmt.targets[0], ast.Name))
@@ -484,14 +581,50 @@ class Frontend:
                 self.diag.error("SC0404", f"{describe(stmt)} is not allowed in an Enum class", stmt,
                                 hint="an Enum lists its variants, e.g. `OPEN = 0`")
                 continue
-            if not (isinstance(stmt.value, ast.Constant) and stmt.value.value == len(variants)
-                    and type(stmt.value.value) is int):
-                self.diag.error("SC0404", "Enum values must count up from 0", stmt.value,
-                                hint=f"write `{stmt.targets[0].id} = {len(variants)}`; the number is what gets stored")
-            variants.append(stmt.targets[0].id)
-        if not 1 <= len(variants) <= 256:
-            self.diag.error("SC0404", f"`{cls.name}` needs between 1 and 256 variants", cls)
-        self.enums[cls.name] = EnumType(cls.name, tuple(variants))
+            name = stmt.targets[0].id
+            number = self.enum_number(stmt.value, numbers)
+            if number is None and isinstance(stmt.value, ast.Call) and self.resolve(stmt.value.func) == "auto":
+                self.diag.error("SC0404", "`auto()` after a smaller number depends on the version of Python", stmt.value,
+                                hint=f"write the number, e.g. `{name} = {max(numbers) + 1}`")
+                number = max(numbers) + 1
+            elif number is None:
+                self.diag.error("SC0404", "the value of an Enum variant must be an integer", stmt.value,
+                                hint=f"write e.g. `{name} = {len(variants)}`, or `{name} = auto()`")
+                number = max(numbers, default=-1) + 1
+            elif number in numbers:
+                self.diag.error("SC0404", f"`{variants[numbers.index(number)]}` has the value {number} already", stmt.value,
+                                hint="in Python they would be two names of one variant")
+            if name in variants:
+                self.diag.error("SC0203", f"`{name}` is defined more than once", stmt)
+            variants.append(name)
+            numbers.append(number)
+        is_counting = numbers == list(range(len(numbers)))
+        enum = EnumType(cls.name, tuple(variants), () if is_counting else tuple(numbers))
+        if not 1 <= len(variants) <= (256 if is_counting else 255):
+            self.diag.error("SC0404", f"`{cls.name}` needs between 1 and {256 if is_counting else 255} variants", cls)
+        if not all(enum.value_type.fits(number) for number in numbers):
+            self.diag.error("SC0306", f"the values of `{cls.name}` do not fit in u64 or i64", cls)
+        methods = [method for owner, method, _ in self.pending_methods if owner == cls.name]
+        self.check_method_names(methods, {*variants, "value", "name"})
+        self.enums[cls.name] = enum
+
+    def enum_number(self, node: ast.expr, before: list[int]) -> int | None:
+        """The value of a variant: a number, or ``auto()``."""
+        if isinstance(node, ast.Call) and self.resolve(node.func) == "auto" and not node.args and not node.keywords:
+            is_clear = not before or before[-1] == max(before)  # else versions of Python differ
+            return (before[-1] if before else 0) + 1 if is_clear else None
+        is_negative = isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub)
+        value = node.operand if is_negative and isinstance(node, ast.UnaryOp) else node
+        if not isinstance(value, ast.Constant) or type(value.value) is not int:
+            return None
+        return -value.value if is_negative else value.value
+
+    def check_method_names(self, methods: Sequence[ast.FunctionDef], taken: set[str]) -> None:
+        """No method may have the name of another one, or of a field."""
+        for method in methods:
+            if method.name in taken:
+                self.diag.error("SC0203", f"`{method.name}` is defined more than once", method)
+            taken = taken | {method.name}
 
     def struct_type(self, name: str) -> StructType | None:
         """The type of a @struct class, defined on first use."""
@@ -518,13 +651,8 @@ class Frontend:
     def struct_fields(self, cls: ast.ClassDef) -> list[tuple[str, ValueType, ast.AST]]:
         """The fields of a @struct class. Its methods are checked later."""
         fields, methods = self.class_fields(cls, MAX_VALUE_SIZE, has_defaults=True)
-        taken = {name for name, _, _ in fields}
-        for method in methods:
-            if method.name in taken:
-                self.diag.error("SC0203", f"`{method.name}` is defined more than once", method)
-                continue
-            taken.add(method.name)
-            self.pending_methods.append((cls.name, method, self.module))
+        self.check_method_names(methods, {name for name, _, _ in fields})
+        self.pending_methods += [(cls.name, method, self.module_of(method)) for method in methods]
         return fields
 
     def class_fields(
@@ -539,16 +667,17 @@ class Frontend:
             if isinstance(stmt, ast.FunctionDef):
                 methods.append(stmt)
                 continue
+            if is_constant(stmt):
+                continue  # see ``class_constants``
             if not (isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name)):
-                hint = "declare fields with their type, e.g. `count: u64`"
-                if isinstance(stmt, ast.Assign):
-                    hint += "; constants belong outside of the class, e.g. `LIMIT: u64 = 5`"
-                self.diag.error("SC0404", f"{describe(stmt)} is not allowed in this class", stmt, hint=hint)
+                self.diag.error("SC0404", f"{describe(stmt)} is not allowed in this class", stmt,
+                                hint="declare fields with their type, e.g. `count: u64`")
                 continue
             name = stmt.target.id
             if stmt.value is not None and not has_defaults:
                 self.diag.error("SC0404", f"field `{name}` cannot have a default value", stmt.value,
-                                hint="account fields start as zero and are set by instructions")
+                                hint="account fields start as zero and are set by instructions; for a constant, "
+                                     f"write `{name}: ClassVar[{ast.unparse(stmt.annotation)}] = ...`")
             elif stmt.value is None and any((cls.name, other) in self.defaults for other in seen):
                 self.diag.error("SC0404", f"field `{name}` needs a default value, because one before it has one", stmt)
             if name in RESERVED_FIELDS and not has_defaults:
@@ -557,11 +686,13 @@ class Frontend:
                 self.diag.error("SC0203", f"field `{name}` is defined more than once", stmt.target)
             else:
                 seen.add(name)
-                t = self.value_type(stmt.annotation)
+                module = self.module_of(stmt)
+                with self.inside(module):
+                    t = self.value_type(stmt.annotation)
                 if t is not None:
                     fields.append((name, t, stmt))
                     if stmt.value is not None:
-                        self.defaults[cls.name, name] = Default(stmt.value, t, self.module)
+                        self.defaults[cls.name, name] = Default(stmt.value, t, module)
                 else:
                     self.broken_fields.add((cls.name, name))
         size = sum(t.size for _, t, _ in fields)
@@ -583,7 +714,8 @@ class Frontend:
         seeds_fn = next((m for m in methods if m.name == "seeds"), None)
         if seeds_fn is None:
             return acct, methods
-        acct.seeds = self.seeds(cls.name, seeds_fn, fields)
+        with self.inside(self.module_of(seeds_fn)):
+            acct.seeds = self.seeds(cls.name, seeds_fn, fields)
         bump = acct.field(ir.AccountDef.BUMP)
         if bump is not None:
             self.diag.error("SC0404", f"`{ir.AccountDef.BUMP}` is reserved in a PDA account class", bump.span,
@@ -622,6 +754,9 @@ class Frontend:
         span = Span.of(e)
         if isinstance(e, ast.Attribute) and isinstance(e.value, ast.Name) and e.value.id == "self":
             f = fields.get(e.attr)
+            constant = placed(ast.Attribute(ast.Name(cls, ast.Load()), e.attr, ast.Load()), e)
+            if f is None and self.class_constant(constant) is not None:
+                return self.seed(cls, constant, fields)
             if f is None and (cls, e.attr) in self.broken_fields:
                 return None
             if f is None:
@@ -642,19 +777,56 @@ class Frontend:
 
     # ---- constants and types ----
 
-    def constant(self, node: ast.AnnAssign) -> None:
-        assert isinstance(node.target, ast.Name) and node.value is not None
-        name = node.target.id
-        t = self.value_type(node.annotation)
-        if t is None:
-            self.broken_constants.add(name)
-            return
-        value = BodyChecker(self, [], []).expect(node.value, t)
+    def module_constants(self, module: Module) -> None:
+        """Every constant and alias of a file, in the order of the source."""
+        nodes: list[tuple[int, str, ast.stmt]] = [(node.lineno, "", node) for node in module.constants]
+        for cls in module.classes:
+            if self.kinds[cls.name] in ("account", "event", "struct"):
+                members = self.flat_class(cls.name).body
+                nodes += [(cls.lineno, f"{cls.name}.", stmt) for stmt in members if is_constant(stmt)]
+        for _, owner, node in sorted(nodes, key=lambda entry: entry[0]):
+            with self.inside(self.module_of(node)):
+                if not owner and self.is_alias(node):
+                    self.alias(node)
+                else:
+                    self.constant(owner, node)
+
+    def constant(self, owner: str, node: ast.stmt) -> None:
+        """``FEE: u64 = 5``, or ``FEE = 5``, which fits any type of integer.
+        ``owner`` is ``Class.`` for one in a class."""
+        assert isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None
+        name = f"{owner}{member_name(node)}"
+        checker = BodyChecker(self, [], [])
+        value: Typed | None = None
+        if isinstance(node, ast.Assign):
+            value = checker.expr(node.value)
+        else:
+            annotation = node.annotation
+            if owner and isinstance(annotation, ast.Subscript):
+                if self.resolve(annotation.value) != "ClassVar":
+                    self.diag.error("SC0201", "`ClassVar` is not imported", annotation, hint="add `from typing import ClassVar`")
+                annotation = annotation.slice
+            t = self.value_type(annotation)
+            value = checker.expect(node.value, t) if t is not None else None
         if value is None or not self.store_constant(name, value, node.value):
             self.broken_constants.add(name)
 
-    def store_constant(self, name: str, value: ir.Expr, node: ast.expr) -> bool:
+    def class_constant(self, node: ast.Attribute) -> Typed | None:
+        """``Vault.LIMIT``, if there is such a constant."""
+        name = f"{node.value.id}.{node.attr}" if isinstance(node.value, ast.Name) else ""
+        return self.constant_value(name, Span.of(node))
+
+    def constant_value(self, name: str, span: Span) -> Typed | None:
+        """The constant ``NAME`` or ``Class.NAME``, used at ``span``."""
+        if name in self.constant_lists:
+            return ir.ConstantList(name, self.constant_lists[name].type, span)
+        return replace(self.constants[name], span=span) if name in self.constants else None
+
+    def store_constant(self, name: str, value: Typed, node: ast.expr) -> bool:
         """False, with an error, if the value is not constant."""
+        if isinstance(value, Literal):
+            self.constants[name] = value
+            return True
         constant_kinds = (ir.IntConst, ir.BoolConst, ir.AddressConst, ir.EnumConst, ir.TextConst, ir.BytesConst)
         if isinstance(value, (ir.ListNew, ir.StructNew, ir.ConstantList)):
             return self.constant_list(name, value, node)
@@ -717,6 +889,8 @@ class Frontend:
                 return OptionType(item) if item is not None else None
         if isinstance(node, ast.Subscript) and self.resolve(node.value) == "Annotated":
             return self.annotated_type(node)
+        if self.resolve(node) == "Self" and self.own_class:
+            return self.value_type(placed(ast.Name(self.own_class, ast.Load()), node))
         if isinstance(node, ast.Name):
             name = self.resolve(node)
             if node.id == "bool":
@@ -800,7 +974,9 @@ class Frontend:
 
     def constant_int(self, node: ast.expr) -> int | None:
         value = self.constants.get(node.id) if isinstance(node, ast.Name) and self.visible(node.id) else None
-        if isinstance(value, ir.IntConst) and value.value > 0:
+        if isinstance(node, ast.Attribute):
+            value = self.class_constant(node)
+        if isinstance(value, (ir.IntConst, Literal)) and value.value > 0:
             return value.value
         if isinstance(node, ast.Constant) and type(node.value) is int and node.value > 0:
             return node.value
@@ -809,24 +985,56 @@ class Frontend:
 
     # ---- functions ----
 
-    def signature(self, fn: ast.FunctionDef, owner: ir.AccountDef | StructType | None) -> FunctionInfo:
+    def method_kind(self, fn: ast.FunctionDef) -> str:
+        """``property``, ``staticmethod``, ``classmethod``, or ``method``."""
+        if not fn.decorator_list:
+            return "method"
+        decorator = fn.decorator_list[0]
+        name = decorator.id if isinstance(decorator, ast.Name) and not self.is_global(decorator.id) else ""
+        if name in ("property", "staticmethod", "classmethod") and len(fn.decorator_list) == 1:
+            return name
+        hint = "methods can have @property, @staticmethod or @classmethod"
+        if isinstance(decorator, ast.Attribute) and decorator.attr == "setter":
+            hint = "write a method that changes the account, e.g. `def set_limit(self, limit: u64) -> None`"
+        self.diag.error("SC0402", f"a method cannot have the decorator `@{ast.unparse(decorator)}`", decorator, hint=hint)
+        return "method"
+
+    def is_only_for_values(self, fn: ast.FunctionDef) -> bool:
+        """True for an inherited class method that makes a new object:
+        accounts come from instructions, with ``Init``."""
+        return is_inherited(fn) and self.method_kind(fn) == "classmethod" and makes_objects(fn)
+
+    def signature(self, fn: ast.FunctionDef, owner: ir.AccountDef | StructType | EnumType | None) -> FunctionInfo:
         """A helper function or method; its body is checked later."""
         self_: ir.AccountParam | None = None
-        arguments = self.plain_arguments(fn, has_defaults=True)
+        kind = self.method_kind(fn) if owner is not None else "function"
+        is_static = kind in ("staticmethod", "classmethod")
+        if owner is not None and kind == "classmethod":
+            if not fn.args.args:
+                self.diag.error("SC0405", "the first parameter of a class method is `cls`", fn)
+            else:
+                fn = class_method(fn, owner.name)
         if owner is not None:
-            if fn.decorator_list:
-                self.diag.error("SC0402", "methods take no decorator", fn.decorator_list[0],
-                                hint="for `@property`, write a method and call it; for `@staticmethod`, a function")
+            # The class may be one of another file, which inherits the method.
+            self.own_class = owner.name
+            self.module = replace(self.module, names=self.module.names | {owner.name})
+        arguments = self.plain_arguments(fn, has_defaults=True)
+        if owner is not None and not is_static:
             if not arguments or arguments[0].arg != "self":
-                self.diag.error("SC0405", "the first parameter of a method is `self`", fn)
-            if isinstance(owner, StructType) and fn.name.startswith("__"):
-                self.diag.error("SC0405", f"`{fn.name}` is a special method, which @struct classes cannot define", fn,
+                self.diag.error("SC0405", "the first parameter of a method is `self`", fn,
+                                hint="or write `@staticmethod` above it")
+            if kind == "property" and len(arguments) > 1:
+                self.diag.error("SC0405", "a property has no parameters besides `self`", arguments[1])
+            if kind == "property" and _returns_nothing(fn):
+                self.diag.error("SC0406", "a property must return a value", fn)
+            if not isinstance(owner, ir.AccountDef) and fn.name.startswith("__"):
+                self.diag.error("SC0405", f"`{fn.name}` is a special method, which programs cannot define", fn,
                                 hint="use another name, and call the method")
             arguments = arguments[1:]
         params: list[ir.AccountParam | ir.DataParam] = []
-        if isinstance(owner, StructType):
+        if isinstance(owner, (StructType, EnumType)) and not is_static:
             params.append(ir.DataParam("self", owner, Span.of(fn)))
-        elif owner is not None:
+        elif isinstance(owner, ir.AccountDef) and not is_static:
             self_ = ir.AccountParam("self", ir.AccountKind.PROGRAM_ACCOUNT, owner, Span.of(fn), is_self=True)
         for arg in arguments:
             p = self.param(arg)
@@ -836,11 +1044,12 @@ class Frontend:
                 params.append(p)
         returns = self.function_return_type(fn)
         function = ir.Function(fn.name, params, returns, [], Span.of(fn), self_,
-                               owner=owner.name if isinstance(owner, StructType) else None)
+                               owner=owner.name if owner is not None and self_ is None else None)
         self.parameter_defaults(function, fn)
-        info = FunctionInfo(function, fn, self.module)
+        info = FunctionInfo(function, fn, self.module, is_property=kind == "property", is_static=is_static)
         if owner is None and fn.decorator_list:
             self.native_function(info, fn.decorator_list[0])
+        self.own_class = ""
         return info
 
     def native_function(self, info: FunctionInfo, decorator: ast.expr) -> None:
@@ -867,6 +1076,7 @@ class Frontend:
             return
         info.state = "checking"
         function = info.function
+        errors_before = len(self.diag.items)
         with self.inside(info.module):
             accounts = [p for p in function.params if isinstance(p, ir.AccountParam)]
             values = [p for p in function.params if isinstance(p, ir.DataParam)]
@@ -888,6 +1098,14 @@ class Frontend:
         info.links = checker.all_links
         function.returns_fresh = checker.returns_fresh
         function.returned = checker.returned
+        if info.is_property and function.has_effect:
+            self.diag.error("SC0405", f"the property `{function.name}` changes something", info.node,
+                            hint="write a method, so that callers see that something happens: remove `@property`")
+        if is_inherited(info.node):
+            known = {(error.code, error.span) for error in self.diag.items[:errors_before]}
+            new = self.diag.items[errors_before:]
+            self.diag.items[errors_before:] = [error for error in new if (error.code, error.span) not in known]
+        self.kept += self.diag.items[errors_before:]
         info.state = "done"
 
     def parameter_defaults(self, function: ir.Function, fn: ast.FunctionDef) -> None:

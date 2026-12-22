@@ -12,7 +12,7 @@ import builtins
 import random
 from collections.abc import Callable, Iterable
 from copy import deepcopy
-from enum import Enum
+from enum import Enum, auto
 from typing import Any
 
 RANGES = {f"{sign}{bits}": (0, 2**bits - 1) if sign == "u" else (-(2 ** (bits - 1)), 2 ** (bits - 1) - 1)
@@ -26,7 +26,7 @@ Expression = Callable[[], str]
 
 HEADER = f'''
 from copy import deepcopy
-from typing import Annotated
+from typing import Annotated, ClassVar
 from suncoil import Exactly, Init, Max, Mut, Payer, account, instruction, mul_div, mul_div_up, struct
 from suncoil import {", ".join(RANGES)}
 
@@ -45,6 +45,9 @@ class Box:
 
 @account
 class State:
+    LIMIT: ClassVar[u64] = 1000
+    STEPS = (LIMIT + 24) // 256
+
     count: u64
     small: i8
     flag: bool
@@ -55,6 +58,14 @@ class State:
     signed: Annotated[list[i32], Max(4)]
     pairs: Annotated[list[Pair], Max(4)]
     text: Annotated[str, Max({MAX_TEXT})]
+
+    @property
+    def rest(self) -> u64:
+        return self.LIMIT - self.count % self.LIMIT
+
+    @staticmethod
+    def limited(value: u64) -> u64:
+        return min(value, State.LIMIT)
 
     def bump(self, by: u8) -> u64:
         self.count += u64(by)
@@ -590,6 +601,8 @@ class _Translate(ast.NodeTransformer):
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> ast.stmt:
         self.generic_visit(node)
+        if ast.unparse(node.annotation).startswith("ClassVar["):
+            return ast.Assign([node.target], node.value or ast.Constant(None))
         if node.value is None or node in self.fields:
             node.annotation = self.annotation(node.annotation)
             return node
@@ -617,9 +630,16 @@ class _Translate(ast.NodeTransformer):
 
 def _struct(cls: type) -> type:
     """``@struct`` and ``@account``"""
-    methods = {name: value for name, value in vars(cls).items() if callable(value)}
-    defaults = {name: value for name, value in vars(cls).items() if name in cls.__annotations__}
-    return type(cls.__name__, (Object,), {**methods, "fields": dict(cls.__annotations__), "defaults": defaults})
+    fields: dict[str, Any] = {}
+    defaults: dict[str, Any] = {}
+    for base in reversed(cls.__mro__):
+        fields |= vars(base).get("own_fields", {})
+        defaults |= vars(base).get("own_defaults", {})
+    own = vars(cls).get("__annotations__", {})
+    own_defaults = {name: value for name, value in vars(cls).items() if name in own}
+    bases = (cls,) if issubclass(cls, Object) else (cls, Object)
+    return type(cls.__name__, bases, {"own_fields": own, "own_defaults": own_defaults, "fields": fields | own,
+                                      "defaults": defaults | own_defaults})
 
 
 def _like(source: Any, values: list[Any]) -> list[Any]:
@@ -650,7 +670,7 @@ class Model:
         self.names: dict[str, Any] = {
             **INTEGERS, "fit": fit, "like": _like, "deepcopy": deepcopy, "struct": _struct, "account": _struct, "instruction": lambda function: function,
             "mul_div": _mul_div, "mul_div_up": _mul_div_up, "len": lambda value: INTEGERS["u64"](builtins.len(value)),
-            "range": _numbers, "Enum": Enum,
+            "range": _numbers, "Enum": Enum, "auto": auto,
             "enumerate": lambda items, start=0: (
                 (INTEGERS["u64"](i), item) for i, item in builtins.enumerate(items, start)),
         }
@@ -664,7 +684,7 @@ class Model:
         try:
             result = self.names[name](self.state, INTEGERS["u64"](x), INTEGERS["i64"](y), INTEGERS["u8"](z))
             return int(fit(INTEGERS["i64"], result))
-        except (Stopped, IndexError, ZeroDivisionError, OverflowError, ValueError):
+        except (Stopped, IndexError, ZeroDivisionError, OverflowError, ValueError, self.names.get("TooLarge", ValueError)):
             self.state = self.restore(before)
             return None
 

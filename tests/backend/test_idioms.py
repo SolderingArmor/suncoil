@@ -3,15 +3,18 @@ result, or fails in the same cases, as when Python runs it."""
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
 from differential import HEADER, Model, plain
 
+from suncoil.compiler.frontend import compile_source
 from suncoil.client import Keypair, LocalChain, TransactionFailed
 
 DEFINITIONS = '''
-from enum import Enum
+from enum import Enum, auto
+from typing import Self
 
 class Color(Enum):
     RED = 0
@@ -42,6 +45,77 @@ def pair_and_list(z: u8) -> tuple[Pair, Annotated[list[u16], Max(5)]]:
 def power(base: u64, exponent: u8 = 2) -> u64:
     return pow(base, exponent)
 
+class Level(Enum):
+    HIGH = -300
+    LOW = 10
+    NEXT = auto()
+
+    def is_low(self) -> bool:
+        return self == Level.LOW
+
+    @property
+    def double(self) -> i64:
+        return self.value * 2
+
+    @staticmethod
+    def of(number: u8) -> Level:
+        return Level.LOW if number < 9 else Level.HIGH
+
+BASE = 5
+Amount = u64
+
+@struct
+class Shape:
+    """Something with a size."""
+
+    LIMIT: ClassVar[u64] = 40
+    SIDES = 4
+    TWICE = SIDES * 2
+    NAMES: ClassVar[Annotated[list[u16], Exactly(3)]] = [3, 1, 2]
+
+    width: u64
+    height: Amount = LIMIT
+
+    @property
+    def area(self) -> u64:
+        return self.width * self.height
+
+    def grown(self, by: u64 = TWICE) -> u64:
+        return self.area + by + self.LIMIT
+
+    @staticmethod
+    def largest(a: u64, b: u64) -> u64:
+        return a if a > b else b
+
+    @classmethod
+    def square(cls, side: u64) -> Self:
+        return cls(side, side + cls.SIDES)
+
+@struct
+class Solid(Shape):
+    LIMIT: ClassVar[u64] = 7
+
+    depth: u64 = 2
+    height: u64 = 9
+
+    @property
+    def area(self) -> u64:
+        return super().area * self.depth
+
+    def grown(self, by: u64 = 1) -> u64:
+        return super().grown(by) + self.SIDES
+
+@struct
+class Cube(Solid):
+    def grown(self, by: u64 = 2) -> u64:
+        return super().grown(by) * 2 + self.area
+
+class TooLarge(Exception):
+    """The number is too large."""
+
+class MuchTooLarge(TooLarge):
+    pass
+
 def number_of(color: Color) -> i64:
     match color:
         case Color.RED:
@@ -50,7 +124,7 @@ def number_of(color: Color) -> i64:
             return 20
 '''
 
-CASES = {
+ALL_CASES = {
     "swap": "a = x\nb = u64(z)\na, b = b, a\nreturn i64(a % 1000) - i64(b)",
     "fibonacci": "a: u64 = 0\nb: u64 = 1\nfor _ in range(z % 20):\n    a, b = b, a + b\nreturn i64(a)",
     "swap items": "state.numbers = [5, u16(z), 9]\nn = state.numbers\ni = u64(z) % 4\n"
@@ -153,8 +227,31 @@ CASES = {
     "a list assigned in both branches": "if z > 5:\n    items = state.box.items[:]\nelse:\n    items = state.numbers[:]\n"
                                         "items.append(9)\nreturn i64(items[-1]) + i64(len(items))",
     "ellipsis": "...\nreturn 1",
+    "enum with gaps": "level = Level(10 if y > 0 else y)\nreturn i64(level == Level.HIGH) + level.value + Level.NEXT.value",
+    "enum with gaps from u8": "return Level(z + 1).value",
+    "enum methods": "level = Level.of(z)\nreturn level.double + i64(level.is_low()) + i64(Level.NEXT.is_low()) + Level.LOW.double",
+    "match enum with gaps": "match Level.of(z):\n    case Level.LOW:\n        return 1\n    case Level.HIGH:\n        return 2\n"
+                            "    case Level.NEXT:\n        return 3",
+    "constants without a type": "a: u8 = BASE\nreturn i64(x % 100) * BASE + i64(z) + BASE + i64(a)",
+    "class constants": "s = Shape(u64(z))\nreturn i64(Shape.LIMIT + s.LIMIT + s.height) + Shape.TWICE + i64(Shape.NAMES[1]) + s.SIDES",
+    "loop over a class constant": "t: i64 = 0\nfor n in Shape.NAMES:\n    t = t * 10 + i64(n)\nreturn t",
+    "property": "return i64(Shape(u64(z), 3).area) + i64(Shape(2).area)",
+    "static methods": "s = Shape.square(u64(z))\nreturn i64(Shape.largest(s.width, 9)) + i64(s.largest(1, 2)) + i64(s.area)",
+    "inheritance": "s = Solid(u64(z))\nreturn i64(s.area) * 1000 + i64(s.height + s.depth + s.LIMIT) + i64(s.grown())",
+    "inheritance twice": "c = Cube(u64(z), 2, 3)\nreturn i64(c.grown()) + i64(c.grown(9)) + i64(c.area) + i64(Cube.TWICE)",
+    "inherited class method": "s = Solid.square(u64(z))\nreturn i64(s.depth) * 100 + i64(s.area)",
+    "method of a new value": "return i64(Shape.square(u64(z)).grown()) + i64(Solid.square(2).area)",
+    "properties of accounts": "before = state.rest\nstate.bump(z)\nreturn i64(before) * 10 + i64(state.rest) + i64(state.limited(x))",
+    "constants of accounts": "return i64(State.LIMIT + state.LIMIT * State.STEPS) + i64(State.limited(x)) + i64(state.STEPS)",
+    "own exceptions": "if z > 100:\n    raise TooLarge\nif z > 50:\n    raise MuchTooLarge(\"far\")\nif z > 8:\n    raise TooLarge()\n"
+                      "return 1",
 }
 ARGUMENTS = [(0, 0, 0), (1, -1, 1), (7, 5, 2), (300, -321, 5), (2**64 - 1, 2**63 - 1, 7), (12, -7, 9), (40, 99, 200), (5, 5, 255)]
+
+
+PART, PARTS = map(int, os.environ.get("SUNCOIL_PART", "0/1").split("/"))
+"""``SUNCOIL_PART=1/4`` runs every fourth case, in a smaller program."""
+CASES = {name: body for number, (name, body) in enumerate(ALL_CASES.items()) if number % PARTS == PART}
 
 
 def source() -> str:
@@ -168,6 +265,7 @@ def source() -> str:
 @pytest.fixture(scope="module")
 def path(tmp_path_factory: pytest.TempPathFactory) -> Path:
     path = tmp_path_factory.mktemp("idioms") / "idioms.py"
+    compile_source(source())  # reports an error once, not for each test
     path.write_text(source(), encoding="utf-8")
     return path
 

@@ -34,7 +34,7 @@ from pathlib import Path
 from .. import base58
 from . import ir
 from .rustbody import (
-    KIND_CHECKS, BodyWriter, ConstantWriter, Constants, SourceLines, data_type, function_name, load, pda_check,
+    KIND_CHECKS, BodyWriter, ConstantWriter, Constants, SourceLines, data_type, function_name, list_name, load, pda_check,
     program_view, store, view,
 )
 from .rustnames import byte_array, byte_string, comment, crate_name, ident, rust_type, string
@@ -156,7 +156,7 @@ class _Generator:
             # Written first, because it can use addresses.
             text = ConstantWriter(self.source, self.constants, [], is_instruction=False).expr(constant)
             head += ["", "#[allow(non_upper_case_globals)]",
-                     f"static LIST_{name}: {rust_type(constant.type)} = {text};"]
+                     f"static {list_name(name)}: {rust_type(constant.type)} = {text};"]
         for value, name in self.constants.names.items():
             head += ["", f"/// `{base58.encode(value)}`",
                      f"const {name}: Address = Address::new_from_array({byte_array(value)});"]

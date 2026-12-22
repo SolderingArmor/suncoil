@@ -19,7 +19,7 @@ from typing import Any
 from . import ir
 from .diagnostics import Span
 from .rustnames import byte_string, comment, ident, integer, native_ident, rust_type, string
-from .types import U8, AddressType, ArrayType, ListType
+from .types import U8, AddressType, ArrayType, EnumType, IntType, ListType
 
 _CHECKED = {
     ir.BinOpKind.ADD: "py_add", ir.BinOpKind.SUB: "py_sub", ir.BinOpKind.MUL: "py_mul",
@@ -492,7 +492,7 @@ class BodyWriter:
             case ir.Arg():
                 return f"arg_{e.param.name}", False
             case ir.ConstantList():
-                return f"LIST_{e.name}", False
+                return list_name(e.name), False
             case ir.FieldRef():
                 return f"d_{e.account.name}.{ident(e.field.name)}", False
             case ir.StructField():
@@ -618,10 +618,21 @@ class BodyWriter:
             case ir.ViewCall():
                 return self.view_call(e)
             case ir.EnumNumber():
-                return f"({self.atom(e.value)} as u8)"
+                enum = e.value.type
+                assert isinstance(enum, EnumType)
+                if not enum.numbers:
+                    return f"({self.atom(e.value)} as u8)"
+                values = ", ".join(f"{rust_type(enum)}::{ident(v)} => {integer(n, e.type)}"
+                                   for v, n in zip(enum.variants, enum.values))
+                return f"(match {self.bare(e.value)} {{ {values} }})"
             case ir.EnumOfNumber():
                 number = self.bare(e.number)
-                if e.number.type != U8:
+                if e.type.numbers:
+                    assert isinstance(e.number.type, IntType)
+                    known = [(n, i) for i, n in enumerate(e.type.values) if e.number.type.fits(n)]
+                    indexes = "".join(f"{n} => {i}, " for n, i in known)
+                    number = f"match {number} {{ {indexes}_ => u8::MAX }}"  # which is never a variant
+                elif e.number.type != U8:
                     number = f"rt::convert::<_, u8>({number}){at(e.span)}"
                 return f"rt::variant::<{rust_type(e.type)}>({number}){at(e.span)}"
             case ir.NumberBytes():
@@ -795,6 +806,12 @@ def function_name(f: ir.Function) -> str:
     if f.owner is not None:
         return f"m{f.owner.count('_') or ''}_{f.owner}_{f.name}"
     return f"f_{f.name}"
+
+
+def list_name(name: str) -> str:
+    """The Rust constant of a list ``NAME``, or ``Class.NAME``."""
+    cls, dot, constant = name.partition(".")
+    return f"LIST{cls.count('_') or ''}_{cls}__{constant}" if dot else f"LIST_{name}"
 
 
 def program_view(kind: ir.AccountKind) -> str:
