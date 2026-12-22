@@ -147,7 +147,7 @@ class Writer:
         ]
         if depth < 4:
             choices += [self.write_if, self.write_if, self.write_for, self.write_while, self.write_match]
-        choices += [self.unpack, self.reorder, self.define_in_branches]
+        choices += [self.unpack, self.reorder, self.define_in_branches, self.filter]
         self.rng.choice(choices)(depth)
 
     def define(self, depth: int) -> None:
@@ -155,6 +155,18 @@ class Writer:
         value = str(self.literal(t)) if self.rng.random() < 0.3 else self.number(t, 2)
         self.emit(depth, f"{self.new_name('?')}: {t} = {value}")
         self.scopes[-1][f"v{self.names}"] = t
+
+    def filter(self, depth: int) -> None:
+        """Takes items out of a list, or makes a list without giving its type."""
+        if self.rng.random() < 0.6:
+            test = self.rng.choice(["pair.is_small()", f"pair.a != {self.number('u8', 0)}", f"pair.b > {self.number('i64', 0)}"])
+            self.emit(depth, f"state.pairs = [pair for pair in state.pairs if {test}]")
+            return
+        value = f"[item for item in {self.place('Numbers')} if item > {self.number('u16', 0)}]"
+        name = f"v{self.names + 1}"
+        self.names += 1
+        self.emit(depth, f"{name} = {value}")
+        self.scopes[-1][name] = "Numbers"
 
     def define_in_branches(self, depth: int) -> None:
         """A variable that is new in both branches exists after them."""
@@ -435,6 +447,7 @@ class Writer:
             lambda: f"{self.rng.choice(['any', 'all'])}(i > {self.number('i32', 0)} for i in {self.place('Signed')})",
             lambda: f"any({self.number('u16', 0)} // i > 1 for i in {self.place('Numbers')})",
             lambda: f"({self.place('Numbers')} == [7, {self.number('u16', 0)}])",
+            lambda: f"({self.number('u64', 0)} < state.bump(1) <= {self.number('u64', 0)})",
             lambda: f"{self.rng.choice(['state.pair', 'state.box.pair', 'state.pairs[0]'])}.is_small()",
         ]
         if depth > 0:
@@ -583,6 +596,13 @@ class _Translate(ast.NodeTransformer):
         value = ast.Call(ast.Name("fit", ast.Load()), [self.annotation(node.annotation), node.value], [])
         return ast.Assign([node.target], value)
 
+    def visit_Assign(self, node: ast.Assign) -> ast.stmt:
+        self.generic_visit(node)
+        if isinstance(node.value, ast.ListComp) and isinstance(node.targets[0], ast.Name):
+            source = node.value.generators[0].iter
+            node.value = ast.Call(ast.Name("like", ast.Load()), [source, node.value], [])
+        return node
+
     def visit_AugAssign(self, node: ast.AugAssign) -> ast.stmt:
         self.generic_visit(node)
         return node
@@ -600,6 +620,11 @@ def _struct(cls: type) -> type:
     methods = {name: value for name, value in vars(cls).items() if callable(value)}
     defaults = {name: value for name, value in vars(cls).items() if name in cls.__annotations__}
     return type(cls.__name__, (Object,), {**methods, "fields": dict(cls.__annotations__), "defaults": defaults})
+
+
+def _like(source: Any, values: list[Any]) -> list[Any]:
+    """``x = [... for item in source]``: there is room for as many items."""
+    return Items(source.item, source.size, values) if isinstance(source, Items) else values
 
 
 def _numbers(*bounds: int) -> list[Integer]:
@@ -623,7 +648,7 @@ class Model:
         tree = ast.fix_missing_locations(_Translate().visit(ast.parse(source)))
         tree.body = [node for node in tree.body if not isinstance(node, ast.ImportFrom)]
         self.names: dict[str, Any] = {
-            **INTEGERS, "fit": fit, "deepcopy": deepcopy, "struct": _struct, "account": _struct, "instruction": lambda function: function,
+            **INTEGERS, "fit": fit, "like": _like, "deepcopy": deepcopy, "struct": _struct, "account": _struct, "instruction": lambda function: function,
             "mul_div": _mul_div, "mul_div_up": _mul_div_up, "len": lambda value: INTEGERS["u64"](builtins.len(value)),
             "range": _numbers, "Enum": Enum,
             "enumerate": lambda items, start=0: (

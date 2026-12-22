@@ -315,8 +315,11 @@ def checkout(cart: Mut[Cart], size: u8) -> u64:
 - `a, b = b, a`, `a = b = 0`, `divmod`, and functions that return a tuple.
 - `sum`, `min`, `max`, `any`, `all` and `sorted`, also with
   `x for x in items if ...`; `len`, `abs`, `pow`, `str`, `bool`.
-- List comprehensions, where the type is known:
-  `book.prices = [p * 2 for p in book.prices if p > 0]`.
+- List comprehensions: `large = [p * 2 for p in book.prices if p > 100]`, and
+  `book.orders = [order for order in book.orders if order.size > 0]` to remove
+  items. A new list has room for as many items as its source; for more, or with
+  another source than a list, give the variable a type.
+- `start <= now() < end`.
 - `items + more`, `[0] * 8`, `sort`, `reverse`, `count`, `copy`.
 - Text and bytes: `+`, `in`, `startswith`, `endswith`, `encode`, `decode`,
   `hex`, and `number.to_bytes(8, "little")`.
@@ -420,6 +423,11 @@ def send(sender: Payer, receiver: AnyAccount, mint: Mint, source: Mut[TokenAccou
 An NFT is a token with 0 decimals of which exactly one exists. The authority can be a signer, an account of your
 program (it signs by itself), or a PDA given by `seeds=(...)`.
 
+A Token-2022 mint can have a transfer hook, a program that is asked about each
+transfer: [transfer_hook.py](../examples/transfer_hook.py) is one. To transfer
+such a token from your program, call Token-2022 with `invoke` and pass the
+accounts that the hook needs.
+
 A `TokenAccount` has `.mint`, `.owner`, `.amount`, `.delegate` and
 `.is_frozen`; a `Mint` has `.supply`, `.decimals`, `.mint_authority` and
 `.freeze_authority`. Check `.mint` and `.owner` with `require` whenever they
@@ -455,6 +463,7 @@ def price(feed: AnyAccount) -> u64:
 - `authority=vault` lets your program sign for its own account. For a PDA
   without data, add `seeds=(...)`.
 - `raw(data)` leaves out the length of text or bytes.
+- `write` also takes several values: `write(account, 0, (u32(1), raw(text)))`.
 - Always fix the address of a program you call, with `At(...)` or `require`.
 - `read`, `write` and `resize` work on the data of any account, also of ones
   too large to load. Check `owner_of(account)` before you trust it.

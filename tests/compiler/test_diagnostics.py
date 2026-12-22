@@ -212,6 +212,7 @@ MODULE_CASES = [
     ("@struct\nclass S:\n    s: S\n", "SC0404", "cannot contain itself"),
     ("@struct\nclass S:\n    x: Annotated[bytes, Max(3000)]\n", "SC0404", "at most 2000"),
     ("@account\nclass S:\n    x: Annotated[bytes, Max(20000)]\n", "SC0404", "at most 10232"),
+    ("@account\nclass A:\n    x: Annotated[str, Most(3)]\n", "SC0301", "expected a type and its size"),
     ("@account\nclass A:\n    x: Annotated[str, Exactly(3)]\n", "SC0301", "not an exact one"),
     ("@account\nclass A:\n    x: Annotated[u64, Max(3)]\n", "SC0301", "cannot have a size"),
     ("@account\nclass A:\n    x: Annotated[str, Max(0)]\n", "SC0301", "must be a positive number"),
@@ -233,6 +234,7 @@ MODULE_CASES = [
     ("@account\nclass A:\n    x: str\n", "SC0301", "`str` needs a maximum size"),
     ("@account\nclass A:\n    x: u64 = 0\n", "SC0404", "cannot have a default value"),
     ("@account\nclass A:\n    key: Address\n", "SC0404", "`key` is reserved"),
+    ("@event\nclass A:\n    key: Address\n", "SC0404", "`key` is reserved"),
     ("@account\nclass A:\n    x: u64\n    x: u8\n", "SC0203", "field `x` is defined more than once"),
     ("@account\nclass A:\n    x: u64\n    def m(self) -> None:\n        pass\n", None, None),
     ("@account\nclass A(Base):\n    x: u64\n", "SC0101", "cannot inherit"),
@@ -539,6 +541,12 @@ def test_memory_of_optional_values() -> None:
 IDIOM_CASES = [
     ("a, *b = counter.items", "SC0102", "`*name` is not supported"),
     ("a = b = amount", None, ""),
+    ("a = 1 < max(amount, 2) < 5", None, ""),
+    ("a = [x for x in counter.items if x > 1]", None, ""),
+    ("a = [x for _ in counter.items for x in counter.items]", "SC0307", "cannot infer the type of"),
+    ("a = counter.small < max(amount, 2) < 5", "SC0302", "cannot combine u8 and u64"),
+    ("a = 1 < max(amount, 2) < amount < 5", "SC0302", "a comparison of more than three values"),
+    ("a = 1 < amount < max(amount, 2) < 5", "SC0302", "a comparison of more than three values"),
     ("a, b = amount", "SC0305", "cannot unpack u64 into 2 names"),
     ("for a, b in zip(counter.items):\n    pass", "SC0102", "zip needs one variable for each"),
     ("for a, b in zip(counter.items, counter.grid):\n    counter.items.append(a)", "SC0420", "changes inside a loop"),
@@ -555,7 +563,7 @@ IDIOM_CASES = [
     ("x = any(a > b for a in counter.items for b in counter.items)", "SC0102", "`any` works with one `for`"),
     ("x = all(k for k in counter.items)", "SC0305", "expected bool, found u64"),
     ("x = counter.items.count(max(amount, 1))", None, ""),
-    ("x = [k for k in counter.items]", "SC0307", "cannot infer the type of"),
+    ("x = [k for k in range(3)]", "SC0307", "cannot infer the type of"),
     ("x: Annotated[list[u64], Exactly(3)] = [k for k in counter.items]", "SC0305", "a comprehension cannot give"),
     ("counter.items = counter.items + [amount]", None, ""),
     ("x = counter.items + b'a'", "SC0302", "cannot combine"),
@@ -689,6 +697,11 @@ def test_self_as_an_account(method: str, parameter: str, body: str, message: str
     d = one(errors(source))
     assert d.code == "SC0418"
     assert message in d.message
+
+
+def test_hint_of_a_comparison_with_a_call() -> None:
+    d = one(body_errors("a = counter.small < max(amount, 2) < 5"))
+    assert d.hint == "convert explicitly, e.g. u64(counter.small)"
 
 
 def test_a_wrong_type_alias_is_one_error() -> None:

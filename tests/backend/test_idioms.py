@@ -56,6 +56,17 @@ CASES = {
     "swap items": "state.numbers = [5, u16(z), 9]\nn = state.numbers\ni = u64(z) % 4\n"
                   "state.numbers[0], state.numbers[i] = state.numbers[i], state.numbers[0]\nreturn 1",
     "index first": "state.numbers = [1, 2, 3]\ni: u64 = 0\ni, state.numbers[i] = 2, 50\nreturn i64(i)",
+    "filter structs": "state.pairs = [Pair(1, 5), Pair(z, 6), Pair(3, y)]\n"
+                      "state.pairs = [p for p in state.pairs if p.b != 6]\nstate.pairs[1].b = 77\n"
+                      "state.pairs.append(Pair(9))\nreturn i64(sum(p.a for p in state.pairs))",
+    "filter a local list": "pairs: Annotated[list[Pair], Max(4)] = [Pair(1, 5), Pair(z, 6)]\n"
+                           "pairs = [p for p in pairs if p.a > 4]\npairs.append(Pair(2))\nreturn pairs[0].b",
+    "comprehension that says its type": "large = [v * 2 for v in state.numbers if v > 1]\nlarge.append(1 if z == 3 else 2)\n"
+                                        "return i64(sum(large))",
+    "a list has the room of its source": "large = [v for v in state.numbers if v > 1]\nfor _ in range(z % 6):\n    large.append(7)\n"
+                                         "return i64(len(large))",
+    "comparison with one call": "a = 3 < state.bump(z) <= x % 90\nb = u64(z) < state.bump(1) != 7\n"
+                                "return i64(state.count % 1000) * 4 + i64(a) * 2 + i64(b)",
     "chained": "state.count = c = x % 50\nd: i8 = 0\nstate.small = d = -3\nreturn i64(c) + i64(d)",
     "divmod": "q, r = divmod(y, i64(z) - 5)\nreturn q * 1000 + r",
     "return tuple": "low, high = least_and_most([4, u16(z), 90])\nreturn i64(low) * 1000 + i64(high)",

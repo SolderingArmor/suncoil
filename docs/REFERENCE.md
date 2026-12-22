@@ -344,7 +344,8 @@ keeps its rent), or from a PDA without data, given by its `seeds`.
 write(account: AnyAccount, offset: u64, value: object) -> None
 ```
 
-Encode a value into an account's data.
+Encode a value into an account's data, or several ones after another:
+`write(account, 0, (u32(1), raw(b"abc")))`.
 
 ### Tokens
 
@@ -482,7 +483,7 @@ by its `seeds`.
 raw(value: T) -> T
 ```
 
-In `invoke`: text or bytes without their length in front.
+In `invoke` and `write`: text or bytes without their length in front.
 
 #### `readonly`
 

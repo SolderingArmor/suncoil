@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from copy import deepcopy
+from dataclasses import replace
 from typing import TYPE_CHECKING, TypeVar
 
 from . import ir
@@ -583,21 +584,73 @@ class Idioms:
 
     # ---- new lists ----
 
-    def comprehension(self, node: ast.ListComp | ast.GeneratorExp, t: ListType) -> ir.Expr | None:
-        """``[value for item in items if condition]``"""
+    def comprehension(
+        self, node: ast.ListComp | ast.GeneratorExp, t: ListType | None, limit: int = 0, is_filter: bool = False,
+    ) -> ir.Expr | None:
+        """``[value for item in items if condition]``. Without ``t``, the
+        first look at ``value`` gives its type, for up to ``limit`` items."""
         span, name = Span.of(node), self.temporary("list")
-        target = ir.Local(name, t, span)
+        found: list[ListType] = [t] if t is not None else []
 
         def append(item: ast.expr) -> ir.Stmt | None:
-            value = self.checker.expect(item, t.item)
-            if value is None or not self.is_new(value, item):
+            value = self.checker.expect(item, found[0].item) if found else self.checker.value(item)
+            if value is None or not (is_filter or self.is_new(value, item)):
                 return None
-            return ir.Append(target, value, span)
+            if not found:
+                found.append(ListType(value.type, limit))
+            return ir.Append(ir.Local(name, found[0], span), value, span)
 
         steps = self.looped(node, append)
-        if steps is None:
+        if steps is None or not found:
             return None
-        return ir.Compute([ir.Let(name, t, ir.ListNew(t, [], span), span), *steps], target, t, span)
+        t = found[0]
+        return ir.Compute([ir.Let(name, t, ir.ListNew(t, [], span), span), *steps], ir.Local(name, t, span), t, span)
+
+    def most_items(self, node: ast.ListComp | ast.GeneratorExp) -> int | None:
+        """How many items a comprehension can give, if its source says so."""
+        if len(node.generators) != 1:
+            return None
+        source = self.checker.quiet_value(node.generators[0].iter)
+        if source is None or not isinstance(source.type, (ListType, ArrayType)):
+            return None
+        return source.type.max if isinstance(source.type, ListType) else source.type.count
+
+    @staticmethod
+    def is_filter(target: ast.expr, value: ast.expr) -> bool:
+        """True for ``items = [item for item in items if condition]``"""
+        if not isinstance(value, ast.ListComp) or len(value.generators) != 1 or not is_simple(target):
+            return False
+        source = value.generators[0]
+        is_same_item = isinstance(source.target, ast.Name) and isinstance(value.elt, ast.Name) \
+            and source.target.id == value.elt.id
+        return is_same_item and ast.unparse(source.iter) == ast.unparse(target)
+
+    def compared_once(self, node: ast.Compare) -> ir.Expr | None:
+        """``low <= call() < high`` with one call."""
+        checker = self.checker
+        steps: list[ir.Stmt] = []
+        operands: list[ast.expr] = []
+        for operand in (node.left, node.comparators[0]):
+            if isinstance(checker.quiet(operand), Literal):
+                operands.append(operand)
+                continue
+            name = self.temporary("compared")
+            step = checker.assign(placed(_store(name), operand), operand, None, Span.of(operand))
+            if step is None:
+                return None
+            steps.append(step)
+            operands.append(placed(_load(name), operand))
+        errors = len(self.diag.items)
+        again = placed(ast.Compare(operands[0], node.ops, [operands[1], node.comparators[1]]), node)
+        result = checker.compare(again)
+        for i, error in enumerate(self.diag.items[errors:], errors):
+            for new, old in zip(operands, (node.left, node.comparators[0])):
+                if error.hint is not None:
+                    error = replace(error, hint=error.hint.replace(ast.unparse(new), ast.unparse(old)))
+            self.diag.items[i] = error
+        if result is None or isinstance(result, Literal):
+            return None
+        return ir.Compute(steps, result, BOOL, Span.of(node))
 
     def is_new(self, value: ir.Expr, node: ast.expr) -> bool:
         """An error if the new list would share an item with another place."""
@@ -654,8 +707,9 @@ class Idioms:
             return None
         source = node.args[0]
         value: ir.Expr | None
-        if isinstance(source, (ast.GeneratorExp, ast.ListComp)) and t is not None:
-            value = self.comprehension(source, t)
+        limit = self.most_items(source) if isinstance(source, (ast.GeneratorExp, ast.ListComp)) else None
+        if isinstance(source, (ast.GeneratorExp, ast.ListComp)) and (t is not None or limit is not None):
+            value = self.comprehension(source, t, limit or 0)
         else:
             value = self.checker.value(source)
         if value is None:

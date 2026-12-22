@@ -95,6 +95,17 @@ def test_raw_data(chain: LocalChain, program: Program, alice: Keypair) -> None:
             program.read_outside(buffer=buffer, offset=offset)
 
 
+def test_write_several(chain: LocalChain, program: Program) -> None:
+    buffer = Keypair().address
+    expected = b"\0\7ab\2\0\0\0ab\xff\1\0\0\0" + (2).to_bytes(8, "little")
+    chain.set_account(buffer, AccountInfo(sol(1), program.address, bytes(len(expected))))
+    program.write_several(buffer=buffer, text="ab")
+    account = chain.account(buffer)
+    assert account is not None and account.data == expected
+    with fails(5904, "outside the account's data"):
+        program.write_several(buffer=buffer, text="abc")
+
+
 def test_keccak(program: Program) -> None:
     # The hash of "abc" from the Keccak reference.
     expected = "4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45"

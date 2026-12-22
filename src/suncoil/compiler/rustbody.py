@@ -432,7 +432,7 @@ class BodyWriter:
             case ir.WriteData():
                 offset = self.simple(s.offset, "offset")
                 self.emit(f"rt::write(&mut a_{s.account.name}, {offset}, "
-                          f"{self.encoded([(s.value, False)])}.as_slice()){at(s.span)};")
+                          f"{self.encoded(s.data)}.as_slice()){at(s.span)};")
             case ir.ResizeData():
                 self.emit(f"rt::resize(&mut a_{s.account.name}, {self.bare(s.size)}){at(s.span)};")
             case _:

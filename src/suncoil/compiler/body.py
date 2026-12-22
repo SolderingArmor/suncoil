@@ -837,6 +837,8 @@ class BodyChecker:
             if place is None:
                 self.report_errors(value)
                 return None
+            if isinstance(place.type, ListType) and self.idioms.is_filter(target, value):
+                return self.filter(place, target, value, span)
             v = self.expect(value, place.type)
             if v is None:
                 return None
@@ -859,6 +861,8 @@ class BodyChecker:
                 self.diag.error("SC0203", f"`{name}` is already defined", target,
                                 hint="annotate a variable only where it is first assigned")
                 return None
+            if isinstance(existing.type, ListType) and self.idioms.is_filter(target, value):
+                return self.filter(ir.Local(name, existing.type, Span.of(target)), target, value, span)
             v = self.expect(value, existing.type)
             if v is None:
                 return None
@@ -905,6 +909,18 @@ class BodyChecker:
         self.forget_stale(name)
         self.share(v)
         return ir.Let(name, v.type, v, span)
+
+    def filter(self, items: ir.Place, target: ast.expr, value: ast.expr, span: Span) -> ir.Stmt | None:
+        """``items = [item for item in items if condition]``. The items may be
+        shared, because the old list is gone afterwards. For other variables
+        this is like removing items: the ones that are left have new places."""
+        assert isinstance(items.type, ListType) and isinstance(value, ast.ListComp)
+        left = self.idioms.comprehension(value, items.type, is_filter=True)
+        if left is None:
+            return None
+        self.changed(items, in_list=True, shifts=True)
+        self.check_items_replaced(items, target)
+        return ir.Assign(items, left, span)
 
     def needs_type(self, node: ast.expr) -> bool:
         """True if ``name = node`` does not say what type the variable has."""
@@ -2279,7 +2295,7 @@ class BodyChecker:
         return account, account.writable, account.kind is ir.AccountKind.SIGNER or account is signer
 
     def encoded_values(self, nodes: list[ast.expr], where: ast.AST) -> list[tuple[ir.Expr, bool]] | None:
-        """Values written one after another, for ``invoke`` data."""
+        """Values written one after another, for ``invoke`` and ``write``."""
         data: list[tuple[ir.Expr, bool]] = []
         for node in nodes:
             is_raw = isinstance(node, ast.Call) and self.fe.resolve(node.func) == "raw" and len(node.args) == 1
@@ -2300,10 +2316,11 @@ class BodyChecker:
     def write(self, name: str, bound: dict[str, ast.expr], call: ast.Call) -> ir.Stmt | None:
         account = self.account_of(name, "account", bound["account"], [ir.AccountKind.ANY], "a Mut[AnyAccount]")
         offset = self.expect(bound["offset"], U64)
-        value = self.typed_value(bound["value"], "an integer here")
-        if account is None or offset is None or value is None or not self.check_buffer([value], call):
+        value = bound["value"]
+        data = self.encoded_values(value.elts if isinstance(value, ast.Tuple) else [value], call)
+        if account is None or offset is None or data is None:
             return None
-        return ir.WriteData(account, offset, value, Span.of(call))
+        return ir.WriteData(account, offset, data, Span.of(call))
 
     def resize(self, name: str, bound: dict[str, ast.expr], call: ast.Call) -> ir.Stmt | None:
         account = self.account_of(name, "account", bound["account"], [ir.AccountKind.ANY], "a Mut[AnyAccount]")
@@ -2498,6 +2515,8 @@ class BodyChecker:
                 self.diag.error("SC0307", "cannot infer the type of this list", node,
                                 hint="annotate the variable, e.g. `items: Annotated[list[u64], Max(10)] = [...]`")
                 return None
+            case ast.ListComp() if (limit := self.idioms.most_items(node)) is not None:
+                return self.idioms.comprehension(node, None, limit)
         code = "SC0307" if isinstance(node, ast.ListComp) else "SC0102"
         self.diag.error(code, f"cannot infer the type of `{ast.unparse(node)}`" if code == "SC0307"
                         else f"`{ast.unparse(node)}` is not supported", node, hint=_NO_VALUE.get(type(node)))
@@ -2943,10 +2962,12 @@ class BodyChecker:
     def chained_compare(self, node: ast.Compare) -> Typed | None:
         """``a < b < c`` is ``a < b and b < c`` with ``b`` evaluated once."""
         operands = [node.left, *node.comparators]
+        if len(operands) == 3 and not _is_pure(operands[1]):
+            return self.idioms.compared_once(node)
         for middle in operands[1:-1]:
             if not _is_pure(middle):
-                self.diag.error("SC0302", "a chained comparison cannot contain a call in the middle", middle,
-                                hint="assign it to a variable first")
+                self.diag.error("SC0302", "a comparison of more than three values cannot contain a call in the middle",
+                                middle, hint="assign it to a variable first")
                 return None
         pairs: list[ir.Expr] = []
         for left, op, right in zip(operands, node.ops, operands[1:]):

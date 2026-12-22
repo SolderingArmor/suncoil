@@ -1093,11 +1093,12 @@ class Invoke:
 
 @dataclass
 class WriteData:
-    """``write(account, offset, value)``: encodes a value into raw data."""
+    """``write(account, offset, value)``: encodes values into raw data. The
+    flag is True for ``raw(...)``."""
 
     account: AccountParam
     offset: Expr
-    value: Expr
+    data: list[tuple[Expr, bool]]
     span: Span
 
 

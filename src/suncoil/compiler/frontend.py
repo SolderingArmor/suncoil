@@ -30,7 +30,7 @@ from .types import (
     TupleType, ValueType, memory_layout,
 )
 
-RESERVED_FIELDS = frozenset({"key"})
+RESERVED_FIELDS = frozenset({"key"})  # of accounts, where it is the address
 _LISTED_ACCOUNTS = frozenset({"AnyAccount", "Mint", "Signer", "TokenAccount", "Wallet"})
 """Types that ``list[...]`` can have, besides the program's own accounts."""
 FIRST_USER_ERROR = 6000
@@ -551,7 +551,7 @@ class Frontend:
                                 hint="account fields start as zero and are set by instructions")
             elif stmt.value is None and any((cls.name, other) in self.defaults for other in seen):
                 self.diag.error("SC0404", f"field `{name}` needs a default value, because one before it has one", stmt)
-            if name in RESERVED_FIELDS:
+            if name in RESERVED_FIELDS and not has_defaults:
                 self.diag.error("SC0404", f"`{name}` is reserved and cannot be a field name", stmt.target)
             elif name in seen:
                 self.diag.error("SC0203", f"field `{name}` is defined more than once", stmt.target)
@@ -767,6 +767,10 @@ class Frontend:
         parts = node.slice.elts if isinstance(node.slice, ast.Tuple) else []
         limit = parts[1] if len(parts) == 2 else None
         kind = self.resolve(limit.func) if isinstance(limit, ast.Call) else None
+        written = limit.func.id if isinstance(limit, ast.Call) and isinstance(limit.func, ast.Name) else ""
+        if limit is not None and kind is None and written in ("Max", "Exactly"):
+            self.diag.error("SC0201", f"`{written}` is not imported", limit, hint=f"add `from suncoil import {written}`")
+            return None
         if not isinstance(limit, ast.Call) or kind not in ("Max", "Exactly") or len(limit.args) != 1:
             self.diag.error("SC0301", "expected a type and its size", node,
                             hint="for example: Annotated[str, Max(32)] or Annotated[list[u64], Exactly(4)]")

@@ -373,7 +373,8 @@ def read(account: AnyAccount | TransactionInstruction, offset: u64, type: object
 
 
 def write(account: AnyAccount, offset: u64, value: object) -> None:
-    """Encode a value into an account's data."""
+    """Encode a value into an account's data, or several ones after another:
+    ``write(account, 0, (u32(1), raw(b"abc")))``."""
     _on_chain_only()
 
 
@@ -483,7 +484,7 @@ def readonly(account: T) -> T:
 
 
 def raw(value: T) -> T:
-    """In ``invoke``: text or bytes without their length in front."""
+    """In ``invoke`` and ``write``: text or bytes without their length in front."""
     _on_chain_only()
 
 

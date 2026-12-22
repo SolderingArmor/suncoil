@@ -127,6 +127,9 @@ that cannot be written.
   never differs from what Python would do with the same text; random programs
   are run as both to test that.
 - Idioms are rewritten into simpler statements, which keeps one set of rules.
+- `items = [item for item in items if ...]` may keep `@struct` items, although
+  Python shares them between the old and the new list: the old one is gone. For
+  other variables it counts like removing items.
 - `if number:` and `optional or default` are errors: with amounts, 0 and None
   are easily confused.
 

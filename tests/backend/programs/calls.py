@@ -123,6 +123,11 @@ def raw_data(payer: Payer, buffer: Mut[AnyAccount], count: u64) -> u64:
 
 
 @instruction
+def write_several(buffer: Mut[AnyAccount], text: Annotated[str, Max(32)]) -> None:
+    write(buffer, 1, (u8(7), raw(text), text, raw(b"\xff"), Header(magic=1, count=2)))
+
+
+@instruction
 def read_outside(buffer: AnyAccount, offset: u64) -> u8:
     return read(buffer, offset, u8)
 
