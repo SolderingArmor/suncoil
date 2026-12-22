@@ -1,0 +1,283 @@
+program lending
+
+account Pool  # 273 bytes, PDA
+  seeds (b'pool', self.admin, self.loan_mint, self.collateral_mint)
+  [0..8] discriminator
+  [8..40] admin: Address
+  [40..72] loan_mint: Address
+  [72..104] collateral_mint: Address
+  [104..136] pot: Address
+  [136..168] locked: Address
+  [168..200] feed: Address
+  [200..208] rate: u64
+  [208..216] updated_at: i64
+  [216..224] cash: u64
+  [224..240] debt: u128
+  [240..256] debt_shares: u128
+  [256..272] shares: u128
+  [272..273] bump: u8  # implicit
+
+account Deposit  # 89 bytes, PDA
+  seeds (b'deposit', self.pool, self.lender)
+  [0..8] discriminator
+  [8..40] pool: Address
+  [40..72] lender: Address
+  [72..88] shares: u128
+  [88..89] bump: u8  # implicit
+
+account Loan  # 97 bytes, PDA
+  seeds (b'loan', self.pool, self.borrower)
+  [0..8] discriminator
+  [8..40] pool: Address
+  [40..72] borrower: Address
+  [72..80] collateral: u64
+  [80..96] debt_shares: u128
+  [96..97] bump: u8  # implicit
+
+method Pool.add_interest
+  account self: Pool [writable]
+  let passed: u128 = u128((now() - self.updated_at):i64)
+  self.debt = (self.debt + mul_div_up(self.debt, (u128(self.rate) * passed):u128, 1000000000u128)):u128
+  self.updated_at = now()
+
+method Pool.units
+  account self: Pool []
+  returns u128
+  return ((u128(self.cash) + self.debt):u128 + 1u128):u128
+
+method Pool.debt_of
+  account self: Pool []
+  arg shares: u128
+  returns u64
+  return (0u64 if (arg.shares == 0u128) else u64(mul_div_up(arg.shares, self.debt, self.debt_shares)))
+
+method Pool.take_back
+  account self: Pool [writable]
+  arg loan_shares: u128
+  arg amount: u64
+  returns u128
+  let owed: u64 = self.debt_of(arg.loan_shares):u64
+  let shares: u128 = (arg.loan_shares if (arg.amount == owed) else mul_div(u128(arg.amount), self.debt_shares, self.debt))
+  self.debt_shares = (self.debt_shares - shares):u128
+  self.debt = (0u128 if (self.debt_shares == 0u128) else (self.debt - min(self.debt, u128(arg.amount))):u128)
+  self.cash = (self.cash + arg.amount):u64
+  return shares
+
+function price_of
+  account oracle: program []
+  account feed: any []
+  account pool: Pool []
+  returns u64
+  require (feed.key == pool.feed) else error 6000
+  Invoke(program=oracle, accounts=[[feed, False, False]], data=[[b'\x81U\xef\xe5=\xe1\xda\x14', False]])
+  return ReturnedValue(program=oracle)
+
+function is_covered
+  arg owed: u64
+  arg collateral: u64
+  arg price: u64
+  arg percent: u64
+  returns bool
+  let value: u128 = mul_div(u128(arg.collateral), u128(arg.price), 1000000000u128)
+  return ((u128(arg.owed) * 100u128):u128 <= (value * u128(arg.percent)):u128)
+
+instruction create_pool  # e992d18ecf6840bc
+  account admin: signer [signer, writable, payer]
+  account pool: Pool [writable, init]
+  account loan_mint: mint []
+  account collateral_mint: mint []
+  account pot: any [writable]
+  account locked: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  arg feed: Address
+  arg rate: u64
+  require (loan_mint.key != collateral_mint.key) else error 6001
+  require (arg.rate < 1000u64) else error 6002
+  pool.admin = admin.key
+  pool.loan_mint = loan_mint.key
+  pool.collateral_mint = collateral_mint.key
+  pool.pot = pot.key
+  pool.locked = locked.key
+  pool.feed = arg.feed
+  pool.rate = arg.rate
+  pool.updated_at = now()
+  CreateTokenAccount(payer=admin, account=pot, owner=pool, mint=loan_mint)
+  CreateTokenAccount(payer=admin, account=locked, owner=pool, mint=collateral_mint)
+
+instruction lend  # 59224ba87a2fb92d
+  account lender: signer [signer, writable, payer]
+  account pool: Pool [writable]
+  account deposit: Deposit [writable, init, may_exist]
+  account pot: token_account [writable]
+  account source: token_account [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg amount: u64
+  require (pot.key == pool.pot) else error 6003
+  pool.add_interest()
+  let shares: u128 = mul_div(u128(arg.amount), (pool.shares + 1000u128):u128, pool.units():u128)
+  require (shares > 0u128) else error 6004
+  deposit.pool = pool.key
+  deposit.lender = lender.key
+  deposit.shares = (deposit.shares + shares):u128
+  pool.shares = (pool.shares + shares):u128
+  pool.cash = (pool.cash + arg.amount):u64
+  transfer_tokens(accounts=[source, pot], authority=lender, amount=arg.amount)
+
+instruction withdraw  # b712469c946da122
+  account lender: signer [signer]
+  account pool: Pool [writable]
+  account deposit: Deposit [writable]
+  account pot: token_account [writable]
+  account target: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg shares: u128
+  returns u64
+  require ((deposit.pool == pool.key) and (deposit.lender == lender.key)) else error 6005
+  require (pot.key == pool.pot) else error 6003
+  pool.add_interest()
+  let amount: u64 = u64(mul_div(arg.shares, pool.units():u128, (pool.shares + 1000u128):u128))
+  require (amount <= pool.cash) else error 6006
+  deposit.shares = (deposit.shares - arg.shares):u128
+  pool.shares = (pool.shares - arg.shares):u128
+  pool.cash = (pool.cash - amount):u64
+  transfer_tokens(accounts=[pot, target], authority=pool, amount=amount)
+  return amount
+
+instruction lock  # 1513d02bed3eff57
+  account borrower: signer [signer, writable, payer]
+  account pool: Pool []
+  account loan: Loan [writable, init, may_exist]
+  account locked: token_account [writable]
+  account source: token_account [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg amount: u64
+  require (locked.key == pool.locked) else error 6007
+  loan.pool = pool.key
+  loan.borrower = borrower.key
+  loan.collateral = (loan.collateral + arg.amount):u64
+  transfer_tokens(accounts=[source, locked], authority=borrower, amount=arg.amount)
+
+instruction unlock  # 659b28159ebd38cb
+  account borrower: signer [signer]
+  account pool: Pool [writable]
+  account loan: Loan [writable]
+  account locked: token_account [writable]
+  account target: token_account [writable]
+  account feed: any []
+  account oracle: program [at 7wzPJoUZCdZbCNkgxFrvfHJuzL8pRGFCMGiqEsnjJAJT]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg amount: u64
+  require ((loan.pool == pool.key) and (loan.borrower == borrower.key)) else error 6008
+  require (locked.key == pool.locked) else error 6007
+  pool.add_interest()
+  loan.collateral = (loan.collateral - arg.amount):u64
+  let owed: u64 = pool.debt_of(loan.debt_shares):u64
+  if (owed > 0u64):
+    let price: u64 = price_of(oracle, feed, pool):u64
+    require is_covered(owed, loan.collateral, price, 75u64):bool else error 6009
+  transfer_tokens(accounts=[locked, target], authority=pool, amount=arg.amount)
+
+instruction borrow  # e4fd83cacf745912
+  account borrower: signer [signer]
+  account pool: Pool [writable]
+  account loan: Loan [writable]
+  account pot: token_account [writable]
+  account target: token_account [writable]
+  account feed: any []
+  account oracle: program [at 7wzPJoUZCdZbCNkgxFrvfHJuzL8pRGFCMGiqEsnjJAJT]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg amount: u64
+  require ((loan.pool == pool.key) and (loan.borrower == borrower.key)) else error 6008
+  require (pot.key == pool.pot) else error 6003
+  require ((arg.amount > 0u64) and (arg.amount <= pool.cash)) else error 6010
+  pool.add_interest()
+  let shares: u128 = (u128(arg.amount) if (pool.debt == 0u128) else mul_div_up(u128(arg.amount), pool.debt_shares, pool.debt))
+  pool.debt = (pool.debt + u128(arg.amount)):u128
+  pool.debt_shares = (pool.debt_shares + shares):u128
+  pool.cash = (pool.cash - arg.amount):u64
+  loan.debt_shares = (loan.debt_shares + shares):u128
+  let price: u64 = price_of(oracle, feed, pool):u64
+  require is_covered(pool.debt_of(loan.debt_shares):u64, loan.collateral, price, 75u64):bool else error 6011
+  transfer_tokens(accounts=[pot, target], authority=pool, amount=arg.amount)
+
+instruction repay  # ea674352d0eadba6
+  account payer: signer [signer]
+  account pool: Pool [writable]
+  account loan: Loan [writable]
+  account pot: token_account [writable]
+  account source: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg at_most: u64
+  returns u64
+  require (loan.pool == pool.key) else error 6012
+  require (pot.key == pool.pot) else error 6003
+  pool.add_interest()
+  let amount: u64 = min(arg.at_most, pool.debt_of(loan.debt_shares):u64)
+  loan.debt_shares = (loan.debt_shares - pool.take_back(loan.debt_shares, amount):u128):u128
+  transfer_tokens(accounts=[source, pot], authority=payer, amount=amount)
+  return amount
+
+instruction liquidate  # dfb3e27d302e274a
+  account liquidator: signer [signer]
+  account pool: Pool [writable]
+  account loan: Loan [writable]
+  account pot: token_account [writable]
+  account locked: token_account [writable]
+  account source: token_account [writable]
+  account target: token_account [writable]
+  account feed: any []
+  account oracle: program [at 7wzPJoUZCdZbCNkgxFrvfHJuzL8pRGFCMGiqEsnjJAJT]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg at_most: u64
+  arg at_least: u64
+  returns u64
+  require (loan.pool == pool.key) else error 6012
+  require ((pot.key == pool.pot) and (locked.key == pool.locked)) else error 6013
+  pool.add_interest()
+  let price: u64 = price_of(oracle, feed, pool):u64
+  let owed: u64 = pool.debt_of(loan.debt_shares):u64
+  require (not is_covered(owed, loan.collateral, price, 80u64):bool) else error 6014
+  let amount: u64 = min(arg.at_most, (owed - (owed // 2u64):u64):u64)
+  let worth: u128 = mul_div((u128(amount) * 105u128):u128, 1000000000u128, (u128(price) * 100u128):u128)
+  let seized: u64 = u64(min(worth, u128(loan.collateral)))
+  require (seized >= arg.at_least) else error 6015
+  loan.debt_shares = (loan.debt_shares - pool.take_back(loan.debt_shares, amount):u128):u128
+  loan.collateral = (loan.collateral - seized):u64
+  if ((loan.collateral == 0u64) and (loan.debt_shares > 0u128)):
+    let lost: u64 = pool.debt_of(loan.debt_shares):u64
+    pool.debt_shares = (pool.debt_shares - loan.debt_shares):u128
+    pool.debt = (0u128 if (pool.debt_shares == 0u128) else (pool.debt - min(pool.debt, u128(lost))):u128)
+    loan.debt_shares = 0u128
+  transfer_tokens(accounts=[source, pot], authority=liquidator, amount=amount)
+  transfer_tokens(accounts=[locked, target], authority=pool, amount=seized)
+  return seized
+
+errors
+  6000: 'wrong price feed'
+  6001: 'two different tokens are needed'
+  6002: 'that would be more than 0.1 % in a second'
+  6003: 'wrong pot'
+  6004: 'too little'
+  6005: 'not your deposit'
+  6006: 'too much is lent out; try less, or later'
+  6007: 'wrong account for collateral'
+  6008: 'not your loan'
+  6009: 'the loan needs this collateral'
+  6010: 'the pot does not have that much'
+  6011: 'lock more collateral'
+  6012: 'loan of another pool'
+  6013: 'wrong token accounts of the pool'
+  6014: 'this loan is covered'
+  6015: 'the price has changed'

@@ -1,0 +1,129 @@
+"""Tests for prediction_market.py: every coin comes out again, once."""
+
+from dataclasses import dataclass
+from enum import IntEnum
+from pathlib import Path
+
+import pytest
+
+from suncoil.addresses import TOKEN_2022_PROGRAM
+from suncoil.client import Address, Keypair, LocalChain, Program, TransactionFailed, token_address
+
+DAY = 24 * 3600
+
+
+class Answer(IntEnum):
+    OPEN = 0
+    YES = 1
+    NO = 2
+    UNKNOWN = 3
+
+
+@dataclass
+class Game:
+    chain: LocalChain
+    program: Program
+    judge: Keypair
+    coin: Address
+    market: Address
+    yes: Address
+    no: Address
+
+    def mine(self, person: Keypair, mint: Address) -> Address:
+        return token_address(person, mint, TOKEN_2022_PROGRAM)
+
+    def coins(self, person: Keypair) -> int:
+        return self.chain.token_balance(self.coin, person)
+
+    def pairs(self, name: str, person: Keypair, amount: int) -> None:
+        coins = "source" if name == "buy_pairs" else "target"
+        who = "buyer" if name == "buy_pairs" else "seller"
+        getattr(self.program, name)(
+            market=self.market, safe=token_address(self.market, self.coin), yes=self.yes, no=self.no,
+            my_yes=self.mine(person, self.yes), my_no=self.mine(person, self.no), amount=amount,
+            **{who: person, coins: token_address(person, self.coin)})
+
+    def redeem(self, person: Keypair, token: Address, amount: int) -> int:
+        returned = self.program.redeem(
+            owner=person, market=self.market, safe=token_address(self.market, self.coin), token=token,
+            target=token_address(person, self.coin), tokens=self.mine(person, token), amount=amount).returned
+        assert isinstance(returned, int)
+        return returned
+
+
+@pytest.fixture
+def game(chain: LocalChain) -> Game:
+    chain.set_time(1_800_000_000)
+    return new_game(chain, chain.load(Path(__file__).parents[1] / "prediction_market.py"), 1)
+
+
+def new_game(chain: LocalChain, program: Program, number: int) -> Game:
+    judge = chain.wallet()
+    coin = chain.create_mint(judge, decimals=6)
+    market = program.Market.address(judge=judge, id=number)
+    yes, no = (Address.derive(program.address, name, market) for name in ("yes", "no"))
+    program.open_market(judge=judge, coin=coin, safe=token_address(market, coin), yes=yes, no=no, id=number,
+                        question="Will it rain in Paris tomorrow?", ends_at=chain.time + DAY)
+    return Game(chain, program, judge, coin, market, yes, no)
+
+
+def test_the_right_answer_is_paid(chain: LocalChain, game: Game) -> None:
+    alice, bob = chain.wallet(), chain.wallet()
+    chain.mint_tokens(game.coin, alice, game.judge, 1000)
+    chain.create_token_account(bob, bob, game.coin)
+    game.pairs("buy_pairs", alice, 1000)
+    chain.transfer_tokens(game.no, alice, bob, 1000)  # Bob thinks it will not rain
+    with pytest.raises(TransactionFailed, match="there is no answer yet"):
+        game.redeem(alice, game.yes, 1)
+    with pytest.raises(TransactionFailed, match="too early"):
+        game.program.decide(judge=game.judge, market=game.market, answer=Answer.NO)
+    chain.advance(seconds=DAY)
+    with pytest.raises(TransactionFailed, match="only the judge"):
+        game.program.decide(judge=bob, market=game.market, answer=Answer.NO)
+    game.program.decide(judge=game.judge, market=game.market, answer=Answer.NO)
+    with pytest.raises(TransactionFailed, match="decided already"):
+        game.program.decide(judge=game.judge, market=game.market, answer=Answer.YES)
+    assert game.redeem(alice, game.yes, 1000) == 0
+    assert game.redeem(bob, game.no, 1000) == 1000
+    with pytest.raises(TransactionFailed):
+        game.redeem(bob, game.no, 1)
+    assert game.coins(bob) == 1000 and chain.token_account(token_address(game.market, game.coin)).amount == 0
+
+
+def test_pairs_can_always_be_sold(chain: LocalChain, game: Game) -> None:
+    alice = chain.wallet()
+    chain.mint_tokens(game.coin, alice, game.judge, 1000)
+    game.pairs("buy_pairs", alice, 1000)
+    game.pairs("sell_pairs", alice, 400)
+    chain.advance(seconds=DAY)
+    with pytest.raises(TransactionFailed, match="the market is closed"):
+        game.pairs("buy_pairs", alice, 1)
+    game.program.decide(judge=game.judge, market=game.market, answer=Answer.YES)
+    game.pairs("sell_pairs", alice, 100)
+    assert game.redeem(alice, game.yes, 500) == 500
+    assert game.coins(alice) == 1000
+
+
+def test_a_lost_judge(chain: LocalChain, game: Game) -> None:
+    alice = chain.wallet()
+    chain.mint_tokens(game.coin, alice, game.judge, 101)
+    game.pairs("buy_pairs", alice, 101)
+    chain.advance(seconds=8 * DAY - 1)
+    with pytest.raises(TransactionFailed, match="the judge still has time"):
+        game.program.give_up(market=game.market)
+    chain.advance(seconds=1)
+    game.program.give_up(market=game.market)
+    assert game.redeem(alice, game.yes, 101) == game.redeem(alice, game.no, 101) == 50
+
+
+def test_tokens_of_another_market(chain: LocalChain, game: Game) -> None:
+    """Mallory opens a market, decides it, and tries to redeem in the first."""
+    other = new_game(chain, game.program, 2)
+    mallory = chain.wallet()
+    chain.mint_tokens(other.coin, mallory, other.judge, 100)
+    chain.mint_tokens(game.coin, mallory, game.judge, 0)
+    other.pairs("buy_pairs", mallory, 100)
+    chain.advance(seconds=DAY)
+    game.program.decide(judge=game.judge, market=game.market, answer=Answer.YES)
+    with pytest.raises(TransactionFailed, match="tokens of another market"):
+        game.redeem(mallory, other.yes, 100)

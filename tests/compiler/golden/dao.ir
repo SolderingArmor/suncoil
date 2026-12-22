@@ -1,0 +1,174 @@
+program dao
+
+account Dao  # 153 bytes, PDA
+  seeds (b'dao', self.creator, self.id)
+  [0..8] discriminator
+  [8..40] creator: Address
+  [40..48] id: u64
+  [48..80] mint: Address
+  [80..112] safe: Address
+  [112..120] voting_time: i64
+  [120..128] delay: i64
+  [128..136] quorum: u64
+  [136..144] needed_to_propose: u64
+  [144..152] proposals: u64
+  [152..153] bump: u8  # implicit
+
+account Member  # 89 bytes, PDA
+  seeds (b'member', self.dao, self.owner)
+  [0..8] discriminator
+  [8..40] dao: Address
+  [40..72] owner: Address
+  [72..80] tokens: u64
+  [80..88] locked_until: i64
+  [88..89] bump: u8  # implicit
+
+account Proposal  # 1130 bytes, PDA
+  seeds (b'proposal', self.dao, self.number)
+  [0..8] discriminator
+  [8..40] dao: Address
+  [40..48] number: u64
+  [48..] link: str (at most 100 bytes)
+  [after] program: Address
+  [after] accounts: list[Address] (at most 16)
+  [after] data: bytes (at most 400)
+  [after] yes: u64
+  [after] no: u64
+  [after] ends_at: i64
+  [after] is_done: bool
+  [after] bump: u8  # implicit
+
+account Ballot  # 73 bytes, PDA
+  seeds (b'ballot', self.proposal, self.member)
+  [0..8] discriminator
+  [8..40] proposal: Address
+  [40..72] member: Address
+  [72..73] bump: u8  # implicit
+
+instruction create_dao  # 582e5c645f4fe519
+  account creator: signer [signer, writable, payer]
+  account dao: Dao [writable, init]
+  account mint: mint []
+  account safe: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  arg id: u64
+  arg voting_time: i64
+  arg delay: i64
+  arg quorum: u64
+  arg needed_to_propose: u64
+  require ((arg.voting_time > 0i64) and (arg.delay >= 0i64) and (arg.quorum > 0u64)) else error 6000
+  dao.creator = creator.key
+  dao.id = arg.id
+  dao.mint = mint.key
+  dao.safe = safe.key
+  dao.voting_time = arg.voting_time
+  dao.delay = arg.delay
+  dao.quorum = arg.quorum
+  dao.needed_to_propose = arg.needed_to_propose
+  CreateTokenAccount(payer=creator, account=safe, owner=dao, mint=mint)
+
+instruction join  # ce37026a71dc11a3
+  account owner: signer [signer, writable, payer]
+  account dao: Dao []
+  account member: Member [writable, init, may_exist]
+  account safe: token_account [writable]
+  account source: token_account [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg amount: u64
+  require (safe.key == dao.safe) else error 6001
+  member.dao = dao.key
+  member.owner = owner.key
+  member.tokens = (member.tokens + arg.amount):u64
+  transfer_tokens(accounts=[source, safe], authority=owner, amount=arg.amount)
+
+instruction leave  # 3bea946c6b95ad70
+  account owner: signer [signer]
+  account dao: Dao []
+  account member: Member [writable]
+  account safe: token_account [writable]
+  account target: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg amount: u64
+  require ((member.dao == dao.key) and (member.owner == owner.key)) else error 6002
+  require (safe.key == dao.safe) else error 6001
+  require (now() >= member.locked_until) else error 6003
+  member.tokens = (member.tokens - arg.amount):u64
+  transfer_tokens(accounts=[safe, target], authority=dao, amount=arg.amount)
+
+instruction propose  # 5dfd52a87621665a
+  account owner: signer [signer, writable, payer]
+  account dao: Dao [writable]
+  account member: Member []
+  account proposal: Proposal [writable, init]
+  account system_program: system_program [implicit]
+  arg link: str (at most 100 bytes)
+  arg program: Address
+  arg accounts: list[Address] (at most 16)
+  arg data: bytes (at most 400)
+  require ((member.dao == dao.key) and (member.owner == owner.key)) else error 6002
+  require (member.tokens >= dao.needed_to_propose) else error 6004
+  proposal.dao = dao.key
+  proposal.number = dao.proposals
+  proposal.link = arg.link
+  proposal.program = arg.program
+  proposal.accounts = arg.accounts
+  proposal.data = arg.data
+  proposal.ends_at = (now() + dao.voting_time):i64
+  dao.proposals = (dao.proposals + 1u64):u64
+
+instruction vote  # e36e9b17887eac19
+  account owner: signer [signer, writable, payer]
+  account member: Member [writable]
+  account proposal: Proposal [writable]
+  account ballot: Ballot [writable, init]
+  account system_program: system_program [implicit]
+  arg is_yes: bool
+  require (member.owner == owner.key) else error 6002
+  require (proposal.dao == member.dao) else error 6005
+  require (now() < proposal.ends_at) else error 6006
+  ballot.proposal = proposal.key
+  ballot.member = member.key
+  if arg.is_yes:
+    proposal.yes = (proposal.yes + member.tokens):u64
+  else:
+    proposal.no = (proposal.no + member.tokens):u64
+  member.locked_until = max(member.locked_until, proposal.ends_at)
+
+instruction execute  # 82ddf29a0dc1bd1d
+  account dao: Dao []
+  account proposal: Proposal [writable]
+  account treasury: wallet []
+  account program: program []
+  rest accounts
+  require (proposal.dao == dao.key) else error 6005
+  require (not proposal.is_done) else error 6007
+  require (now() >= (proposal.ends_at + dao.delay):i64) else error 6008
+  require ((proposal.yes > proposal.no) and (proposal.yes >= dao.quorum)) else error 6009
+  require (program.key == proposal.program) else error 6010
+  require (rest_length() == Length(value=proposal.accounts)) else error 6011
+  for i: u64 in 0u64..rest_length():
+    let account given = accounts[i]
+    require (given.key == proposal.accounts[i]) else error 6012
+  proposal.is_done = True
+  Invoke(program=program, accounts=[], rest=accounts, data=[[proposal.data, True]], authority=treasury with seeds ['treasury', dao.key])
+
+errors
+  6000: 'wrong rules'
+  6001: 'wrong safe'
+  6002: 'not your membership'
+  6003: 'your tokens vote until then'
+  6004: 'not enough tokens'
+  6005: 'proposal of another DAO'
+  6006: 'the vote is over'
+  6007: 'done already'
+  6008: 'too early'
+  6009: 'not accepted'
+  6010: 'wrong program'
+  6011: 'wrong number of accounts'
+  6012: 'wrong account'

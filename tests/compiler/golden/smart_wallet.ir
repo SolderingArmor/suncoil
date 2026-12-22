@@ -1,0 +1,112 @@
+program smart_wallet
+
+account SmartWallet  # 203 bytes, PDA
+  seeds (b'wallet', self.first_owner)
+  [0..8] discriminator
+  [8..40] first_owner: Address
+  [40..72] owner: Address
+  [72..104] guardian: Address
+  [104..112] messages: u64
+  [112..] app: Address | None
+  [after] app_limit: u64
+  [after] app_until: i64
+  [after] next_owner: Address | None
+  [after] next_owner_from: i64
+  [after] bump: u8  # implicit
+
+method SmartWallet.use_message
+  account self: SmartWallet [writable]
+  arg is_signed: bool
+  arg valid_until: i64
+  require arg.is_signed else error 6000
+  require (now() <= arg.valid_until) else error 6001
+  self.messages = (self.messages + 1u64):u64
+
+instruction create  # 181ec828051c0777
+  account payer: signer [signer, writable, payer]
+  account wallet: SmartWallet [writable, init]
+  account system_program: system_program [implicit]
+  arg first_owner: Address
+  arg guardian: Address
+  wallet.first_owner = arg.first_owner
+  wallet.owner = arg.first_owner
+  wallet.guardian = arg.guardian
+
+instruction send  # 66fb14bb414b0c45
+  account sender: signer [signer, writable]
+  account wallet: SmartWallet [writable]
+  account target: wallet [writable]
+  account transaction: transaction [at Sysvar1nstructions1111111111111111111111111]
+  arg amount: u64
+  arg fee: u64
+  arg valid_until: i64
+  let check: u64 = transaction.at((transaction.current_index():u64 - 1u64):u64):u64
+  let is_signed: bool = InstructionVerifies(account=transaction, index=check, signer=wallet.owner, message=[1u8, wallet.key, wallet.messages, target.key, arg.amount, arg.fee, arg.valid_until])
+  wallet.use_message(is_signed, arg.valid_until)
+  TransferLamports(source=wallet, target=target, amount=arg.amount)
+  TransferLamports(source=wallet, target=sender, amount=arg.fee)
+
+instruction allow_app  # 17bf683917bbab77
+  account sender: signer [signer, writable]
+  account wallet: SmartWallet [writable]
+  account transaction: transaction [at Sysvar1nstructions1111111111111111111111111]
+  arg app: Address
+  arg limit: u64
+  arg app_until: i64
+  arg fee: u64
+  arg valid_until: i64
+  let check: u64 = transaction.at((transaction.current_index():u64 - 1u64):u64):u64
+  let is_signed: bool = InstructionVerifies(account=transaction, index=check, signer=wallet.owner, message=[2u8, wallet.key, wallet.messages, arg.app, arg.limit, arg.app_until, arg.fee, arg.valid_until])
+  wallet.use_message(is_signed, arg.valid_until)
+  wallet.app = Some(value=arg.app)
+  wallet.app_limit = arg.limit
+  wallet.app_until = arg.app_until
+  TransferLamports(source=wallet, target=sender, amount=arg.fee)
+
+instruction send_as_app  # 2b2ed4e3b53ea05f
+  account app: signer [signer]
+  account wallet: SmartWallet [writable]
+  account target: wallet [writable]
+  arg amount: u64
+  require (wallet.app == Some(value=app.key)) else error 6002
+  require (now() <= wallet.app_until) else error 6003
+  require (arg.amount <= wallet.app_limit) else error 6004
+  wallet.app_limit = (wallet.app_limit - arg.amount):u64
+  TransferLamports(source=wallet, target=target, amount=arg.amount)
+
+instruction start_recovery  # a1ecfa3798171c1e
+  account guardian: signer [signer]
+  account wallet: SmartWallet [writable]
+  arg next_owner: Address
+  require (wallet.guardian == guardian.key) else error 6005
+  wallet.next_owner = Some(value=arg.next_owner)
+  wallet.next_owner_from = (now() + 259200i64):i64
+
+instruction stop_recovery  # 849b9e2f31c7b3ed
+  account sender: signer [signer]
+  account wallet: SmartWallet [writable]
+  account transaction: transaction [at Sysvar1nstructions1111111111111111111111111]
+  arg valid_until: i64
+  let check: u64 = transaction.at((transaction.current_index():u64 - 1u64):u64):u64
+  let is_signed: bool = InstructionVerifies(account=transaction, index=check, signer=wallet.owner, message=[3u8, wallet.key, wallet.messages, arg.valid_until])
+  wallet.use_message(is_signed, arg.valid_until)
+  wallet.next_owner = None
+
+instruction finish_recovery  # 33e9d8b4d323fcba
+  account wallet: SmartWallet [writable]
+  if IsNone(value=wallet.next_owner):
+    raise error 6006
+  require (now() >= wallet.next_owner_from) else error 6007
+  wallet.owner = Unwrap(value=wallet.next_owner)
+  wallet.next_owner = None
+  wallet.app = None
+
+errors
+  6000: 'the owner did not sign this'
+  6001: 'this message is too old'
+  6002: 'not the app of this wallet'
+  6003: 'the time of this app is over'
+  6004: 'more than the app may send'
+  6005: 'not the guardian'
+  6006: 'no recovery has started'
+  6007: 'too early'

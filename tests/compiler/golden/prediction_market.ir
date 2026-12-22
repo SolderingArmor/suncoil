@@ -1,0 +1,135 @@
+program prediction_market
+
+enum Answer: OPEN, YES, NO, UNKNOWN
+
+account Market  # 390 bytes, PDA
+  seeds (b'market', self.judge, self.id)
+  [0..8] discriminator
+  [8..40] judge: Address
+  [40..48] id: u64
+  [48..] question: str (at most 200 bytes)
+  [after] coin: Address
+  [after] safe: Address
+  [after] yes: Address
+  [after] no: Address
+  [after] ends_at: i64
+  [after] answer: Answer
+  [after] bump: u8  # implicit
+
+instruction open_market  # 74137b4bd9f4452c
+  account judge: signer [signer, writable, payer]
+  account market: Market [writable, init]
+  account coin: mint []
+  account safe: any [writable]
+  account yes: any [writable]
+  account no: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  arg id: u64
+  arg question: str (at most 200 bytes)
+  arg ends_at: i64
+  require (arg.ends_at > now()) else error 6000
+  market.judge = judge.key
+  market.id = arg.id
+  market.question = arg.question
+  market.coin = coin.key
+  market.safe = safe.key
+  market.yes = yes.key
+  market.no = no.key
+  market.ends_at = arg.ends_at
+  CreateTokenAccount(payer=judge, account=safe, owner=market, mint=coin)
+  CreateMint(payer=judge, mint=yes with seeds ['yes', market.key], authority=market.key, decimals=coin.decimals, metadata=['Yes', 'YES', ''])
+  CreateMint(payer=judge, mint=no with seeds ['no', market.key], authority=market.key, decimals=coin.decimals, metadata=['No', 'NO', ''])
+
+instruction buy_pairs  # 6757a2aa3e9026ab
+  account buyer: signer [signer, writable, payer]
+  account market: Market []
+  account safe: token_account [writable]
+  account source: token_account [writable]
+  account yes: mint [writable]
+  account no: mint [writable]
+  account my_yes: any [writable]
+  account my_no: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  arg amount: u64
+  require ((safe.key == market.safe) and (yes.key == market.yes) and (no.key == market.no)) else error 6001
+  require ((market.answer == Answer.OPEN) and (now() < market.ends_at)) else error 6002
+  CreateTokenAccount(payer=buyer, account=my_yes, owner=buyer, mint=yes)
+  CreateTokenAccount(payer=buyer, account=my_no, owner=buyer, mint=no)
+  transfer_tokens(accounts=[source, safe], authority=buyer, amount=arg.amount)
+  mint_tokens(accounts=[yes, my_yes], authority=market, amount=arg.amount)
+  mint_tokens(accounts=[no, my_no], authority=market, amount=arg.amount)
+
+instruction sell_pairs  # e4e51ee19f3f1416
+  account seller: signer [signer]
+  account market: Market []
+  account safe: token_account [writable]
+  account target: token_account [writable]
+  account yes: mint [writable]
+  account no: mint [writable]
+  account my_yes: token_account [writable]
+  account my_no: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg amount: u64
+  require ((safe.key == market.safe) and (yes.key == market.yes) and (no.key == market.no)) else error 6001
+  burn_tokens(accounts=[my_yes, yes], authority=seller, amount=arg.amount)
+  burn_tokens(accounts=[my_no, no], authority=seller, amount=arg.amount)
+  transfer_tokens(accounts=[safe, target], authority=market, amount=arg.amount)
+
+instruction decide  # 7b7db87df92b710f
+  account judge: signer [signer]
+  account market: Market [writable]
+  arg answer: Answer
+  require (market.judge == judge.key) else error 6003
+  require (now() >= market.ends_at) else error 6004
+  require (market.answer == Answer.OPEN) else error 6005
+  require (arg.answer != Answer.OPEN) else error 6006
+  market.answer = arg.answer
+
+instruction give_up  # 4b9c52d5de0da106
+  account market: Market [writable]
+  require (market.answer == Answer.OPEN) else error 6005
+  require (now() >= (market.ends_at + 604800i64):i64) else error 6007
+  market.answer = Answer.UNKNOWN
+
+instruction redeem  # b80c569546c461e1
+  account owner: signer [signer]
+  account market: Market []
+  account safe: token_account [writable]
+  account target: token_account [writable]
+  account token: mint [writable]
+  account tokens: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg amount: u64
+  returns u64
+  require (safe.key == market.safe) else error 6001
+  require ((token.key == market.yes) or (token.key == market.no)) else error 6008
+  require (market.answer != Answer.OPEN) else error 6009
+  let coins: u64 = 0u64
+  if (market.answer == Answer.UNKNOWN):
+    coins = (arg.amount // 2u64):u64
+  else:
+    if ((market.answer == Answer.YES) == (token.key == market.yes)):
+      coins = arg.amount
+  burn_tokens(accounts=[tokens, token], authority=owner, amount=arg.amount)
+  transfer_tokens(accounts=[safe, target], authority=market, amount=coins)
+  return coins
+
+errors
+  6000: 'the end must be in the future'
+  6001: 'accounts of another market'
+  6002: 'the market is closed'
+  6003: 'only the judge'
+  6004: 'too early'
+  6005: 'decided already'
+  6006: 'this is not an answer'
+  6007: 'the judge still has time'
+  6008: 'tokens of another market'
+  6009: 'there is no answer yet'

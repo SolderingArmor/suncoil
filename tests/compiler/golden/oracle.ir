@@ -1,0 +1,97 @@
+program oracle
+
+struct Report
+  reporter: Address
+  price: u64
+  reported_at: i64
+
+event Reported
+  feed: Address
+  reporter: Address
+  price: u64
+
+account Feed  # 810 bytes, PDA
+  seeds (b'feed', self.admin, self.name)
+  [0..8] discriminator
+  [8..40] admin: Address
+  [40..] name: str (at most 32 bytes)
+  [after] max_age: i64
+  [after] needed: u8
+  [after] reports: list[Report] (at most 15)
+  [after] bump: u8  # implicit
+
+method Feed.position_of
+  account self: Feed []
+  arg reporter: Address
+  returns u64
+  for i, report: Report in self.reports:
+    if (report.reporter == arg.reporter):
+      return i
+  raise error 6000
+
+method Feed.fresh_prices
+  account self: Feed []
+  returns list[u64] (at most 15)
+  let prices: list[u64] (at most 15) = []
+  for report: Report in self.reports:
+    if ((report.price == 0u64) or ((now() - report.reported_at):i64 > self.max_age)):
+      Continue()
+    let position: u64 = 0u64
+    while ((position < Length(value=prices)) and (prices[position] < report.price)):
+      position = (position + 1u64):u64
+    Insert(items=prices, index=position, value=report.price)
+  return prices
+
+instruction create_feed  # ad565f5e0dc143b4
+  account admin: signer [signer, writable, payer]
+  account feed: Feed [writable, init]
+  account system_program: system_program [implicit]
+  arg name: str (at most 32 bytes)
+  arg max_age: i64
+  arg needed: u8
+  require ((arg.max_age > 0i64) and (arg.needed > 0u8)) else error 6001
+  feed.admin = admin.key
+  feed.name = arg.name
+  feed.max_age = arg.max_age
+  feed.needed = arg.needed
+
+instruction add_reporter  # 9e990c06d929fc9d
+  account admin: signer [signer]
+  account feed: Feed [writable]
+  arg reporter: Address
+  require (feed.admin == admin.key) else error 6002
+  for report: Report in feed.reports:
+    require (report.reporter != arg.reporter) else error 6003
+  Append(items=feed.reports, value=Report(reporter=arg.reporter, price=0u64, reported_at=0i64))
+
+instruction remove_reporter  # a5e58cd228181b22
+  account admin: signer [signer]
+  account feed: Feed [writable]
+  arg reporter: Address
+  require (feed.admin == admin.key) else error 6002
+  Pop(items=feed.reports, index=feed.position_of(arg.reporter):u64)
+
+instruction report  # 6079f554b22d305b
+  account reporter: signer [signer]
+  account feed: Feed [writable]
+  arg price: u64
+  require (arg.price > 0u64) else error 6004
+  let position: u64 = feed.position_of(reporter.key):u64
+  feed.reports[position].price = arg.price
+  feed.reports[position].reported_at = now()
+  emit Reported(feed.key, reporter.key, arg.price)
+
+instruction price  # 8155efe53de1da14
+  account feed: Feed []
+  returns u64
+  let prices: list[u64] (at most 15) = feed.fresh_prices():list[u64] (at most 15)
+  require (Length(value=prices) >= u64(feed.needed)) else error 6005
+  return prices[((Length(value=prices) - 1u64):u64 // 2u64):u64]
+
+errors
+  6000: 'not a reporter of this feed'
+  6001: 'both limits must be more than 0'
+  6002: 'only the admin'
+  6003: 'is a reporter already'
+  6004: 'a price cannot be 0'
+  6005: 'not enough fresh prices'

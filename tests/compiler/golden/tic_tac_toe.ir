@@ -1,0 +1,120 @@
+program tic_tac_toe
+
+constant LINES = [[0u8, 1u8, 2u8], [3u8, 4u8, 5u8], [6u8, 7u8, 8u8], [0u8, 3u8, 6u8], [1u8, 4u8, 7u8], [2u8, 5u8, 8u8], [0u8, 4u8, 8u8], [2u8, 4u8, 6u8]]
+
+enum Mark: NONE, X, O
+
+enum Result: WAITING, RUNNING, X_WON, O_WON, DRAW
+
+account Game  # 108 bytes, PDA
+  seeds (b'game', self.host, self.id)
+  [0..8] discriminator
+  [8..40] host: Address
+  [40..48] id: u64
+  [48..80] guest: Address
+  [80..88] stake: u64
+  [88..97] board: list[Mark] (exactly 9)
+  [97..98] moves: u8
+  [98..99] result: Result
+  [99..107] move_until: i64
+  [107..108] bump: u8  # implicit
+
+method Game.turn
+  account self: Game []
+  returns Mark
+  return (Mark.X if ((self.moves % 2u8):u8 == 0u8) else Mark.O)
+
+method Game.has_won
+  account self: Game []
+  arg mark: Mark
+  returns bool
+  for line: list[u8] (exactly 3) in LINES:
+    if ((self.board[u64(line[0u64])] == arg.mark) and (self.board[u64(line[1u64])] == arg.mark) and (self.board[u64(line[2u64])] == arg.mark)):
+      return True
+  return False
+
+instruction open_game  # 304d38a0419075e7
+  account host: signer [signer, writable, payer]
+  account game: Game [writable, init]
+  account system_program: system_program [implicit]
+  arg id: u64
+  arg stake: u64
+  game.host = host.key
+  game.id = arg.id
+  game.stake = arg.stake
+  TransferLamports(source=host, target=game, amount=arg.stake)
+
+instruction join  # ce37026a71dc11a3
+  account guest: signer [signer, writable]
+  account game: Game [writable]
+  account system_program: system_program [implicit]
+  require (game.result == Result.WAITING) else error 6000
+  require (guest.key != game.host) else error 6001
+  game.guest = guest.key
+  game.result = Result.RUNNING
+  game.move_until = (now() + 3600i64):i64
+  TransferLamports(source=guest, target=game, amount=game.stake)
+
+instruction play  # d59dc18ee438f896
+  account player: signer [signer]
+  account game: Game [writable]
+  arg position: u8
+  require (game.result == Result.RUNNING) else error 6002
+  require (now() <= game.move_until) else error 6003
+  let mark: Mark = game.turn():Mark
+  require (player.key == (game.host if (mark == Mark.X) else game.guest)) else error 6004
+  require (arg.position < 9u8) else error 6005
+  require (game.board[u64(arg.position)] == Mark.NONE) else error 6006
+  game.board[u64(arg.position)] = mark
+  game.moves = (game.moves + 1u8):u8
+  game.move_until = (now() + 3600i64):i64
+  if game.has_won(mark):bool:
+    game.result = (Result.X_WON if (mark == Mark.X) else Result.O_WON)
+  else:
+    if (game.moves == 9u8):
+      game.result = Result.DRAW
+
+instruction call_time  # b2030f9b086fdc88
+  account game: Game [writable]
+  require (game.result == Result.RUNNING) else error 6002
+  require (now() > game.move_until) else error 6007
+  game.result = (Result.O_WON if (game.turn():Mark == Mark.X) else Result.X_WON)
+
+instruction pay_out  # 7a070e7747bca622
+  account game: Game [writable]
+  account host: wallet [writable]
+  account guest: wallet [writable]
+  require ((host.key == game.host) and (guest.key == game.guest)) else error 6008
+  if (game.result == Result.X_WON):
+    TransferLamports(source=game, target=host, amount=(2u64 * game.stake):u64)
+  else:
+    if (game.result == Result.O_WON):
+      TransferLamports(source=game, target=guest, amount=(2u64 * game.stake):u64)
+    else:
+      if (game.result == Result.DRAW):
+        TransferLamports(source=game, target=host, amount=game.stake)
+        TransferLamports(source=game, target=guest, amount=game.stake)
+      else:
+        raise error 6009
+  CloseAccount(account=game, target=host)
+
+instruction cancel  # e8dbdf29dbecdcbe
+  account host: signer [signer, writable]
+  account game: Game [writable]
+  require (game.host == host.key) else error 6010
+  require (game.result == Result.WAITING) else error 6011
+  CloseAccount(account=game, target=host)
+
+errors
+  6000: 'somebody is playing already'
+  6001: 'find somebody else to play with'
+  6002: 'this game is not running'
+  6003: 'too late'
+  6004: 'not your turn'
+  6005: 'the board has 9 fields'
+  6006: 'this field is taken'
+  6007: 'there is still time'
+  6008: 'wrong players'
+  6009: 'the game is not over'
+  6010: 'not your game'
+  6011: 'the game has begun'

@@ -1,0 +1,228 @@
+program perpetuals
+
+account Market  # 193 bytes, PDA
+  seeds (b'market', self.admin, self.coin, self.feed)
+  [0..8] discriminator
+  [8..40] admin: Address
+  [40..72] coin: Address
+  [72..104] safe: Address
+  [104..136] feed: Address
+  [136..144] rate: u64
+  [144..152] pool: u64
+  [152..160] longs: u64
+  [160..168] shorts: u64
+  [168..184] funding: i128
+  [184..192] updated_at: i64
+  [192..193] bump: u8  # implicit
+
+account Position  # 113 bytes, PDA
+  seeds (b'position', self.market, self.trader)
+  [0..8] discriminator
+  [8..40] market: Address
+  [40..72] trader: Address
+  [72..80] size: i64
+  [80..88] price: u64
+  [88..96] margin: u64
+  [96..112] funding: i128
+  [112..113] bump: u8  # implicit
+
+method Market.update
+  account self: Market [writable]
+  arg price: u64
+  let passed: i128 = i128((now() - self.updated_at):i64)
+  self.updated_at = now()
+  let both: i128 = (i128(self.longs) + i128(self.shorts)):i128
+  if (both > 0i128):
+    let difference: i128 = (i128(self.longs) - i128(self.shorts)):i128
+    let rate: i128 = ((i128(self.rate) * difference):i128 // both):i128
+    self.funding = (self.funding + (((i128(arg.price) * rate):i128 * passed):i128 // 1000000000i128):i128):i128
+
+method Market.add
+  account self: Market [writable]
+  arg size: i64
+  if (arg.size > 0i64):
+    self.longs = (self.longs + u64(arg.size)):u64
+  else:
+    self.shorts = (self.shorts + u64((-arg.size))):u64
+
+method Market.check_pool
+  account self: Market []
+  arg price: u64
+  let at_risk: i128 = ((i128(max(self.longs, self.shorts)) * i128(arg.price)):i128 // 1000000000i128):i128
+  require (at_risk <= i128(self.pool)) else error 6001
+
+method Market.subtract
+  account self: Market [writable]
+  arg size: i64
+  if (arg.size > 0i64):
+    self.longs = (self.longs - u64(arg.size)):u64
+  else:
+    self.shorts = (self.shorts - u64((-arg.size))):u64
+
+method Position.value
+  account self: Position []
+  arg price: u64
+  returns i128
+  return ((i128(abs(self.size)) * i128(arg.price)):i128 // 1000000000i128):i128
+
+method Position.worth
+  account self: Position []
+  arg price: u64
+  arg funding: i128
+  returns i128
+  let gain: i128 = (i128(self.size) * (i128(arg.price) - i128(self.price)):i128):i128
+  let paid: i128 = (i128(self.size) * (arg.funding - self.funding):i128):i128
+  return (i128(self.margin) + ((gain - paid):i128 // 1000000000i128):i128):i128
+
+function price_of
+  account oracle: program []
+  account feed: any []
+  account market: Market []
+  returns u64
+  require (feed.key == market.feed) else error 6000
+  Invoke(program=oracle, accounts=[[feed, False, False]], data=[[b'\x81U\xef\xe5=\xe1\xda\x14', False]])
+  return ReturnedValue(program=oracle)
+
+instruction create_market  # 67e261ebc8bcfbfe
+  account admin: signer [signer, writable, payer]
+  account market: Market [writable, init]
+  account coin: mint []
+  account feed: any []
+  account safe: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  arg rate: u64
+  require (i128(arg.rate) <= 11574i128) else error 6002
+  market.admin = admin.key
+  market.coin = coin.key
+  market.feed = feed.key
+  market.safe = safe.key
+  market.rate = arg.rate
+  market.updated_at = now()
+  CreateTokenAccount(payer=admin, account=safe, owner=market, mint=coin)
+
+instruction add_to_pool  # 8ac0d9ba287c8ccb
+  account admin: signer [signer]
+  account market: Market [writable]
+  account safe: token_account [writable]
+  account source: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg amount: u64
+  require (market.admin == admin.key) else error 6003
+  require (safe.key == market.safe) else error 6004
+  market.pool = (market.pool + arg.amount):u64
+  transfer_tokens(accounts=[source, safe], authority=admin, amount=arg.amount)
+
+instruction take_from_pool  # 6aacaf82ab30698c
+  account admin: signer [signer]
+  account market: Market [writable]
+  account safe: token_account [writable]
+  account target: token_account [writable]
+  account feed: any []
+  account oracle: program [at 7wzPJoUZCdZbCNkgxFrvfHJuzL8pRGFCMGiqEsnjJAJT]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg amount: u64
+  require (market.admin == admin.key) else error 6003
+  require (safe.key == market.safe) else error 6004
+  market.pool = (market.pool - arg.amount):u64
+  market.check_pool(price_of(oracle, feed, market):u64)
+  transfer_tokens(accounts=[safe, target], authority=market, amount=arg.amount)
+
+instruction open_position  # 87802f4d0f98f031
+  account trader: signer [signer, writable, payer]
+  account market: Market [writable]
+  account position: Position [writable, init]
+  account safe: token_account [writable]
+  account source: token_account [writable]
+  account feed: any []
+  account oracle: program [at 7wzPJoUZCdZbCNkgxFrvfHJuzL8pRGFCMGiqEsnjJAJT]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg size: i64
+  arg margin: u64
+  arg worst_price: u64
+  require (safe.key == market.safe) else error 6004
+  require (arg.size != 0i64) else error 6005
+  let price: u64 = price_of(oracle, feed, market):u64
+  require ((price <= arg.worst_price) if (arg.size > 0i64) else (price >= arg.worst_price)) else error 6006
+  market.update(price)
+  market.add(arg.size)
+  position.market = market.key
+  position.trader = trader.key
+  position.size = arg.size
+  position.price = price
+  position.margin = arg.margin
+  position.funding = market.funding
+  let value: i128 = position.value(price):i128
+  require ((value > 0i128) and (value <= (i128(arg.margin) * 10i128):i128)) else error 6007
+  market.check_pool(price)
+  transfer_tokens(accounts=[source, safe], authority=trader, amount=arg.margin)
+
+instruction close_position  # 7b86510031446262
+  account trader: signer [signer, writable]
+  account market: Market [writable]
+  account position: Position [writable]
+  account safe: token_account [writable]
+  account target: token_account [writable]
+  account feed: any []
+  account oracle: program [at 7wzPJoUZCdZbCNkgxFrvfHJuzL8pRGFCMGiqEsnjJAJT]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg at_least: u64
+  returns u64
+  require ((position.market == market.key) and (position.trader == trader.key)) else error 6008
+  require (safe.key == market.safe) else error 6004
+  let price: u64 = price_of(oracle, feed, market):u64
+  market.update(price)
+  market.subtract(position.size)
+  let all_coins: u64 = (market.pool + position.margin):u64
+  let amount: u64 = u64(min(max(position.worth(price, market.funding):i128, 0i128), i128(all_coins)))
+  require (amount >= arg.at_least) else error 6006
+  market.pool = (all_coins - amount):u64
+  transfer_tokens(accounts=[safe, target], authority=market, amount=amount)
+  CloseAccount(account=position, target=trader)
+  return amount
+
+instruction liquidate  # dfb3e27d302e274a
+  account market: Market [writable]
+  account position: Position [writable]
+  account trader: wallet [writable]
+  account safe: token_account [writable]
+  account target: token_account [writable]
+  account feed: any []
+  account oracle: program [at 7wzPJoUZCdZbCNkgxFrvfHJuzL8pRGFCMGiqEsnjJAJT]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  returns u64
+  require ((position.market == market.key) and (position.trader == trader.key)) else error 6009
+  require (safe.key == market.safe) else error 6004
+  let price: u64 = price_of(oracle, feed, market):u64
+  market.update(price)
+  market.subtract(position.size)
+  let value: i128 = position.value(price):i128
+  let worth: i128 = position.worth(price, market.funding):i128
+  require ((worth * 50i128):i128 < value) else error 6010
+  let all_coins: u64 = (market.pool + position.margin):u64
+  let reward: u64 = u64(min((value // 200i128):i128, i128(position.margin)))
+  market.pool = (all_coins - reward):u64
+  transfer_tokens(accounts=[safe, target], authority=market, amount=reward)
+  CloseAccount(account=position, target=trader)
+  return reward
+
+errors
+  6000: 'wrong price feed'
+  6001: 'the pool is too small for this'
+  6002: 'at most the whole value in a day'
+  6003: 'only the admin'
+  6004: 'wrong safe'
+  6005: 'a position cannot be empty'
+  6006: 'the price has changed'
+  6007: 'more margin is needed'
+  6008: 'not your position'
+  6009: 'wrong position'
+  6010: 'this position has enough margin'

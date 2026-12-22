@@ -26,6 +26,16 @@ have not been audited.
 | [nft_market](nft_market.py) | sells NFTs, at a fixed or falling price | royalties, `list[Mut[AnyAccount]]` |
 | [nft_auction](nft_auction.py) | the highest bid wins | refunds that nobody can block |
 | [flash_loan](flash_loan.py) | loans that last one transaction | `Transaction`: looking at other instructions |
+| [tic_tac_toe](tic_tac_toe.py) | a game for money, with a time limit | constant lists, `is` with an Enum |
+| [subscriptions](subscriptions.py) | monthly payments that the customer can stop | `approve_tokens`, a PDA that may take tokens |
+| [staking](staking.py) | rewards for locked tokens, by time and share | rewards per token, rounding |
+| [prediction_market](prediction_market.py) | bets on an answer; the winners share | deadlines, a judge, money back |
+| [lottery](lottery.py) | a draw that nobody can influence | hidden numbers, block hashes, `from_bytes` |
+| [smart_wallet](smart_wallet.py) | a wallet for people without SOL | signed messages, keys with a limit, recovery |
+| [dao](dao.py) | token holders decide what a treasury does | votes, locked tokens, delays |
+| [oracle](oracle.py) | a price from several reporters | medians, old values, returned values |
+| [lending](lending.py) | loans against collateral | calling another program (the oracle), interest, liquidation |
+| [perpetuals](perpetuals.py) | bets on a price with borrowed size | negative numbers, `i128`, funding |
 
 From easy to hard, roughly in this order.
 Short snippets for single tasks are in the [cookbook](../docs/COOKBOOK.md).

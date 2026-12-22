@@ -1,0 +1,138 @@
+program staking
+
+account Pool  # 225 bytes, PDA
+  seeds (b'pool', self.admin, self.stake_mint, self.reward_mint)
+  [0..8] discriminator
+  [8..40] admin: Address
+  [40..72] stake_mint: Address
+  [72..104] reward_mint: Address
+  [104..136] staked_in: Address
+  [136..168] rewards_in: Address
+  [168..176] staked: u64
+  [176..192] rate: u128
+  [192..200] ends_at: i64
+  [200..208] updated_at: i64
+  [208..224] per_token: u128
+  [224..225] bump: u8  # implicit
+
+account Stake  # 105 bytes, PDA
+  seeds (b'stake', self.pool, self.owner)
+  [0..8] discriminator
+  [8..40] pool: Address
+  [40..72] owner: Address
+  [72..80] amount: u64
+  [80..96] per_token: u128
+  [96..104] earned: u64
+  [104..105] bump: u8  # implicit
+
+method Pool.update
+  account self: Pool [writable]
+  let until: i64 = min(now(), self.ends_at)
+  if ((until > self.updated_at) and (self.staked > 0u64)):
+    let added: u128 = ((self.rate * u128((until - self.updated_at):i64)):u128 // u128(self.staked)):u128
+    self.per_token = wrapping_add(self.per_token, added)
+  self.updated_at = max(self.updated_at, until)
+
+method Stake.update
+  account self: Stake [writable]
+  arg per_token: u128
+  self.earned = (self.earned + u64(mul_div(u128(self.amount), wrapping_sub(arg.per_token, self.per_token), 18446744073709551616u128))):u64
+  self.per_token = arg.per_token
+
+instruction create  # 181ec828051c0777
+  account admin: signer [signer, writable, payer]
+  account pool: Pool [writable, init]
+  account stake_mint: mint []
+  account reward_mint: mint []
+  account staked_in: any [writable]
+  account rewards_in: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  require (stake_mint.key != reward_mint.key) else error 6000
+  pool.admin = admin.key
+  pool.stake_mint = stake_mint.key
+  pool.reward_mint = reward_mint.key
+  pool.staked_in = staked_in.key
+  pool.rewards_in = rewards_in.key
+  CreateTokenAccount(payer=admin, account=staked_in, owner=pool, mint=stake_mint)
+  CreateTokenAccount(payer=admin, account=rewards_in, owner=pool, mint=reward_mint)
+
+instruction fund  # dabc6fdd9871ae07
+  account admin: signer [signer]
+  account pool: Pool [writable]
+  account rewards_in: token_account [writable]
+  account source: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg amount: u64
+  require (pool.admin == admin.key) else error 6001
+  require (rewards_in.key == pool.rewards_in) else error 6002
+  pool.update()
+  let left: u128 = (pool.rate * u128(max((pool.ends_at - now()):i64, 0i64))):u128
+  pool.rate = ((left + (u128(arg.amount) * 18446744073709551616u128):u128):u128 // 604800u128):u128
+  pool.updated_at = now()
+  pool.ends_at = (now() + 604800i64):i64
+  transfer_tokens(accounts=[source, rewards_in], authority=admin, amount=arg.amount)
+
+instruction stake  # ceb0ca12c8d1b36c
+  account owner: signer [signer, writable, payer]
+  account pool: Pool [writable]
+  account position: Stake [writable, init, may_exist]
+  account staked_in: token_account [writable]
+  account source: token_account [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg amount: u64
+  require (staked_in.key == pool.staked_in) else error 6003
+  pool.update()
+  position.pool = pool.key
+  position.owner = owner.key
+  position.update(pool.per_token)
+  position.amount = (position.amount + arg.amount):u64
+  pool.staked = (pool.staked + arg.amount):u64
+  transfer_tokens(accounts=[source, staked_in], authority=owner, amount=arg.amount)
+
+instruction unstake  # 5a5f6b2acd7c32e1
+  account owner: signer [signer]
+  account pool: Pool [writable]
+  account position: Stake [writable]
+  account staked_in: token_account [writable]
+  account target: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg amount: u64
+  require ((position.pool == pool.key) and (position.owner == owner.key)) else error 6004
+  require (staked_in.key == pool.staked_in) else error 6003
+  pool.update()
+  position.update(pool.per_token)
+  position.amount = (position.amount - arg.amount):u64
+  pool.staked = (pool.staked - arg.amount):u64
+  transfer_tokens(accounts=[staked_in, target], authority=pool, amount=arg.amount)
+
+instruction claim  # 3ec6d6c1d59f6cd2
+  account owner: signer [signer]
+  account pool: Pool [writable]
+  account position: Stake [writable]
+  account rewards_in: token_account [writable]
+  account target: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  returns u64
+  require ((position.pool == pool.key) and (position.owner == owner.key)) else error 6004
+  require (rewards_in.key == pool.rewards_in) else error 6002
+  pool.update()
+  position.update(pool.per_token)
+  let amount: u64 = position.earned
+  position.earned = 0u64
+  transfer_tokens(accounts=[rewards_in, target], authority=pool, amount=amount)
+  return amount
+
+errors
+  6000: 'two different tokens are needed'
+  6001: 'only the admin'
+  6002: 'wrong account for rewards'
+  6003: 'wrong account for stakes'
+  6004: 'not your stake'

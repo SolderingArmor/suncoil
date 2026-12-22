@@ -258,7 +258,7 @@ In Python: `hashlib.sha256(player.address + bytes([choice]) + salt).digest()`.
 
 **Random numbers:** the time or the last block are not random, because
 others can influence or predict them. Use a scheme like this one, or an
-oracle made for it.
+oracle made for it. For many players, see [lottery.py](../examples/lottery.py).
 
 ## Only holders of a token
 

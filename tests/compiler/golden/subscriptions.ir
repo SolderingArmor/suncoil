@@ -1,0 +1,116 @@
+program subscriptions
+
+event Paid
+  plan: Address
+  customer: Address
+  amount: u64
+  paid_until: i64
+
+account Plan  # 158 bytes, PDA
+  seeds (b'plan', self.merchant, self.name)
+  [0..8] discriminator
+  [8..40] merchant: Address
+  [40..] name: str (at most 32 bytes)
+  [after] mint: Address
+  [after] paid_to: Address
+  [after] price: u64
+  [after] period: i64
+  [after] is_open: bool
+  [after] bump: u8  # implicit
+
+account Subscription  # 113 bytes, PDA
+  seeds (b'subscription', self.plan, self.customer)
+  [0..8] discriminator
+  [8..40] plan: Address
+  [40..72] customer: Address
+  [72..104] tokens: Address
+  [104..112] next_payment: i64
+  [112..113] bump: u8  # implicit
+
+function puller_of
+  arg customer: Address
+  returns Address
+  return FindAddress(seeds=['puller', arg.customer])
+
+instruction create_plan  # 4d2b8dfed47629ba
+  account merchant: signer [signer, writable, payer]
+  account plan: Plan [writable, init]
+  account paid_to: token_account []
+  account system_program: system_program [implicit]
+  arg name: str (at most 32 bytes)
+  arg price: u64
+  arg period: i64
+  require ((arg.price > 0u64) and (arg.period >= 3600i64)) else error 6000
+  require (paid_to.owner == merchant.key) else error 6001
+  plan.merchant = merchant.key
+  plan.name = arg.name
+  plan.mint = paid_to.mint
+  plan.paid_to = paid_to.key
+  plan.price = arg.price
+  plan.period = arg.period
+  plan.is_open = True
+
+instruction close_plan  # 2d89b8dca2fda108
+  account merchant: signer [signer]
+  account plan: Plan [writable]
+  require (plan.merchant == merchant.key) else error 6002
+  plan.is_open = False
+
+instruction subscribe  # fe1cbf8a9cb3b735
+  account customer: signer [signer, writable, payer]
+  account plan: Plan []
+  account subscription: Subscription [writable, init]
+  account tokens: token_account [writable]
+  account system_program: system_program [implicit]
+  require plan.is_open else error 6003
+  require ((tokens.owner == customer.key) and (tokens.mint == plan.mint)) else error 6004
+  subscription.plan = plan.key
+  subscription.customer = customer.key
+  subscription.tokens = tokens.key
+  subscription.next_payment = now()
+
+instruction allow  # 3c678c416e6d93a4
+  account customer: signer [signer]
+  account tokens: token_account [writable]
+  account puller: wallet []
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg amount: u64
+  require (tokens.owner == customer.key) else error 6005
+  require (puller.key == puller_of(customer.key):Address) else error 6006
+  approve_tokens(accounts=[tokens, puller], authority=customer, amount=arg.amount)
+
+instruction collect  # d02fc29b116252ec
+  account plan: Plan []
+  account subscription: Subscription [writable]
+  account tokens: token_account [writable]
+  account paid_to: token_account [writable]
+  account puller: wallet []
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  require (subscription.plan == plan.key) else error 6007
+  require ((tokens.key == subscription.tokens) and (paid_to.key == plan.paid_to)) else error 6008
+  require plan.is_open else error 6003
+  require (now() >= subscription.next_payment) else error 6009
+  subscription.next_payment = (now() + plan.period):i64
+  emit Paid(plan.key, subscription.customer, plan.price, subscription.next_payment)
+  transfer_tokens(accounts=[tokens, paid_to], authority=puller with seeds ['puller', subscription.customer], amount=plan.price)
+
+instruction cancel  # e8dbdf29dbecdcbe
+  account customer: signer [signer, writable]
+  account subscription: Subscription [writable]
+  require (subscription.customer == customer.key) else error 6010
+  CloseAccount(account=subscription, target=customer)
+
+errors
+  6000: 'a price, and at least an hour'
+  6001: 'not your token account'
+  6002: 'only the merchant'
+  6003: 'this plan is closed'
+  6004: 'wrong token account'
+  6005: 'not your tokens'
+  6006: 'wrong puller'
+  6007: 'subscription to another plan'
+  6008: 'wrong token accounts'
+  6009: 'not due yet'
+  6010: 'not your subscription'

@@ -1,0 +1,110 @@
+program lottery
+
+account Lottery  # 6542 bytes, PDA
+  seeds (b'lottery', self.operator, self.id)
+  [0..8] discriminator
+  [8..40] operator: Address
+  [40..48] id: u64
+  [48..80] secret_hash: bytes (exactly 32)
+  [80..88] price: u64
+  [88..96] bond: u64
+  [96..104] last_slot: u64
+  [104..] luck: bytes (exactly 32) | None
+  [after] tickets: list[Address] (at most 200)
+  [after] bump: u8  # implicit
+
+instruction open_lottery  # 3f0eb192c092c726
+  account operator: signer [signer, writable, payer]
+  account lottery: Lottery [writable, init]
+  account system_program: system_program [implicit]
+  arg id: u64
+  arg secret_hash: bytes (exactly 32)
+  arg price: u64
+  arg bond: u64
+  arg last_slot: u64
+  require (arg.price > 0u64) else error 6000
+  require (arg.last_slot > current_slot()) else error 6001
+  lottery.operator = operator.key
+  lottery.id = arg.id
+  lottery.secret_hash = arg.secret_hash
+  lottery.price = arg.price
+  lottery.bond = arg.bond
+  lottery.last_slot = arg.last_slot
+  TransferLamports(source=operator, target=lottery, amount=arg.bond)
+
+instruction buy  # 66063d1201daebea
+  account player: signer [signer, writable]
+  account lottery: Lottery [writable]
+  account system_program: system_program [implicit]
+  require (current_slot() <= lottery.last_slot) else error 6002
+  Append(items=lottery.tickets, value=player.key)
+  TransferLamports(source=player, target=lottery, amount=lottery.price)
+
+instruction find_luck  # a545861d884f56e0
+  account lottery: Lottery [writable]
+  account slot_hashes: any [at SysvarS1otHashes111111111111111111111111111]
+  require IsNone(value=lottery.luck) else error 6003
+  let count: u64 = read(slot_hashes, 0u64, u64)
+  let first: u64 = 0u64
+  let end: u64 = count
+  while (first < end):
+    let middle: u64 = ((first + end):u64 // 2u64):u64
+    if (read(slot_hashes, (8u64 + (40u64 * middle):u64):u64, u64) > lottery.last_slot):
+      first = (middle + 1u64):u64
+    else:
+      end = middle
+  require (first > 0u64) else error 6004
+  require (first < count) else error 6005
+  lottery.luck = Some(value=read(slot_hashes, ((8u64 + (40u64 * (first - 1u64):u64):u64):u64 + 8u64):u64, bytes (exactly 32)))
+
+instruction draw  # 3d283eb81fb01882
+  account lottery: Lottery [writable]
+  account operator: wallet [writable]
+  account winner: wallet [writable]
+  arg secret: bytes (exactly 32)
+  require (operator.key == lottery.operator) else error 6006
+  require (sha256(arg.secret) == lottery.secret_hash) else error 6007
+  require (current_slot() <= (lottery.last_slot + 10000u64):u64) else error 6008
+  let count: u64 = Length(value=lottery.tickets)
+  require (count > 0u64) else error 6009
+  if IsNone(value=lottery.luck):
+    raise error 6010
+  let luck: bytes (exactly 32) = Unwrap(value=lottery.luck)
+  let number: u64 = (u64.from_bytes(sha256(arg.secret, luck)[0u64:], little) % count):u64
+  require (winner.key == lottery.tickets[number]) else error 6011
+  TransferLamports(source=lottery, target=winner, amount=(lottery.price * count):u64)
+  CloseAccount(account=lottery, target=operator)
+
+instruction refund  # 0260b7fb3fd02e2e
+  account lottery: Lottery [writable]
+  account player: wallet [writable]
+  require (current_slot() > (lottery.last_slot + 10000u64):u64) else error 6012
+  let part: u64 = (lottery.bond // Length(value=lottery.tickets)):u64
+  require (player.key == Pop(items=lottery.tickets)) else error 6013
+  lottery.bond = (lottery.bond - part):u64
+  TransferLamports(source=lottery, target=player, amount=(lottery.price + part):u64)
+
+instruction close  # 62a5c9b16c41ce60
+  account operator: signer [signer, writable]
+  account lottery: Lottery [writable]
+  require (lottery.operator == operator.key) else error 6014
+  require ((current_slot() > lottery.last_slot) and (Length(value=lottery.tickets) == 0u64)) else error 6015
+  CloseAccount(account=lottery, target=operator)
+
+errors
+  6000: 'tickets need a price'
+  6001: 'the sale must end in the future'
+  6002: 'the sale is over'
+  6003: 'done already'
+  6004: 'the sale is not over'
+  6005: 'too late: the block is not in the list any more'
+  6006: 'wrong operator'
+  6007: 'wrong secret'
+  6008: 'too late, the players get their money back'
+  6009: 'no tickets were sold'
+  6010: 'send `find_luck` first'
+  6011: 'somebody else has won'
+  6012: 'the operator still has time'
+  6013: 'not the owner of the last ticket'
+  6014: 'not your lottery'
+  6015: 'there are tickets'
