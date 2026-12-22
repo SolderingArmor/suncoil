@@ -200,11 +200,11 @@ class _Generator:
         names = self.parameter_names(i)
         self.out.append(f"export interface {self.type_name(type_name)} {{")
         for a in i["accounts"]:
-            known = "address" in a or "pda" in a or a["name"] == "token_program"
+            known = "address" in a or "pda" in a or a["name"] == "token_program" or a.get("optional")
             rights = [word for word in ("writable", "signer") if a.get(word)]
-            note = "found automatically" if "pda" in a else "has a default" if known else ""
+            note = "optional" if a.get("optional") else "found automatically" if "pda" in a else "has a default" if known else ""
             self.out += _comment([", ".join([*rights, note] if note else rights)], "    ")
-            self.out.append(f"    {names[a['name']]}{'?' if known else ''}: AddressLike;")
+            self.out.append(f"    {names[a['name']]}{'?' if known else ''}: AddressLike{' | null' if a.get('optional') else ''};")
         self.out += [f"    {names[a['name']]}: Input<{self.type(a['type'])}>;" for a in i["args"]]
         rest = self.rest(i)
         if rest is not None:
@@ -226,7 +226,9 @@ class _Generator:
         self.out += [f"        {self.codec(a['type'])}.write(data, input.{names[a['name']]});" for a in i["args"]]
         self.out += ["        return {", "            programAddress: addressText(program),", "            accounts: ["]
         for a in i["accounts"]:
-            role = 2 * bool(a.get("signer")) + bool(a.get("writable"))
+            role: int | str = 2 * bool(a.get("signer")) + bool(a.get("writable"))
+            if a.get("optional") and role:
+                role = f"input.{names[a['name']]} ? {role} : 0"
             self.out.append(f"                {{ address: {variables[a['name']]}, role: {role} }},")
         rest = self.rest(i)
         if rest is not None:
@@ -236,6 +238,8 @@ class _Generator:
 
     def address(self, i: Json, a: Json, names: Mapping[str, str], variables: Mapping[str, str]) -> str:
         given = f"input.{names[a['name']]}"
+        if a.get("optional"):
+            return f"addressText({given} ?? program)"  # the program's own address stands for a missing account
         if "pda" in a:
             types = {arg["name"]: arg["type"] for arg in i["args"]}
 

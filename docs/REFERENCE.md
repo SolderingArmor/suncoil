@@ -987,4 +987,5 @@ Other programs have their own codes. Those of the token programs start at 0: 1 i
 | SC0419 | Functions cannot call themselves. Use a loop. |
 | SC0420 | A list gets a new value inside a loop over it. |
 | SC0421 | Two instructions or accounts could not be told apart. |
+| SC0423 | An optional account is used where it may be missing. Check it with `is not None` first. |
 | SC0422 | A variable is a copy of something that has changed since. In Python it would have changed too. |

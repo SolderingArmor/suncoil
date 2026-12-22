@@ -164,6 +164,7 @@ class AccountParam:
     implicit: bool = False  # added by the compiler, not written by the user
     is_self: bool = False  # `self` in a method of an @account class
     address: bytes | None = None  # the only accepted address, from ``At(...)``
+    optional: bool = False  # ``Profile | None``: the program's own address stands for a missing one
 
 
 @dataclass
@@ -573,6 +574,15 @@ class KeyRef:
     type: AddressType = ADDRESS
 
 
+@dataclass
+class IsGiven:
+    """``account is not None``, for an optional account."""
+
+    account: AccountParam
+    span: Span
+    type: BoolType = BOOL
+
+
 class Info(Enum):
     """Facts about an account that Solana provides."""
 
@@ -904,7 +914,7 @@ class NumberBytes:
 Expr = (
     IntConst | BoolConst | AddressConst | EnumConst | TextConst | Format | BytesConst | NoneConst
     | Local | Arg | FieldRef | StructField | Index | StructNew | ListNew | CollectionNew | CollectionCall | ConstantList | Slice | FromBytes | Copied | Some | Unwrap | IsNone
-    | Length | Contains | Pop | Position | Count | KeyRef | AccountInfo | TokenField | ReadData | TransactionInfo | InstructionCalls
+    | Length | Contains | Pop | Position | Count | KeyRef | IsGiven | AccountInfo | TokenField | ReadData | TransactionInfo | InstructionCalls
     | InstructionVerifies | RuntimeCall | ReturnedValue
     | Compute | Zero | NotEmpty | ViewCall | Join | Padded | EnumNumber | EnumOfNumber | NumberBytes | Hash | FindAddress | Call | IntCall | BinOp | Neg | Invert | Compare | BoolOp | Not | Convert | IfExpr
 )

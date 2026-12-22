@@ -247,6 +247,8 @@ def _account(i: ir.Instruction, a: ir.AccountParam) -> Json:
         entry["writable"] = True
     if a.signer:
         entry["signer"] = True
+    if a.optional:
+        entry["optional"] = True
     if a.address is not None:
         entry["address"] = base58.encode(a.address)
     elif a.kind in _FIXED_ADDRESSES:

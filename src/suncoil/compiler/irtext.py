@@ -214,6 +214,8 @@ def _expr(e: ir.Expr) -> str:
             return f"({steps}; {_expr(e.result)})"
         case ir.ListNew():
             return f"[{', '.join(_expr(i) for i in e.items)}]"
+        case ir.IsGiven():
+            return f"{e.account.name} is not None"
         case ir.KeyRef():
             return f"{e.account.name}.key"
         case ir.TokenField():

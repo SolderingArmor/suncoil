@@ -14,6 +14,13 @@ use pinocchio::{
 
 pub const SYSTEM_PROGRAM_ID: Address = Address::new_from_array([0; 32]);
 
+/// An optional account is there unless the program's own address is in its
+/// place, as in Anchor.
+#[inline(always)]
+pub fn is_given(a: &AccountView, program_id: &Address) -> bool {
+    a.address() != program_id
+}
+
 #[inline(always)]
 pub fn check_signer(a: &AccountView) -> ProgramResult {
     ensure(a.is_signer(), code::CONSTRAINT_SIGNER)

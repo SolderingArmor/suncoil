@@ -27,15 +27,15 @@ from __future__ import annotations
 import hashlib
 import shutil
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from .. import base58
 from . import ir
 from .rustbody import (
-    KIND_CHECKS, BodyWriter, ConstantWriter, Constants, SourceLines, data_type, function_name, list_name, load, pda_check,
-    program_view, store, view,
+    KIND_CHECKS, BodyWriter, ConstantWriter, Constants, SourceLines, data_type, function_name, if_given, is_given, list_name,
+    load, pda_check, program_view, store, view,
 )
 from .rustnames import byte_array, byte_string, comment, crate_name, ident, rust_type, string
 from .types import AddressType, StructType
@@ -300,8 +300,8 @@ class _Generator:
         inits = [a for a in loaded if a.init]
         for a in inits:
             if payer is not None and a.account is not None and not a.account.pda:
-                self.emit(f"rt::create_account(&a_{payer.name}, &a_{a.name}, 8 + {data_type(a)}::SIZE, program_id)"
-                          f"{_at_account(a)};", 1)
+                self.emit(if_given(a, f"rt::create_account(&a_{payer.name}, &a_{a.name}, 8 + {data_type(a)}::SIZE, "
+                                      f"program_id){_at_account(a)};"), 1)
             else:
                 self.emit(f"let prefunded_{a.name} = a_{a.name}.lamports();", 1)
         returned = f"let returned: {rust_type(ix.returns)} = " if ix.returns is not None else ""
@@ -312,34 +312,41 @@ class _Generator:
             self.emit(f'rt::settle(&a_{payer.name}, accounts).at("creating accounts")?;', 1)
         for a in inits:
             if payer is not None and a.account is not None and a.account.pda:
-                self.create_pda(a, payer)
+                self.when_given(a, self.create_pda(a, payer))
         closed = {s.account.name for s in _statements(ix.body) if isinstance(s, ir.CloseAccount)}
         for a in loaded:
             if a.writable and a.name in closed:
-                self.emit(f"if a_{a.name}.data_len() != 0 {{ // not closed", 1)
+                given = f"{is_given(a)} && " if a.optional else ""
+                self.emit(f"if {given}a_{a.name}.data_len() != 0 {{ // not closed", 1)
                 self.emit(f"{store(a)}?;", 2)
                 self.emit("}", 1)
             elif a.writable:
-                self.emit(f"{store(a)}?;", 1)
+                self.emit(if_given(a, f"{store(a)}?;"), 1)
         if ix.returns is not None:
             self.emit(f"rt::return_value(rt::Buffer::<{ix.returns.size}>::new().value(returned).as_slice());", 1)
         self.emit("Ok(())", 1)
         self.emit("}")
 
-    def create_pda(self, a: ir.AccountParam, payer: ir.AccountParam) -> None:
+    def when_given(self, a: ir.AccountParam, lines: Sequence[str]) -> None:
+        """Emits ``lines``, which must not run without an optional account."""
+        depth = 2 if a.optional else 1
+        if a.optional and lines:
+            self.emit(f"if {is_given(a)} {{", 1)
+        for line in lines:
+            self.emit(line, depth)
+        if a.optional and lines:
+            self.emit("}", 1)
+
+    def create_pda(self, a: ir.AccountParam, payer: ir.AccountParam) -> list[str]:
         """After the body, when the seed fields are set."""
         assert a.account is not None
-        self.emit(f"// {a.name}: created at the PDA of `{a.account.name}.seeds()`", 1)
+        comment = f"// {a.name}: created at the PDA of `{a.account.name}.seeds()`"
         create = (f"d_{a.name}.bump = d_{a.name}.with_seeds(|seeds| rt::create_pda(&a_{payer.name}, "
                   f"&a_{a.name}, prefunded_{a.name}, 8 + {data_type(a)}::SIZE, program_id, seeds)){_at_account(a)};")
         if not a.may_exist:
-            self.emit(create, 1)
-            return
-        self.emit(f"if is_new_{a.name} {{", 1)
-        self.emit(create, 2)
-        self.emit("} else { // the body must not change the seeds", 1)
-        self.emit(self.pda_check(a), 2)
-        self.emit("}", 1)
+            return [comment, create]
+        return [comment, f"if is_new_{a.name} {{", f"    {create}", "} else { // the body must not change the seeds",
+                f"    {self.pda_check(a)}", "}"]
 
     def pda_check(self, a: ir.AccountParam) -> str:
         return f"{pda_check(a)}{_at_account(a)};"
@@ -367,7 +374,9 @@ class _Generator:
             self.account_checks(a)
         for x, y in _must_differ(ix.accounts):
             place = string(f"accounts `{x.name}` and `{y.name}`")
-            self.emit(f"rt::check_distinct(&{view(x)}, &{view(y)}).at({place})?;", 1)
+            tests = " && ".join(is_given(a) for a in (x, y) if a.optional)
+            check = f"rt::check_distinct(&{view(x)}, &{view(y)}).at({place})?;"
+            self.emit(f"if {tests} {{ {check} }}" if tests else check, 1)
 
     def account_checks(self, a: ir.AccountParam) -> None:
         self.emit(f"// {source_param(a)}", 1)
@@ -383,21 +392,22 @@ class _Generator:
             checks.append(f"{KIND_CHECKS[a.kind]}({account})")
         if a.init and not a.may_exist:
             checks.append(f"rt::check_system_owned({account})")
-        for check in checks:
-            self.emit(f"{check}{_at_account(a)};", 1)
+        self.when_given(a, [f"{check}{_at_account(a)};" for check in checks])
         if a.account is None:
             return
         new = f"rt::hold::<{data_type(a)}>()"
         if a.may_exist:
             self.emit(f"let is_new_{a.name} = rt::check_system_owned({account}).is_ok();", 1)
-            self.emit(f"let d_{a.name} = if is_new_{a.name} {{ {new} }} else {{ {load(a)} }}{_at_account(a)};", 1)
-            self.emit(f"if !is_new_{a.name} {{", 1)
+            is_empty = f"!{is_given(a)} || is_new_{a.name}" if a.optional else f"is_new_{a.name}"
+            self.emit(f"let d_{a.name} = if {is_empty} {{ {new} }} else {{ {load(a)} }}{_at_account(a)};", 1)
+            self.emit(f"if {is_given(a)} && !is_new_{a.name} {{" if a.optional else f"if !is_new_{a.name} {{", 1)
             self.emit(self.pda_check(a), 2)
             self.emit("}", 1)
             return
-        self.emit(f"let d_{a.name} = {new if a.init else load(a)}{_at_account(a)};", 1)
+        loaded = f"if {is_given(a)} {{ {load(a)} }} else {{ {new} }}" if a.optional else load(a)
+        self.emit(f"let d_{a.name} = {new if a.init else loaded}{_at_account(a)};", 1)
         if a.account.pda and not a.init:
-            self.emit(self.pda_check(a), 1)
+            self.emit(if_given(a, self.pda_check(a)), 1)
 
 
 def source_param(a: ir.AccountParam) -> str:
@@ -412,7 +422,7 @@ def source_param(a: ir.AccountParam) -> str:
         what = f"{'InitIfNeeded' if a.may_exist else 'Init'}[{what}]"
     elif a.writable and not a.payer:
         what = f"Mut[{what}]"
-    return f"{a.name}: {what}"
+    return f"{a.name}: {what}{' | None' if a.optional else ''}"
 
 
 def _at_account(a: ir.AccountParam) -> str:

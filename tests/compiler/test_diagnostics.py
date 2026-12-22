@@ -785,8 +785,8 @@ DICT_CASES = [
     ("x = votes & votes", "SC0302", "this operator does not work with dict"),
     ("x = tags + tags", "SC0302", "this operator does not work with set"),
     ("x = tags | votes", "SC0305", "expected set[u64]"),
-    ("d: Votes = {}\nx = d | {1: vote(d, 2)}", "SC0422", "the right side changes `d[...]`, which the left side also uses"),
-    ("d: Votes = {}\nx = d == {1: vote(d, 2)}", "SC0422", "the right side changes `d[...]`"),
+    ("d: Votes = {}\nx = d | {1: vote(d, 2)}", "SC0422", "the right side changes `d`, which the left side also uses"),
+    ("d: Votes = {}\nx = d == {1: vote(d, 2)}", "SC0422", "the right side changes `d`"),
     ("d: Votes = {}\nx = {1: vote(d, 2)} | d", None, ""),
     ("tags |= [1]", "SC0305", "expected set[u64]"),
     ("x = groups.copy()", "SC0411", "would be the same object in two dicts"),
@@ -819,6 +819,83 @@ def test_dicts_and_sets(body: str, code: str | None, fragment: str) -> None:
         return
     d = one(errors(source))
     assert d.code == code, d.message
+    assert fragment in d.message
+
+
+COUNTER = """
+@account
+class Counter:
+    count: u64
+
+"""
+OPTIONAL = COUNTER + """
+def helped(member: Counter, by: u64) -> u64:
+    return member.count + by
+
+@instruction
+def run(authority: Signer, member: Counter | None, helper: Signer | None, amount: u64) -> u64:
+"""
+OPTIONAL_CASES = [
+    ("return member.count", "SC0423", "the account `member` may be missing here"),
+    ("return helped(member, 1)", "SC0423", "may be missing"),
+    ("if member is not None:\n    return member.count\nreturn 0", None, ""),
+    ("if member is not None:\n    return 0\nreturn member.count", "SC0423", "may be missing"),
+    ("if member is None:\n    return 0\nreturn helped(member, 1)", None, ""),
+    ("if member is None:\n    print(amount)\nreturn member.count", "SC0423", "may be missing"),
+    ("if not member is None and member.count > 1:\n    return member.count\nreturn 0", None, ""),
+    ("if member is not None or amount > 1:\n    return member.count\nreturn 0", "SC0423", "may be missing"),
+    ("if member is None or member.count > 1:\n    return 0\nreturn member.count", None, ""),
+    ("if member is None and amount > 1:\n    return 0\nreturn member.count", "SC0423", "may be missing"),
+    ("if member is None or helper is None:\n    return 0\nreturn member.count if helper.key == authority.key else 1", None, ""),
+    ("return member.count if member is not None else 0", None, ""),
+    ("return 0 if member is not None else member.count", "SC0423", "may be missing"),
+    ("require(member is not None, 'no member')\nreturn member.count", None, ""),
+    ("require(member is not None and member.count > 1, 'no member')\nreturn member.count", None, ""),
+    ("require(member is not None or amount > 1, 'no member')\nreturn member.count", "SC0423", "may be missing"),
+    ("assert member is not None\nreturn member.count", None, ""),
+    ("while member is not None and amount > member.count:\n    return member.count\nreturn 0", None, ""),
+    ("while member is not None:\n    break\nreturn member.count", "SC0423", "may be missing"),
+    ("for i in range(3):\n    if member is None:\n        break\n    print(member.count)\nreturn 0", None, ""),
+    ("for i in range(3):\n    if member is None:\n        break\nreturn member.count", "SC0423", "may be missing"),
+    ("if member is None:\n    raise ValueError('no member')\nreturn member.count", None, ""),
+    ("if amount > 1:\n    require(member is not None, 'x')\nelse:\n    require(member is not None, 'y')\nreturn member.count", None, ""),
+    ("if amount > 1:\n    require(member is not None, 'x')\nreturn member.count", "SC0423", "may be missing"),
+    ("match amount:\n    case 1:\n        require(member is not None, 'x')\n    case _:\n        pass\nreturn member.count", "SC0423", "may be missing"),
+    ("def inner() -> u64:\n    return member.count\nreturn inner()", "SC0423", "may be missing"),
+    ("assert member is not None\ndef inner() -> u64:\n    return member.count\nreturn inner()", None, ""),
+    ("def inner() -> u64:\n    return 0 if member is None else member.count\nreturn inner()", None, ""),
+    ("f = lambda n: member.count + n\nreturn f(1)", "SC0423", "may be missing"),
+    ("return sum(member.count for i in range(3))", "SC0423", "may be missing"),
+    ("return sum(member.count for i in range(3) if member is not None)", None, ""),
+    ("if member == None:\n    return 0\nreturn 1", "SC0423", "may be missing"),
+    ("if member:\n    return 0\nreturn 1", "SC0423", "may be missing"),
+    ("if authority is None:\n    return 0\nreturn 1", "SC0305", "the account `authority` is always there"),
+]
+
+
+@pytest.mark.parametrize("body, code, fragment", OPTIONAL_CASES, ids=[c[0] for c in OPTIONAL_CASES])
+def test_optional_accounts(body: str, code: str | None, fragment: str) -> None:
+    source = HEADER + OPTIONAL + "".join(f"    {line}\n" for line in body.splitlines())
+    if code is None:
+        compile_source(source)
+        return
+    d = one(errors(source))
+    assert d.code == code, d.message
+    assert fragment in d.message
+
+
+@pytest.mark.parametrize("code, wanted, fragment", [
+    ("@instruction\ndef run(payer: Payer | None) -> None:\n    pass", "SC0408", "the payer cannot be optional"),
+    ("@instruction\ndef run(t: Transaction | None) -> None:\n    pass", "SC0408", "`Transaction` cannot be optional"),
+    ("def helper(c: Counter | None) -> None:\n    pass\n\n@instruction\ndef run() -> None:\n    pass", "SC0405",
+     "only instructions can take an optional account"),
+    ("@struct\nclass Box:\n    c: Wallet | None\n\n@instruction\ndef run() -> None:\n    pass", "SC0301",
+     "`Wallet | None` is an optional account, not a value"),
+    ("@instruction\ndef run(c: Mut[Counter | None]) -> None:\n    pass", "SC0408", "is not an account type"),
+])
+def test_where_accounts_can_be_optional(code: str, wanted: str, fragment: str) -> None:
+    d = one(errors(HEADER + COUNTER + code + "\n"))
+    assert d.code == wanted, d.message
     assert fragment in d.message
 
 
@@ -902,10 +979,8 @@ def test_lists_and_arithmetic(body: str, code: str | None, fragment: str) -> Non
 
 
 def test_a_broken_parameter_is_one_error() -> None:
-    d = one(body_errors("transfer_lamports(authority, other, amount)", "authority: Mut[Signer], other: Mut[Wallet] | None, amount: u64"))
-    assert d.code == "SC0301"
-    assert "an account cannot be optional" in d.message
-    assert d.hint is not None and "list[Mut[Wallet]]" in d.hint
+    d = one(body_errors("transfer_lamports(authority, other, amount)", "authority: Mut[Signer], other: Init[Wallet], amount: u64"))
+    assert (d.code, d.message) == ("SC0408", "`Init[Wallet]` is not supported")
 
 
 @pytest.mark.parametrize(("method", "parameter", "body", "message"), [

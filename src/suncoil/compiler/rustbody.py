@@ -391,7 +391,7 @@ class BodyWriter:
         checks = [f"rt::check_signer(&a_{account.name}){at(span)};"] if account.signer else []
         checks += [f"rt::check_writable(&a_{account.name}){at(span)};"] if account.writable else []
         checks += [f"{KIND_CHECKS[account.kind]}(&a_{account.name}){at(span)};"] if account.kind in KIND_CHECKS else []
-        checks += [f"rt::check_distinct(&a_{account.name}, &a_{p.name}){at(span)};"
+        checks += [if_given(p, f"rt::check_distinct(&a_{account.name}, &a_{p.name}){at(span)};")
                    for p in self.loaded if p.writable or account.writable]
         return checks
 
@@ -525,8 +525,8 @@ class BodyWriter:
         if s.rest is not None:
             for a in self.loaded:
                 if a.writable:
-                    self.emit(f"rt::check_not_in(&a_{a.name}, rest)"
-                              f"{at(s.span, f'account `{a.name}` in `{s.rest.name}`')};")
+                    check = f"rt::check_not_in(&a_{a.name}, rest){at(s.span, f'account `{a.name}` in `{s.rest.name}`')};"
+                    self.emit(if_given(a, check))
             signer = s.authority.account if isinstance(s.authority, ir.PdaAuthority) else s.authority
             authority = f"Some(&a_{signer.name})" if signer is not None else "None"
             self.signed(s.authority, s.span, lambda signers:
@@ -539,7 +539,8 @@ class BodyWriter:
                 self.emit(reload(a) + f"{at(s.span)};")
         for a in self.loaded if s.rest is not None else []:
             if not a.writable:  # it may be in the list, where the transaction may allow changes
-                self.emit(f"if a_{a.name}.is_writable() {{")
+                given = f"{is_given(a)} && " if a.optional else ""
+                self.emit(f"if {given}a_{a.name}.is_writable() {{")
                 self.emit(f"    {reload(a)}{at(s.span)};")
                 self.emit("}")
 
@@ -823,6 +824,8 @@ class BodyWriter:
                 item = self.bare(e.item)
                 items = postfix(self.place(e.items)[0])
                 return f"{{ let item = {item}; rt::count({items}.as_slice(), &item) }}"
+            case ir.IsGiven():
+                return is_given(e.account)
             case ir.KeyRef():
                 return f"*a_{e.account.name}.address()"
             case ir.AccountInfo():
@@ -1021,6 +1024,16 @@ def store(p: ir.AccountParam) -> str:
 def pda_check(p: ir.AccountParam) -> str:
     """Checks that the account is at the address of its seeds."""
     return f"d_{p.name}.with_seeds(|seeds| rt::check_pda(&a_{p.name}, program_id, seeds, d_{p.name}.bump))"
+
+
+def is_given(p: ir.AccountParam) -> str:
+    """The test for an optional account."""
+    return f"rt::is_given(&a_{p.name}, program_id)"
+
+
+def if_given(p: ir.AccountParam, statement: str) -> str:
+    """``statement``, which must not run without an optional account."""
+    return f"if {is_given(p)} {{ {statement} }}" if p.optional else statement
 
 
 def reload(p: ir.AccountParam) -> str:

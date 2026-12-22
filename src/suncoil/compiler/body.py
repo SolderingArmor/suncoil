@@ -2261,13 +2261,14 @@ class BodyChecker:
     def check_operand_kept(self, value: ir.Expr, before: int, node: ast.AST) -> bool:
         """Python looks at the content of the left side of an operator after it
         has run the right side, which must not change it."""
-        for change, _ in self.object_changes[before:]:
-            if any(origin.after_change(change) is not None for origin in self.origins(value)):
-                self.diag.error("SC0422", f"the right side changes `{describe_path(change.place)}`, "
-                                          "which the left side also uses", node,
-                                hint="assign the right side to a variable first")
-                return False
-        return True
+        origins = self.origins(value)
+        changed = [change.place for change, _ in self.object_changes[before:]
+                   if any(origin.after_change(change) is not None for origin in origins)]
+        if changed:
+            self.diag.error("SC0422", f"the right side changes `{describe_path(min(changed))}`, "
+                                      "which the left side also uses", node,
+                            hint="assign the right side to a variable first")
+        return not changed
 
     def use_self(self, account: ir.AccountParam, needs_state: bool = True) -> None:
         """Methods get the data of ``self``, and the account only if they use it."""
@@ -3386,7 +3387,8 @@ class BodyChecker:
             return self.texts.repeated(node)
         left = self.expr(node.left)
         if left is None:
-            self.expr(node.right)  # still report errors on the right-hand side
+            if not is_choice_of_numbers(node.right):  # which gets its type from the left side
+                self.expr(node.right)  # still report errors on the right-hand side
             return None
         if not isinstance(left, Literal) and isinstance(without_none(left.type), (DictType, SetType)):
             return self.dicts.combined(node, None, left)
@@ -3571,6 +3573,9 @@ class BodyChecker:
             self.diag.error("SC0302", "`is` only compares with None and Enum variants", node,
                             hint="use == to compare values")
             return None
+        account = self.accounts.get(left.id) if isinstance(left, ast.Name) else None
+        if account is not None:
+            return self.account_is_given(account, negated, node)
         value = self.value(left)
         if value is None:
             return None
@@ -3579,6 +3584,15 @@ class BodyChecker:
             return None
         is_none = ir.IsNone(value, Span.of(node))
         return ir.Not(is_none, Span.of(node)) if negated else is_none
+
+    def account_is_given(self, account: ir.AccountParam, is_asked: bool, node: ast.Compare) -> ir.Expr | None:
+        """``account is not None``, or ``account is None``"""
+        if not account.optional:
+            self.diag.error("SC0305", f"the account `{account.name}` is always there, never None", node,
+                            hint=f"to let transactions leave it out, declare it as `{account.name}: ... | None`")
+            return None
+        given = ir.IsGiven(account, Span.of(node))
+        return given if is_asked else ir.Not(given, Span.of(node))
 
     def contains(self, left: ast.expr, right: ast.expr, negated: bool, node: ast.Compare) -> ir.Expr | None:
         span = Span.of(node)

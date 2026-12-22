@@ -94,7 +94,12 @@ class InstructionCall:
 
     @staticmethod
     def _is_known(account: Mapping[str, Any]) -> bool:
-        return "address" in account or "pda" in account or account["name"] == "token_program"
+        return account.get("optional") or "address" in account or "pda" in account or account["name"] == "token_program"
+
+    @staticmethod
+    def _is_missing(account: Mapping[str, Any], values: Mapping[str, Any]) -> bool:
+        """True for an optional account that is not passed, or is None."""
+        return bool(account.get("optional")) and values.get(account["name"]) is None
 
     def __call__(self, /, **values: Any) -> Receipt:
         """Send the instruction in a transaction of its own. Keypairs passed
@@ -143,7 +148,8 @@ class InstructionCall:
         data = bytes(self._idl["discriminator"])
         for arg in self._idl["args"]:
             data += codec.encode(arg["type"], values[arg["name"]], arg["name"])
-        accounts = [AccountMeta(address, bool(a.get("signer")), bool(a.get("writable")))
+        accounts = [AccountMeta(address, bool(a.get("signer")) and not self._is_missing(a, values),
+                                bool(a.get("writable")) and not self._is_missing(a, values))
                     for a, address in zip(self._idl["accounts"], self._addresses(values).values())]
         if self._rest:
             for item in values.get(self._rest["name"], ()):
@@ -165,7 +171,9 @@ class InstructionCall:
             found[name] = self._derive(pdas[name], values, found, name)
 
         for a in self._idl["accounts"]:
-            if a["name"] in values:
+            if self._is_missing(a, values):
+                found[a["name"]] = self._program.address  # this stands for None
+            elif a["name"] in values:
                 found[a["name"]] = to_address(values[a["name"]], a["name"])
             elif "address" in a:
                 found[a["name"]] = Address(a["address"])

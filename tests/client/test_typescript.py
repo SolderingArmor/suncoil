@@ -171,6 +171,32 @@ show([
 
 
 @node
+def test_optional_accounts_match_python(tmp_path: Path) -> None:
+    path = TEST_PROGRAMS / "optional.py"
+    (tmp_path / "optional.ts").write_text(generate_typescript(idl_of(path)))
+    result = run_node(tmp_path, f"""
+import {{ instructions }} from "./optional.ts";
+const alice = "{ALICE}", bob = "{BOB}";
+show([
+    await instructions.buy({{ buyer: alice, profile: bob, price: 5 }}),
+    await instructions.buy({{ buyer: alice, profile: bob, referrer: null, price: 5 }}, bob),
+    await instructions.buy({{ buyer: alice, profile: bob, referrer: alice, price: 5 }}),
+    await instructions.writeNote({{ payer: alice, note: bob, number: 1 }}),
+    await instructions.look({{}}),
+]);
+""")
+    program = python_client(path)
+    buy = program.buy.instruction(buyer=ALICE, profile=BOB, price=5)
+    assert [str(a.address) for a in buy.accounts] == [str(ALICE), str(BOB), ADDRESS]
+    assert not buy.accounts[2].writable
+    assert result[0] == as_json(buy)
+    assert result[1]["accounts"][2] == {"address": str(BOB), "role": 0}, "the address that the program has here"
+    assert result[2] == as_json(program.buy.instruction(buyer=ALICE, profile=BOB, referrer=ALICE, price=5))
+    assert result[3] == as_json(program.write_note.instruction(payer=ALICE, note=BOB, number=1))
+    assert result[4] == as_json(program.look.instruction())
+
+
+@node
 def test_addresses_match_python(tmp_path: Path) -> None:
     (tmp_path / "vault.ts").write_text(generate_typescript(idl_of(ROOT / "examples/vault.py")))
     owners = [Keypair(bytes([n]) * 32).address for n in range(40)] + [Address(bytes(32)), Address(b"\xff" * 32)]

@@ -30,6 +30,7 @@ from .closures import LocalFunction, without_star
 from .diagnostics import CompileError, Diagnostic, Diagnostics, Span
 from .idioms import placed
 from .names import DECORATORS, STANDARD_NAMES, SUNCOIL_NAMES
+from .optional import Presence
 from .typed import Literal, Typed, is_hashable, is_mutable
 from .types import (
     ADDRESS, BOOL, INT_TYPES, U8, ArrayType, BoolType, DictType, EnumType, IntType, ListType, OptionType, SetType, StructType,
@@ -923,9 +924,9 @@ class Frontend:
                 return self.value_type(alias[0])
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
             if isinstance(node.right, ast.Constant) and node.right.value is None:
-                if self.is_account_type(node.left):
-                    self.diag.error("SC0301", f"an account cannot be optional: `{ast.unparse(node)}`", node,
-                                    hint=f"take `list[{ast.unparse(node.left)}]` as the last parameter; it can be empty")
+                if self.names_account(node.left):
+                    self.diag.error("SC0301", f"`{ast.unparse(node)}` is an optional account, not a value", node,
+                                    hint="write it as the type of a parameter of an instruction, or store an `Address | None`")
                     return None
                 item = self.value_type(node.left)
                 return OptionType(item) if item is not None else None
@@ -981,13 +982,6 @@ class Frontend:
         self.diag.error("SC0301", "a tuple cannot be stored, or passed to an instruction", node,
                         hint="define a @struct class, so that clients see the names of the values")
         return None
-
-    def is_account_type(self, node: ast.expr) -> bool:
-        """True for ``Vault``, ``Mut[Vault]``, ``Wallet`` and the like."""
-        inner = _without_mut(self, node)
-        if self.resolve(inner) in _LIBRARY_ACCOUNTS:
-            return True
-        return isinstance(inner, ast.Name) and inner.id in self.accounts and self.visible(inner.id)
 
     def annotated_type(self, node: ast.Subscript) -> ValueType | None:
         """``Annotated[str | bytes | list[T] | dict[K, V] | set[T], Max(n)]``,
@@ -1137,6 +1131,9 @@ class Frontend:
             p = self.param(arg)
             if isinstance(p, ir.RestParam) or (isinstance(p, ir.AccountParam) and p.init):
                 self.diag.error("SC0405", "only instructions can take new accounts or a list of accounts", arg)
+            elif isinstance(p, ir.AccountParam) and p.optional:
+                self.diag.error("SC0405", "only instructions can take an optional account", arg,
+                                hint="check for None before the call, and pass an account that is there")
             elif p is not None:
                 params.append(p)
         if vararg is not None and room is not None:
@@ -1348,7 +1345,13 @@ class Frontend:
         checker = BodyChecker(self, accounts, args, returns=returns, rest=rest, is_instruction=True, title=fn.name)
         checker.broken = _missing_parameters(fn, [*accounts, *args, *([rest] if rest is not None else [])])
         checker.has_broken_return_type = returns is None and not _returns_nothing(fn)
+        optional = [p.name for p in accounts if p.optional]
+        if optional:
+            self.check_presence(optional, fn)
+        reported, start = {d.span.line for d in self.diag.items if d.code == "SC0423"}, len(self.diag.items)
         body = checker.whole_body(fn)
+        # What else is wrong in the same line follows from that.
+        self.diag.items[start:] = [d for d in self.diag.items[start:] if d.span.line not in reported]
         programs = set(checker.programs)
         if inits:
             programs.add(ir.AccountKind.SYSTEM_PROGRAM)
@@ -1362,6 +1365,13 @@ class Frontend:
         settles = creates_later and checker.withdraws
         return ir.Instruction(fn.name, self.discriminator(fn), accounts, args, returns, body, Span.of(fn), rest,
                               ast.get_docstring(fn) or "", settles)
+
+    def check_presence(self, optional: list[str], fn: ast.FunctionDef) -> None:
+        """Every use of an optional account comes after a check."""
+        def is_require(function: ast.expr) -> bool:
+            return self.resolve(function) == "require"
+
+        Presence(optional, self.diag, is_require).block(fn.body, frozenset())
 
     def check_payer(self, accounts: list[ir.AccountParam], inits: list[ir.AccountParam]) -> None:
         payers = [p for p in accounts if p.payer]
@@ -1407,6 +1417,9 @@ class Frontend:
         if ann is None:
             self.diag.error("SC0301", f"parameter `{arg.arg}` needs a type annotation", arg)
             return None
+        present = without_none_type(ann)
+        if present is not None and self.names_account(present):
+            return self.optional_param(arg, present)
         rest = self.rest_param(arg.arg, ann, span)
         if rest is not None:
             return rest
@@ -1421,6 +1434,32 @@ class Frontend:
             return self.typed_param(arg, ann, wrapper, inner)
         with self.inside(alias[1]):
             return self.typed_param(arg, ann if wrapper is not None else alias[0], wrapper, alias[0])
+
+    def names_account(self, node: ast.expr) -> bool:
+        """True for the type of an account parameter, also behind an alias."""
+        if isinstance(node, ast.Subscript):
+            wrapper = self.resolve(node.value)
+            if wrapper == "Annotated" and isinstance(node.slice, ast.Tuple) and node.slice.elts:
+                return self.names_account(node.slice.elts[0])
+            return wrapper in ("Mut", "Init", "InitIfNeeded")
+        alias = self.alias_of(node)
+        if alias is not None:
+            with self.inside(alias[1]):
+                return self.names_account(alias[0])
+        is_class = isinstance(node, ast.Name) and node.id in self.accounts and self.visible(node.id)
+        return is_class or self.resolve(node) in _LIBRARY_ACCOUNTS
+
+    def optional_param(self, arg: ast.arg, ann: ast.expr) -> ir.AccountParam | None:
+        """``referrer: Profile | None``"""
+        p = self.param(placed(ast.arg(arg.arg, ann), arg))
+        if not isinstance(p, ir.AccountParam):
+            return None
+        if p.payer or p.kind is ir.AccountKind.TRANSACTION:
+            what = "the payer" if p.payer else "`Transaction`"
+            self.diag.error("SC0408", f"{what} cannot be optional", ann, hint="remove `| None`")
+            return None
+        p.optional = True
+        return p
 
     def typed_param(
         self, arg: ast.arg, ann: ast.expr, wrapper: str | None, inner: ast.expr,
@@ -1510,6 +1549,14 @@ class Frontend:
         if message not in self.errors:
             self.errors[message] = ir.ErrorDef(FIRST_USER_ERROR + len(self.errors), message)
         return self.errors[message]
+
+
+def without_none_type(node: ast.expr) -> ast.expr | None:
+    """``T`` in ``T | None`` and ``None | T``; None for other types."""
+    if not isinstance(node, ast.BinOp) or not isinstance(node.op, ast.BitOr):
+        return None
+    sides = [side for side in (node.left, node.right) if not (isinstance(side, ast.Constant) and side.value is None)]
+    return sides[0] if len(sides) == 1 else None
 
 
 def defined_name(stmt: ast.AnnAssign | ast.Assign) -> str:
