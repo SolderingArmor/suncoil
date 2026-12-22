@@ -1,0 +1,155 @@
+program launchpad
+
+event Trade
+  mint: Address
+  trader: Address
+  is_buy: bool
+  coins: u64
+  sol: u64
+
+account Config  # 73 bytes, PDA
+  seeds (b'config')
+  [0..8] discriminator
+  [8..40] admin: Address
+  [40..72] fees_to: Address
+  [72..73] bump: u8  # implicit
+
+account Curve  # 122 bytes, PDA
+  seeds (b'curve', self.mint)
+  [0..8] discriminator
+  [8..40] mint: Address
+  [40..72] creator: Address
+  [72..104] safe: Address
+  [104..112] sol: u64
+  [112..120] sold: u64
+  [120..121] is_complete: bool
+  [121..122] bump: u8  # implicit
+
+method Curve.cost
+  account self: Curve []
+  arg coins: u64
+  returns u64
+  return mul_div_up((30000000000u64 + self.sol):u64, arg.coins, ((1073000000000000u64 - self.sold):u64 - arg.coins):u64)
+
+method Curve.proceeds
+  account self: Curve []
+  arg coins: u64
+  returns u64
+  return mul_div((30000000000u64 + self.sol):u64, arg.coins, ((1073000000000000u64 - self.sold):u64 + arg.coins):u64)
+
+instruction configure  # f5076c755fc436d9
+  account admin: signer [signer, writable, payer]
+  account config: Config [writable, init]
+  account system_program: system_program [implicit]
+  arg fees_to: Address
+  config.admin = admin.key
+  config.fees_to = arg.fees_to
+
+instruction launch  # 99f15de116454a3d
+  account creator: signer [signer, writable, payer]
+  account curve: Curve [writable, init]
+  account mint: signer [signer, writable]
+  account safe: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit, at TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb]
+  account associated_token_program: associated_token_program [implicit]
+  arg name: str (at most 32 bytes)
+  arg symbol: str (at most 10 bytes)
+  arg uri: str (at most 200 bytes)
+  curve.mint = mint.key
+  curve.creator = creator.key
+  curve.safe = safe.key
+  CreateMint(payer=creator, mint=mint, authority=curve.key, decimals=6u8, metadata=[arg.name, arg.symbol, arg.uri])
+  CreateTokenAccount(payer=creator, account=safe, owner=curve, mint=mint)
+  mint_tokens(accounts=[mint, safe], authority=curve, amount=1000000000000000u64)
+  set_authority_mint_tokens(mint=mint, authority=curve, new_authority=None)
+
+instruction buy  # 66063d1201daebea
+  account trader: signer [signer, writable, payer]
+  account config: Config []
+  account fees: wallet [writable]
+  account curve: Curve [writable]
+  account mint: mint []
+  account safe: token_account [writable]
+  account coins: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  arg amount: u64
+  arg at_most: u64
+  returns u64
+  require (fees.key == config.fees_to) else error 6000
+  require ((curve.mint == mint.key) and (curve.safe == safe.key)) else error 6001
+  require (not curve.is_complete) else error 6002
+  let bought: u64 = min(arg.amount, (800000000000000u64 - curve.sold):u64)
+  require (bought > 0u64) else error 6003
+  let cost: u64 = curve.cost(bought):u64
+  let fee: u64 = mul_div_up(cost, 100u64, 10000u64)
+  require ((cost + fee):u64 <= arg.at_most) else error 6004
+  curve.sol = (curve.sol + cost):u64
+  curve.sold = (curve.sold + bought):u64
+  curve.is_complete = (curve.sold == 800000000000000u64)
+  emit Trade(mint.key, trader.key, True, bought, cost)
+  CreateTokenAccount(payer=trader, account=coins, owner=trader, mint=mint)
+  transfer_tokens(accounts=[safe, coins], authority=curve, amount=bought, mint=mint)
+  TransferLamports(source=trader, target=curve, amount=cost)
+  TransferLamports(source=trader, target=fees, amount=fee)
+  return (cost + fee):u64
+
+instruction sell  # 33e685a4017f83ad
+  account trader: signer [signer, writable]
+  account config: Config []
+  account fees: wallet [writable]
+  account curve: Curve [writable]
+  account mint: mint []
+  account safe: token_account [writable]
+  account coins: token_account [writable]
+  account token_program: token_program [implicit]
+  arg amount: u64
+  arg at_least: u64
+  returns u64
+  require (fees.key == config.fees_to) else error 6000
+  require ((curve.mint == mint.key) and (curve.safe == safe.key)) else error 6001
+  require (not curve.is_complete) else error 6002
+  require (arg.amount > 0u64) else error 6005
+  let proceeds: u64 = curve.proceeds(arg.amount):u64
+  let fee: u64 = mul_div_up(proceeds, 100u64, 10000u64)
+  require ((proceeds - fee):u64 >= arg.at_least) else error 6004
+  curve.sol = (curve.sol - proceeds):u64
+  curve.sold = (curve.sold - arg.amount):u64
+  emit Trade(mint.key, trader.key, False, arg.amount, proceeds)
+  transfer_tokens(accounts=[coins, safe], authority=trader, amount=arg.amount, mint=mint)
+  TransferLamports(source=curve, target=trader, amount=(proceeds - fee):u64)
+  TransferLamports(source=curve, target=fees, amount=fee)
+  return (proceeds - fee):u64
+
+instruction graduate  # 2debe1b511da4082
+  account admin: signer [signer, writable, payer]
+  account config: Config []
+  account curve: Curve [writable]
+  account mint: mint []
+  account safe: token_account [writable]
+  account coins: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  require (config.admin == admin.key) else error 6006
+  require ((curve.mint == mint.key) and (curve.safe == safe.key)) else error 6001
+  require curve.is_complete else error 6007
+  require (curve.sol > 0u64) else error 6008
+  let collected: u64 = curve.sol
+  curve.sol = 0u64
+  CreateTokenAccount(payer=admin, account=coins, owner=admin, mint=mint)
+  transfer_tokens(accounts=[safe, coins], authority=curve, amount=200000000000000u64, mint=mint)
+  TransferLamports(source=curve, target=admin, amount=collected)
+
+errors
+  6000: 'wrong account for fees'
+  6001: 'wrong coin'
+  6002: 'all coins are sold'
+  6003: 'nothing to buy'
+  6004: 'the price has changed'
+  6005: 'nothing to sell'
+  6006: 'only the admin'
+  6007: 'not all coins are sold'
+  6008: 'done already'

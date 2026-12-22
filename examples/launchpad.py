@@ -1,0 +1,149 @@
+"""A token launcher. Anybody creates a coin, and a bonding curve sells it: the
+price follows from how many are sold, so there is always a buyer and a seller.
+When all are sold, trading stops here and the SOL starts a pool elsewhere."""
+
+from typing import Annotated
+
+from suncoil import (
+    Address, AnyAccount, Init, Max, Mint, Mut, Payer, Seed, Signer, TokenAccount, Wallet, account, address_of, create_mint,
+    create_token_account, emit, event, instruction, mint_tokens, mul_div, mul_div_up, require, set_mint_authority,
+    transfer_lamports, transfer_tokens, u64,
+)
+
+SUPPLY: u64 = 1_000_000_000_000_000  # a billion coins with 6 decimals
+FOR_SALE: u64 = 800_000_000_000_000  # the rest goes into the pool afterwards
+# The curve is a pool (x * y = k) that starts with SOL that is not there.
+VIRTUAL_SOL: u64 = 30_000_000_000
+VIRTUAL_COINS: u64 = 1_073_000_000_000_000
+FEE: u64 = 100  # of 10,000: 1 %
+
+
+@account
+class Config:
+    admin: Address
+    fees_to: Address
+
+    def seeds(self) -> tuple[Seed, ...]:
+        return ("config",)
+
+
+@account
+class Curve:
+    mint: Address
+    creator: Address
+    safe: Address  # holds the coins that are not sold
+    sol: u64  # collected so far
+    sold: u64
+    is_complete: bool
+
+    def seeds(self) -> tuple[Seed, ...]:
+        return ("curve", self.mint)
+
+    def cost(self, coins: u64) -> u64:
+        """The SOL to pay for ``coins``, rounded up."""
+        return mul_div_up(VIRTUAL_SOL + self.sol, coins, VIRTUAL_COINS - self.sold - coins)
+
+    def proceeds(self, coins: u64) -> u64:
+        """The SOL that ``coins`` are worth when they come back, rounded down."""
+        return mul_div(VIRTUAL_SOL + self.sol, coins, VIRTUAL_COINS - self.sold + coins)
+
+
+@event
+class Trade:
+    mint: Address
+    trader: Address
+    is_buy: bool
+    coins: u64
+    sol: u64
+
+
+@instruction
+def configure(admin: Payer, config: Init[Config], fees_to: Address) -> None:
+    """Call this right after the deployment: the first caller is the admin."""
+    config.admin = admin.key
+    config.fees_to = fees_to
+
+
+@instruction
+def launch(
+    creator: Payer, curve: Init[Curve], mint: Mut[Signer], safe: Mut[AnyAccount], name: Annotated[str, Max(32)],
+    symbol: Annotated[str, Max(10)], uri: Annotated[str, Max(200)],
+) -> None:
+    """``mint`` is a new keypair: the address of the coin."""
+    curve.mint = mint.key
+    curve.creator = creator.key
+    curve.safe = safe.key
+    create_mint(creator, mint, address_of(curve), 6, name=name, symbol=symbol, uri=uri)
+    # All coins are created now, and nobody can ever create more.
+    create_token_account(creator, safe, curve, mint)
+    mint_tokens(mint, safe, curve, SUPPLY)
+    set_mint_authority(mint, curve, None)
+
+
+@instruction
+def buy(
+    trader: Payer, config: Config, fees: Mut[Wallet], curve: Mut[Curve], mint: Mint, safe: Mut[TokenAccount],
+    coins: Mut[AnyAccount], amount: u64, at_most: u64,
+) -> u64:
+    """Buys ``amount`` coins, or those that are left. Returns the price."""
+    require(fees.key == config.fees_to, "wrong account for fees")
+    # The curve can own other token accounts; coins sold into one of them
+    # would be missing here.
+    require(curve.mint == mint.key and curve.safe == safe.key, "wrong coin")
+    require(not curve.is_complete, "all coins are sold")
+
+    bought = min(amount, FOR_SALE - curve.sold)
+    require(bought > 0, "nothing to buy")
+    cost = curve.cost(bought)
+    fee = mul_div_up(cost, FEE, 10_000)
+    require(cost + fee <= at_most, "the price has changed")
+
+    curve.sol += cost
+    curve.sold += bought
+    curve.is_complete = curve.sold == FOR_SALE
+    emit(Trade(mint=mint.key, trader=trader.key, is_buy=True, coins=bought, sol=cost))
+    create_token_account(trader, coins, trader, mint)
+    transfer_tokens(safe, coins, curve, bought, mint=mint)
+    transfer_lamports(trader, curve, cost)
+    transfer_lamports(trader, fees, fee)
+    return cost + fee
+
+
+@instruction
+def sell(
+    trader: Mut[Signer], config: Config, fees: Mut[Wallet], curve: Mut[Curve], mint: Mint, safe: Mut[TokenAccount],
+    coins: Mut[TokenAccount], amount: u64, at_least: u64,
+) -> u64:
+    """Sells coins back to the curve. Returns what the trader gets."""
+    require(fees.key == config.fees_to, "wrong account for fees")
+    require(curve.mint == mint.key and curve.safe == safe.key, "wrong coin")
+    require(not curve.is_complete, "all coins are sold")
+    require(amount > 0, "nothing to sell")
+
+    proceeds = curve.proceeds(amount)
+    fee = mul_div_up(proceeds, FEE, 10_000)
+    require(proceeds - fee >= at_least, "the price has changed")
+
+    curve.sol -= proceeds
+    curve.sold -= amount
+    emit(Trade(mint=mint.key, trader=trader.key, is_buy=False, coins=amount, sol=proceeds))
+    transfer_tokens(coins, safe, trader, amount, mint=mint)
+    transfer_lamports(curve, trader, proceeds - fee)
+    transfer_lamports(curve, fees, fee)
+    return proceeds - fee
+
+
+@instruction
+def graduate(
+    admin: Payer, config: Config, curve: Mut[Curve], mint: Mint, safe: Mut[TokenAccount], coins: Mut[AnyAccount],
+) -> None:
+    """Hands SOL and coins to the admin, who opens a pool with them."""
+    require(config.admin == admin.key, "only the admin")
+    require(curve.mint == mint.key and curve.safe == safe.key, "wrong coin")
+    require(curve.is_complete, "not all coins are sold")
+    require(curve.sol > 0, "done already")
+    collected = curve.sol
+    curve.sol = 0
+    create_token_account(admin, coins, admin, mint)
+    transfer_tokens(safe, coins, curve, SUPPLY - FOR_SALE, mint=mint)
+    transfer_lamports(curve, admin, collected)

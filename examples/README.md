@@ -16,6 +16,8 @@ have not been audited.
 | [airdrop](airdrop.py) | tokens for a million people | hashes, Merkle proofs, loops |
 | [swap](swap.py) | a token exchange (`x * y = k`) | prices, slippage, choosing accounts safely |
 | [multisig](multisig.py) | acts when enough owners agree | lists of accounts, calling any program |
+| [rewards](rewards.py) | pays many people, again and again | Merkle proofs in helper functions, `InitIfNeeded`, delays |
+| [launchpad](launchpad.py) | anybody launches a coin, sold on a bonding curve | names of tokens, `mul_div`, rounding |
 | [flash_loan](flash_loan.py) | loans that last one transaction | `Transaction`: looking at other instructions |
 
 From easy to hard, roughly in this order.

@@ -1,0 +1,119 @@
+program rewards
+
+event RootProposed
+  period: u64
+  root: bytes (exactly 32)
+
+account Rewards  # 185 bytes, PDA
+  seeds (b'rewards', self.distributor, self.mint)
+  [0..8] discriminator
+  [8..40] distributor: Address
+  [40..72] guardian: Address
+  [72..104] mint: Address
+  [104..136] root: bytes (exactly 32)
+  [136..168] next_root: bytes (exactly 32)
+  [168..176] next_from: i64
+  [176..184] period: u64
+  [184..185] bump: u8  # implicit
+
+account Claimed  # 81 bytes, PDA
+  seeds (b'claimed', self.rewards, self.person)
+  [0..8] discriminator
+  [8..40] rewards: Address
+  [40..72] person: Address
+  [72..80] total: u64
+  [80..81] bump: u8  # implicit
+
+function accept_waiting_root
+  account rewards: Rewards [writable]
+  if ((rewards.next_from != 0i64) and (now() >= rewards.next_from)):
+    rewards.root = rewards.next_root
+    rewards.next_from = 0i64
+    rewards.period = (rewards.period + 1u64):u64
+
+function is_in_tree
+  arg root: bytes (exactly 32)
+  arg person: Address
+  arg rewards: Address
+  arg earned: u64
+  arg proof: list[bytes (exactly 32)] (at most 24)
+  returns bool
+  let current: bytes (exactly 32) = sha256('leaf', arg.rewards, arg.person, arg.earned)
+  for neighbour: bytes (exactly 32) in arg.proof:
+    if is_smaller(current, neighbour):bool:
+      current = sha256('node', current, neighbour)
+    else:
+      current = sha256('node', neighbour, current)
+  return (current == arg.root)
+
+function is_smaller
+  arg a: bytes (exactly 32)
+  arg b: bytes (exactly 32)
+  returns bool
+  for i: u64 in 0u64..32u64:
+    if (arg.a[i] != arg.b[i]):
+      return (arg.a[i] < arg.b[i])
+  return False
+
+instruction create  # 181ec828051c0777
+  account distributor: signer [signer, writable, payer]
+  account rewards: Rewards [writable, init]
+  account mint: mint []
+  account safe: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  arg guardian: Address
+  rewards.distributor = distributor.key
+  rewards.guardian = arg.guardian
+  rewards.mint = mint.key
+  CreateTokenAccount(payer=distributor, account=safe, owner=rewards, mint=mint)
+
+instruction propose  # 5dfd52a87621665a
+  account distributor: signer [signer]
+  account rewards: Rewards [writable]
+  arg root: bytes (exactly 32)
+  require (rewards.distributor == distributor.key) else error 6000
+  accept_waiting_root(rewards)
+  rewards.next_root = arg.root
+  rewards.next_from = (now() + 3600i64):i64
+  emit RootProposed((rewards.period + 1u64):u64, arg.root)
+
+instruction reject  # 87073f5583726fe0
+  account guardian: signer [signer]
+  account rewards: Rewards [writable]
+  require (rewards.guardian == guardian.key) else error 6001
+  accept_waiting_root(rewards)
+  rewards.next_from = 0i64
+
+instruction claim  # 3ec6d6c1d59f6cd2
+  account payer: signer [signer, writable, payer]
+  account rewards: Rewards [writable]
+  account claimed: Claimed [writable, init, may_exist]
+  account safe: token_account [writable]
+  account target: token_account [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  arg person: Address
+  arg earned: u64
+  arg proof: list[bytes (exactly 32)] (at most 24)
+  returns u64
+  accept_waiting_root(rewards)
+  require is_in_tree(rewards.root, arg.person, rewards.key, arg.earned, arg.proof):bool else error 6002
+  require (target.owner == arg.person) else error 6003
+  require ((safe.owner == rewards.key) and (safe.mint == rewards.mint)) else error 6004
+  claimed.rewards = rewards.key
+  claimed.person = arg.person
+  require (arg.earned > claimed.total) else error 6005
+  let amount: u64 = (arg.earned - claimed.total):u64
+  claimed.total = arg.earned
+  transfer_tokens(accounts=[safe, target], authority=rewards, amount=amount)
+  return amount
+
+errors
+  6000: 'only the distributor'
+  6001: 'only the guardian'
+  6002: 'not in the tree'
+  6003: 'these are not the tokens of this person'
+  6004: 'wrong safe'
+  6005: 'nothing new'
