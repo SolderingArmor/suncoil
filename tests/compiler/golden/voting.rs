@@ -119,10 +119,10 @@ fn ix_create_poll(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     let arg_question: rt::Text<100> = args.read().at("argument `question`")?;
     let arg_ends_at: i64 = args.read().at("argument `ends_at`")?;
     args.finish().at("arguments of `create_poll`")?;
-    let [a_author, a_poll, a_system_program, ..] = accounts else {
+    let [a_author, a_poll, p_system_program, ..] = accounts else {
         return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`create_poll` needs 3 accounts: author, poll, system_program"));
     };
-    let (mut a_author, mut a_poll, mut a_system_program,) = (*a_author, *a_poll, *a_system_program,);
+    let (mut a_author, mut a_poll, mut p_system_program,) = (*a_author, *a_poll, *p_system_program,);
     // author: Payer
     rt::check_signer(&a_author).at("account `author`")?;
     rt::check_writable(&a_author).at("account `author`")?;
@@ -131,7 +131,8 @@ fn ix_create_poll(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     rt::check_system_owned(&a_poll).at("account `poll`")?;
     let d_poll = rt::hold::<types::Poll>().at("account `poll`")?;
     // system_program: added by the compiler
-    rt::check_system_program(&a_system_program).at("account `system_program`")?;
+    rt::check_system_program(&p_system_program).at("account `system_program`")?;
+    rt::check_distinct(&a_author, &a_poll).at("accounts `author` and `poll`")?;
     let prefunded_poll = a_poll.lamports();
     'body: {
         // require(ends_at > now(), "the end is in the past")
@@ -218,10 +219,10 @@ fn ix_vote(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     let mut args = rt::Args::new(data);
     let arg_option: u8 = args.read().at("argument `option`")?;
     args.finish().at("arguments of `vote`")?;
-    let [a_voter, a_poll, a_ballot, a_system_program, ..] = accounts else {
+    let [a_voter, a_poll, a_ballot, p_system_program, ..] = accounts else {
         return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`vote` needs 4 accounts: voter, poll, ballot, system_program"));
     };
-    let (mut a_voter, mut a_poll, mut a_ballot, mut a_system_program,) = (*a_voter, *a_poll, *a_ballot, *a_system_program,);
+    let (mut a_voter, mut a_poll, mut a_ballot, mut p_system_program,) = (*a_voter, *a_poll, *a_ballot, *p_system_program,);
     // voter: Payer
     rt::check_signer(&a_voter).at("account `voter`")?;
     rt::check_writable(&a_voter).at("account `voter`")?;
@@ -234,7 +235,9 @@ fn ix_vote(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_system_owned(&a_ballot).at("account `ballot`")?;
     let d_ballot = rt::hold::<types::Vote>().at("account `ballot`")?;
     // system_program: added by the compiler
-    rt::check_system_program(&a_system_program).at("account `system_program`")?;
+    rt::check_system_program(&p_system_program).at("account `system_program`")?;
+    rt::check_distinct(&a_voter, &a_poll).at("accounts `voter` and `poll`")?;
+    rt::check_distinct(&a_voter, &a_ballot).at("accounts `voter` and `ballot`")?;
     rt::check_distinct(&a_poll, &a_ballot).at("accounts `poll` and `ballot`")?;
     let prefunded_ballot = a_ballot.lamports();
     'body: {

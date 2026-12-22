@@ -33,7 +33,7 @@ from pathlib import Path
 
 from .. import base58
 from . import ir
-from .rustbody import BodyWriter, Constants, SourceLines, data_type, function_name, load, store
+from .rustbody import BodyWriter, Constants, SourceLines, data_type, function_name, load, program_view, store, view
 from .rustnames import byte_array, byte_string, crate_name, ident, rust_type, string
 from .types import AddressType, StructType
 
@@ -260,7 +260,7 @@ class _Generator:
             if p.account is not None:
                 params.append(f"d_{p.name}: &mut {data_type(p)}")
                 loaded.append(p)
-        params += [f"a_{kind.value}: AccountView" for kind in f.programs]
+        params += [f"{program_view(kind)}: AccountView" for kind in f.programs]
         self.emit()
         self.emit(f"// ---- {self.source.at(f.span) or f.name} ----")
         self.emit()
@@ -339,32 +339,32 @@ class _Generator:
     def accounts(self, ix: ir.Instruction) -> None:
         """Take the accounts apart, and check each one."""
         rest = "rest @ .." if ix.rest is not None else ".."
-        self.emit(f"let [{', '.join([*(f'a_{a.name}' for a in ix.accounts), rest])}] = accounts else {{", 1)
+        self.emit(f"let [{', '.join([*(view(a) for a in ix.accounts), rest])}] = accounts else {{", 1)
         names = ", ".join(a.name for a in ix.accounts)
         message = string(f"`{ix.name}` needs {len(ix.accounts)} accounts: {names}")
         self.emit(f"return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), {message}));", 2)
         self.emit("};", 1)
         if ix.accounts:
             # Views are pointers: copies refer to the same account.
-            views = [f"a_{a.name}" for a in ix.accounts]
+            views = [view(a) for a in ix.accounts]
             self.emit(f"let ({', '.join('mut ' + v for v in views)},) = ({', '.join('*' + v for v in views)},);", 1)
         for a in ix.accounts:
             self.account_checks(a)
         for x, y in _must_differ(ix.accounts):
             place = string(f"accounts `{x.name}` and `{y.name}`")
-            self.emit(f"rt::check_distinct(&a_{x.name}, &a_{y.name}).at({place})?;", 1)
+            self.emit(f"rt::check_distinct(&{view(x)}, &{view(y)}).at({place})?;", 1)
 
     def account_checks(self, a: ir.AccountParam) -> None:
         kinds = ir.AccountKind
         self.emit(f"// {source_param(a)}", 1)
-        view = f"&a_{a.name}"
+        account = f"&{view(a)}"
         checks: list[str] = []
         if a.address is not None:
-            checks.append(f"rt::check_address({view}, &{self.constants.address(a.address)})")
+            checks.append(f"rt::check_address({account}, &{self.constants.address(a.address)})")
         if a.signer:
-            checks.append(f"rt::check_signer({view})")
+            checks.append(f"rt::check_signer({account})")
         if a.writable:
-            checks.append(f"rt::check_writable({view})")
+            checks.append(f"rt::check_writable({account})")
         by_kind = {
             kinds.WALLET: "rt::check_system_owned", kinds.PROGRAM: "rt::check_executable",
             kinds.TOKEN_ACCOUNT: "rt::token::check_account", kinds.MINT: "rt::token::check_mint",
@@ -372,16 +372,16 @@ class _Generator:
             kinds.ASSOCIATED_TOKEN_PROGRAM: "rt::token::check_associated_program",
         }
         if a.kind in by_kind:
-            checks.append(f"{by_kind[a.kind]}({view})")
+            checks.append(f"{by_kind[a.kind]}({account})")
         if a.init and not a.may_exist:
-            checks.append(f"rt::check_system_owned({view})")
+            checks.append(f"rt::check_system_owned({account})")
         for check in checks:
             self.emit(f"{check}{_at_account(a)};", 1)
         if a.account is None:
             return
         new = f"rt::hold::<{data_type(a)}>()"
         if a.may_exist:
-            self.emit(f"let is_new_{a.name} = rt::check_system_owned({view}).is_ok();", 1)
+            self.emit(f"let is_new_{a.name} = rt::check_system_owned({account}).is_ok();", 1)
             self.emit(f"let d_{a.name} = if is_new_{a.name} {{ {new} }} else {{ {load(a)} }}{_at_account(a)};", 1)
             self.emit(f"if !is_new_{a.name} {{", 1)
             self.emit(self.pda_check(a), 2)
@@ -412,16 +412,28 @@ def _at_account(a: ir.AccountParam) -> str:
 
 def _must_differ(accounts: list[ir.AccountParam]) -> Iterator[tuple[ir.AccountParam, ir.AccountParam]]:
     """Pairs that must not be one account: a program account is held as a
-    copy, so a change made through another parameter would be lost."""
+    copy, so a change made through one parameter would be invisible to the
+    other, or lost."""
     for i, x in enumerate(accounts):
         for y in accounts[i + 1:]:
             if x.account is not None and y.account is not None:
                 if x.writable or y.writable:
                     yield x, y
-            elif x.account is not None or y.account is not None:
-                program_account, other = (x, y) if x.account is not None else (y, x)
-                if other.kind is ir.AccountKind.ANY and other.writable and program_account.writable:
-                    yield x, y
+            elif x.account is not None and _may_be(x, y) or y.account is not None and _may_be(y, x):
+                yield x, y
+
+
+def _may_be(held: ir.AccountParam, other: ir.AccountParam) -> bool:
+    """True if ``other``, which is not declared as an account of the program,
+    could be the program account ``held``, in a way that matters."""
+    if other.kind is ir.AccountKind.ANY:
+        return held.writable or other.writable
+    if other.kind in (ir.AccountKind.SIGNER, ir.AccountKind.WALLET):
+        # A new account with its own keypair signs, and still is a wallet:
+        # a payer must not turn their own wallet into an account of the program.
+        is_new_keypair = held.init and held.account is not None and not held.account.pda
+        return is_new_keypair or (other.kind is ir.AccountKind.SIGNER and other.writable)
+    return False
 
 
 def _statements(body: list[ir.Stmt]) -> Iterator[ir.Stmt]:

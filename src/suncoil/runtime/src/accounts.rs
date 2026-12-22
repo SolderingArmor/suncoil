@@ -49,7 +49,7 @@ pub fn check_address(a: &AccountView, expected: &Address) -> ProgramResult {
 }
 
 /// The accounts passed on with `*rest` must not include one whose data this
-/// instruction holds.
+/// instruction holds and may have changed.
 #[inline(always)]
 pub fn check_not_in(a: &AccountView, rest: &[AccountView]) -> ProgramResult {
     rest.iter().try_for_each(|other| check_distinct(a, other))
@@ -104,6 +104,7 @@ pub fn reload<T: Value>(
 #[inline(always)]
 pub fn store<T: Value>(a: &mut AccountView, discriminator: &[u8; 8], value: &T) -> ProgramResult {
     let mut data = a.try_borrow_mut()?;
+    ensure(data.len() == 8 + T::SIZE, code::ACCOUNT_DID_NOT_DESERIALIZE)?;
     let mut writer = Writer::new(&mut data);
     writer.bytes(discriminator);
     value.write(&mut writer);

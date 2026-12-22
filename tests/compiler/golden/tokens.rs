@@ -85,10 +85,10 @@ pub fn process_instruction(program_id: &Address, accounts: &mut [AccountView], d
 fn ix_open(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
     let mut args = rt::Args::new(data);
     args.finish().at("arguments of `open`")?;
-    let [a_owner, a_pool, a_mint, a_system_program, ..] = accounts else {
+    let [a_owner, a_pool, a_mint, p_system_program, ..] = accounts else {
         return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`open` needs 4 accounts: owner, pool, mint, system_program"));
     };
-    let (mut a_owner, mut a_pool, mut a_mint, mut a_system_program,) = (*a_owner, *a_pool, *a_mint, *a_system_program,);
+    let (mut a_owner, mut a_pool, mut a_mint, mut p_system_program,) = (*a_owner, *a_pool, *a_mint, *p_system_program,);
     // owner: Payer
     rt::check_signer(&a_owner).at("account `owner`")?;
     rt::check_writable(&a_owner).at("account `owner`")?;
@@ -99,7 +99,8 @@ fn ix_open(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     // mint: Mint
     rt::token::check_mint(&a_mint).at("account `mint`")?;
     // system_program: added by the compiler
-    rt::check_system_program(&a_system_program).at("account `system_program`")?;
+    rt::check_system_program(&p_system_program).at("account `system_program`")?;
+    rt::check_distinct(&a_owner, &a_pool).at("accounts `owner` and `pool`")?;
     let prefunded_pool = a_pool.lamports();
     'body: {
         // pool.owner = owner.key
@@ -119,10 +120,10 @@ fn ix_open(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
 fn ix_open_account(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
     let mut args = rt::Args::new(data);
     args.finish().at("arguments of `open_account`")?;
-    let [a_owner, a_pool, a_tokens, a_mint, a_system_program, a_token_program, a_associated_token_program, ..] = accounts else {
+    let [a_owner, a_pool, a_tokens, a_mint, p_system_program, p_token_program, p_associated_token_program, ..] = accounts else {
         return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`open_account` needs 7 accounts: owner, pool, tokens, mint, system_program, token_program, associated_token_program"));
     };
-    let (mut a_owner, mut a_pool, mut a_tokens, mut a_mint, mut a_system_program, mut a_token_program, mut a_associated_token_program,) = (*a_owner, *a_pool, *a_tokens, *a_mint, *a_system_program, *a_token_program, *a_associated_token_program,);
+    let (mut a_owner, mut a_pool, mut a_tokens, mut a_mint, mut p_system_program, mut p_token_program, mut p_associated_token_program,) = (*a_owner, *a_pool, *a_tokens, *a_mint, *p_system_program, *p_token_program, *p_associated_token_program,);
     // owner: Payer
     rt::check_signer(&a_owner).at("account `owner`")?;
     rt::check_writable(&a_owner).at("account `owner`")?;
@@ -134,16 +135,18 @@ fn ix_open_account(program_id: &Address, accounts: &mut [AccountView], data: &[u
     // mint: Mint
     rt::token::check_mint(&a_mint).at("account `mint`")?;
     // system_program: added by the compiler
-    rt::check_system_program(&a_system_program).at("account `system_program`")?;
+    rt::check_system_program(&p_system_program).at("account `system_program`")?;
     // token_program: added by the compiler
-    rt::token::check_program(&a_token_program).at("account `token_program`")?;
+    rt::token::check_program(&p_token_program).at("account `token_program`")?;
     // associated_token_program: added by the compiler
-    rt::token::check_associated_program(&a_associated_token_program).at("account `associated_token_program`")?;
+    rt::token::check_associated_program(&p_associated_token_program).at("account `associated_token_program`")?;
+    rt::check_distinct(&a_owner, &a_pool).at("accounts `owner` and `pool`")?;
+    rt::check_distinct(&a_pool, &a_tokens).at("accounts `pool` and `tokens`")?;
     'body: {
         // require(pool.owner == owner.key and pool.mint == mint.key, "wrong pool")
         rt::require((d_pool.owner == *a_owner.address()) && (d_pool.mint == *a_mint.address()), 6000, "tokens.py:27: wrong pool")?;
         // create_token_account(owner, tokens, pool, mint)
-        rt::token::create_account(&a_owner, &a_tokens, &a_pool, &a_mint, &a_system_program, &a_token_program).at("tokens.py:28")?;
+        rt::token::create_account(&a_owner, &a_tokens, &a_pool, &a_mint, &p_system_program, &p_token_program).at("tokens.py:28")?;
     }
     Ok(())
 }
@@ -155,10 +158,10 @@ fn ix_put(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     let mut args = rt::Args::new(data);
     let arg_amount: u64 = args.read().at("argument `amount`")?;
     args.finish().at("arguments of `put`")?;
-    let [a_owner, a_source, a_target, a_token_program, ..] = accounts else {
+    let [a_owner, a_source, a_target, p_token_program, ..] = accounts else {
         return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`put` needs 4 accounts: owner, source, target, token_program"));
     };
-    let (mut a_owner, mut a_source, mut a_target, mut a_token_program,) = (*a_owner, *a_source, *a_target, *a_token_program,);
+    let (mut a_owner, mut a_source, mut a_target, mut p_token_program,) = (*a_owner, *a_source, *a_target, *p_token_program,);
     // owner: Signer
     rt::check_signer(&a_owner).at("account `owner`")?;
     // source: Mut[TokenAccount]
@@ -168,7 +171,7 @@ fn ix_put(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     rt::check_writable(&a_target).at("account `target`")?;
     rt::token::check_account(&a_target).at("account `target`")?;
     // token_program: added by the compiler
-    rt::token::check_program(&a_token_program).at("account `token_program`")?;
+    rt::token::check_program(&p_token_program).at("account `token_program`")?;
     'body: {
         // before = target.amount
         let mut l_before: u64 = rt::token::account_amount(&a_target).at("tokens.py:33")?;
@@ -187,10 +190,10 @@ fn ix_take(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     let mut args = rt::Args::new(data);
     let arg_amount: u64 = args.read().at("argument `amount`")?;
     args.finish().at("arguments of `take`")?;
-    let [a_owner, a_pool, a_mint, a_source, a_target, a_token_program, ..] = accounts else {
+    let [a_owner, a_pool, a_mint, a_source, a_target, p_token_program, ..] = accounts else {
         return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`take` needs 6 accounts: owner, pool, mint, source, target, token_program"));
     };
-    let (mut a_owner, mut a_pool, mut a_mint, mut a_source, mut a_target, mut a_token_program,) = (*a_owner, *a_pool, *a_mint, *a_source, *a_target, *a_token_program,);
+    let (mut a_owner, mut a_pool, mut a_mint, mut a_source, mut a_target, mut p_token_program,) = (*a_owner, *a_pool, *a_mint, *a_source, *a_target, *p_token_program,);
     // owner: Signer
     rt::check_signer(&a_owner).at("account `owner`")?;
     // pool: Pool
@@ -205,7 +208,7 @@ fn ix_take(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_writable(&a_target).at("account `target`")?;
     rt::token::check_account(&a_target).at("account `target`")?;
     // token_program: added by the compiler
-    rt::token::check_program(&a_token_program).at("account `token_program`")?;
+    rt::token::check_program(&p_token_program).at("account `token_program`")?;
     'body: {
         // require(pool.owner == owner.key, "not your pool")
         rt::require(d_pool.owner == *a_owner.address(), 6002, "tokens.py:41: not your pool")?;
@@ -223,10 +226,10 @@ fn ix_take(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
 fn ix_finish(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
     let mut args = rt::Args::new(data);
     args.finish().at("arguments of `finish`")?;
-    let [a_owner, a_pool, a_source, a_token_program, ..] = accounts else {
+    let [a_owner, a_pool, a_source, p_token_program, ..] = accounts else {
         return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`finish` needs 4 accounts: owner, pool, source, token_program"));
     };
-    let (mut a_owner, mut a_pool, mut a_source, mut a_token_program,) = (*a_owner, *a_pool, *a_source, *a_token_program,);
+    let (mut a_owner, mut a_pool, mut a_source, mut p_token_program,) = (*a_owner, *a_pool, *a_source, *p_token_program,);
     // owner: Mut[Signer]
     rt::check_signer(&a_owner).at("account `owner`")?;
     rt::check_writable(&a_owner).at("account `owner`")?;
@@ -237,7 +240,8 @@ fn ix_finish(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_writable(&a_source).at("account `source`")?;
     rt::token::check_account(&a_source).at("account `source`")?;
     // token_program: added by the compiler
-    rt::token::check_program(&a_token_program).at("account `token_program`")?;
+    rt::token::check_program(&p_token_program).at("account `token_program`")?;
+    rt::check_distinct(&a_owner, &a_pool).at("accounts `owner` and `pool`")?;
     'body: {
         // require(pool.owner == owner.key, "not your pool")
         rt::require(d_pool.owner == *a_owner.address(), 6002, "tokens.py:48: not your pool")?;
@@ -254,10 +258,10 @@ fn ix_new_coin(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
     let mut args = rt::Args::new(data);
     let arg_decimals: u8 = args.read().at("argument `decimals`")?;
     args.finish().at("arguments of `new_coin`")?;
-    let [a_payer, a_coin, a_minter, a_system_program, a_token_program, ..] = accounts else {
+    let [a_payer, a_coin, a_minter, p_system_program, p_token_program, ..] = accounts else {
         return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`new_coin` needs 5 accounts: payer, coin, minter, system_program, token_program"));
     };
-    let (mut a_payer, mut a_coin, mut a_minter, mut a_system_program, mut a_token_program,) = (*a_payer, *a_coin, *a_minter, *a_system_program, *a_token_program,);
+    let (mut a_payer, mut a_coin, mut a_minter, mut p_system_program, mut p_token_program,) = (*a_payer, *a_coin, *a_minter, *p_system_program, *p_token_program,);
     // payer: Payer
     rt::check_signer(&a_payer).at("account `payer`")?;
     rt::check_writable(&a_payer).at("account `payer`")?;
@@ -266,16 +270,16 @@ fn ix_new_coin(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
     // minter: Wallet
     rt::check_system_owned(&a_minter).at("account `minter`")?;
     // system_program: added by the compiler
-    rt::check_system_program(&a_system_program).at("account `system_program`")?;
+    rt::check_system_program(&p_system_program).at("account `system_program`")?;
     // token_program: added by the compiler
-    rt::token::check_program(&a_token_program).at("account `token_program`")?;
+    rt::token::check_program(&p_token_program).at("account `token_program`")?;
     'body: {
         // create_mint(payer, coin, minter.key, decimals, seeds=("coin", payer.key))
         let authority = *a_minter.address();
         let seed_1 = *a_payer.address();
         let seeds = [b"coin".as_slice(), seed_1.as_ref()];
         let bump = rt::find_bump(&a_coin, program_id, &seeds).at("tokens.py:54, account `coin`")?;
-        rt::with_pda_signer(&seeds, bump, |signers| rt::token::create_mint(&a_payer, &a_coin, authority, arg_decimals, &a_token_program, signers)).at("tokens.py:54")?;
+        rt::with_pda_signer(&seeds, bump, |signers| rt::token::create_mint(&a_payer, &a_coin, authority, arg_decimals, &p_token_program, signers)).at("tokens.py:54")?;
     }
     Ok(())
 }
@@ -287,10 +291,10 @@ fn ix_new_coin_at_keypair(program_id: &Address, accounts: &mut [AccountView], da
     let mut args = rt::Args::new(data);
     let arg_decimals: u8 = args.read().at("argument `decimals`")?;
     args.finish().at("arguments of `new_coin_at_keypair`")?;
-    let [a_payer, a_coin, a_system_program, a_token_program, ..] = accounts else {
+    let [a_payer, a_coin, p_system_program, p_token_program, ..] = accounts else {
         return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`new_coin_at_keypair` needs 4 accounts: payer, coin, system_program, token_program"));
     };
-    let (mut a_payer, mut a_coin, mut a_system_program, mut a_token_program,) = (*a_payer, *a_coin, *a_system_program, *a_token_program,);
+    let (mut a_payer, mut a_coin, mut p_system_program, mut p_token_program,) = (*a_payer, *a_coin, *p_system_program, *p_token_program,);
     // payer: Payer
     rt::check_signer(&a_payer).at("account `payer`")?;
     rt::check_writable(&a_payer).at("account `payer`")?;
@@ -298,13 +302,13 @@ fn ix_new_coin_at_keypair(program_id: &Address, accounts: &mut [AccountView], da
     rt::check_signer(&a_coin).at("account `coin`")?;
     rt::check_writable(&a_coin).at("account `coin`")?;
     // system_program: added by the compiler
-    rt::check_system_program(&a_system_program).at("account `system_program`")?;
+    rt::check_system_program(&p_system_program).at("account `system_program`")?;
     // token_program: added by the compiler
-    rt::token::check_program(&a_token_program).at("account `token_program`")?;
+    rt::token::check_program(&p_token_program).at("account `token_program`")?;
     'body: {
         // create_mint(payer, coin, payer.key, decimals)
         let authority = *a_payer.address();
-        rt::token::create_mint(&a_payer, &a_coin, authority, arg_decimals, &a_token_program, &[]).at("tokens.py:59")?;
+        rt::token::create_mint(&a_payer, &a_coin, authority, arg_decimals, &p_token_program, &[]).at("tokens.py:59")?;
     }
     Ok(())
 }
@@ -316,10 +320,10 @@ fn ix_issue(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     let mut args = rt::Args::new(data);
     let arg_amount: u64 = args.read().at("argument `amount`")?;
     args.finish().at("arguments of `issue`")?;
-    let [a_payer, a_coin, a_minter, a_tokens, a_system_program, a_token_program, a_associated_token_program, ..] = accounts else {
+    let [a_payer, a_coin, a_minter, a_tokens, p_system_program, p_token_program, p_associated_token_program, ..] = accounts else {
         return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`issue` needs 7 accounts: payer, coin, minter, tokens, system_program, token_program, associated_token_program"));
     };
-    let (mut a_payer, mut a_coin, mut a_minter, mut a_tokens, mut a_system_program, mut a_token_program, mut a_associated_token_program,) = (*a_payer, *a_coin, *a_minter, *a_tokens, *a_system_program, *a_token_program, *a_associated_token_program,);
+    let (mut a_payer, mut a_coin, mut a_minter, mut a_tokens, mut p_system_program, mut p_token_program, mut p_associated_token_program,) = (*a_payer, *a_coin, *a_minter, *a_tokens, *p_system_program, *p_token_program, *p_associated_token_program,);
     // payer: Payer
     rt::check_signer(&a_payer).at("account `payer`")?;
     rt::check_writable(&a_payer).at("account `payer`")?;
@@ -331,14 +335,14 @@ fn ix_issue(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     // tokens: Mut[AnyAccount]
     rt::check_writable(&a_tokens).at("account `tokens`")?;
     // system_program: added by the compiler
-    rt::check_system_program(&a_system_program).at("account `system_program`")?;
+    rt::check_system_program(&p_system_program).at("account `system_program`")?;
     // token_program: added by the compiler
-    rt::token::check_program(&a_token_program).at("account `token_program`")?;
+    rt::token::check_program(&p_token_program).at("account `token_program`")?;
     // associated_token_program: added by the compiler
-    rt::token::check_associated_program(&a_associated_token_program).at("account `associated_token_program`")?;
+    rt::token::check_associated_program(&p_associated_token_program).at("account `associated_token_program`")?;
     'body: {
         // create_token_account(payer, tokens, payer, coin)
-        rt::token::create_account(&a_payer, &a_tokens, &a_payer, &a_coin, &a_system_program, &a_token_program).at("tokens.py:65")?;
+        rt::token::create_account(&a_payer, &a_tokens, &a_payer, &a_coin, &p_system_program, &p_token_program).at("tokens.py:65")?;
         // mint_tokens(coin, tokens, minter, amount, seeds=("minter",))
         let seeds = [b"minter".as_slice()];
         let bump = rt::find_bump(&a_minter, program_id, &seeds).at("tokens.py:66, account `minter`")?;
@@ -356,10 +360,10 @@ fn ix_destroy(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     let mut args = rt::Args::new(data);
     let arg_amount: u64 = args.read().at("argument `amount`")?;
     args.finish().at("arguments of `destroy`")?;
-    let [a_owner, a_coin, a_tokens, a_token_program, ..] = accounts else {
+    let [a_owner, a_coin, a_tokens, p_token_program, ..] = accounts else {
         return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`destroy` needs 4 accounts: owner, coin, tokens, token_program"));
     };
-    let (mut a_owner, mut a_coin, mut a_tokens, mut a_token_program,) = (*a_owner, *a_coin, *a_tokens, *a_token_program,);
+    let (mut a_owner, mut a_coin, mut a_tokens, mut p_token_program,) = (*a_owner, *a_coin, *a_tokens, *p_token_program,);
     // owner: Signer
     rt::check_signer(&a_owner).at("account `owner`")?;
     // coin: Mut[Mint]
@@ -369,7 +373,7 @@ fn ix_destroy(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     rt::check_writable(&a_tokens).at("account `tokens`")?;
     rt::token::check_account(&a_tokens).at("account `tokens`")?;
     // token_program: added by the compiler
-    rt::token::check_program(&a_token_program).at("account `token_program`")?;
+    rt::token::check_program(&p_token_program).at("account `token_program`")?;
     let returned: u64 = 'body: {
         // burn_tokens(tokens, coin, owner, amount)
         rt::token::burn(&a_tokens, &a_coin, &a_owner, arg_amount, &[]).at("tokens.py:72")?;

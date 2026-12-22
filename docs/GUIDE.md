@@ -98,9 +98,13 @@ The type of a parameter says what is checked before your code runs.
 | `list[AnyAccount]` | all further accounts, as the last parameter |
 | `Annotated[Program, At(ADDRESS)]` | only the account at this address |
 
-`Mut[...]` also works with `Signer`, `Wallet`, `TokenAccount`, `Mint` and
+The last one works with every type, also your own:
+`Annotated[Config, At(ADDRESS)]`. `Mut[...]` also works with `Signer`, `Wallet`, `TokenAccount`, `Mint` and
 `AnyAccount`. All of these have `.key`, their address. For your own accounts
 use `address_of(vault)`.
+
+The same account cannot be passed for two parameters if one of them could
+change what the other one sees; the transaction then fails with error 2040.
 
 **Seeds.** An account class with `seeds()` lives at an address computed from
 its own fields (a program-derived address, PDA). Clients can find it without
@@ -169,6 +173,8 @@ def bid(bidder: Signer, auction: Mut[Auction], amount: u64) -> None:
 - `wrapping_add`, `wrapping_sub` and `wrapping_mul` ignore overflow.
 - Text, bytes and lists grow with `+=`; lists also have `append`, `pop` and
   `clear`.
+- Storing a list or struct copies it, as the account keeps its own data. If
+  Python would see a difference, `suncoil check` reports it.
 - `for bid in auction.bids` gives copies. To change an item, use its index:
   `auction.bids[i].amount = 5`.
 
@@ -406,8 +412,10 @@ pays and is the only one that can upgrade the program.
 
 ## Limits
 
-- An account class can have 10 KB. Use `read` and `write` for larger ones.
-- Arguments: 2000 bytes, but a transaction has only 1232 bytes in total.
+- An account class can have 10 KB (10,232 bytes of fields), and the accounts
+  of one instruction 32 KB of memory. Use `read` and `write` for larger ones.
+- Arguments: 2000 bytes, but a transaction has only 1232 bytes in total. A
+  returned value: 1024 bytes.
 - The variables of one function: 4096 bytes. The build says if that is not
   enough.
 - Text and lists need a maximum size, because an account's size is fixed when

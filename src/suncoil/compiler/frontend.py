@@ -18,12 +18,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import ir
-from .body import BodyChecker, describe, is_docstring, suggest
-from .diagnostics import CompileError, Diagnostics, Span
+from .body import BodyChecker, PlacePath, describe, is_docstring, suggest
+from .diagnostics import CompileError, Diagnostic, Diagnostics, Span
 from .names import DECORATORS, STANDARD_NAMES, SUNCOIL_NAMES
 from .types import (
     ADDRESS, BOOL, INT_TYPES, U8, ArrayType, BoolType, EnumType, IntType, ListType, OptionType, StructType, TextType,
-    ValueType,
+    ValueType, memory_layout,
 )
 
 RESERVED_FIELDS = frozenset({"key"})
@@ -32,8 +32,12 @@ MAX_VALUE_SIZE = 2000
 """Structs, events and arguments live on the stack, whose frames have 4096 bytes."""
 MAX_ACCOUNT_SIZE = 10240
 """The most bytes Solana lets a program create at once."""
-MAX_LOADED_SIZE = 30000
-"""Accounts are held on the heap, which has 32 KB."""
+MAX_HELD_SIZE = 32 * 1024 - 8
+"""Accounts are held on the heap, which has 32 KB; see ``memory.rs``."""
+MAX_RETURN_SIZE = 1024
+"""Solana's limit for the value an instruction returns."""
+MAX_DEPTH = 150
+"""How deep statements and expressions can be nested."""
 
 _IMPLICIT = {
     ir.AccountKind.SYSTEM_PROGRAM: "system_program",
@@ -51,9 +55,18 @@ _LIBRARY_ACCOUNTS = {
 }
 
 
+_TOO_DEEP = "this code is nested too deeply"
+_TOO_DEEP_HINT = "split long expressions with variables, and long `if`/`elif` chains with functions"
+
+
 def compile_source(source: str, path: str = "<program>") -> ir.Program:
     """Compile Suncoil source to IR. Raises ``CompileError`` on any error."""
-    return Frontend(source, path).run()
+    try:
+        return Frontend(source, path).run()
+    except RecursionError:
+        name = Path(path).name
+        too_deep = Diagnostic("SC0101", _TOO_DEEP, Span(1, 0, 1, 1, name), _TOO_DEEP_HINT)
+        raise CompileError([too_deep], {name: source}) from None
 
 
 def compile_file(path: str | Path) -> ir.Program:
@@ -83,6 +96,8 @@ class FunctionInfo:
     state: str = "new"  # "new" | "checking" | "done"
     calls_programs: bool = False
     withdraws: bool = False
+    replaces: set[PlacePath] = field(default_factory=set)  # fields of its accounts that get a new value
+    reads_bump: bool = False  # of its own account
 
 
 class Frontend:
@@ -212,6 +227,8 @@ class Frontend:
             return
         for node in ast.walk(tree):
             node.suncoil_file = file  # type: ignore[attr-defined]  # read by Span.of
+        if not self.check_tree(tree):
+            return
         module = Module(file)
         with self.inside(module):
             for i, stmt in enumerate(tree.body):
@@ -219,6 +236,21 @@ class Frontend:
                     self.top_level(stmt, module)
             self.definitions(module)
         self.modules[file] = module
+
+    def check_tree(self, tree: ast.Module) -> bool:
+        """Rejects code that no later step can work with."""
+        nodes: list[tuple[ast.AST, int]] = [(tree, 0)]
+        while nodes:
+            node, depth = nodes.pop()
+            if depth > MAX_DEPTH:
+                self.diag.error("SC0101", _TOO_DEEP, node, hint=_TOO_DEEP_HINT)
+                return False
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and not _is_unicode(node.value):
+                self.diag.error("SC0306", "this text contains half of a character, which UTF-8 cannot store", node,
+                                hint="for bytes, write b\"...\"")
+                return False
+            nodes += [(child, depth + 1) for child in ast.iter_child_nodes(node)]
+        return True
 
     def top_level(self, stmt: ast.stmt, module: Module) -> None:
         if isinstance(stmt, ast.ImportFrom):
@@ -430,7 +462,8 @@ class Frontend:
 
     def account_class(self, cls: ast.ClassDef) -> tuple[ir.AccountDef, list[ast.FunctionDef]]:
         """The account type, and its methods except ``seeds``."""
-        plain, methods = self.class_fields(cls, MAX_ACCOUNT_SIZE)
+        has_bump = any(isinstance(s, ast.FunctionDef) and s.name == "seeds" for s in cls.body)
+        plain, methods = self.class_fields(cls, MAX_ACCOUNT_SIZE - ir.DISCRIMINATOR_SIZE - has_bump)
         fields = [ir.Field(name, t, Span.of(node)) for name, t, node in plain]
         acct = ir.AccountDef(cls.name, fields, Span.of(cls))
         for i, method in enumerate(methods):
@@ -659,6 +692,9 @@ class Frontend:
         function.programs = sorted(checker.programs, key=lambda kind: kind.value)
         info.calls_programs = checker.calls_programs
         info.withdraws = checker.withdraws
+        info.replaces = checker.replaces
+        info.reads_bump = checker.reads_bump
+        function.returns_fresh = checker.returns_fresh
         info.state = "done"
 
     def return_type(self, fn: ast.FunctionDef) -> ValueType | None:
@@ -700,6 +736,10 @@ class Frontend:
             self.check_payer(accounts, inits)
         self.check_sizes(fn, accounts, args)
         returns = self.return_type(fn)
+        if returns is not None and returns.size > MAX_RETURN_SIZE:
+            self.diag.error("SC0404", f"the value `{fn.name}` returns can need {returns.size} bytes; "
+                                      f"at most {MAX_RETURN_SIZE} are supported", fn.returns or fn,
+                            hint="use an @event or an account for more data")
         checker = BodyChecker(self, accounts, args, returns=returns, rest=rest, is_instruction=True)
         body = checker.whole_body(fn)
         programs = set(checker.programs)
@@ -724,10 +764,10 @@ class Frontend:
                             extra.span, hint=f"`{payers[0].name}` already pays; declare this one as `Signer`")
 
     def check_sizes(self, fn: ast.FunctionDef, accounts: list[ir.AccountParam], args: list[ir.DataParam]) -> None:
-        loaded = sum(p.account.size for p in accounts if p.account is not None)
-        if loaded > MAX_LOADED_SIZE:
-            self.diag.error("SC0404", f"the accounts of `{fn.name}` need {loaded} bytes together; "
-                                      f"at most {MAX_LOADED_SIZE} are supported", fn,
+        held = sum(_held_size(p.account) for p in accounts if p.account is not None)
+        if held > MAX_HELD_SIZE:
+            self.diag.error("SC0404", f"the accounts of `{fn.name}` need {held} bytes of memory together; "
+                                      f"at most {MAX_HELD_SIZE} are supported", fn,
                             hint="use fewer or smaller accounts in one instruction")
         size = sum(a.type.size for a in args)
         if size > MAX_VALUE_SIZE:
@@ -794,9 +834,14 @@ class Frontend:
                 self.diag.error("SC0408", f"`InitIfNeeded[{inner.id}]` needs an account class with `seeds()`", ann,
                                 hint="an account without seeds is always new: use `Init[...]`")
                 return None
+            if init and address is not None:
+                self.diag.error("SC0408", "a new account cannot have a fixed address with `At(...)`", ann,
+                                hint="give the class constant `seeds()`, e.g. `return (\"config\",)`")
+                return None
             # A new keypair account signs its creation; a PDA is signed for by the program.
             return ir.AccountParam(arg.arg, ir.AccountKind.PROGRAM_ACCOUNT, acct, span, signer=init and not acct.pda,
-                                   writable=wrapper is not None, init=init, may_exist=may_exist)
+                                   writable=wrapper is not None, init=init, may_exist=may_exist,
+                                   address=address)
 
         if wrapper is not None:
             self.diag.error("SC0408", f"`{ast.unparse(inner)}` is not an account type", inner,
@@ -823,6 +868,16 @@ class Frontend:
         if message not in self.errors:
             self.errors[message] = ir.ErrorDef(FIRST_USER_ERROR + len(self.errors), message)
         return self.errors[message]
+
+
+def _is_unicode(text: str) -> bool:
+    return not any(0xD800 <= ord(c) <= 0xDFFF for c in text)
+
+
+def _held_size(account: ir.AccountDef) -> int:
+    """The memory for one account, at most; see ``hold`` in ``memory.rs``."""
+    size, align = memory_layout(StructType(account.name, tuple((f.name, f.type) for f in account.fields)))
+    return size + max(align, 8) - 1
 
 
 def _without_mut(frontend: Frontend, node: ast.expr) -> ast.expr:

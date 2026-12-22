@@ -42,6 +42,8 @@ def deploy(path: Path, cluster: str, payer: Path | None, confirmed: bool) -> int
         print("nothing was deployed")
         return 1
     command = [solana, "program", "deploy", str(result.so_path), "--program-id", str(keypair), "--url", url]
+    if url == "localhost" or "127.0.0.1" in url:
+        command.append("--use-rpc")  # a busy local validator loses what is sent to it directly
     if payer is not None:
         command += ["--keypair", str(payer.expanduser())]
     status = subprocess.run(command).returncode

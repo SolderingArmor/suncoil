@@ -21,6 +21,10 @@ TAKEN = frozenset({
     "bool", "usize", "isize", "char", "str", "f32", "f64",
     "Option", "Some", "None", "Result", "Ok", "Err", "Address", "Copy", "Clone", "PartialEq", "Sized", "FnOnce",
     "DISCRIMINATOR", "SIZE", "ZERO",
+    # modules of the generated crate, and traits whose methods it uses
+    "rt", "types", "native", "events", "suncoil_rt", "core",
+    "AsRef", "AsMut", "Into", "From", "TryInto", "TryFrom", "Iterator", "IntoIterator", "ExactSizeIterator",
+    "DoubleEndedIterator", "Extend", "Default", "Eq", "Ord", "PartialOrd", "Fn", "FnMut", "Drop", "Send", "Sync",
 })
 RESERVED_CRATES = frozenset({"core", "std", "alloc", "test", "proc_macro", "suncoil_rt", "pinocchio"})
 
@@ -36,12 +40,18 @@ def crate_name(program: str) -> str:
 
 
 def ident(name: str) -> str:
-    """A Rust identifier for a Python name used as a field or type name."""
-    if name in NOT_RAW or name in TAKEN:
+    """A Rust identifier for a Python name used as a field or type name.
+    Different names give different identifiers: `Option` → `Option_`, and
+    `Option_` → `Option__`."""
+    base = name.rstrip("_")
+    if base in NOT_RAW or base in TAKEN or not base:
         return name + "_"
-    if name in RUST_KEYWORDS:
-        return "r#" + name
-    return name
+    return native_ident(name)
+
+
+def native_ident(name: str) -> str:
+    """The name of a function in the program's own Rust files."""
+    return "r#" + name if name in RUST_KEYWORDS else name
 
 
 def rust_type(t: ValueType) -> str:
@@ -96,5 +106,6 @@ def integer(value: int, t: IntType) -> str:
 
 
 def comment(text: str) -> str:
-    """Text that is safe on one comment line."""
-    return " ".join(text.split())
+    """Text that is safe on one comment line. Rust rejects characters that
+    change the direction of the text."""
+    return "".join(c if c.isprintable() else "?" for c in " ".join(text.split()))

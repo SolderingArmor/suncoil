@@ -147,10 +147,10 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     let mut args = rt::Args::new(data);
     let arg_title: rt::Text<20> = args.read().at("argument `title`")?;
     args.finish().at("arguments of `create`")?;
-    let [a_payer, a_data, a_system_program, ..] = accounts else {
+    let [a_payer, a_data, p_system_program, ..] = accounts else {
         return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`create` needs 3 accounts: payer, data, system_program"));
     };
-    let (mut a_payer, mut a_data, mut a_system_program,) = (*a_payer, *a_data, *a_system_program,);
+    let (mut a_payer, mut a_data, mut p_system_program,) = (*a_payer, *a_data, *p_system_program,);
     // payer: Payer
     rt::check_signer(&a_payer).at("account `payer`")?;
     rt::check_writable(&a_payer).at("account `payer`")?;
@@ -160,7 +160,8 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_system_owned(&a_data).at("account `data`")?;
     let d_data = rt::hold::<types::Data>().at("account `data`")?;
     // system_program: added by the compiler
-    rt::check_system_program(&a_system_program).at("account `system_program`")?;
+    rt::check_system_program(&p_system_program).at("account `system_program`")?;
+    rt::check_distinct(&a_payer, &a_data).at("accounts `payer` and `data`")?;
     rt::create_account(&a_payer, &a_data, 8 + types::Data::SIZE, program_id).at("account `data`")?;
     'body: {
         // data.title = title
@@ -255,6 +256,7 @@ fn ix_vote(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     // data: Mut[Data]
     rt::check_writable(&a_data).at("account `data`")?;
     let d_data = rt::load::<types::Data>(&a_data, program_id, &types::Data::DISCRIMINATOR).at("account `data`")?;
+    rt::check_distinct(&a_voter, &a_data).at("accounts `voter` and `data`")?;
     'body: {
         // data.items[index].votes += times
         rt::item_mut(d_data.items.as_mut_slice(), arg_index).at("language.py:95")?.votes = rt::item(d_data.items.as_slice(), arg_index).at("language.py:95")?.votes.py_add(arg_times).at("language.py:95")?;
@@ -511,8 +513,8 @@ fn ix_order(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
         d_data.total = 1u64;
         // data.numbers[data.add(1)] = data.total
         let value = d_data.total;
-        let index = m_Data_add(program_id, &mut *d_data, 1u64)?;
-        *rt::item_mut(d_data.numbers.as_mut_slice(), index).at("language.py:170")? = value;
+        let l_1 = m_Data_add(program_id, &mut *d_data, 1u64)?;
+        *rt::item_mut(d_data.numbers.as_mut_slice(), l_1).at("language.py:170")? = value;
         // require(data.numbers[2] == 1, "value before target")
         rt::require(*rt::item(d_data.numbers.as_slice(), 2u64).at("language.py:171")? == 1u64, 6003, "language.py:171: value before target")?;
     }

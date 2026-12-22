@@ -18,7 +18,7 @@ from typing import Any
 
 from . import ir
 from .diagnostics import Span
-from .rustnames import byte_string, comment, ident, integer, rust_type, string
+from .rustnames import byte_string, comment, ident, integer, native_ident, rust_type, string
 from .types import AddressType, ListType
 
 _CHECKED = {
@@ -103,22 +103,21 @@ class BodyWriter:
             case ir.Let():
                 self.emit(f"let mut l_{s.name}: {rust_type(s.type)} = {self.bare(s.value)};")
             case ir.Assign():
-                value = self.bare(s.value)
-                if has_effect(s.target):  # Python evaluates the value before the index
-                    self.emit(f"let value = {value};")
-                    value = "value"
-                text, is_ref = self.place(s.target, mutable=True)
-                self.emit(f"{'*' if is_ref else ''}{text} = {value};")
+                self.assign(s)
             case ir.Append():
-                items = self.place(s.items, mutable=True)[0]
+                items = self.settled(s.items)
                 value = self.simple(s.value, "value")
-                self.emit(f"{items}.append({value}){at(s.span)};")
+                self.emit(f"{self.place(items, mutable=True)[0]}.append({value}){at(s.span)};")
             case ir.Extend():
-                items = self.place(s.items, mutable=True)[0]
-                value = self.simple(s.value, "value")
-                self.emit(f"{items}.extend({value}.as_slice()){at(s.span)};")
+                items = self.settled(s.items)
+                if isinstance(s.value, ir.Local):  # it may be the list that grows: `items += items`
+                    self.emit(f"let value = {self.bare(s.value)};")
+                    value = "value"
+                else:
+                    value = self.simple(s.value, "value")
+                self.emit(f"{self.place(items, mutable=True)[0]}.extend({value}.as_slice()){at(s.span)};")
             case ir.Clear():
-                self.emit(f"{self.place(s.items, mutable=True)[0]}.clear();")
+                self.emit(f"{self.place(self.settled(s.items), mutable=True)[0]}.clear();")
             case ir.Require():
                 message = string(f"{place_name(s.span)}: {s.error.message}")
                 self.emit(f"rt::require({self.bare(s.cond)}, {s.error.code}, {message})?;")
@@ -160,6 +159,21 @@ class BodyWriter:
             case _:
                 self.action(s)
 
+    def assign(self, s: ir.Assign) -> None:
+        """Python evaluates the value, then the indexes in the target. For
+        ``+=`` it is the other way round."""
+        if s.augmented:
+            assert isinstance(s.value, ir.BinOp)
+            target = self.settled(s.target)
+            value = self.bare(dataclasses.replace(s.value, left=target))
+        elif has_indexes(s.target):
+            value = self.simple(s.value, "value")
+            target = self.settled(s.target)
+        else:
+            value, target = self.bare(s.value), s.target
+        text, is_ref = self.place(target, mutable=True)
+        self.emit(f"{'*' if is_ref else ''}{text} = {value};")
+
     def if_chain(self, s: ir.If, prefix: str = "") -> None:
         self.nested(f"{prefix}if {self.bare(s.cond)}", s.then)
         only = s.else_[0] if len(s.else_) == 1 else None
@@ -183,8 +197,12 @@ class BodyWriter:
 
     def for_each(self, s: ir.ForEach) -> None:
         """Looks at the list anew in each round, so the body can change it."""
-        if isinstance(s.items, (ir.FieldRef, ir.StructField, ir.Index, ir.Local, ir.Arg)):
-            items = self.place(self.pinned(s.items, []))[0]
+        if is_variable(ir.root(s.items)) and not isinstance(s.items, ir.Unwrap):
+            lines: list[str] = []
+            pinned = self.pinned(s.items, lines, unchanged=(ir.IntConst, ir.Arg))  # the body can change a variable
+            for line in lines:
+                self.emit(line)
+            items = self.place(pinned)[0]
         else:
             self.emit(f"let items = {self.bare(s.items)};")
             items = "items"
@@ -193,31 +211,39 @@ class BodyWriter:
         self.nested(f"while let Some(item) = {items}.as_slice().get(position)", s.body, first)
         self.emit("}")
 
-    def pinned(self, e: ir.Expr, found: list[ir.Expr]) -> ir.Expr:
-        """``e`` with its indexes evaluated once, before the loop."""
+    def settled(self, e: ir.Expr) -> ir.Expr:
+        """``e``, a place, after evaluating its indexes into variables. They
+        may change or read the list that is about to be borrowed."""
+        lines: list[str] = []
+        place = self.pinned(e, lines)
+        for line in lines:
+            self.emit(line)
+        return place
+
+    def pinned(self, e: ir.Expr, lines: list[str], unchanged: tuple[type, ...] = _SIMPLE) -> ir.Expr:
+        """``e`` with its indexes in variables, except ``unchanged`` kinds.
+        ``lines`` receives the definitions, in Python's order."""
         match e:
             case ir.Index():
-                base = self.pinned(e.base, found)
+                base = self.pinned(e.base, lines, unchanged)
                 index = e.index
-                if not isinstance(index, ir.IntConst):
-                    found.append(index)
-                    name = f"{len(found)}"  # `l_1`: not a name a Python variable can have
-                    self.emit(f"let l_{name} = {self.bare(index)};")
+                if not isinstance(index, unchanged):
+                    name = f"{len(lines) + 1}"  # `l_1`: not a name a Python variable can have
+                    lines.append(f"let l_{name} = {self.bare(index)};")
                     index = ir.Local(name, index.type, index.span)
                 return dataclasses.replace(e, base=base, index=index)
             case ir.StructField():
-                return dataclasses.replace(e, base=self.pinned(e.base, found))
+                return dataclasses.replace(e, base=self.pinned(e.base, lines, unchanged))
             case ir.Unwrap():
-                return dataclasses.replace(e, value=self.pinned(e.value, found))
+                return dataclasses.replace(e, value=self.pinned(e.value, lines, unchanged))
         return e
 
     def rest_checks(self, account: ir.AccountParam, span: Span) -> list[str]:
         """An account from the list is writable if declared so, and is not one
-        whose data this instruction holds (that copy would overwrite it)."""
-        if not account.writable:
-            return []
-        checks = [f"rt::check_writable(&a_{account.name}){at(span)};"]
-        checks += [f"rt::check_distinct(&a_{account.name}, &a_{p.name}){at(span)};" for p in self.loaded if p.writable]
+        whose data this instruction holds, if either can change."""
+        checks = [f"rt::check_writable(&a_{account.name}){at(span)};"] if account.writable else []
+        checks += [f"rt::check_distinct(&a_{account.name}, &a_{p.name}){at(span)};"
+                   for p in self.loaded if p.writable or account.writable]
         return checks
 
     # ---- calls to programs, lamports, raw data ----
@@ -281,8 +307,9 @@ class BodyWriter:
             case ir.TokenCall():
                 self.token_call(s)
             case ir.CreateTokenAccount():
-                accounts = [s.payer.name, s.account.name, s.owner.name, s.mint.name, "system_program", "token_program"]
-                self.emit(f"rt::token::create_account({', '.join('&a_' + a for a in accounts)}){at(s.span)};")
+                accounts = [view(a) for a in (s.payer, s.account, s.owner, s.mint)]
+                accounts += [program_view(ir.AccountKind.SYSTEM_PROGRAM), program_view(ir.AccountKind.TOKEN_PROGRAM)]
+                self.emit(f"rt::token::create_account({', '.join('&' + a for a in accounts)}){at(s.span)};")
             case ir.CreateMint():
                 authority = self.simple(s.authority, "authority")
                 decimals = self.simple(s.decimals, "decimals")
@@ -290,7 +317,7 @@ class BodyWriter:
                 assert isinstance(mint, ir.AccountParam)
                 self.signed(s.mint, s.span, lambda signers:
                             f"rt::token::create_mint(&a_{s.payer.name}, &a_{mint.name}, {authority}, {decimals}, "
-                            f"&a_token_program, {signers})")
+                            f"&{program_view(ir.AccountKind.TOKEN_PROGRAM)}, {signers})")
             case ir.Invoke():
                 self.invoke(s)
             case ir.WriteData():
@@ -339,8 +366,12 @@ class BodyWriter:
                         f"rt::invoke({program}, [{passes}], data.as_slice(), {signers})")
         for a, writable in held:
             if writable:
-                t = data_type(a)
-                self.emit(f"rt::reload(&a_{a.name}, program_id, &{t}::DISCRIMINATOR, d_{a.name}){at(s.span)};")
+                self.emit(reload(a) + f"{at(s.span)};")
+        for a in self.loaded if s.rest is not None else []:
+            if not a.writable:  # it may be in the list, where the transaction may allow changes
+                self.emit(f"if a_{a.name}.is_writable() {{")
+                self.emit(f"    {reload(a)}{at(s.span)};")
+                self.emit("}")
 
     # ---- expressions -------------------------------------------------------
 
@@ -356,20 +387,32 @@ class BodyWriter:
                 return f"d_{e.account.name}.{ident(e.field.name)}", False
             case ir.StructField():
                 return f"{postfix(self.place(e.base, mutable)[0])}.{ident(e.name)}", False
-            case ir.Index() if mutable:
-                index = self.simple(e.index, "index") if has_effect(e.index) else self.bare(e.index)
+            case ir.Index() if mutable:  # with settled indexes
                 base = postfix(self.place(e.base, mutable)[0])
-                return f"rt::item_mut({base}.as_mut_slice(), {index}){at(e.span)}", True
-            case ir.Index():
+                return f"rt::item_mut({base}.as_mut_slice(), {self.bare(e.index)}){at(e.span)}", True
+            case ir.Index() if is_place(e):
                 base = postfix(self.place(e.base)[0])
-                if has_effect(e.index) or not is_place(e.base):
-                    # Evaluate the index before borrowing the list, and copy the item.
-                    return (f"{{ let index = {self.bare(e.index)}; "
-                            f"let item = *rt::item({base}.as_slice(), index){at(e.span)}; item }}"), False
                 return f"rt::item({base}.as_slice(), {self.bare(e.index)}){at(e.span)}", True
+            case ir.Index():
+                return self.computed_item(e), False
             case ir.Unwrap() if mutable:
                 return f"rt::some({postfix(self.place(e.value, mutable)[0])}.as_mut()){at(e.span)}", True
         return self.expr(e), False
+
+    def computed_item(self, e: ir.Index) -> str:
+        """A block that copies an item, where the list or an index is computed."""
+        if is_variable(ir.root(e)) and has_effect(e):
+            lines: list[str] = []
+            pinned = self.pinned(e, lines)  # evaluate the indexes before borrowing the list
+            return f"{{ {' '.join(lines)} let item = {self.expr(pinned)}; item }}"
+        return (f"{{ let items = {self.bare(e.base)}; "
+                f"let item = *rt::item(items.as_slice(), {self.bare(e.index)}){at(e.span)}; item }}")
+
+    def pop(self, e: ir.Pop) -> str:
+        lines: list[str] = []
+        items = postfix(self.place(self.pinned(e.items, lines), mutable=True)[0])
+        text = f"{items}.pop(){at(e.span)}"
+        return f"{{ {' '.join([*lines, text])} }}" if lines else text
 
     def expr(self, e: ir.Expr) -> str:
         """The value of ``e``. Compound expressions are parenthesised."""
@@ -412,11 +455,11 @@ class BodyWriter:
             case ir.Contains():
                 item = self.bare(e.item)
                 items = postfix(self.place(e.items)[0])
-                if has_effect(e.item):
+                if has_effect(e.item) or has_effect(e.items):
                     return f"{{ let item = {item}; {items}.as_slice().contains(&item) }}"
                 return f"{items}.as_slice().contains(&{self.atom(e.item)})"
             case ir.Pop():
-                return f"{postfix(self.place(e.items, mutable=True)[0])}.pop(){at(e.span)}"
+                return self.pop(e)
             case ir.KeyRef():
                 return f"*a_{e.account.name}.address()"
             case ir.AccountInfo():
@@ -486,7 +529,7 @@ class BodyWriter:
         f = e.function
         values = [a for a in e.args if not isinstance(a, ir.AccountParam)]
         if f.native is not None:
-            return f"native::{f.native}::{ident(f.name)}({', '.join(self.bare(v) for v in values)}){at(e.span)}"
+            return f"native::{f.native}::{native_ident(f.name)}({', '.join(self.bare(v) for v in values)}){at(e.span)}"
         # Evaluate computed arguments before borrowing account data.
         lets: list[str] = []
         args = ["program_id"]
@@ -502,7 +545,7 @@ class BodyWriter:
             else:
                 lets.append(f"let value_{i} = {self.bare(a)}; ")
                 args.append(f"value_{i}")
-        args += [f"a_{kind.value}" for kind in f.programs]
+        args += [program_view(kind) for kind in f.programs]
         text = f"{function_name(f)}({', '.join(args)})?"
         return f"{{ {''.join(lets)}{text} }}" if lets else text
 
@@ -527,8 +570,20 @@ class BodyWriter:
 
 def function_name(f: ir.Function) -> str:
     if f.self_ is not None and f.self_.account is not None:
-        return f"m_{f.self_.account.name}_{f.name}"
+        # The count tells where the class ends: `A.b_c` and `A_b.c` differ.
+        owner = f.self_.account.name
+        return f"m{owner.count('_') or ''}_{owner}_{f.name}"
     return f"f_{f.name}"
+
+
+def program_view(kind: ir.AccountKind) -> str:
+    """The view of a program that the compiler added. No Python name can take
+    its place."""
+    return f"p_{kind.value}"
+
+
+def view(p: ir.AccountParam) -> str:
+    return program_view(p.kind) if p.implicit else f"a_{p.name}"
 
 
 def data_type(p: ir.AccountParam) -> str:
@@ -543,6 +598,10 @@ def load(p: ir.AccountParam) -> str:
 
 def store(p: ir.AccountParam) -> str:
     return f"rt::store(&mut a_{p.name}, &{data_type(p)}::DISCRIMINATOR, d_{p.name})"
+
+
+def reload(p: ir.AccountParam) -> str:
+    return f"rt::reload(&a_{p.name}, program_id, &{data_type(p)}::DISCRIMINATOR, d_{p.name})"
 
 
 def place_name(span: Span) -> str:
@@ -564,19 +623,34 @@ def children(e: object) -> Iterator[ir.Expr]:
 
 
 def has_effect(e: ir.Expr) -> bool:
-    """True if evaluating ``e`` may change something."""
+    """True if evaluating ``e`` may change something, or borrows the data of
+    an account like a call does."""
     return isinstance(e, (ir.Call, ir.Pop)) or any(has_effect(c) for c in children(e))
+
+
+def has_indexes(e: ir.Expr) -> bool:
+    """True if a place has indexes that need a variable."""
+    match e:
+        case ir.Index():
+            return not isinstance(e.index, _SIMPLE) or has_indexes(e.base)
+        case ir.StructField():
+            return has_indexes(e.base)
+        case ir.Unwrap():
+            return has_indexes(e.value)
+    return False
+
+
+def is_variable(e: ir.Expr) -> bool:
+    return isinstance(e, (ir.Local, ir.Arg, ir.FieldRef))
 
 
 def is_place(e: ir.Expr) -> bool:
     match e:
-        case ir.Local() | ir.Arg() | ir.FieldRef():
-            return True
         case ir.StructField():
             return is_place(e.base)
         case ir.Index():
             return is_place(e.base) and not has_effect(e.index)
-    return False
+    return is_variable(e)
 
 
 def postfix(text: str) -> str:

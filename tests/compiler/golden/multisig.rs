@@ -107,10 +107,10 @@ fn ix_create_group(program_id: &Address, accounts: &mut [AccountView], data: &[u
     let arg_owners: rt::List<Address, 10> = args.read().at("argument `owners`")?;
     let arg_threshold: u8 = args.read().at("argument `threshold`")?;
     args.finish().at("arguments of `create_group`")?;
-    let [a_creator, a_group, a_system_program, ..] = accounts else {
+    let [a_creator, a_group, p_system_program, ..] = accounts else {
         return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`create_group` needs 3 accounts: creator, group, system_program"));
     };
-    let (mut a_creator, mut a_group, mut a_system_program,) = (*a_creator, *a_group, *a_system_program,);
+    let (mut a_creator, mut a_group, mut p_system_program,) = (*a_creator, *a_group, *p_system_program,);
     // creator: Payer
     rt::check_signer(&a_creator).at("account `creator`")?;
     rt::check_writable(&a_creator).at("account `creator`")?;
@@ -119,7 +119,8 @@ fn ix_create_group(program_id: &Address, accounts: &mut [AccountView], data: &[u
     rt::check_system_owned(&a_group).at("account `group`")?;
     let d_group = rt::hold::<types::Group>().at("account `group`")?;
     // system_program: added by the compiler
-    rt::check_system_program(&a_system_program).at("account `system_program`")?;
+    rt::check_system_program(&p_system_program).at("account `system_program`")?;
+    rt::check_distinct(&a_creator, &a_group).at("accounts `creator` and `group`")?;
     let prefunded_group = a_group.lamports();
     'body: {
         // require(threshold > 0 and u64(threshold) <= len(owners), "the threshold must be between 1 and the owners")
@@ -156,10 +157,10 @@ fn ix_propose(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     let arg_accounts: rt::List<Address, 16> = args.read().at("argument `accounts`")?;
     let arg_data: rt::List<u8, 512> = args.read().at("argument `data`")?;
     args.finish().at("arguments of `propose`")?;
-    let [a_owner, a_group, a_proposal, a_system_program, ..] = accounts else {
+    let [a_owner, a_group, a_proposal, p_system_program, ..] = accounts else {
         return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`propose` needs 4 accounts: owner, group, proposal, system_program"));
     };
-    let (mut a_owner, mut a_group, mut a_proposal, mut a_system_program,) = (*a_owner, *a_group, *a_proposal, *a_system_program,);
+    let (mut a_owner, mut a_group, mut a_proposal, mut p_system_program,) = (*a_owner, *a_group, *a_proposal, *p_system_program,);
     // owner: Payer
     rt::check_signer(&a_owner).at("account `owner`")?;
     rt::check_writable(&a_owner).at("account `owner`")?;
@@ -172,7 +173,9 @@ fn ix_propose(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     rt::check_system_owned(&a_proposal).at("account `proposal`")?;
     let d_proposal = rt::hold::<types::Proposal>().at("account `proposal`")?;
     // system_program: added by the compiler
-    rt::check_system_program(&a_system_program).at("account `system_program`")?;
+    rt::check_system_program(&p_system_program).at("account `system_program`")?;
+    rt::check_distinct(&a_owner, &a_group).at("accounts `owner` and `group`")?;
+    rt::check_distinct(&a_owner, &a_proposal).at("accounts `owner` and `proposal`")?;
     rt::check_distinct(&a_group, &a_proposal).at("accounts `group` and `proposal`")?;
     let prefunded_proposal = a_proposal.lamports();
     'body: {
@@ -276,6 +279,7 @@ fn ix_execute(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
         for mut l_i in 0u64..(rest.len() as u64) {
             // given = accounts[i]
             let mut a_given = *rt::item(rest, l_i).at("multisig.py:88")?;
+            rt::check_distinct(&a_given, &a_proposal).at("multisig.py:88")?;
             // require(given.key == proposal.accounts[i], "wrong account")
             rt::require(*a_given.address() == *rt::item(d_proposal.accounts.as_slice(), l_i).at("multisig.py:89")?, 6009, "multisig.py:89: wrong account")?;
         }
@@ -286,6 +290,9 @@ fn ix_execute(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
         let seeds = [b"wallet".as_slice(), seed_1.as_ref()];
         let bump = rt::find_bump(&a_wallet, program_id, &seeds).at("multisig.py:90, account `wallet`")?;
         rt::with_pda_signer(&seeds, bump, |signers| rt::invoke_with_rest(&a_program, &[], rest, Some(&a_wallet), data.as_slice(), signers)).at("multisig.py:90")?;
+        if a_group.is_writable() {
+            rt::reload(&a_group, program_id, &types::Group::DISCRIMINATOR, d_group).at("multisig.py:90")?;
+        }
         // close_account(proposal, proposer)
         rt::close(&mut a_proposal, &mut a_proposer).at("multisig.py:92")?;
     }

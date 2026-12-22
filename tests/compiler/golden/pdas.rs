@@ -113,10 +113,10 @@ fn ix_open_vault(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     let mut args = rt::Args::new(data);
     let arg_id: u64 = args.read().at("argument `id`")?;
     args.finish().at("arguments of `open_vault`")?;
-    let [a_owner, a_vault, a_system_program, ..] = accounts else {
+    let [a_owner, a_vault, p_system_program, ..] = accounts else {
         return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`open_vault` needs 3 accounts: owner, vault, system_program"));
     };
-    let (mut a_owner, mut a_vault, mut a_system_program,) = (*a_owner, *a_vault, *a_system_program,);
+    let (mut a_owner, mut a_vault, mut p_system_program,) = (*a_owner, *a_vault, *p_system_program,);
     // owner: Payer
     rt::check_signer(&a_owner).at("account `owner`")?;
     rt::check_writable(&a_owner).at("account `owner`")?;
@@ -125,7 +125,8 @@ fn ix_open_vault(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     rt::check_system_owned(&a_vault).at("account `vault`")?;
     let d_vault = rt::hold::<types::Vault>().at("account `vault`")?;
     // system_program: added by the compiler
-    rt::check_system_program(&a_system_program).at("account `system_program`")?;
+    rt::check_system_program(&p_system_program).at("account `system_program`")?;
+    rt::check_distinct(&a_owner, &a_vault).at("accounts `owner` and `vault`")?;
     let prefunded_vault = a_vault.lamports();
     'body: {
         // vault.owner = owner.key
@@ -174,10 +175,10 @@ fn ix_init_config(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     let arg_flag: bool = args.read().at("argument `flag`")?;
     let arg_value: u64 = args.read().at("argument `value`")?;
     args.finish().at("arguments of `init_config`")?;
-    let [a_payer, a_config, a_system_program, ..] = accounts else {
+    let [a_payer, a_config, p_system_program, ..] = accounts else {
         return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`init_config` needs 3 accounts: payer, config, system_program"));
     };
-    let (mut a_payer, mut a_config, mut a_system_program,) = (*a_payer, *a_config, *a_system_program,);
+    let (mut a_payer, mut a_config, mut p_system_program,) = (*a_payer, *a_config, *p_system_program,);
     // payer: Payer
     rt::check_signer(&a_payer).at("account `payer`")?;
     rt::check_writable(&a_payer).at("account `payer`")?;
@@ -186,7 +187,8 @@ fn ix_init_config(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     rt::check_system_owned(&a_config).at("account `config`")?;
     let d_config = rt::hold::<types::Config>().at("account `config`")?;
     // system_program: added by the compiler
-    rt::check_system_program(&a_system_program).at("account `system_program`")?;
+    rt::check_system_program(&p_system_program).at("account `system_program`")?;
+    rt::check_distinct(&a_payer, &a_config).at("accounts `payer` and `config`")?;
     let prefunded_config = a_config.lamports();
     'body: {
         // config.flag = flag
@@ -239,10 +241,10 @@ fn ix_visit(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     let arg_user: Address = args.read().at("argument `user`")?;
     let arg_gift: u64 = args.read().at("argument `gift`")?;
     args.finish().at("arguments of `visit`")?;
-    let [a_payer, a_stats, a_system_program, ..] = accounts else {
+    let [a_payer, a_stats, p_system_program, ..] = accounts else {
         return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`visit` needs 3 accounts: payer, stats, system_program"));
     };
-    let (mut a_payer, mut a_stats, mut a_system_program,) = (*a_payer, *a_stats, *a_system_program,);
+    let (mut a_payer, mut a_stats, mut p_system_program,) = (*a_payer, *a_stats, *p_system_program,);
     // payer: Payer
     rt::check_signer(&a_payer).at("account `payer`")?;
     rt::check_writable(&a_payer).at("account `payer`")?;
@@ -254,7 +256,8 @@ fn ix_visit(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
         d_stats.with_seeds(|seeds| rt::check_pda(&a_stats, program_id, seeds, d_stats.bump)).at("account `stats`")?;
     }
     // system_program: added by the compiler
-    rt::check_system_program(&a_system_program).at("account `system_program`")?;
+    rt::check_system_program(&p_system_program).at("account `system_program`")?;
+    rt::check_distinct(&a_payer, &a_stats).at("accounts `payer` and `stats`")?;
     let prefunded_stats = a_stats.lamports();
     'body: {
         // stats.user = user

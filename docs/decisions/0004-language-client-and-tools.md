@@ -26,6 +26,11 @@ that cannot be written.
   (`AnyAccount`), the name says so.
 - **An escape for everything**: `invoke` for any program, `read`, `write` and
   `resize` for any data, `@rust` for any code.
+- **Python's order of evaluation**, including indexes in assignments. Where
+  the compiled program would differ from Python (a variable changed after it
+  was stored elsewhere, a list replaced inside a loop over it, keyword
+  arguments with effects in another order), the compiler reports an error
+  instead of choosing one.
 - **Optional values where a value is needed** are unwrapped with a check at
   run time; mypy asks for an explicit test.
 
@@ -33,6 +38,12 @@ that cannot be written.
 
 - Account data is a copy on the heap, written back at the end. Accounts
   passed to a call are stored before it and loaded again after it.
+- **One account, one copy.** Two parameters must be different accounts if a
+  change through one would be missed by the other, or if a payer's wallet
+  would become a new account. An account of the program cannot be passed to a
+  function as `AnyAccount` while it is writable, for the same reason.
+- Accounts that the compiler adds have names in the generated code that no
+  Python name can take.
 - `transfer_lamports` out of an account must come after calls to other
   programs, because the runtime compares balances at each call. The compiler
   reports a wrong order.

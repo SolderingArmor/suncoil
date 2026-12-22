@@ -225,6 +225,16 @@ class Function:
     self_: AccountParam | None = None
     native: str | None = None
     programs: list[AccountKind] = field(default_factory=list)  # programs it calls, passed by the caller
+    returns_fresh: bool = True  # False: it returns a value that is also stored elsewhere
+
+    @property
+    def has_effect(self) -> bool:
+        """True if a call may change something, so its place in the order of
+        evaluation matters."""
+        accounts = [p for p in self.params if isinstance(p, AccountParam)]
+        if self.self_ is not None:
+            accounts.append(self.self_)
+        return bool(self.programs) or any(a.writable for a in accounts)
 
 
 @dataclass
@@ -638,9 +648,14 @@ class Let:
 
 @dataclass
 class Assign:
+    """``target = value``. If ``augmented``, it is ``target += ...`` or
+    similar: ``value`` is a ``BinOp`` whose left side is ``target``, and the
+    indexes in ``target`` are evaluated once, before the right side."""
+
     target: Place
     value: Expr
     span: Span
+    augmented: bool = False
 
 
 @dataclass
@@ -868,3 +883,10 @@ Stmt = (
     | Return | ExprStmt | TransferLamports | CloseAccount | TokenCall | CreateTokenAccount | CreateMint | Invoke
     | WriteData | ResizeData | Emit | Print
 )
+
+
+def root(place: Expr) -> Expr:
+    """The variable or account field that a place is part of."""
+    while isinstance(place, (StructField, Index, Unwrap)):
+        place = place.value if isinstance(place, Unwrap) else place.base
+    return place

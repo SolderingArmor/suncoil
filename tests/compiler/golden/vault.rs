@@ -67,10 +67,10 @@ pub fn process_instruction(program_id: &Address, accounts: &mut [AccountView], d
 fn ix_open(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
     let mut args = rt::Args::new(data);
     args.finish().at("arguments of `open`")?;
-    let [a_owner, a_vault, a_system_program, ..] = accounts else {
+    let [a_owner, a_vault, p_system_program, ..] = accounts else {
         return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`open` needs 3 accounts: owner, vault, system_program"));
     };
-    let (mut a_owner, mut a_vault, mut a_system_program,) = (*a_owner, *a_vault, *a_system_program,);
+    let (mut a_owner, mut a_vault, mut p_system_program,) = (*a_owner, *a_vault, *p_system_program,);
     // owner: Payer
     rt::check_signer(&a_owner).at("account `owner`")?;
     rt::check_writable(&a_owner).at("account `owner`")?;
@@ -79,7 +79,8 @@ fn ix_open(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_system_owned(&a_vault).at("account `vault`")?;
     let d_vault = rt::hold::<types::Vault>().at("account `vault`")?;
     // system_program: added by the compiler
-    rt::check_system_program(&a_system_program).at("account `system_program`")?;
+    rt::check_system_program(&p_system_program).at("account `system_program`")?;
+    rt::check_distinct(&a_owner, &a_vault).at("accounts `owner` and `vault`")?;
     let prefunded_vault = a_vault.lamports();
     'body: {
         // vault.owner = owner.key
@@ -98,10 +99,10 @@ fn ix_deposit(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     let mut args = rt::Args::new(data);
     let arg_amount: u64 = args.read().at("argument `amount`")?;
     args.finish().at("arguments of `deposit`")?;
-    let [a_owner, a_vault, a_system_program, ..] = accounts else {
+    let [a_owner, a_vault, p_system_program, ..] = accounts else {
         return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`deposit` needs 3 accounts: owner, vault, system_program"));
     };
-    let (mut a_owner, mut a_vault, mut a_system_program,) = (*a_owner, *a_vault, *a_system_program,);
+    let (mut a_owner, mut a_vault, mut p_system_program,) = (*a_owner, *a_vault, *p_system_program,);
     // owner: Mut[Signer]
     rt::check_signer(&a_owner).at("account `owner`")?;
     rt::check_writable(&a_owner).at("account `owner`")?;
@@ -110,7 +111,8 @@ fn ix_deposit(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     let d_vault = rt::load::<types::Vault>(&a_vault, program_id, &types::Vault::DISCRIMINATOR).at("account `vault`")?;
     d_vault.with_seeds(|seeds| rt::check_pda(&a_vault, program_id, seeds, d_vault.bump)).at("account `vault`")?;
     // system_program: added by the compiler
-    rt::check_system_program(&a_system_program).at("account `system_program`")?;
+    rt::check_system_program(&p_system_program).at("account `system_program`")?;
+    rt::check_distinct(&a_owner, &a_vault).at("accounts `owner` and `vault`")?;
     'body: {
         // require(vault.owner == owner.key, "not your vault")
         rt::require(d_vault.owner == *a_owner.address(), 6000, "vault.py:25: not your vault")?;
@@ -141,6 +143,7 @@ fn ix_withdraw(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
     rt::check_writable(&a_vault).at("account `vault`")?;
     let d_vault = rt::load::<types::Vault>(&a_vault, program_id, &types::Vault::DISCRIMINATOR).at("account `vault`")?;
     d_vault.with_seeds(|seeds| rt::check_pda(&a_vault, program_id, seeds, d_vault.bump)).at("account `vault`")?;
+    rt::check_distinct(&a_owner, &a_vault).at("accounts `owner` and `vault`")?;
     'body: {
         // require(vault.owner == owner.key, "not your vault")
         rt::require(d_vault.owner == *a_owner.address(), 6000, "vault.py:32: not your vault")?;
@@ -172,6 +175,7 @@ fn ix_close(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::check_writable(&a_vault).at("account `vault`")?;
     let d_vault = rt::load::<types::Vault>(&a_vault, program_id, &types::Vault::DISCRIMINATOR).at("account `vault`")?;
     d_vault.with_seeds(|seeds| rt::check_pda(&a_vault, program_id, seeds, d_vault.bump)).at("account `vault`")?;
+    rt::check_distinct(&a_owner, &a_vault).at("accounts `owner` and `vault`")?;
     'body: {
         // require(vault.owner == owner.key, "not your vault")
         rt::require(d_vault.owner == *a_owner.address(), 6000, "vault.py:41: not your vault")?;

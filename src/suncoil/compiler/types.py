@@ -161,6 +161,36 @@ ADDRESS = AddressType()
 HASH = ArrayType(U8, 32, is_bytes=True)
 
 
+def memory_layout(t: ValueType) -> tuple[int, int]:
+    """(size, alignment) of a value in the memory of a running program, at
+    most: Rust may find a smaller layout."""
+    match t:
+        case IntType():
+            return t.size, t.size
+        case TextType():
+            return _padded([(t.max, 1), (4, 4)])
+        case ListType():
+            size, align = memory_layout(t.item)
+            return _padded([(size * t.max, align), (4, 4)])
+        case ArrayType():
+            size, align = memory_layout(t.item)
+            return size * t.count, align
+        case OptionType():
+            return _padded([memory_layout(t.item), (1, 1)])
+        case StructType():
+            return _padded([memory_layout(f) for _, f in t.fields])
+        case BoolType() | AddressType() | EnumType():
+            return t.size, 1
+
+
+def _padded(parts: list[tuple[int, int]]) -> tuple[int, int]:
+    """Parts in one value, whose size is a multiple of its alignment. Rust
+    orders them so that no space is lost between them."""
+    align = max((a for _, a in parts), default=1)
+    size = sum(s for s, _ in parts)
+    return (size + align - 1) // align * align, align
+
+
 def has_fixed_size(t: ValueType) -> bool:
     """True if every value of the type has the same encoded length."""
     match t:

@@ -11,6 +11,7 @@ import pytest
 from suncoil.compiler import frontend
 from suncoil.compiler.diagnostics import CompileError, Diagnostic
 from suncoil.compiler.frontend import compile_source
+from suncoil.compiler.rust import generate
 
 HEADER = ("from suncoil import *\n").replace("*", ", ".join([
     "Address", "AnyAccount", "At", "Exactly", "Init", "InitIfNeeded", "Max", "Mint", "Mut", "Payer", "Program", "Seed", "Signer",
@@ -188,7 +189,7 @@ MODULE_CASES = [
     ("@struct\nclass S:\n    s: S\n", "SC0404", "cannot contain itself"),
     ("@struct\nclass S:\n    x: u8\n    def f(self) -> None:\n        pass\n", "SC0101", "only account classes"),
     ("@struct\nclass S:\n    x: Annotated[bytes, Max(3000)]\n", "SC0404", "at most 2000"),
-    ("@account\nclass S:\n    x: Annotated[bytes, Max(20000)]\n", "SC0404", "at most 10240"),
+    ("@account\nclass S:\n    x: Annotated[bytes, Max(20000)]\n", "SC0404", "at most 10232"),
     ("@account\nclass A:\n    x: Annotated[str, Exactly(3)]\n", "SC0301", "not an exact one"),
     ("@account\nclass A:\n    x: Annotated[u64, Max(3)]\n", "SC0301", "cannot have a size"),
     ("@account\nclass A:\n    x: Annotated[str, Max(0)]\n", "SC0301", "must be a positive number"),
@@ -346,6 +347,126 @@ def f({params}) -> None:
     d = one(errors(src))
     assert d.code == code
     assert fragment in d.message
+
+
+STATE = """
+@struct
+class Pair:
+    a: u64
+    b: u64
+@account
+class State:
+    n: u64
+    pair: Pair
+    kept: Annotated[list[u64], Max(4)]
+    pairs: Annotated[list[Pair], Max(4)]
+    def next(self) -> u64:
+        self.n += 1
+        return self.n
+    def current(self) -> u64:
+        return self.n
+    def reset(self) -> None:
+        self.kept = [1]
+    def items(self) -> Annotated[list[u64], Max(4)]:
+        return self.kept
+    def new_pair(self) -> Pair:
+        pair = Pair(a=self.n, b=0)
+        return pair
+def address(target: AnyAccount) -> Address:
+    return target.key
+def tick(source: Mut[Signer], target: Mut[Wallet]) -> bool:
+    transfer_lamports(source, target, 1)
+    return True
+"""
+XS = "xs: Annotated[list[u64], Max(4)] = [1]\n"
+
+ORDER_CASES: list[tuple[str, str | None, str]] = [
+    # arguments that change something, in another order than the parameters
+    ("s.pair = Pair(b=s.next(), a=s.next())", "SC0409", "their order matters"),
+    ("s.pair = Pair(b=s.next(), a=s.n)", "SC0409", "their order matters"),
+    ("s.pair = Pair(a=s.next(), b=s.next())", None, ""),
+    ("s.pair = Pair(b=s.next(), a=1)", None, ""),
+    ("s.pair = Pair(b=s.current(), a=s.n)", None, ""),
+    # variables whose value Python would share
+    (XS + "s.kept = xs\nxs.append(2)", "SC0411", "`xs` is a copy"),
+    (XS + "xs.append(2)\ns.kept = xs", None, ""),
+    (XS + "ys = xs\nxs.append(2)", "SC0411", "`xs` is a copy"),
+    (XS + "for i in range(2):\n    xs.append(2)\n    s.kept = xs", "SC0411", "`xs` is a copy"),
+    (XS + "for i in range(2):\n    xs.append(2)\ns.kept = xs", None, ""),
+    ("for i in range(2):\n    p = Pair(1, 1)\n    p.a = 2\n    s.pairs.append(p)", None, ""),
+    ("p = Pair(1, 1)\ns.pair = p\np.a = 100", "SC0411", "`p` is a copy"),
+    ("p = Pair(1, 1)\ns.pairs.append(p)\np.a = 100", "SC0411", "`p` is a copy"),
+    ("p = Pair(1, 1)\ns.pair = p\nx = p.a", None, ""),
+    ("p = Pair(1, 1)\nps: Annotated[list[Pair], Max(2)] = [p]\nps.append(Pair(2, 2))", None, ""),
+    ("p = Pair(1, 1)\nps: Annotated[list[Pair], Max(2)] = [p]\nps[0].a = 3", "SC0411", "`ps` is a copy"),
+    ("ys = s.items()\nys.append(1)", "SC0411", "`ys` is a copy"),
+    ("p = s.new_pair()\np.a = 5", None, ""),
+    ("text: Annotated[bytes, Max(4)] = b'a'\nother = text\ntext += b'b'", None, ""),
+    # a list that is replaced while a loop goes over it
+    ("for x in s.kept:\n    s.kept = [100]", "SC0420", "`s.kept` gets a new value inside a loop"),
+    ("for x in s.kept:\n    s.reset()", "SC0420", "`s.kept` gets a new value inside a loop"),
+    ("for x in s.kept:\n    s.kept[0] = 5\n    s.pair = Pair(1, 1)", None, ""),
+    ("old = s.kept\nfor x in old:\n    s.kept = [100]", None, ""),
+    # accounts
+    ("x = address(s)", "SC0418", "cannot be passed as `AnyAccount`"),
+    ("while s.n < 2 and tick(w, t):\n    transfer_lamports(s, w, 1)", "SC0415", "this must come before lamports"),
+]
+
+
+@pytest.mark.parametrize(("body", "code", "fragment"), ORDER_CASES, ids=[c[0].replace("\n", "; ")[-60:] for c in ORDER_CASES])
+def test_order_and_copies(body: str, code: str | None, fragment: str) -> None:
+    lines = "".join(f"    {line}\n" for line in body.split("\n"))
+    src = HEADER + STATE + f"@instruction\ndef f(s: Mut[State], w: Mut[Signer], t: Mut[Wallet]) -> None:\n{lines}"
+    if code is None:
+        compile_source(src)
+        return
+    d = one(errors(src))
+    assert d.code == code
+    assert fragment in d.message
+
+
+def test_bump_of_a_new_account() -> None:
+    for body in ("x = v.bump", "x = v.read()"):
+        src = HEADER + pda("return ('v', self.n)", extra="    def read(self) -> u8:\n        return self.bump\n")
+        d = one(errors(src.split("@instruction")[0]
+                       + f"@instruction\ndef f(p: Payer, v: Init[V]) -> None:\n    v.n = 1\n    {body}\n"))
+        assert d.code == "SC0418"
+        assert "bump of `v` is not known" in d.message
+
+
+def test_new_account_with_a_fixed_address() -> None:
+    d = one(errors(HEADER + ACCOUNT + "\n@instruction\ndef f(p: Payer, c: Init[Annotated[Counter, "
+                   "At(Address('11111111111111111111111111111111'))]]) -> None:\n    pass\n"))
+    assert d.code == "SC0408"
+    assert "fixed address" in d.message
+
+
+@pytest.mark.parametrize(("src", "code", "fragment"), [
+    ("def f() -> None:\n    x: u64 = (2**256)**256\n", "SC0306", "too large"),
+    (f"def f() -> None:\n    x: u64 = 0x1{'0' * 5000}\n", "SC0306", "too large"),
+    ("def f() -> None:\n    print('\\ud800')\n", "SC0306", "half of a character"),
+    (f"def f(a: u64) -> u64:\n    return {' + '.join(['a'] * 600)}\n", "SC0101", "nested too deeply"),
+    ("def f() -> Annotated[bytes, Max(1100)]:\n    return b''\n", "SC0404", "at most 1024"),
+])
+def test_what_later_steps_cannot_handle(src: str, code: str, fragment: str) -> None:
+    d = one(errors(HEADER + "@instruction\n" + src))
+    assert d.code == code
+    assert fragment in d.message
+
+
+def test_deepest_code_compiles() -> None:
+    """The limit is low enough for every later step."""
+    program = compile_source(HEADER + f"@instruction\ndef f(a: u64) -> None:\n    require({' + '.join(['a'] * 140)} > 0, 'x')\n")
+    generate(program)
+
+
+def test_memory_of_optional_values() -> None:
+    """`u64 | None` takes 9 bytes in an account and 16 in memory."""
+    src = HEADER + ("@account\nclass Big:\n    items: Annotated[list[u64 | None], Max(1130)]\n"
+                    "@instruction\ndef f(a: Big, b: Big) -> None:\n    pass\n")
+    d = one(errors(src))
+    assert d.code == "SC0404"
+    assert "bytes of memory" in d.message
 
 
 def test_every_code_is_tested() -> None:

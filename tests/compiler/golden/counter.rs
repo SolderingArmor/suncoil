@@ -53,10 +53,10 @@ pub fn process_instruction(program_id: &Address, accounts: &mut [AccountView], d
 fn ix_initialize(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
     let mut args = rt::Args::new(data);
     args.finish().at("arguments of `initialize`")?;
-    let [a_authority, a_counter, a_system_program, ..] = accounts else {
+    let [a_authority, a_counter, p_system_program, ..] = accounts else {
         return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`initialize` needs 3 accounts: authority, counter, system_program"));
     };
-    let (mut a_authority, mut a_counter, mut a_system_program,) = (*a_authority, *a_counter, *a_system_program,);
+    let (mut a_authority, mut a_counter, mut p_system_program,) = (*a_authority, *a_counter, *p_system_program,);
     // authority: Payer
     rt::check_signer(&a_authority).at("account `authority`")?;
     rt::check_writable(&a_authority).at("account `authority`")?;
@@ -66,7 +66,8 @@ fn ix_initialize(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     rt::check_system_owned(&a_counter).at("account `counter`")?;
     let d_counter = rt::hold::<types::Counter>().at("account `counter`")?;
     // system_program: added by the compiler
-    rt::check_system_program(&a_system_program).at("account `system_program`")?;
+    rt::check_system_program(&p_system_program).at("account `system_program`")?;
+    rt::check_distinct(&a_authority, &a_counter).at("accounts `authority` and `counter`")?;
     rt::create_account(&a_authority, &a_counter, 8 + types::Counter::SIZE, program_id).at("account `counter`")?;
     'body: {
         // counter.authority = authority.key
