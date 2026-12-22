@@ -1,0 +1,133 @@
+program bridge
+
+event Burned
+  bridge: Address
+  number: u64
+  amount: u64
+  receiver: bytes (exactly 32)
+
+account Bridge  # 335 bytes, PDA
+  seeds (b'bridge', self.token)
+  [0..8] discriminator
+  [8..40] admin: Address
+  [40..72] token: Address
+  [72..] guardians: list[Address] (at most 7)
+  [after] needed: u8
+  [after] is_paused: bool
+  [after] daily_limit: u64
+  [after] day: i64
+  [after] minted_today: u64
+  [after] burned: u64
+  [after] bump: u8  # implicit
+
+account Claimed  # 49 bytes, PDA
+  seeds (b'claimed', self.bridge, self.number)
+  [0..8] discriminator
+  [8..40] bridge: Address
+  [40..48] number: u64
+  [48..49] bump: u8  # implicit
+
+method Bridge.set_guardians
+  account self: Bridge [writable]
+  arg guardians: list[Address] (at most 7)
+  arg needed: u8
+  require (let 1_all: bool = True; for guardian: Address in arg.guardians:; if (not (Count(item=guardian, items=arg.guardians) == 1u64)):; 1_all = False; Break(); 1_all) else error 6000
+  require (let 2_compared: u64 = (Length(value=arg.guardians) // 2u64):u64; let 3_compared: u64 = u64(arg.needed); ((2_compared < 3_compared) and (3_compared <= Length(value=arg.guardians)))) else error 6001
+  self.guardians = arg.guardians
+  self.needed = arg.needed
+
+method Bridge.count_minted
+  account self: Bridge [writable]
+  arg amount: u64
+  let today: i64 = (now() // 86400i64):i64
+  if (self.day != today):
+    let 1_value: i64 = today
+    self.day = 1_value
+    self.minted_today = 0u64
+  self.minted_today = (self.minted_today + arg.amount):u64
+  require (self.minted_today <= self.daily_limit) else error 6002
+
+instruction create  # 181ec828051c0777
+  account admin: signer [signer, writable, payer]
+  account bridge: Bridge [writable, init]
+  account token: signer [signer, writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg guardians: list[Address] (at most 7)
+  arg needed: u8
+  arg daily_limit: u64
+  CreateMint(payer=admin, mint=token, authority=bridge.key, decimals=8u8)
+  bridge.admin = admin.key
+  bridge.token = token.key
+  bridge.daily_limit = arg.daily_limit
+  bridge.set_guardians(arg.guardians, arg.needed)
+
+instruction change  # cb76d4b134ef12cb
+  account admin: signer [signer]
+  account bridge: Bridge [writable]
+  arg guardians: list[Address] (at most 7)
+  arg needed: u8
+  arg daily_limit: u64
+  arg is_paused: bool
+  require (bridge.admin == admin.key) else error 6003
+  bridge.daily_limit = arg.daily_limit
+  bridge.is_paused = arg.is_paused
+  bridge.set_guardians(arg.guardians, arg.needed)
+
+instruction claim  # 3ec6d6c1d59f6cd2
+  account payer: signer [signer, writable, payer]
+  account bridge: Bridge [writable]
+  account claimed: Claimed [writable, init]
+  account token: mint [writable]
+  account target: token_account [writable]
+  account transaction: transaction [at Sysvar1nstructions1111111111111111111111111]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg number: u64
+  arg amount: u64
+  arg signers: list[u8] (at most 7)
+  require (not bridge.is_paused) else error 6004
+  require (token.key == bridge.token) else error 6005
+  require (Length(value=arg.signers) >= u64(bridge.needed)) else error 6006
+  require (Length(value=arg.signers) <= transaction.current_index():u64) else error 6007
+  let first: u64 = (transaction.current_index():u64 - Length(value=arg.signers)):u64
+  for i, signer: u8 in arg.signers:
+    require ((i == 0u64) or (arg.signers[(i - 1u64):u64] < signer)) else error 6008
+    let check: u64 = transaction.at((first + i):u64):u64
+    let is_signed: bool = InstructionVerifies(account=transaction, index=check, signer=bridge.guardians[signer], message=[1u8, bridge.key, arg.number, target.key, arg.amount])
+    require is_signed else error 6009
+  claimed.bridge = bridge.key
+  claimed.number = arg.number
+  bridge.count_minted(arg.amount)
+  mint_tokens(accounts=[token, target], authority=bridge, amount=arg.amount)
+
+instruction burn  # 746e1d386bdb2a5d
+  account owner: signer [signer]
+  account bridge: Bridge [writable]
+  account token: mint [writable]
+  account source: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg amount: u64
+  arg receiver: bytes (exactly 32)
+  require (not bridge.is_paused) else error 6004
+  require (token.key == bridge.token) else error 6005
+  require (arg.amount > 0u64) else error 6010
+  emit Burned(bridge.key, bridge.burned, arg.amount, arg.receiver)
+  bridge.burned = (bridge.burned + 1u64):u64
+  burn_tokens(accounts=[source, token], authority=owner, amount=arg.amount)
+
+errors
+  6000: 'a guardian is there twice'
+  6001: 'more than half of the guardians must sign'
+  6002: 'the limit for today is reached'
+  6003: 'only the admin'
+  6004: 'the bridge is paused'
+  6005: 'wrong token'
+  6006: 'not enough signatures'
+  6007: 'the signature checks are missing'
+  6008: 'signers must be in order'
+  6009: 'a guardian did not sign this'
+  6010: 'nothing to burn'

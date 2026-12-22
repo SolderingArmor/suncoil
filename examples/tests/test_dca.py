@@ -1,0 +1,129 @@
+"""Tests for dca.py. It trades on swap.py, where one gold costs about 4 dollars."""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+from suncoil.addresses import TOKEN_PROGRAM
+from suncoil.client import Address, Keypair, LocalChain, Program, TransactionFailed, sol, token_address
+
+EXCHANGE = "4xAmuWLGqSBjFrQDkvRR1XXVJGvPpqgYHv1tvyVcNdhi"
+ONE = 10**9
+NOW = 1_800_000_000
+DAY = 24 * 3600
+
+
+@dataclass
+class Saver:
+    chain: LocalChain
+    program: Program
+    exchange: Program
+    maker: Keypair
+    alice: Keypair
+    gold: Address
+    dollar: Address
+    pool: Address
+    plan: Address
+
+    def buy(self, keeper: Keypair | None = None, **changes: object) -> int:
+        accounts = {"safe": token_address(self.plan, self.dollar), "bought_to": token_address(self.alice, self.gold),
+                    "pool": self.pool, "vault_in": token_address(self.pool, self.dollar),
+                    "vault_out": token_address(self.pool, self.gold), "exchange": self.exchange.address, **changes}
+        returned = self.program.buy(keeper=keeper or self.maker, plan=self.plan, token_program=TOKEN_PROGRAM,
+                                    **accounts).returned
+        self.chain.advance(slots=1)
+        assert isinstance(returned, int)
+        return returned
+
+    def trade(self, person: Keypair, amount: int) -> None:
+        """Buys gold with dollars, which raises the price."""
+        self.exchange.swap(trader=person, pool=self.pool, vault_in=token_address(self.pool, self.dollar),
+                           vault_out=token_address(self.pool, self.gold), source=token_address(person, self.dollar),
+                           target=token_address(person, self.gold), amount=amount, at_least=0)
+
+
+def open_pool(chain: LocalChain, exchange: Program, maker: Keypair, gold: Address, dollar: Address) -> Address:
+    pool: Address = exchange.Pool.address(owner=maker, mint_a=gold, mint_b=dollar)
+    exchange.create_pool(owner=maker, mint_a=gold, mint_b=dollar, vault_a=token_address(pool, gold),
+                         vault_b=token_address(pool, dollar))
+    return pool
+
+
+@pytest.fixture
+def saver(chain: LocalChain) -> Saver:
+    """Alice buys gold for 1000 dollars on each of five days, for at most 4.5."""
+    chain.set_time(NOW)
+    folder = Path(__file__).parents[1]
+    program, exchange = chain.load(folder / "dca.py"), chain.load(folder / "swap.py", EXCHANGE)
+    maker, alice = chain.wallet(), chain.wallet()
+    gold, dollar = chain.create_mint(maker), chain.create_mint(maker)
+    pool = open_pool(chain, exchange, maker, gold, dollar)
+    chain.mint_tokens(gold, pool, maker, 10**6)
+    chain.mint_tokens(dollar, pool, maker, 4 * 10**6)
+    source = chain.mint_tokens(dollar, alice, maker, 5000)
+    bought_to = chain.create_token_account(alice, alice, gold)
+    plan = program.Plan.address(owner=alice, number=1)
+    program.create(owner=alice, pool=pool, money=dollar, safe=token_address(plan, dollar), source=source,
+                   bought_to=bought_to, number=1, amount=1000, purchases=5, highest_price=4 * ONE + ONE // 2,
+                   period=DAY, fee=sol(0.01))
+    return Saver(chain, program, exchange, maker, alice, gold, dollar, pool, plan)
+
+
+def test_five_days(saver: Saver) -> None:
+    keeper, total = saver.chain.wallet(), 0
+    for _ in range(5):
+        total += saver.buy(keeper)
+        with pytest.raises(TransactionFailed, match="not due yet"):
+            saver.buy(keeper)
+        saver.chain.advance(seconds=DAY, slots=1)
+    with pytest.raises(TransactionFailed, match="nothing is left"):
+        saver.buy(keeper)
+    assert saver.chain.token_balance(saver.gold, saver.alice) == total == 1242
+    assert saver.chain.balance(keeper.address) == sol(100.05)
+
+
+def test_a_long_break(saver: Saver) -> None:
+    saver.chain.advance(seconds=100 * DAY, slots=1)
+    saver.buy()
+    with pytest.raises(TransactionFailed, match="not due yet"):
+        saver.buy()
+
+
+def test_a_keeper_cannot_move_the_price(saver: Saver) -> None:
+    mallory = saver.chain.wallet()
+    saver.chain.mint_tokens(saver.dollar, mallory, saver.maker, 10**6)
+    saver.chain.create_token_account(mallory, mallory, saver.gold)
+    saver.trade(mallory, 500_000)
+    with pytest.raises(TransactionFailed, match="the price has changed"):
+        saver.buy(mallory)
+    saver.program.change_price(owner=saver.alice, plan=saver.plan, highest_price=6 * ONE)
+    saver.buy(mallory)
+
+
+def test_cancel(saver: Saver) -> None:
+    saver.buy()
+    before = saver.chain.balance(saver.alice.address)
+    accounts = {"plan": saver.plan, "safe": token_address(saver.plan, saver.dollar),
+                "target": token_address(saver.alice, saver.dollar)}
+    with pytest.raises(TransactionFailed, match="not your plan"):
+        saver.program.cancel(owner=saver.maker, **accounts)
+    saver.program.cancel(owner=saver.alice, **accounts)
+    assert saver.chain.token_balance(saver.dollar, saver.alice) == 4000
+    assert saver.chain.balance(saver.alice.address) - before > sol(0.04)  # the fees that nobody has earned
+    assert saver.chain.account(saver.plan) is None
+
+
+def test_attacks(saver: Saver) -> None:
+    mallory = saver.chain.wallet()
+    theirs = saver.chain.create_token_account(mallory, mallory, saver.gold)
+    with pytest.raises(TransactionFailed, match="wrong token accounts"):
+        saver.buy(mallory, bought_to=theirs)
+    # A pool of their own, with a bad price.
+    pool = open_pool(saver.chain, saver.exchange, mallory, saver.gold, saver.dollar)
+    with pytest.raises(TransactionFailed, match="wrong pool"):
+        saver.buy(mallory, pool=pool)
+    with pytest.raises(TransactionFailed):  # another program instead of the exchange
+        saver.buy(mallory, exchange=saver.program.address)
+    with pytest.raises(TransactionFailed, match="not your plan"):
+        saver.program.change_price(owner=mallory, plan=saver.plan, highest_price=10**12)

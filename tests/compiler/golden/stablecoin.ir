@@ -1,0 +1,234 @@
+program stablecoin
+
+account Bank  # 217 bytes, PDA
+  seeds (b'bank', self.admin, self.locked_mint)
+  [0..8] discriminator
+  [8..40] admin: Address
+  [40..72] locked_mint: Address
+  [72..104] coin: Address
+  [104..136] safe: Address
+  [136..168] feed: Address
+  [168..176] fee: u64
+  [176..192] index: u128
+  [192..200] updated_at: i64
+  [200..216] parts: u128
+  [216..217] bump: u8  # implicit
+
+account Vault  # 97 bytes, PDA
+  seeds (b'vault', self.bank, self.owner)
+  [0..8] discriminator
+  [8..40] bank: Address
+  [40..72] owner: Address
+  [72..80] locked: u64
+  [80..96] parts: u128
+  [96..97] bump: u8  # implicit
+
+method Bank.add_fees
+  account self: Bank [writable]
+  let passed: u128 = u128((now() - self.updated_at):i64)
+  self.index = (self.index + mul_div_up(self.index, (u128(self.fee) * passed):u128, 1000000000u128)):u128
+  self.updated_at = now()
+
+method Bank.debt_of
+  account self: Bank []
+  arg parts: u128
+  returns u64
+  return u64(mul_div_up(arg.parts, self.index, 1000000000000000000u128))
+
+function price_of
+  account oracle: program []
+  account feed: any []
+  account bank: Bank []
+  returns u128
+  require (feed.key == bank.feed) else error 6000
+  Invoke(program=oracle, accounts=[[feed, False, False]], data=[[b'\x81U\xef\xe5=\xe1\xda\x14', False]])
+  return u128(ReturnedValue(program=oracle))
+
+function is_covered
+  arg debt: u64
+  arg locked: u64
+  arg price: u128
+  arg percent: u128
+  returns bool
+  return ((u128(arg.debt) * arg.percent):u128 <= (mul_div(u128(arg.locked), arg.price, 1000000000u128) * 100u128):u128)
+
+function to_pay
+  arg debt: u64
+  arg at_most: u64
+  arg parts: u128
+  returns tuple[u64, u128]
+  let amount: u64 = min(arg.debt, arg.at_most)
+  return tuple[u64, u128](item_0=amount, item_1=(0u128 if (arg.debt == 0u64) else mul_div(arg.parts, u128(amount), u128(arg.debt))))
+
+instruction create_bank  # 6d21f694d1a0a98d
+  account admin: signer [signer, writable, payer]
+  account bank: Bank [writable, init]
+  account locked_mint: mint []
+  account coin: signer [signer, writable]
+  account safe: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  arg feed: Address
+  arg fee: u64
+  require (u128(arg.fee) < 1000u128) else error 6001
+  CreateMint(payer=admin, mint=coin, authority=bank.key, decimals=6u8)
+  CreateTokenAccount(payer=admin, account=safe, owner=bank, mint=locked_mint)
+  bank.admin = admin.key
+  bank.locked_mint = locked_mint.key
+  bank.coin = coin.key
+  bank.safe = safe.key
+  bank.feed = arg.feed
+  bank.fee = arg.fee
+  bank.index = 1000000000000000000u128
+  bank.updated_at = now()
+
+instruction lock  # 1513d02bed3eff57
+  account owner: signer [signer, writable, payer]
+  account bank: Bank []
+  account vault: Vault [writable, init, may_exist]
+  account safe: token_account [writable]
+  account source: token_account [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg amount: u64
+  require (safe.key == bank.safe) else error 6002
+  vault.bank = bank.key
+  vault.owner = owner.key
+  vault.locked = (vault.locked + arg.amount):u64
+  transfer_tokens(accounts=[source, safe], authority=owner, amount=arg.amount)
+
+instruction unlock  # 659b28159ebd38cb
+  account owner: signer [signer]
+  account bank: Bank [writable]
+  account vault: Vault [writable]
+  account safe: token_account [writable]
+  account target: token_account [writable]
+  account feed: any []
+  account oracle: program [at 7wzPJoUZCdZbCNkgxFrvfHJuzL8pRGFCMGiqEsnjJAJT]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg amount: u64
+  require ((vault.bank == bank.key) and (vault.owner == owner.key)) else error 6003
+  require (safe.key == bank.safe) else error 6002
+  bank.add_fees()
+  vault.locked = (vault.locked - arg.amount):u64
+  if (vault.parts > 0u128):
+    let price: u128 = price_of(oracle, feed, bank):u128
+    require is_covered(bank.debt_of(vault.parts):u64, vault.locked, price, 150u128):bool else error 6004
+  transfer_tokens(accounts=[safe, target], authority=bank, amount=arg.amount)
+
+instruction mint  # 3339e12fb69289a6
+  account owner: signer [signer]
+  account bank: Bank [writable]
+  account vault: Vault [writable]
+  account coin: mint [writable]
+  account target: token_account [writable]
+  account feed: any []
+  account oracle: program [at 7wzPJoUZCdZbCNkgxFrvfHJuzL8pRGFCMGiqEsnjJAJT]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg amount: u64
+  require ((vault.bank == bank.key) and (vault.owner == owner.key)) else error 6003
+  require (coin.key == bank.coin) else error 6005
+  bank.add_fees()
+  let parts: u128 = mul_div_up(u128(arg.amount), 1000000000000000000u128, bank.index)
+  bank.parts = (bank.parts + parts):u128
+  vault.parts = (vault.parts + parts):u128
+  let debt: u64 = bank.debt_of(vault.parts):u64
+  require (debt >= 100000000u64) else error 6006
+  require is_covered(debt, vault.locked, price_of(oracle, feed, bank):u128, 150u128):bool else error 6007
+  mint_tokens(accounts=[coin, target], authority=bank, amount=arg.amount)
+
+instruction repay  # ea674352d0eadba6
+  account payer: signer [signer]
+  account bank: Bank [writable]
+  account vault: Vault [writable]
+  account coin: mint [writable]
+  account source: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg at_most: u64
+  returns u64
+  require (vault.bank == bank.key) else error 6008
+  require (coin.key == bank.coin) else error 6005
+  bank.add_fees()
+  let 1_values: tuple[u64, u128] = to_pay(bank.debt_of(vault.parts):u64, arg.at_most, vault.parts):tuple[u64, u128]
+  let amount: u64 = 1_values.item_0
+  let parts: u128 = 1_values.item_1
+  vault.parts = (vault.parts - parts):u128
+  bank.parts = (bank.parts - parts):u128
+  require ((vault.parts == 0u128) or (bank.debt_of(vault.parts):u64 >= 100000000u64)) else error 6009
+  burn_tokens(accounts=[source, coin], authority=payer, amount=amount)
+  return amount
+
+instruction liquidate  # dfb3e27d302e274a
+  account liquidator: signer [signer]
+  account bank: Bank [writable]
+  account vault: Vault [writable]
+  account coin: mint [writable]
+  account safe: token_account [writable]
+  account source: token_account [writable]
+  account target: token_account [writable]
+  account feed: any []
+  account oracle: program [at 7wzPJoUZCdZbCNkgxFrvfHJuzL8pRGFCMGiqEsnjJAJT]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg at_most: u64
+  arg at_least: u64
+  returns u64
+  require (vault.bank == bank.key) else error 6008
+  require ((coin.key == bank.coin) and (safe.key == bank.safe)) else error 6010
+  bank.add_fees()
+  let price: u128 = price_of(oracle, feed, bank):u128
+  let debt: u64 = bank.debt_of(vault.parts):u64
+  require (not is_covered(debt, vault.locked, price, 130u128):bool) else error 6011
+  let 1_values: tuple[u64, u128] = to_pay(debt, arg.at_most, vault.parts):tuple[u64, u128]
+  let amount: u64 = 1_values.item_0
+  let parts: u128 = 1_values.item_1
+  let worth: u128 = mul_div((u128(amount) * 110u128):u128, 1000000000u128, (price * 100u128):u128)
+  let seized: u64 = u64(min(worth, u128(vault.locked)))
+  require (seized >= arg.at_least) else error 6012
+  vault.locked = (vault.locked - seized):u64
+  vault.parts = (vault.parts - parts):u128
+  bank.parts = (bank.parts - parts):u128
+  if (vault.locked == 0u64):
+    bank.parts = (bank.parts - vault.parts):u128
+    vault.parts = 0u128
+  burn_tokens(accounts=[source, coin], authority=liquidator, amount=amount)
+  transfer_tokens(accounts=[safe, target], authority=bank, amount=seized)
+  return seized
+
+instruction collect_fees  # a498cf631eba13b6
+  account bank: Bank [writable]
+  account coin: mint [writable]
+  account target: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  returns u64
+  require ((coin.key == bank.coin) and (target.owner == bank.admin)) else error 6013
+  bank.add_fees()
+  let owed: u64 = u64(mul_div(bank.parts, bank.index, 1000000000000000000u128))
+  require (owed > coin.supply) else error 6014
+  let fees: u64 = (owed - coin.supply):u64
+  mint_tokens(accounts=[coin, target], authority=bank, amount=fees)
+  return fees
+
+errors
+  6000: 'wrong price feed'
+  6001: 'that would be more than 0.1 % in a second'
+  6002: 'wrong safe'
+  6003: 'not your vault'
+  6004: 'the debt needs these tokens'
+  6005: 'wrong coin'
+  6006: 'the debt would be too small'
+  6007: 'lock more tokens'
+  6008: 'vault of another bank'
+  6009: 'the rest would be too small, repay all'
+  6010: 'wrong coin or safe'
+  6011: 'this vault is safe'
+  6012: 'the price has changed'
+  6013: "wrong coin or not the admin's account"
+  6014: 'there are no fees yet'

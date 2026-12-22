@@ -1,0 +1,152 @@
+program quadratic_funding
+
+account Round  # 185 bytes, PDA
+  seeds (b'round', self.sponsor, self.number)
+  [0..8] discriminator
+  [8..40] sponsor: Address
+  [40..48] number: u64
+  [48..80] verifier: Address
+  [80..112] mint: Address
+  [112..144] safe: Address
+  [144..152] ends_at: i64
+  [152..160] pool: u64
+  [160..176] weight: u128
+  [176..184] unpaid: u64
+  [184..185] bump: u8  # implicit
+
+account Project  # 134 bytes, PDA
+  seeds (b'project', self.round, self.name)
+  [0..8] discriminator
+  [8..40] round: Address
+  [40..72] owner: Address
+  [72..] name: str (at most 32 bytes)
+  [after] donated: u64
+  [after] roots: u128
+  [after] is_paid: bool
+  [after] bump: u8  # implicit
+
+account Donation  # 81 bytes, PDA
+  seeds (b'donation', self.project, self.donor)
+  [0..8] discriminator
+  [8..16] amount: u64
+  [16..48] project: Address
+  [48..80] donor: Address
+  [80..81] bump: u8  # implicit
+
+method Project.weight
+  account self: Project []
+  returns u128
+  let square: u128 = ((self.roots * self.roots):u128 // 1000000u128):u128
+  return (square - min(square, u128(self.donated))):u128
+
+function root
+  arg amount: u64
+  returns u128
+  return isqrt((u128(arg.amount) * 1000000u128):u128)
+
+instruction create_round  # e5daeca9e7508670
+  account sponsor: signer [signer, writable, payer]
+  account round: Round [writable, init]
+  account mint: mint []
+  account safe: any [writable]
+  account source: token_account [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  arg number: u64
+  arg verifier: Address
+  arg ends_at: i64
+  arg pool: u64
+  require (arg.ends_at > now()) else error 6000
+  CreateTokenAccount(payer=sponsor, account=safe, owner=round, mint=mint)
+  round.sponsor = sponsor.key
+  round.number = arg.number
+  round.verifier = arg.verifier
+  round.mint = mint.key
+  round.safe = safe.key
+  round.ends_at = arg.ends_at
+  round.pool = arg.pool
+  transfer_tokens(accounts=[source, safe], authority=sponsor, amount=arg.pool)
+
+instruction add_project  # 61c0b20b7e10c405
+  account sponsor: signer [signer, writable, payer]
+  account round: Round [writable]
+  account project: Project [writable, init]
+  account system_program: system_program [implicit]
+  arg owner: Address
+  arg name: str (at most 32 bytes)
+  require (round.sponsor == sponsor.key) else error 6001
+  require (now() < round.ends_at) else error 6002
+  project.round = round.key
+  project.owner = arg.owner
+  project.name = arg.name
+  round.unpaid = (round.unpaid + 1u64):u64
+
+instruction donate  # 79badad34946c4b4
+  account donor: signer [signer, writable, payer]
+  account verifier: signer [signer]
+  account round: Round [writable]
+  account project: Project [writable]
+  account donation: Donation [writable, init, may_exist]
+  account safe: token_account [writable]
+  account source: token_account [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg amount: u64
+  require ((project.round == round.key) and (safe.key == round.safe)) else error 6003
+  require (verifier.key == round.verifier) else error 6004
+  require (now() < round.ends_at) else error 6002
+  donation.project = project.key
+  donation.donor = donor.key
+  let before: u64 = donation.amount
+  let after: u64 = (donation.amount + arg.amount):u64
+  donation.amount = after
+  let old_weight: u128 = project.weight():u128
+  project.roots = ((project.roots - root(before):u128):u128 + root(after):u128):u128
+  project.donated = (project.donated + arg.amount):u64
+  round.weight = ((round.weight - old_weight):u128 + project.weight():u128):u128
+  transfer_tokens(accounts=[source, safe], authority=donor, amount=arg.amount)
+
+instruction pay  # 7712d841c0757adc
+  account round: Round [writable]
+  account project: Project [writable]
+  account safe: token_account [writable]
+  account target: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  returns u64
+  require ((project.round == round.key) and (safe.key == round.safe)) else error 6003
+  require (now() >= round.ends_at) else error 6005
+  require (not project.is_paid) else error 6006
+  require (target.owner == project.owner) else error 6007
+  project.is_paid = True
+  round.unpaid = (round.unpaid - 1u64):u64
+  let share: u64 = (0u64 if (round.weight == 0u128) else u64(mul_div(u128(round.pool), project.weight():u128, round.weight)))
+  let amount: u64 = (project.donated + share):u64
+  transfer_tokens(accounts=[safe, target], authority=round, amount=amount)
+  return amount
+
+instruction take_rest  # 485b8ea7914404ef
+  account sponsor: signer [signer]
+  account round: Round []
+  account safe: token_account [writable]
+  account target: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  require ((round.sponsor == sponsor.key) and (safe.key == round.safe)) else error 6008
+  require ((now() >= round.ends_at) and (round.unpaid == 0u64)) else error 6009
+  transfer_tokens(accounts=[safe, target], authority=round, amount=safe.amount)
+
+errors
+  6000: 'that is in the past'
+  6001: 'only the sponsor'
+  6002: 'this round has ended'
+  6003: 'accounts of another round'
+  6004: 'the verifier has to sign'
+  6005: 'this round has not ended'
+  6006: 'paid already'
+  6007: 'the money belongs to the owner of the project'
+  6008: 'not your round'
+  6009: 'pay all projects first'

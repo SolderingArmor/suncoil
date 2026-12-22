@@ -1,0 +1,141 @@
+program options
+
+enum Kind: CALL, PUT
+
+account Option  # 244 bytes, PDA
+  seeds (b'option', self.writer, self.number)
+  [0..8] discriminator
+  [8..40] writer: Address
+  [40..48] number: u64
+  [48..49] kind: Kind
+  [49..81] token_mint: Address
+  [81..113] money_mint: Address
+  [113..145] token_safe: Address
+  [145..177] money_safe: Address
+  [177..185] size: u64
+  [185..193] strike: u64
+  [193..201] premium: u64
+  [201..209] expires_at: i64
+  [209..] holder: Address | None
+  [after] is_exercised: bool
+  [after] bump: u8  # implicit
+
+method Option.check_safes
+  account self: Option []
+  account tokens: token_account []
+  account money: token_account []
+  require ((tokens.key == self.token_safe) and (money.key == self.money_safe)) else error 6000
+
+instruction write_option  # 609068332784eb26
+  account writer: signer [signer, writable, payer]
+  account option: Option [writable, init]
+  account token_mint: mint []
+  account money_mint: mint []
+  account token_safe: any [writable]
+  account money_safe: any [writable]
+  account source: token_account [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  arg number: u64
+  arg kind: Kind
+  arg size: u64
+  arg strike: u64
+  arg premium: u64
+  arg expires_at: i64
+  require (token_mint.key != money_mint.key) else error 6001
+  require ((arg.size > 0u64) and (arg.strike > 0u64) and (arg.premium > 0u64)) else error 6002
+  require (arg.expires_at > now()) else error 6003
+  CreateTokenAccount(payer=writer, account=token_safe, owner=option, mint=token_mint)
+  CreateTokenAccount(payer=writer, account=money_safe, owner=option, mint=money_mint)
+  option.writer = writer.key
+  option.number = arg.number
+  option.kind = arg.kind
+  option.token_mint = token_mint.key
+  option.money_mint = money_mint.key
+  option.token_safe = token_safe.key
+  option.money_safe = money_safe.key
+  option.size = arg.size
+  option.strike = arg.strike
+  option.premium = arg.premium
+  option.expires_at = arg.expires_at
+  if (arg.kind == Kind.CALL):
+    transfer_tokens(accounts=[source, token_safe], authority=writer, amount=arg.size)
+  else:
+    transfer_tokens(accounts=[source, money_safe], authority=writer, amount=arg.strike)
+
+instruction buy  # 66063d1201daebea
+  account buyer: signer [signer]
+  account option: Option [writable]
+  account source: token_account [writable]
+  account target: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  require IsNone(value=option.holder) else error 6004
+  require (now() < option.expires_at) else error 6005
+  require ((target.owner == option.writer) and (target.mint == option.money_mint)) else error 6006
+  option.holder = Some(value=buyer.key)
+  transfer_tokens(accounts=[source, target], authority=buyer, amount=option.premium)
+
+instruction give  # dc487248442174cc
+  account holder: signer [signer]
+  account option: Option [writable]
+  arg new_holder: Address
+  require (option.holder == Some(value=holder.key)) else error 6007
+  option.holder = Some(value=arg.new_holder)
+
+instruction exercise  # 904f6740f14e50ae
+  account holder: signer [signer]
+  account option: Option [writable]
+  account token_safe: token_account [writable]
+  account money_safe: token_account [writable]
+  account holder_tokens: token_account [writable]
+  account holder_money: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  require (option.holder == Some(value=holder.key)) else error 6007
+  require (not option.is_exercised) else error 6008
+  require (now() < option.expires_at) else error 6005
+  option.check_safes(token_safe, money_safe)
+  option.is_exercised = True
+  let 1_subject: Kind = option.kind
+  if (1_subject == Kind.CALL):
+    transfer_tokens(accounts=[holder_money, money_safe], authority=holder, amount=option.strike)
+    transfer_tokens(accounts=[token_safe, holder_tokens], authority=option, amount=option.size)
+  else:
+    transfer_tokens(accounts=[holder_tokens, token_safe], authority=holder, amount=option.size)
+    transfer_tokens(accounts=[money_safe, holder_money], authority=option, amount=option.strike)
+
+instruction finish  # 434aaa847de9b625
+  account writer: signer [signer, writable]
+  account option: Option [writable]
+  account token_safe: token_account [writable]
+  account money_safe: token_account [writable]
+  account writer_tokens: token_account [writable]
+  account writer_money: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  require (option.writer == writer.key) else error 6007
+  let is_over: bool = (option.is_exercised or IsNone(value=option.holder) or (now() >= option.expires_at))
+  require is_over else error 6009
+  option.check_safes(token_safe, money_safe)
+  if (token_safe.amount > 0u64):
+    transfer_tokens(accounts=[token_safe, writer_tokens], authority=option, amount=token_safe.amount)
+  if (money_safe.amount > 0u64):
+    transfer_tokens(accounts=[money_safe, writer_money], authority=option, amount=money_safe.amount)
+  close_tokens(accounts=[token_safe, writer], authority=option)
+  close_tokens(accounts=[money_safe, writer], authority=option)
+  CloseAccount(account=option, target=writer)
+
+errors
+  6000: 'wrong safes'
+  6001: 'two different tokens are needed'
+  6002: 'size, strike and premium must be more than 0'
+  6003: 'that is in the past'
+  6004: 'sold already'
+  6005: 'this option has expired'
+  6006: 'the premium belongs to the writer'
+  6007: 'not your option'
+  6008: 'exercised already'
+  6009: 'the holder can still use this option'

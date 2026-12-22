@@ -1,0 +1,54 @@
+program transfer_hook
+
+account Allowed  # 73 bytes, PDA
+  seeds (b'allowed', self.mint, self.person)
+  [0..8] discriminator
+  [8..40] mint: Address
+  [40..72] person: Address
+  [72..73] bump: u8  # implicit
+
+instruction create_account_list  # 1236f0422a926da1
+  account authority: signer [signer, writable, payer]
+  account mint: mint []
+  account account_list: any [writable]
+  account system: program [at 11111111111111111111111111111111]
+  account system_program: system_program [implicit]
+  require (mint.mint_authority == Some(value=authority.key)) else error 6000
+  let rent: u64 = minimum_balance(51u64)
+  TransferLamports(source=authority, target=account_list, amount=(rent - min(rent, lamports_of(account_list))):u64)
+  let allocate: u32 = 8u32
+  let assign: u32 = 1u32
+  Invoke(program=system, accounts=[[account_list, True, True]], data=[[allocate, False], [51u64, False]], authority=account_list with seeds ['extra-account-metas', mint.key])
+  Invoke(program=system, accounts=[[account_list, True, True]], data=[[assign, False], [program_id(), False]], authority=account_list with seeds ['extra-account-metas', mint.key])
+  WriteData(account=account_list, offset=0u64, data=[[b'i%e\xc5K\xfbf\x1a', False], [39u32, False], [1u32, False], [1u8, False], [b'\x01\x07allowed', True], [b'\x03\x01', True], [b'\x04\x02  ', True]])
+
+instruction allow  # 3c678c416e6d93a4
+  account authority: signer [signer, writable, payer]
+  account mint: mint []
+  account allowed: Allowed [writable, init]
+  account system_program: system_program [implicit]
+  arg person: Address
+  require (mint.mint_authority == Some(value=authority.key)) else error 6000
+  allowed.mint = mint.key
+  allowed.person = arg.person
+
+instruction forbid  # 6ac546e081fda95e
+  account authority: signer [signer, writable]
+  account mint: mint []
+  account allowed: Allowed [writable]
+  require ((mint.mint_authority == Some(value=authority.key)) and (allowed.mint == mint.key)) else error 6000
+  CloseAccount(account=allowed, target=authority)
+
+instruction execute  # 692565c54bfb661a
+  account source: token_account []
+  account mint: mint []
+  account target: token_account []
+  account owner: any []
+  account account_list: any []
+  account allowed: Allowed []
+  arg amount: u64
+  require ((allowed.mint == mint.key) and (allowed.person == target.owner)) else error 6001
+
+errors
+  6000: 'only the authority of the token'
+  6001: 'this person may not have the token'

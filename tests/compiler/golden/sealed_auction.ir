@@ -1,0 +1,149 @@
+program sealed_auction
+
+account Auction  # 186 bytes, PDA
+  seeds (b'auction', self.seller, self.number)
+  [0..8] discriminator
+  [8..40] seller: Address
+  [40..48] number: u64
+  [48..80] mint: Address
+  [80..112] safe: Address
+  [112..120] bids_until: i64
+  [120..128] shown_until: i64
+  [128..] winner: Address | None
+  [after] highest: u64
+  [after] price: u64
+  [after] open_bids: u64
+  [after] bump: u8  # implicit
+
+account Bid  # 114 bytes, PDA
+  seeds (b'bid', self.auction, self.bidder)
+  [0..8] discriminator
+  [8..40] auction: Address
+  [40..72] bidder: Address
+  [72..104] hash: bytes (exactly 32)
+  [104..112] deposit: u64
+  [112..113] is_shown: bool
+  [113..114] bump: u8  # implicit
+
+instruction create  # 181ec828051c0777
+  account seller: signer [signer, writable, payer]
+  account auction: Auction [writable, init]
+  account mint: mint []
+  account safe: any [writable]
+  account source: token_account [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  arg number: u64
+  arg amount: u64
+  arg lowest_price: u64
+  arg bids_until: i64
+  arg shown_until: i64
+  require ((arg.amount > 0u64) and (arg.lowest_price > 0u64)) else error 6000
+  require ((now() < arg.bids_until) and (arg.bids_until < arg.shown_until)) else error 6001
+  CreateTokenAccount(payer=seller, account=safe, owner=auction, mint=mint)
+  auction.seller = seller.key
+  auction.number = arg.number
+  auction.mint = mint.key
+  auction.safe = safe.key
+  auction.bids_until = arg.bids_until
+  auction.shown_until = arg.shown_until
+  auction.price = arg.lowest_price
+  transfer_tokens(accounts=[source, safe], authority=seller, amount=arg.amount)
+
+instruction place_bid  # ee4d945bc8975c92
+  account bidder: signer [signer, writable, payer]
+  account auction: Auction [writable]
+  account bid: Bid [writable, init]
+  account system_program: system_program [implicit]
+  arg hash: bytes (exactly 32)
+  arg deposit: u64
+  require (now() < auction.bids_until) else error 6002
+  bid.auction = auction.key
+  bid.bidder = bidder.key
+  bid.hash = arg.hash
+  bid.deposit = arg.deposit
+  auction.open_bids = (auction.open_bids + 1u64):u64
+  TransferLamports(source=bidder, target=bid, amount=arg.deposit)
+
+instruction show_bid  # 7c661131d3e6c83e
+  account auction: Auction [writable]
+  account bid: Bid [writable]
+  arg amount: u64
+  arg salt: bytes (exactly 32)
+  require (bid.auction == auction.key) else error 6003
+  require (let 1_compared: i64 = auction.bids_until; let 2_compared: i64 = now(); ((1_compared <= 2_compared) and (2_compared < auction.shown_until))) else error 6004
+  require (not bid.is_shown) else error 6005
+  require (sha256(bid.auction, bid.bidder, arg.amount, arg.salt) == bid.hash) else error 6006
+  require (arg.amount <= bid.deposit) else error 6007
+  bid.is_shown = True
+  if ((arg.amount > auction.highest) and (arg.amount >= auction.price)):
+    auction.price = max(auction.price, auction.highest)
+    auction.highest = arg.amount
+    auction.winner = Some(value=bid.bidder)
+  else:
+    if (arg.amount > auction.price):
+      auction.price = arg.amount
+
+instruction settle  # af2ab957908366d4
+  account bidder: wallet [writable]
+  account auction: Auction [writable]
+  account bid: Bid [writable]
+  account safe: token_account [writable]
+  account target: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  require ((bid.auction == auction.key) and (safe.key == auction.safe)) else error 6008
+  require (now() >= auction.shown_until) else error 6009
+  require ((auction.winner == Some(value=bid.bidder)) and (bidder.key == bid.bidder)) else error 6010
+  require (target.owner == bid.bidder) else error 6011
+  auction.open_bids = (auction.open_bids - 1u64):u64
+  transfer_tokens(accounts=[safe, target], authority=auction, amount=safe.amount)
+  TransferLamports(source=bid, target=auction, amount=auction.price)
+  CloseAccount(account=bid, target=bidder)
+
+instruction refund  # 0260b7fb3fd02e2e
+  account bidder: wallet [writable]
+  account auction: Auction [writable]
+  account bid: Bid [writable]
+  require ((bid.auction == auction.key) and (bidder.key == bid.bidder)) else error 6012
+  require (now() >= auction.shown_until) else error 6009
+  require (auction.winner != Some(value=bid.bidder)) else error 6013
+  if (not bid.is_shown):
+    TransferLamports(source=bid, target=auction, amount=((bid.deposit * 10u64):u64 // 100u64):u64)
+  auction.open_bids = (auction.open_bids - 1u64):u64
+  CloseAccount(account=bid, target=bidder)
+
+instruction close  # 62a5c9b16c41ce60
+  account seller: signer [signer, writable]
+  account auction: Auction [writable]
+  account safe: token_account [writable]
+  account target: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  require ((auction.seller == seller.key) and (safe.key == auction.safe)) else error 6014
+  require (now() >= auction.shown_until) else error 6009
+  require (auction.open_bids == 0u64) else error 6015
+  if (safe.amount > 0u64):
+    transfer_tokens(accounts=[safe, target], authority=auction, amount=safe.amount)
+  close_tokens(accounts=[safe, seller], authority=auction)
+  CloseAccount(account=auction, target=seller)
+
+errors
+  6000: 'an amount and a price are needed'
+  6001: 'first bids, then the time to show them'
+  6002: 'too late for a bid'
+  6003: 'bid in another auction'
+  6004: 'not the time to show bids'
+  6005: 'shown already'
+  6006: 'this is not what was bid'
+  6007: 'the deposit does not cover this bid'
+  6008: 'accounts of another auction'
+  6009: 'bids can still be shown'
+  6010: 'not the winner'
+  6011: 'the tokens belong to the winner'
+  6012: 'not this bidder'
+  6013: 'this bid has won'
+  6014: 'not your auction'
+  6015: 'send `settle` and `refund` for all bids first'

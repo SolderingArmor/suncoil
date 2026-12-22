@@ -1,0 +1,105 @@
+program dca
+
+account Plan  # 185 bytes, PDA
+  seeds (b'plan', self.owner, self.number)
+  [0..8] discriminator
+  [8..40] owner: Address
+  [40..48] number: u64
+  [48..80] pool: Address
+  [80..112] safe: Address
+  [112..144] bought_to: Address
+  [144..152] amount: u64
+  [152..160] highest_price: u64
+  [160..168] period: i64
+  [168..176] next_at: i64
+  [176..184] fee: u64
+  [184..185] bump: u8  # implicit
+
+instruction create  # 181ec828051c0777
+  account owner: signer [signer, writable, payer]
+  account plan: Plan [writable, init]
+  account pool: any []
+  account money: mint []
+  account safe: any [writable]
+  account source: token_account [writable]
+  account bought_to: token_account []
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  arg number: u64
+  arg amount: u64
+  arg purchases: u64
+  arg highest_price: u64
+  arg period: i64
+  arg fee: u64
+  require ((arg.amount > 0u64) and (arg.purchases > 0u64) and (arg.highest_price > 0u64)) else error 6000
+  require (arg.period >= 60i64) else error 6001
+  require (bought_to.owner == owner.key) else error 6002
+  CreateTokenAccount(payer=owner, account=safe, owner=plan, mint=money)
+  plan.owner = owner.key
+  plan.number = arg.number
+  plan.pool = pool.key
+  plan.safe = safe.key
+  plan.bought_to = bought_to.key
+  plan.amount = arg.amount
+  plan.highest_price = arg.highest_price
+  plan.period = arg.period
+  plan.next_at = now()
+  plan.fee = arg.fee
+  transfer_tokens(accounts=[source, safe], authority=owner, amount=(arg.amount * arg.purchases):u64)
+  TransferLamports(source=owner, target=plan, amount=(arg.fee * arg.purchases):u64)
+
+instruction buy  # 66063d1201daebea
+  account keeper: signer [signer, writable]
+  account plan: Plan [writable]
+  account safe: token_account [writable]
+  account bought_to: token_account [writable]
+  account pool: any []
+  account vault_in: token_account [writable]
+  account vault_out: token_account [writable]
+  account token_program: program []
+  account token_2022_program: program [at TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb]
+  account exchange: program [at 4xAmuWLGqSBjFrQDkvRR1XXVJGvPpqgYHv1tvyVcNdhi]
+  returns u64
+  require (pool.key == plan.pool) else error 6003
+  require ((safe.key == plan.safe) and (bought_to.key == plan.bought_to)) else error 6004
+  require (now() >= plan.next_at) else error 6005
+  plan.next_at = (now() + plan.period):i64
+  let amount: u64 = min(plan.amount, safe.amount)
+  require (amount > 0u64) else error 6006
+  let at_least: u64 = mul_div_up(amount, 1000000000u64, plan.highest_price)
+  Invoke(program=exchange, accounts=[[plan, True, True], [pool, False, False], [vault_in, True, False], [vault_out, True, False], [safe, True, False], [bought_to, True, False], [token_program, False, False], [token_2022_program, False, False]], data=[[b'\xf8\xc6\x9e\x91\xe1u\x87\xc8', False], [amount, False], [at_least, False]], authority=plan)
+  TransferLamports(source=plan, target=keeper, amount=plan.fee)
+  return ReturnedValue(program=exchange)
+
+instruction change_price  # bd224d496c0c7bde
+  account owner: signer [signer]
+  account plan: Plan [writable]
+  arg highest_price: u64
+  require (plan.owner == owner.key) else error 6007
+  require (arg.highest_price > 0u64) else error 6008
+  plan.highest_price = arg.highest_price
+
+instruction cancel  # e8dbdf29dbecdcbe
+  account owner: signer [signer, writable]
+  account plan: Plan [writable]
+  account safe: token_account [writable]
+  account target: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  require ((plan.owner == owner.key) and (safe.key == plan.safe)) else error 6007
+  transfer_tokens(accounts=[safe, target], authority=plan, amount=safe.amount)
+  close_tokens(accounts=[safe, owner], authority=plan)
+  CloseAccount(account=plan, target=owner)
+
+errors
+  6000: 'amount, purchases and price must be more than 0'
+  6001: 'at least a minute between two purchases'
+  6002: 'not your token account'
+  6003: 'wrong pool'
+  6004: 'wrong token accounts'
+  6005: 'not due yet'
+  6006: 'nothing is left'
+  6007: 'not your plan'
+  6008: 'the price must be more than 0'

@@ -1,0 +1,86 @@
+program merkle_log
+
+event Added
+  log: Address
+  number: u64
+  document: bytes (exactly 32)
+  author: Address
+  time: i64
+
+account Log  # 2137 bytes, PDA
+  seeds (b'log', self.creator, self.name)
+  [0..8] discriminator
+  [8..40] creator: Address
+  [40..] name: str (at most 32 bytes)
+  [after] count: u64
+  [after] left: list[bytes (exactly 32)] (exactly 24)
+  [after] empty: list[bytes (exactly 32)] (exactly 24)
+  [after] roots: list[bytes (exactly 32)] (at most 16)
+  [after] bump: u8  # implicit
+
+method Log.add
+  account self: Log [writable]
+  arg entry: bytes (exactly 32)
+  require (self.count < 16777216u64) else error 6000
+  let node: bytes (exactly 32) = arg.entry
+  let place: u64 = self.count
+  for level: u32 in 0u32..24u32:
+    if ((place % 2u64):u64 == 0u64):
+      self.left[level] = node
+      node = sha256(b'\x01', node, self.empty[level])
+    else:
+      node = sha256(b'\x01', self.left[level], node)
+    place = (place // 2u64):u64
+  self.count = (self.count + 1u64):u64
+  if (Length(value=self.roots) == 16u64):
+    Pop(items=self.roots, index=0u64)
+  Append(items=self.roots, value=node)
+
+function entry_of
+  arg document: bytes (exactly 32)
+  arg author: Address
+  arg time: i64
+  returns bytes (exactly 32)
+  return sha256(b'\x00', arg.document, arg.author, arg.time)
+
+instruction create  # 181ec828051c0777
+  account creator: signer [signer, writable, payer]
+  account log: Log [writable, init]
+  account system_program: system_program [implicit]
+  arg name: str (at most 32 bytes)
+  log.creator = creator.key
+  log.name = arg.name
+  let node: bytes (exactly 32) = b'\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00'
+  for level: u32 in 0u32..24u32:
+    log.empty[level] = node
+    node = sha256(b'\x01', node, node)
+
+instruction add  # 29f9f992c56f38b5
+  account author: signer [signer]
+  account log: Log [writable]
+  arg document: bytes (exactly 32)
+  returns u64
+  let number: u64 = log.count
+  log.add(entry_of(arg.document, author.key, now()):bytes (exactly 32))
+  emit Added(log.key, number, arg.document, author.key, now())
+  return number
+
+instruction check  # eefbb82b53e9f441
+  account log: Log []
+  arg document: bytes (exactly 32)
+  arg author: Address
+  arg time: i64
+  arg number: u64
+  arg proof: list[bytes (exactly 32)] (exactly 24)
+  require (arg.number < log.count) else error 6001
+  let node: bytes (exactly 32) = entry_of(arg.document, arg.author, arg.time):bytes (exactly 32)
+  let place: u64 = arg.number
+  for other: bytes (exactly 32) in arg.proof:
+    node = (sha256(b'\x01', node, other) if ((place % 2u64):u64 == 0u64) else sha256(b'\x01', other, node))
+    place = (place // 2u64):u64
+  require Contains(item=node, items=log.roots) else error 6002
+
+errors
+  6000: 'this log is full'
+  6001: 'there is no such entry'
+  6002: 'this is not in the log'

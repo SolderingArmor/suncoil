@@ -1,0 +1,126 @@
+"""Options: the right to buy (call) or sell (put) tokens at a fixed price until
+a fixed time. The writer locks everything that can become due, so the holder
+does not need to trust them, and gets the premium for it."""
+
+from enum import Enum
+
+from suncoil import (
+    Address, AnyAccount, Init, Mint, Mut, Payer, Seed, Signer, TokenAccount, account, close_account, close_token_account,
+    create_token_account, i64, instruction, now, require, transfer_tokens, u64,
+)
+
+
+class Kind(Enum):
+    CALL = 0
+    PUT = 1
+
+
+@account
+class Option:
+    writer: Address
+    number: u64
+    kind: Kind
+    token_mint: Address
+    money_mint: Address
+    token_safe: Address  # both belong to this account
+    money_safe: Address
+    size: u64  # tokens
+    strike: u64  # money for all of them
+    premium: u64
+    expires_at: i64
+    holder: Address | None
+    is_exercised: bool
+
+    def seeds(self) -> tuple[Seed, ...]:
+        return ("option", self.writer, self.number)
+
+    def check_safes(self, tokens: TokenAccount, money: TokenAccount) -> None:
+        require(tokens.key == self.token_safe and money.key == self.money_safe, "wrong safes")
+
+
+@instruction
+def write_option(
+    writer: Payer, option: Init[Option], token_mint: Mint, money_mint: Mint, token_safe: Mut[AnyAccount],
+    money_safe: Mut[AnyAccount], source: Mut[TokenAccount], number: u64, kind: Kind, size: u64, strike: u64, premium: u64,
+    expires_at: i64,
+) -> None:
+    """``source`` pays the tokens for a call, or the money for a put."""
+    require(token_mint.key != money_mint.key, "two different tokens are needed")
+    require(size > 0 and strike > 0 and premium > 0, "size, strike and premium must be more than 0")
+    require(expires_at > now(), "that is in the past")
+    create_token_account(writer, token_safe, option, token_mint)
+    create_token_account(writer, money_safe, option, money_mint)
+    option.writer = writer.key
+    option.number = number
+    option.kind = kind
+    option.token_mint = token_mint.key
+    option.money_mint = money_mint.key
+    option.token_safe = token_safe.key
+    option.money_safe = money_safe.key
+    option.size = size
+    option.strike = strike
+    option.premium = premium
+    option.expires_at = expires_at
+    match kind:
+        case Kind.CALL:
+            transfer_tokens(source, token_safe, writer, size)
+        case Kind.PUT:
+            transfer_tokens(source, money_safe, writer, strike)
+
+
+@instruction
+def buy(buyer: Signer, option: Mut[Option], source: Mut[TokenAccount], target: Mut[TokenAccount]) -> None:
+    """An option never changes after it was written, so the buyer gets what
+    they have seen."""
+    require(option.holder is None, "sold already")
+    require(now() < option.expires_at, "this option has expired")
+    require(target.owner == option.writer and target.mint == option.money_mint, "the premium belongs to the writer")
+    option.holder = buyer.key
+    transfer_tokens(source, target, buyer, option.premium)
+
+
+@instruction
+def give(holder: Signer, option: Mut[Option], new_holder: Address) -> None:
+    require(option.holder == holder.key, "not your option")
+    option.holder = new_holder
+
+
+@instruction
+def exercise(
+    holder: Signer, option: Mut[Option], token_safe: Mut[TokenAccount], money_safe: Mut[TokenAccount],
+    holder_tokens: Mut[TokenAccount], holder_money: Mut[TokenAccount],
+) -> None:
+    """The holder pays into a safe, not to the writer: so the writer cannot
+    stop this by closing an account."""
+    require(option.holder == holder.key, "not your option")
+    require(not option.is_exercised, "exercised already")
+    require(now() < option.expires_at, "this option has expired")
+    option.check_safes(token_safe, money_safe)
+    option.is_exercised = True
+    match option.kind:
+        case Kind.CALL:
+            transfer_tokens(holder_money, money_safe, holder, option.strike)
+            transfer_tokens(token_safe, holder_tokens, option, option.size)
+        case Kind.PUT:
+            transfer_tokens(holder_tokens, token_safe, holder, option.size)
+            transfer_tokens(money_safe, holder_money, option, option.strike)
+
+
+@instruction
+def finish(
+    writer: Mut[Signer], option: Mut[Option], token_safe: Mut[TokenAccount], money_safe: Mut[TokenAccount],
+    writer_tokens: Mut[TokenAccount], writer_money: Mut[TokenAccount],
+) -> None:
+    """Everything in the safes goes to the writer once nobody has a right to
+    it: after the option was used, has expired, or before it was sold."""
+    require(option.writer == writer.key, "not your option")
+    is_over = option.is_exercised or option.holder is None or now() >= option.expires_at
+    require(is_over, "the holder can still use this option")
+    option.check_safes(token_safe, money_safe)
+    if token_safe.amount > 0:
+        transfer_tokens(token_safe, writer_tokens, option, token_safe.amount)
+    if money_safe.amount > 0:
+        transfer_tokens(money_safe, writer_money, option, money_safe.amount)
+    close_token_account(token_safe, writer, option)
+    close_token_account(money_safe, writer, option)
+    close_account(option, writer)

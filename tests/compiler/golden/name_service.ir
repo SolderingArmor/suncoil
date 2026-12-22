@@ -1,0 +1,158 @@
+program name_service
+
+struct Record
+  key: str (at most 16 bytes)
+  value: str (at most 64 bytes)
+
+event Registered
+  name: str (at most 32 bytes)
+  owner: Address
+  ends_at: i64
+
+account Registry  # 49 bytes, PDA
+  seeds (b'registry', self.admin)
+  [0..8] discriminator
+  [8..40] admin: Address
+  [40..48] price: u64
+  [48..49] bump: u8  # implicit
+
+account Name  # 858 bytes, PDA
+  seeds (b'name', self.registry, self.text)
+  [0..8] discriminator
+  [8..40] registry: Address
+  [40..] text: str (at most 32 bytes)
+  [after] owner: Address
+  [after] ends_at: i64
+  [after] target: Address | None
+  [after] records: list[Record] (at most 8)
+  [after] bump: u8  # implicit
+
+method Registry.price_of
+  account self: Registry []
+  arg name: str (at most 32 bytes)
+  arg years: u64
+  returns u64
+  let 1_subject: u64 = Length(value=ViewCall(name='encode', args=[arg.name], generics='32', can_fail=False))
+  declare factor: u64
+  if ((1_subject == 1u64) or (1_subject == 2u64) or (1_subject == 3u64)):
+    let factor: u64 = 20u64
+  else:
+    if (1_subject == 4u64):
+      let factor: u64 = 5u64
+    else:
+      let factor: u64 = 1u64
+  return ((self.price * factor):u64 * arg.years):u64
+
+method Name.check_owner
+  account self: Name []
+  account owner: signer [signer]
+  require (self.owner == owner.key) else error 6000
+  require (now() < self.ends_at) else error 6001
+
+instruction create_registry  # d2dbe931fb13870d
+  account admin: signer [signer, writable, payer]
+  account registry: Registry [writable, init]
+  account system_program: system_program [implicit]
+  arg price: u64
+  registry.admin = admin.key
+  registry.price = arg.price
+
+instruction set_price  # 1013b608955348b5
+  account admin: signer [signer]
+  account registry: Registry [writable]
+  arg price: u64
+  require (registry.admin == admin.key) else error 6002
+  registry.price = arg.price
+
+instruction register  # d37c430fd3c2b2f0
+  account buyer: signer [signer, writable, payer]
+  account registry: Registry [writable]
+  account name: Name [writable, init, may_exist]
+  account system_program: system_program [implicit]
+  arg text: str (at most 32 bytes)
+  arg years: u64
+  arg at_most: u64
+  require ((arg.text != '') and (let 1_all: bool = True; for letter: u8 in ViewCall(name='encode', args=[arg.text], generics='32', can_fail=False):; if (not Contains(item=letter, items=b'abcdefghijklmnopqrstuvwxyz0123456789-')):; 1_all = False; Break(); 1_all)) else error 6003
+  require ((not ViewCall(name='startswith', args=[arg.text, '-'], generics='', can_fail=False)) and (not ViewCall(name='endswith', args=[arg.text, '-'], generics='', can_fail=False))) else error 6004
+  require ((name.ends_at == 0i64) or (now() >= (name.ends_at + 2592000i64):i64)) else error 6005
+  require ((1u64 <= arg.years) and (arg.years <= 10u64)) else error 6006
+  let price: u64 = registry.price_of(arg.text, arg.years):u64
+  require (price <= arg.at_most) else error 6007
+  name.registry = registry.key
+  name.text = arg.text
+  name.owner = buyer.key
+  name.ends_at = (now() + (31536000i64 * i64(arg.years)):i64):i64
+  name.target = None
+  name.records = []
+  emit Registered(arg.text, buyer.key, name.ends_at)
+  TransferLamports(source=buyer, target=registry, amount=price)
+
+instruction renew  # 2bef0f2e1b07a349
+  account payer: signer [signer, writable]
+  account registry: Registry [writable]
+  account name: Name [writable]
+  account system_program: system_program [implicit]
+  arg years: u64
+  arg at_most: u64
+  require (name.registry == registry.key) else error 6008
+  require (now() < (name.ends_at + 2592000i64):i64) else error 6009
+  let ends_at: i64 = (name.ends_at + (31536000i64 * i64(arg.years)):i64):i64
+  require ((arg.years > 0u64) and (ends_at <= (now() + 315360000i64):i64)) else error 6010
+  let price: u64 = registry.price_of(name.text, arg.years):u64
+  require (price <= arg.at_most) else error 6007
+  name.ends_at = ends_at
+  TransferLamports(source=payer, target=registry, amount=price)
+
+instruction set_target  # 6555d0b22fc02449
+  account owner: signer [signer]
+  account name: Name [writable]
+  arg target: Address | None
+  name.check_owner(owner)
+  name.target = arg.target
+
+instruction set_record  # 8807cb4e6e6437b4
+  account owner: signer [signer]
+  account name: Name [writable]
+  arg key: str (at most 16 bytes)
+  arg value: str (at most 64 bytes)
+  name.check_owner(owner)
+  require (arg.key != '') else error 6011
+  name.records = (let 1_list: list[Record] (at most 8) = []; for record: Record in name.records:; if (record.key != arg.key):; Append(items=1_list, value=record); 1_list)
+  if (arg.value != ''):
+    Append(items=name.records, value=Record(key=arg.key, value=arg.value))
+
+instruction give  # dc487248442174cc
+  account owner: signer [signer]
+  account name: Name [writable]
+  arg new_owner: Address
+  name.check_owner(owner)
+  name.owner = arg.new_owner
+  name.target = None
+  Clear(items=name.records)
+
+instruction resolve  # f696ecce6c3f3a0a
+  account name: Name []
+  returns Address
+  require (now() < name.ends_at) else error 6001
+  return (name.owner if IsNone(value=name.target) else Unwrap(value=name.target))
+
+instruction collect  # d02fc29b116252ec
+  account admin: signer [signer, writable]
+  account registry: Registry [writable]
+  arg amount: u64
+  require (registry.admin == admin.key) else error 6002
+  TransferLamports(source=registry, target=admin, amount=arg.amount)
+
+errors
+  6000: 'not your name'
+  6001: 'this name has ended'
+  6002: 'only the admin'
+  6003: 'use a-z, 0-9 and -'
+  6004: 'a name cannot start or end with -'
+  6005: 'this name is taken'
+  6006: 'between 1 and 10 years'
+  6007: 'the price has changed'
+  6008: 'name of another registry'
+  6009: 'too late, register it again'
+  6010: 'at most 10 years ahead'
+  6011: 'a record needs a key'

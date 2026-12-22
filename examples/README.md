@@ -36,6 +36,16 @@ have not been audited.
 | [oracle](oracle.py) | a price from several reporters | medians, old values, returned values |
 | [lending](lending.py) | loans against collateral | calling another program (the oracle), interest, liquidation |
 | [perpetuals](perpetuals.py) | bets on a price with borrowed size | negative numbers, `i128`, funding |
+| [name_service](name_service.py) | names for addresses, rented by the year | text, `match`, removing items of a list, `T \| None` |
+| [streams](streams.py) | payments by the second, like a salary | time, stopping without the other side |
+| [sealed_auction](sealed_auction.py) | hidden bids; the winner pays the second price | commit and reveal, deposits, penalties |
+| [options](options.py) | the right to buy or sell at a fixed price | `match` with an Enum, two safes |
+| [quadratic_funding](quadratic_funding.py) | many small donations count more than one large one | `isqrt`, a second signer, sharing a pool |
+| [dca](dca.py) | buys a token bit by bit | calling another program with your account as the signer, keepers |
+| [stablecoin](stablecoin.py) | a coin backed by other tokens | debt that grows, liquidation, `tuple` results |
+| [bridge](bridge.py) | brings tokens from another blockchain | several signed messages, daily limits |
+| [merkle_log](merkle_log.py) | proves when a document existed | a growing Merkle tree, `sha256`, events |
+| [transfer_hook](transfer_hook.py) | a token that only some people may receive | Token-2022, fixed `discriminator`, `write` |
 
 From easy to hard, roughly in this order.
 Short snippets for single tasks are in the [cookbook](../docs/COOKBOOK.md).
