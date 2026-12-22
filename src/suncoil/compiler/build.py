@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import os
-import shutil
 import re
+import shutil
 import subprocess
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,6 +17,12 @@ from .rust import RUNTIME_DIR, GeneratedCrate, generate, write_crate
 # Where the Solana installer puts its tools when they are not on PATH.
 SOLANA_BIN = Path.home() / ".local/share/solana/install/active_release/bin"
 
+TOOLS_VERSION = "v1.54"
+"""Solana's platform-tools that Suncoil is tested with. cargo-build-sbf installs
+them if needed, so programs do not depend on the installed Solana version."""
+ARCHITECTURE = "v3"
+"""The bytecode version (SBPF). Clusters no longer accept new programs with an
+older one (SIMD-0500), but it is still the default of cargo-build-sbf."""
 
 STACK_ERROR = re.compile(r"Function \S*?((?:ix|f|m)_\w+?)(?:17h[0-9a-f]{16}E)? (?:overflows|Stack offset)")
 
@@ -44,19 +49,24 @@ def emit(program: ir.Program, out: Path) -> GeneratedCrate:
 
 
 def find_cargo_build_sbf() -> str | None:
-    found = shutil.which("cargo-build-sbf")
+    return find_tool("cargo-build-sbf")
+
+
+def find_tool(name: str) -> str | None:
+    """The path of a Solana command, also if it is not on PATH."""
+    found = shutil.which(name)
     if found:
         return found
-    candidate = SOLANA_BIN / "cargo-build-sbf"
+    candidate = SOLANA_BIN / name
     return str(candidate) if candidate.is_file() and os.access(candidate, os.X_OK) else None
 
 
 def build(
     program: ir.Program,
     out: Path,
-    tools_version: str | None = None,
-    quiet: bool = False,
+    tools_version: str = TOOLS_VERSION,
 ) -> BuildResult:
+    """Build ``program`` in the folder ``out``, unless nothing changed."""
     crate = emit(program, out)
     so = out / "target" / "deploy" / f"{crate.name}.so"
     fingerprint = _fingerprint(crate, tools_version)
@@ -69,9 +79,8 @@ def build(
             "cargo-build-sbf not found: install the Solana CLI (https://solana.com/docs/intro/installation) "
             f"and make sure it is on PATH. The generated crate is in {out}."
         )
-    cmd = [tool, "--manifest-path", str(out / "Cargo.toml")]
-    if tools_version:
-        cmd += ["--tools-version", tools_version]
+    cmd = [tool, "--manifest-path", str(out / "Cargo.toml"), "--tools-version", tools_version,
+           "--arch", ARCHITECTURE]
     r = subprocess.run(cmd, capture_output=True, text=True)
     output = r.stdout + r.stderr
     if r.returncode != 0:
@@ -86,17 +95,15 @@ def build(
             "instruction, move work into functions, or keep large data in an `AnyAccount` and use read(...) "
             "and write(...)."
         )
-    if not quiet:
-        print(output, file=sys.stderr, end="")
     if not so.is_file():
         raise BuildError(f"build finished but {so} is missing")
     stamp.write_text(_built(fingerprint, so), encoding="utf-8")
     return BuildResult(out, so)
 
 
-def _fingerprint(crate: GeneratedCrate, tools_version: str | None) -> str:
+def _fingerprint(crate: GeneratedCrate, tools_version: str) -> str:
     """Changes with everything that goes into a build."""
-    digest = hashlib.sha256(repr((sorted(crate.files.items()), tools_version, find_cargo_build_sbf())).encode())
+    digest = hashlib.sha256(repr((sorted(crate.files.items()), tools_version, ARCHITECTURE, find_cargo_build_sbf())).encode())
     for path in [RUNTIME_DIR / "Cargo.lock", RUNTIME_DIR / "Cargo.toml", *sorted((RUNTIME_DIR / "src").glob("*.rs"))]:
         digest.update(path.read_bytes())
     return digest.hexdigest()

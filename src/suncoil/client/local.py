@@ -112,7 +112,7 @@ class LocalChain(Chain):
         from ..compiler.idl import generate_idl
 
         program = compile_file(path)
-        result = build(program, output_folder(path), quiet=True)
+        result = build(program, output_folder(path))
         deployed = self.deploy(result.so_path, address)
         return generate_idl(program, str(deployed)), deployed
 

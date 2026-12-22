@@ -155,6 +155,15 @@ class InstructionCall:
     def _addresses(self, values: Mapping[str, Any]) -> dict[str, Address]:
         """The address of every account, in order."""
         found: dict[str, Address] = {}
+        pdas = {a["name"]: a["pda"] for a in self._idl["accounts"] if "pda" in a}
+
+        def find_pda(name: str) -> None:
+            for seed in pdas[name]["seeds"]:  # an address can depend on another one
+                path = seed.get("path", "")
+                if seed["kind"] == "account" and path in pdas and path not in found:
+                    find_pda(path)
+            found[name] = self._derive(pdas[name], values, found, name)
+
         for a in self._idl["accounts"]:
             if a["name"] in values:
                 found[a["name"]] = to_address(values[a["name"]])
@@ -165,7 +174,7 @@ class InstructionCall:
             if name in found:
                 continue
             if "pda" in a:
-                found[name] = self._derive(a["pda"], values, found, name)
+                find_pda(name)
             elif name == "token_program":
                 found[name] = self._token_program(found.values())
             else:

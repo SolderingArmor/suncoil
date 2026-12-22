@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +26,7 @@ URLS = {
     "mainnet": "https://api.mainnet-beta.solana.com",
 }
 _TOO_MANY_REQUESTS = 429
+_SECONDS_BETWEEN_SENDING = 2
 
 
 class RpcError(Exception):
@@ -121,7 +124,9 @@ class Cluster(Chain):
             if isinstance(error.data, dict) and error.data.get("err") is not None:
                 return _outcome(error.data, "logs", "unitsConsumed")
             raise
-        self._wait(signature, height + 150)  # a blockhash is valid for 150 blocks
+        again = {"encoding": "base64", "skipPreflight": True}
+        # A blockhash is valid for 150 blocks.
+        self._wait(signature, height + 150, lambda: self.request("sendTransaction", encoded, again))
         options = self._options(encoding="base64", maxSupportedTransactionVersion=0)
         for _ in range(20):
             found = self.request("getTransaction", signature, options)
@@ -130,8 +135,11 @@ class Cluster(Chain):
             time.sleep(0.5)
         raise RpcError(f"transaction {signature} was accepted, but its result is not available")
 
-    def _wait(self, signature: str, last_block: int | None) -> None:
-        """Wait until the transaction is in a block, or cannot be any more."""
+    def _wait(self, signature: str, last_block: int | None, send_again: Callable[[], object] | None = None) -> None:
+        """Wait until the transaction is in a block, or cannot be any more.
+        Clusters can lose transactions, so it is sent again meanwhile; it
+        still runs only once."""
+        next_sending = time.monotonic() + _SECONDS_BETWEEN_SENDING
         deadline = time.monotonic() + max(self.timeout, 90)
         reached = ("confirmed", "finalized") if self.commitment != "finalized" else ("finalized",)
         while time.monotonic() < deadline:
@@ -141,6 +149,10 @@ class Cluster(Chain):
             if status is None and last_block is not None:
                 if self.request("getBlockHeight", self._options()) > last_block:
                     break
+            if status is None and send_again is not None and time.monotonic() > next_sending:
+                with contextlib.suppress(RpcError):  # the status decides, not this
+                    send_again()
+                next_sending = time.monotonic() + _SECONDS_BETWEEN_SENDING
             time.sleep(0.4)
         raise RpcError(f"transaction {Signature(signature)} was not confirmed in time; it may be safe to send it again")
 

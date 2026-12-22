@@ -1,0 +1,230 @@
+"""The ready-made classes: addresses, keypairs, transactions, codec, units."""
+
+from __future__ import annotations
+
+import json
+from enum import Enum
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from suncoil import base58
+from suncoil.addresses import SYSTEM_PROGRAM, TOKEN_PROGRAM
+from suncoil.client import (
+    AccountMeta, Address, Instruction, Keypair, LocalChain, LookupTable, PublicKey, Record, Signature, Transaction,
+    TransactionFailed, compute_unit_limit, compute_unit_price, create_account, memo, sol, to_sol, token_address,
+    transfer,
+)
+from suncoil.client.codec import Codec
+
+ALICE, BOB = Keypair(b"a" * 32), Keypair(b"b" * 32)
+
+
+# ---- Address ----
+
+
+def test_address_text() -> None:
+    text = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+    address = Address(text)
+    assert (str(address), len(address)) == (text, 32)
+    assert repr(address) == f'Address("{text}")'
+    assert PublicKey is Address
+    assert str(SYSTEM_PROGRAM) == "1" * 32
+    assert {address: 1}[Address(bytes(address))] == 1
+
+
+@pytest.mark.parametrize("bad", ["", "0OIl", "1" * 31, "1" * 33, "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyT", "z" * 44, "é",
+                                 bytes(31)])
+def test_bad_addresses(bad: str | bytes) -> None:
+    with pytest.raises(ValueError):
+        Address(bad)
+
+
+def test_derived_addresses() -> None:
+    from solders.pubkey import Pubkey
+
+    address, bump = Address.derive_with_bump(TOKEN_PROGRAM, "vault", ALICE.address)
+    expected = Pubkey.find_program_address([b"vault", bytes(ALICE.address)], Pubkey(bytes(TOKEN_PROGRAM)))
+    assert (bytes(address), bump) == (bytes(expected[0]), expected[1])
+    assert not address.is_on_curve and ALICE.address.is_on_curve
+    with pytest.raises(ValueError, match="at most 32 bytes"):
+        Address.derive(TOKEN_PROGRAM, "x" * 33)
+    with pytest.raises(ValueError, match="at most 15 seeds"):
+        Address.derive(TOKEN_PROGRAM, *["x"] * 16)
+
+
+def test_base58() -> None:
+    for data in (b"", b"\0", b"\0\0\x01", bytes(range(64)), b"\xff" * 40):
+        assert base58.decode(base58.encode(data)) == data
+
+
+# ---- Keypair and Signature ----
+
+
+def test_keypair_file(tmp_path: Path) -> None:
+    path = tmp_path / "keys" / "alice.json"
+    ALICE.save(path)
+    assert path.stat().st_mode & 0o777 == 0o600, "only the owner can read it"
+    assert json.loads(path.read_text()) == list(ALICE.secret)
+    assert Keypair.load(path) == ALICE
+    with pytest.raises(FileExistsError):
+        BOB.save(path)
+    assert Keypair.load(path) == ALICE
+
+
+def test_keypair_forms() -> None:
+    assert Keypair.from_base58(base58.encode(ALICE.secret)) == ALICE
+    assert ALICE.public_key == ALICE.address
+    assert Keypair() != Keypair()
+    secret = base58.encode(ALICE.secret)
+    assert secret not in repr(ALICE) and secret not in str(ALICE)
+    with pytest.raises(ValueError, match="32 or 64 bytes"):
+        Keypair(b"short")
+    mixed = ALICE.secret[:32] + bytes(BOB.address)
+    with pytest.raises(ValueError):
+        Keypair(mixed)
+
+
+def test_signature() -> None:
+    signature = ALICE.sign(b"hello")
+    assert signature.verify(ALICE.address, b"hello")
+    assert not signature.verify(ALICE.address, b"hallo")
+    assert not signature.verify(BOB.address, b"hello")
+    assert Signature(str(signature)) == signature
+    with pytest.raises(ValueError, match="64 bytes"):
+        Signature(b"x")
+
+
+# ---- Transaction ----
+
+
+def test_several_signers(chain: LocalChain) -> None:
+    alice, bob = chain.wallet(), chain.wallet()
+    payment = transfer(bob, ALICE, sol(1))
+    transaction = Transaction([payment], fee_payer=alice, blockhash=chain.latest_blockhash())
+    assert transaction.signers == [alice.address, bob.address]
+    transaction.sign(alice)
+    assert transaction.missing_signers == [bob.address]
+    with pytest.raises(ValueError, match=f"signatures missing: {bob.address}"):
+        bytes(transaction)
+    with pytest.raises(ValueError, match="not a signer"):
+        transaction.sign(ALICE)
+    with pytest.raises(ValueError, match="not a valid signature"):
+        transaction.add_signature(bob.address, bob.sign(b"something else"))
+    transaction.add_signature(bob.address, bob.sign(transaction.message_bytes))  # e.g. by a hardware wallet
+    receipt = chain.send_transaction(transaction)
+    assert receipt.signature == transaction.signature
+    assert chain.balance(ALICE) == sol(1)
+
+
+def test_transaction_size(chain: LocalChain) -> None:
+    payer = chain.wallet()
+    accounts = [AccountMeta(Keypair().address) for _ in range(40)]
+    large = Instruction(SYSTEM_PROGRAM, accounts, b"")
+    with pytest.raises(ValueError, match="at most 1232"):
+        bytes(Transaction([large], payer, chain.latest_blockhash()).sign(payer))
+    table = LookupTable(Keypair().address, [a.address for a in accounts])
+    small = Transaction([large], payer, chain.latest_blockhash(), lookup_tables=[table]).sign(payer)
+    assert len(bytes(small)) < 400
+
+
+def test_ready_made_instructions(chain: LocalChain) -> None:
+    alice, account = chain.wallet(), Keypair()
+    receipt = chain.send(
+        compute_unit_limit(50_000), compute_unit_price(1_000_000), memo("hello", alice),
+        create_account(alice, account, chain.minimum_balance(10), 10, TOKEN_PROGRAM),
+        signers=[alice, account])
+    assert any("hello" in line for line in receipt.logs)
+    assert receipt.units <= 50_000
+    created = chain.account(account)
+    assert created is not None and (len(created.data), created.owner) == (10, TOKEN_PROGRAM)
+
+
+# ---- chain ----
+
+
+def test_simulate_changes_nothing(chain: LocalChain) -> None:
+    alice = chain.wallet()
+    receipt = chain.simulate(transfer(alice, BOB, sol(1)), signers=[alice])
+    assert receipt.units > 0 and chain.balance(BOB) == 0
+    assert chain.balance(alice) == sol(100)
+
+
+def test_same_transaction_twice(chain: LocalChain) -> None:
+    alice = chain.wallet()
+    chain.transfer(alice, BOB, 1_000_000)
+    chain.transfer(alice, BOB, 1_000_000)
+    assert chain.balance(BOB) == 2_000_000
+
+
+def test_tokens(chain: LocalChain) -> None:
+    alice = chain.wallet()
+    mint = chain.create_mint(alice, decimals=2)
+    account = chain.mint_tokens(mint, alice, alice, 500)
+    assert account == token_address(alice, mint)
+    chain.transfer_tokens(mint, alice, BOB, 200)
+    assert (chain.token_balance(mint, alice), chain.token_balance(mint, BOB)) == (300, 200)
+    assert (chain.mint(mint).supply, chain.mint(mint).decimals) == (500, 2)
+    assert chain.token_balance(mint, Keypair()) == 0
+    with pytest.raises(TransactionFailed):
+        chain.transfer_tokens(mint, alice, BOB, 301)
+
+
+def test_units() -> None:
+    assert (sol(1), sol(1.5), sol("0.000000001"), sol(0.1)) == (10**9, 1_500_000_000, 1, 100_000_000)
+    assert str(to_sol(1_500_000_000)) == "1.5"
+    with pytest.raises(ValueError, match="not a whole number of lamports"):
+        sol("0.0000000001")
+
+
+# ---- codec: any Anchor IDL, not only Suncoil's ----
+
+TYPES: list[dict[str, Any]] = [
+    {"name": "Side", "type": {"kind": "enum", "variants": [{"name": "Bid"}, {"name": "Ask"}]}},
+    {"name": "Order", "type": {"kind": "enum", "variants": [
+        {"name": "Market"}, {"name": "Limit", "fields": [{"name": "price", "type": "u64"}]},
+        {"name": "Pair", "fields": ["u8", "bool"]}]}},
+    {"name": "Trade", "type": {"kind": "struct", "fields": [
+        {"name": "side", "type": {"defined": {"name": "Side"}}}, {"name": "orders", "type": {"vec": {"defined": "Order"}}},
+        {"name": "owner", "type": "publicKey"}, {"name": "note", "type": {"option": "string"}},
+        {"name": "hash", "type": {"array": ["u8", 4]}}, {"name": "delta", "type": "i16"}]}},
+]
+
+
+def test_codec() -> None:
+    codec = Codec(TYPES)
+    side = codec.enums["Side"]
+    trade = {"side": "Ask", "orders": ["Market", {"Limit": {"price": 5}}, {"Pair": {0: 7, 1: True}}],
+             "owner": ALICE, "note": None, "hash": b"abcd", "delta": -2}
+    data = codec.encode({"defined": {"name": "Trade"}}, trade)
+    assert data == (b"\x01" + b"\x03\0\0\0" + b"\0" + b"\x01\x05" + bytes(7) + b"\x02\x07\x01" + ALICE.address
+                    + b"\0" + b"abcd" + b"\xfe\xff")
+    decoded, end = codec.decode({"defined": {"name": "Trade"}}, data)
+    assert end == len(data)
+    assert isinstance(decoded, Record) and isinstance(decoded.side, Enum)
+    assert decoded.side == side(1)
+    assert decoded.orders == [{"Market": {}}, {"Limit": {"price": 5}}, {"Pair": {"0": 7, "1": True}}]
+    assert (decoded.owner, decoded.note, decoded.hash, decoded.delta) == (ALICE.address, None, b"abcd", -2)
+
+
+@pytest.mark.parametrize(("t", "value", "error", "text"), [
+    ("u8", 256, ValueError, "x: 256 does not fit in u8"),
+    ("u8", True, TypeError, "x must be a number"),
+    ("bool", 1, TypeError, "x must be True or False"),
+    ("string", b"a", TypeError, "x must be text"),
+    ({"array": ["u8", 2]}, b"abc", ValueError, "exactly 2 items, not 3"),
+    ({"vec": "u8"}, [1, 300], ValueError, r"x\[1\]: 300 does not fit"),
+    ({"defined": "Side"}, "Buy", ValueError, "no variant 'Buy'; there are: Bid, Ask"),
+    ({"defined": "Trade"}, {"side": "Bid"}, ValueError, "missing field orders"),
+])
+def test_codec_errors(t: Any, value: object, error: type[Exception], text: str) -> None:
+    with pytest.raises(error, match=text):
+        Codec(TYPES).encode(t, value, "x")
+
+
+def test_record() -> None:
+    record = Record(balance=5)
+    assert (record.balance, record["balance"]) == (5, 5)
+    with pytest.raises(AttributeError, match="no field `owner`; there are: balance"):
+        record.owner

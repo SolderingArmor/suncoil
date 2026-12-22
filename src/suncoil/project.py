@@ -40,6 +40,18 @@ def program_keypair_path(program: Path) -> Path:
     return find_root(program.parent) / "keys" / f"{program.stem}-keypair.json"
 
 
+def ensure_program_keypair(program: Path) -> Address:
+    """The address of a program; its keypair is created if missing."""
+    address = program_address(program)
+    if address is not None:
+        return address
+    from .client import Keypair
+
+    keypair = Keypair()
+    keypair.save(program_keypair_path(program))
+    return keypair.address
+
+
 def program_address(program: Path) -> Address | None:
     """The address of a program, if its keypair exists."""
     path = program_keypair_path(program)
