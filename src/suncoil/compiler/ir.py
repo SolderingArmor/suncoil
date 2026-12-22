@@ -21,7 +21,7 @@ from enum import Enum
 
 from .diagnostics import Span
 from .types import (
-    ADDRESS, BOOL, HASH, U8, U64, AddressType, ArrayType, BoolType, EnumType, IntType, ListType, OptionType, StructType,
+    ADDRESS, BOOL, HASH, U8, U64, AddressType, ArrayType, BoolType, DictType, EnumType, IntType, ListType, OptionType, SetType, StructType,
     TextType, TupleType, ValueType, has_fixed_size,
 )
 
@@ -74,7 +74,7 @@ def seed_size(t: ValueType) -> int | None:
             return t.max if t.item.size == 1 else None
         case ArrayType():
             return t.count if t.item.size == 1 else None
-        case OptionType() | StructType():
+        case OptionType() | StructType() | DictType() | SetType():
             return None
 
 
@@ -399,7 +399,8 @@ class StructField:
 
 @dataclass
 class Index:
-    """Reads ``items[index]``; an index out of range aborts."""
+    """Reads ``items[index]``; an index out of range aborts. The index of a
+    dict is a key."""
 
     base: Expr
     index: Expr
@@ -419,6 +420,28 @@ class ListNew:
     type: ListType | ArrayType
     items: list[Expr]
     span: Span
+
+
+@dataclass
+class CollectionNew:
+    """``{key: value}`` or, without ``values``, ``{item}``"""
+
+    type: DictType | SetType
+    keys: list[Expr]
+    values: list[Expr]
+    span: Span
+
+
+@dataclass
+class CollectionCall:
+    """A method of a dict or set that changes nothing."""
+
+    name: str  # in the runtime
+    items: Expr
+    args: list[Expr]
+    type: ValueType
+    span: Span
+    can_fail: bool = False
 
 
 @dataclass
@@ -880,7 +903,7 @@ class NumberBytes:
 
 Expr = (
     IntConst | BoolConst | AddressConst | EnumConst | TextConst | Format | BytesConst | NoneConst
-    | Local | Arg | FieldRef | StructField | Index | StructNew | ListNew | ConstantList | Slice | FromBytes | Copied | Some | Unwrap | IsNone
+    | Local | Arg | FieldRef | StructField | Index | StructNew | ListNew | CollectionNew | CollectionCall | ConstantList | Slice | FromBytes | Copied | Some | Unwrap | IsNone
     | Length | Contains | Pop | Position | Count | KeyRef | AccountInfo | TokenField | ReadData | TransactionInfo | InstructionCalls
     | InstructionVerifies | RuntimeCall | ReturnedValue
     | Compute | Zero | NotEmpty | ViewCall | Join | Padded | EnumNumber | EnumOfNumber | NumberBytes | Hash | FindAddress | Call | IntCall | BinOp | Neg | Invert | Compare | BoolOp | Not | Convert | IfExpr
@@ -931,6 +954,16 @@ class Insert:
     items: Expr  # a place
     index: Expr
     value: Expr
+    span: Span
+
+
+@dataclass
+class CollectionChange:
+    """A method of a dict or set that changes it."""
+
+    name: str  # in the runtime
+    items: Expr  # a place
+    args: list[Expr]
     span: Span
 
 
@@ -1018,6 +1051,8 @@ class ForEach:
     span: Span
     index: str | None = None  # `for index, name in enumerate(items)`
     is_reversed: bool = False
+    value_name: str | None = None  # `for name, value_name in items.items()`, of a dict
+    can_change: bool = False  # the body may add or remove keys of a dict or set
 
 
 @dataclass
@@ -1206,7 +1241,7 @@ class Reverse:
 
 
 Stmt = (
-    Raise | Let | Assign | Append | Insert | Extend | Clear | Require | If | While | ForRange | ForEach | ForAccounts | LetAccount | Break | Continue
+    Raise | Let | Assign | CollectionChange | Append | Insert | Extend | Clear | Require | If | While | ForRange | ForEach | ForAccounts | LetAccount | Break | Continue
     | Return | ExprStmt | TransferLamports | CloseAccount | TokenCall | SetAuthority | CreateTokenAccount | CreateMint | Invoke
     | WriteData | ResizeData | Emit | Print | Sort | Reverse | Replace
 )

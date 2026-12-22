@@ -11,11 +11,13 @@ import ast
 import builtins
 import math
 import random
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from copy import deepcopy
 from enum import Enum, auto
 from typing import Any
+
+from suncoil.client import Record
 
 RANGES = {f"{sign}{bits}": (0, 2**bits - 1) if sign == "u" else (-(2 ** (bits - 1)), 2 ** (bits - 1) - 1)
           for sign in "ui" for bits in (8, 16, 32, 64, 128)}
@@ -60,6 +62,9 @@ class State:
     signed: Annotated[list[i32], Max(4)]
     pairs: Annotated[list[Pair], Max(4)]
     text: Annotated[str, Max({MAX_TEXT})]
+    votes: Annotated[dict[u8, u16], Max(4)]
+    groups: Annotated[dict[u16, Annotated[list[u16], Max(3)]], Max(3)]
+    tags: Annotated[set[u16], Max(5)]
 
     @property
     def rest(self) -> u64:
@@ -99,6 +104,9 @@ def fill(state: Mut[State], x: u64, y: i64, z: u8) -> i64:
     state.signed = [-5, i32(y % 9)]
     state.pairs = [Pair(1, 2), Pair(z, 3)]
     state.text = "4"
+    state.votes = {{z: 3, 2: 5}}
+    state.groups = {{7: [1, 2], u16(z): []}}
+    state.tags = {{4, 9, u16(z)}}
     return 0
 
 def change_pair(state: Mut[State], pair: Pair, by: i64) -> i64:
@@ -107,6 +115,16 @@ def change_pair(state: Mut[State], pair: Pair, by: i64) -> i64:
 
 def split(x: u64, by: u64 = 7) -> tuple[u64, bool]:
     return x // by, x % by == 0
+
+def push_to(items: Annotated[list[u16], Max(5)], value: u16, *more: u16) -> u64:
+    items.append(value)
+    for each in more:
+        items[0] ^= each
+    return u64(len(items))
+
+def vote(votes: Annotated[dict[u8, u16], Max(4)], key: u8, by: u16 = 1) -> u16:
+    votes[key] = votes.get(key, 0) + by
+    return votes[key]
 
 def total(items: Annotated[list[u16], Max(5)]) -> u64:
     result: u64 = 0
@@ -164,6 +182,7 @@ class Writer:
         ]
         if depth < 4:
             choices += [self.write_if, self.write_if, self.write_for, self.write_while, self.write_match]
+        choices += [self.change_dict, self.change_dict, self.change_groups, self.change_set, self.change_part, self.name_value]
         choices += [self.unpack, self.reorder, self.define_in_branches, self.filter]
         self.rng.choice(choices)(depth)
 
@@ -272,6 +291,75 @@ class Writer:
             f"{items}.append({value})", f"{items}[{index}] = {value}",
         ]))
 
+    def key(self) -> str:
+        """A key of ``state.votes``: often one that is there."""
+        return self.rng.choice(["2", "2", "z", "z", "1", self.number("u8", 0)])
+
+    def votes(self) -> str:
+        return self.rng.choice(["state.votes", "state.votes", *self.variables("Votes") * 2])
+
+    def tag(self) -> str:
+        return self.rng.choice(["4", "9", "u16(z)", self.number("u16", 0)])
+
+    def tags(self) -> str:
+        """A set that has no other name."""
+        return self.rng.choice([f"{{{self.tag()}}}", f"{{{self.tag()}, {self.tag()}}}", f"{{t // 2 for t in {self.place('Numbers')}}}"])
+
+    def change_dict(self, depth: int) -> None:
+        votes, key, value = self.votes(), self.key(), self.number("u16", 1)
+        fresh = [f"{{{key}: {value}}}", f"{{k: v for k, v in state.votes.items() if v > {self.number('u16', 0)}}}",
+                 f"{{u8(n % 9): n for n in {self.place('Numbers')}}}"]
+        if self.rng.random() < 0.15:
+            name = self.new_name("Votes")
+            self.emit(depth, f"{name}: Annotated[dict[u8, u16], Max(4)] = {self.rng.choice(fresh)}")
+            return
+        self.emit(depth, self.rng.choice([
+            f"{votes}[{key}] = {value}", f"{votes}[{key}] = {value}", f"{votes}[{key}] {self.rng.choice(['+=', '^='])} {value}",
+            f"del {votes}[{key}]", f"{votes}.pop({key}, {value})", f"{votes}.setdefault({key}, {value})", f"{votes}.popitem()",
+            f"{votes}.update({{{key}: {value}, {self.key()}: 5}})", f"{votes} |= {fresh[0]}", f"vote({votes}, {key})",
+            f"vote({votes}, {key}, by={value})", f"{votes}.clear()", f"state.votes = {self.rng.choice(fresh)}",
+            f"state.votes = state.votes | {fresh[0]}", f"{votes}.update({self.votes()})",
+        ]))
+
+    def change_groups(self, depth: int) -> None:
+        """Lists in a dict."""
+        key, value = self.rng.choice(["7", "7", "u16(z)", self.number("u16", 0)]), self.number("u16", 1)
+        items = f"state.groups[{key}]"
+        self.emit(depth, self.rng.choice([
+            f"state.groups.setdefault({key}, []).append({value})", f"{items}.append({value})", f"{items} = [{value}]",
+            f"{items}[{self.index()}] = {value}", f"{items}.sort()", f"{items} += [{value}]", f"{items}.extend({self.part('Numbers')})",
+            f"state.groups.pop({key}, None)", f"del {items}", f"{items} = sorted({items})", f"{items}.pop()",
+            f"{items}[0], state.count = {value}, state.count + 1",
+        ]))
+
+    def change_set(self, depth: int) -> None:
+        self.emit(depth, self.rng.choice([
+            f"state.tags.add({self.tag()})", f"state.tags.add({self.tag()})", f"state.tags.discard({self.tag()})",
+            f"state.tags.remove({self.tag()})", f"state.tags.update({self.place('Numbers')})",
+            f"state.tags {self.rng.choice(['|=', '&=', '-=', '^='])} {self.tags()}",
+            f"state.tags = state.tags {self.rng.choice('|&-^')} {self.tags()}", f"state.tags = {self.tags()}",
+            f"state.tags = {{t for t in state.tags if t != {self.tag()}}}", "state.tags.clear()",
+        ]))
+
+    def change_part(self, depth: int) -> None:
+        """Assigns or deletes a slice, or has a function change a list."""
+        items, value = self.place("Numbers"), self.number("u16", 1)
+        low, high = self.rng.randrange(0, 4), self.rng.randrange(0, 6)
+        self.emit(depth, self.rng.choice([
+            f"{items}[{low}:{high}] = [{value}]", f"{items}[{low}:{high}] = [{value}, 5]", f"del {items}[{low}:{high}]",
+            f"push_to({items}, {value})", f"push_to({items}, {value}, 3, {self.number('u16', 0)})",
+            f"state.numbers = {items}[::{self.rng.choice(['2', '-1', '3', '-2'])}]",
+            f"state.pairs.sort(key=lambda pair: {self.rng.choice(['pair.b', '-pair.b', 'pair.a', 'pair.a % 3'])})",
+        ]))
+
+    def name_value(self, depth: int) -> None:
+        """``if (name := value) > other:``"""
+        t = self.rng.choice(TYPES)
+        value = self.number(t, 1)
+        name = self.new_name(t)
+        self.emit(depth, f"if ({name} := {t}({value})) {self.rng.choice(['<', '>', '=='])} {self.number(t, 0)}:")
+        self.block(1, depth + 1)
+
     def unpack(self, depth: int) -> None:
         """Assignments to more than one place."""
         (first, t), (second, other) = self.number_place(), self.number_place()
@@ -330,7 +418,10 @@ class Writer:
     def set_text(self, depth: int) -> None:
         t = self.rng.choice(TYPES)
         parts = f"{{{self.number(t, 0)}}}-{{{self.condition(0)}}}"
-        self.emit(depth, self.rng.choice([f'state.text = f"{parts}"', f'state.text += f"{parts}"', 'state.text = "é!"']))
+        self.emit(depth, self.rng.choice([f'state.text = f"{parts}"', f'state.text += f"{parts}"', 'state.text = "é!"',
+                                          f'state.text = f"{{{self.number(t, 0)}:{self.rng.choice([">6", "<5", "^7", "06", "+", ","])}}}"',
+                                          "state.text = state.text[1:]", "state.text = state.text[::-1]", "state.text = state.text.replace('1', '-')[:9]",
+                                          "state.text = state.text.title()[:9]".replace("title", "strip"), 'state.text = "".join(state.text.split("-", 2))[:9]']))
 
     def write_if(self, depth: int) -> None:
         self.emit(depth, f"if {self.condition(2)}:")
@@ -346,7 +437,7 @@ class Writer:
         self.emit(depth, self.rng.choice(choices + ["break", "continue", "break", "continue"] * bool(self.loops)))
 
     def write_for(self, depth: int) -> None:
-        t = self.rng.choice(["Numbers", "Signed", "Pair", "range", "range", "zip"])
+        t = self.rng.choice(["Numbers", "Signed", "Pair", "range", "range", "zip", "dict", "dict"])
         self.scopes.append({})
         if t == "range":
             low, high = self.rng.randrange(0, 4), self.rng.randrange(2, 7)
@@ -356,6 +447,11 @@ class Writer:
                 f"range({self.number('u64', 0)} % 6, {low}, -2)", f"({low}, {high}, {high})",
             ])
             head = f"for {self.new_name('u64')} in {numbers}:"
+        elif t == "dict":
+            votes = self.votes()
+            key, value = self.new_name("u8"), self.new_name("u16")
+            head = self.rng.choice([f"for {key}, {value} in {votes}.items():", f"for {key}, {value} in zip({votes}, state.numbers):",
+                                    f"for {key}, {value} in zip(sorted({votes}), sorted(state.tags)):"])
         elif t == "zip":
             first, second = self.place("Numbers"), self.place("Signed")
             head = f"for {self.new_name('u16')}, {self.new_name('i32')} in zip({first}, {second}):"
@@ -405,14 +501,26 @@ class Writer:
             "u64": [lambda: "state.count", lambda: "len(state.numbers)",
                     lambda: f"total({self.place('Numbers')})",
                     lambda: f"u64(sum(i > {self.number('u16', 0)} for i in {self.place('Numbers')}))",
-                    lambda: f"u64({self.place('Numbers')}.count({self.rng.choice(['0', '7', '65535'])}))"],
+                    lambda: f"u64({self.place('Numbers')}.count({self.rng.choice(['0', '7', '65535'])}))",
+                    lambda: f"u64(len({self.votes()}))", lambda: f"u64(len(state.tags {self.rng.choice('|&-^')} {self.tags()}))",
+                    lambda: f"u64(len(state.groups.get({self.tag()}, [1])))", lambda: "u64(len(state.text))", lambda: "state.rest",
+                    lambda: f"State.limited({self.atom('u16').join(['u64(', ')'])})", lambda: "state.raised(1, 2)",
+                    lambda: f"push_to({self.place('Numbers')}, {self.number('u16', 0)})"],
             "i8": [lambda: "state.small", lambda: f"i8({self.condition(0)})"],
-            "u8": [lambda: f"{self.place('Pair')}.a"],
+            "u8": [lambda: f"{self.place('Pair')}.a", lambda: f"max({self.votes()})", lambda: f"min({self.votes()}, default=3)",
+                   lambda: f"max({self.votes()}, key=lambda k: {self.rng.choice(['k % 5', 'state.votes.get(k, 0)'])})",
+                   lambda: f"list({self.votes()})[{self.index()}]"],
             "i64": [lambda: f"{self.place('Pair')}.b", lambda: f"PAIRS[{self.rng.choice(['0', '-1', 'state.count % 3'])}].b"],
             "u16": [lambda: f"{self.place('Numbers')}[{self.index()}]", lambda: f"TABLE[{self.index()}]",
                     lambda: f"sum({self.place('Numbers')})", lambda: f"min({self.place('Numbers')}, default=3)",
                     lambda: f"max({self.place('Numbers')})", lambda: f"max(i ^ 5 for i in {self.place('Numbers')})",
                     lambda: f"sorted({self.place('Numbers')})[{self.index()}]",
+                    lambda: f"{self.votes()}[{self.key()}]", lambda: f"{self.votes()}.get({self.key()}, {self.rng.choice([0, 9])})",
+                    lambda: f"sum({self.votes()}.values())", lambda: f"max({self.votes()}.values())",
+                    lambda: f"state.votes.pop({self.key()}, 8)", lambda: f"vote({self.votes()}, {self.key()})",
+                    lambda: f"state.groups[{self.rng.choice(['7', 'u16(z)'])}][{self.index()}]", lambda: "max(state.tags)",
+                    lambda: f"sorted(state.tags)[{self.index()}]", lambda: "sum(state.tags)",
+                    lambda: f"next((i for i in {self.place('Numbers')} if i > {self.number('u16', 0)}), 6)",
                     lambda: f"{self.part('Numbers')}[0]", lambda: f"TABLE[{self.rng.choice(['1:', ':3', '2:4'])}][-1]"],
             "i32": [lambda: f"{self.place('Signed')}[{self.index()}]", lambda: f"min({self.place('Signed')})",
                     lambda: f"sum(-i for i in {self.place('Signed')})"],
@@ -460,6 +568,12 @@ class Writer:
             lambda: f"({self.number('u16', 0)} in {self.place('Numbers')})",
             lambda: f"({self.place('Pair')} == {self.place('Pair')})",
             lambda: f"({self.place('Signed')} != {self.place('Signed')})",
+            lambda: f"({self.key()} {self.rng.choice(['in', 'not in'])} {self.votes()})", lambda: f"({self.tag()} in state.tags)",
+            lambda: f"(state.tags {self.rng.choice(['<=', '<', '>=', '>', '==', '!='])} {self.tags()})",
+            lambda: f"({self.votes()} == {self.votes()})", lambda: f"state.tags.isdisjoint({self.tags()})",
+            lambda: "bool(state.votes)", lambda: f"any(v > {self.number('u16', 0)} for v in {self.votes()}.values())",
+            lambda: 'all("0" <= c <= "9" for c in state.text)', lambda: "(state.text.upper() == state.text)", lambda: '(state.text[-1:] == "e")',
+            lambda: "(state.text.split('-', 1)[0] < state.text[::-1])", lambda: '(state.text.find("-") > 0)',
             lambda: f"(not {self.place('Numbers')})", lambda: '("1" in state.text)', lambda: 'state.text.startswith("1")',
             lambda: f"{self.rng.choice(['any', 'all'])}(i > {self.number('i32', 0)} for i in {self.place('Signed')})",
             lambda: f"any({self.number('u16', 0)} // i > 1 for i in {self.place('Numbers')})",
@@ -538,13 +652,106 @@ class Items(list[Any]):
         super().append(fit(self.item, value))
         self.check()
 
+    def __setitem__(self, index: Any, value: Any) -> None:
+        super().__setitem__(index, [fit(self.item, each) for each in value] if isinstance(index, slice) else fit(self.item, value))
+        self.check()
+
     def insert(self, index: Any, value: Any) -> None:
         super().insert(index, fit(self.item, value))
         self.check()
 
+    def __iadd__(self, values: Iterable[Any]) -> Items:  # type: ignore[override,misc]
+        self.extend(values)
+        return self
+
     def extend(self, values: Iterable[Any]) -> None:
         super().extend([fit(self.item, value) for value in values])
         self.check()
+
+
+class Entries(dict[Any, Any]):
+    """A dict with a largest size, whose keys and values have a type."""
+
+    def __init__(self, types: tuple[Any, Any], size: int, values: Any = ()) -> None:
+        super().__init__()
+        self.types, self.size = types, size
+        self.update(values)
+
+    def __setitem__(self, key: Any, value: Any) -> None:
+        super().__setitem__(fit(self.types[0], key), fit(self.types[1], value))
+        if len(self) > self.size:
+            raise Stopped("the dict is full")
+
+    def checked(self, values: Callable[[], Iterable[Any]]) -> Iterator[Any]:
+        """A loop fails if the dict got or lost a key. Python only notices a
+        different number of keys, and promises nothing for other changes."""
+        before = list(super().keys())
+        for position in range(len(before)):
+            yield list(values())[position]
+            after = list(super().keys())
+            if len(after) != len(before) or after[-1:] != before[-1:]:
+                raise Stopped("the dict changed in a loop")
+
+    def __iter__(self) -> Iterator[Any]:
+        return self.checked(super().keys)
+
+    def values(self) -> Any:
+        return self.checked(super().values)
+
+    def items(self) -> Any:
+        return self.checked(super().items)
+
+    def copy(self) -> Entries:
+        return Entries(self.types, self.size, self)
+
+    def setdefault(self, key: Any, default: Any = None) -> Any:
+        if key not in self:
+            self[key] = default
+        return self[key]
+
+    def update(self, others: Any = ()) -> None:  # type: ignore[override]  # only one way to call it
+        for key, value in dict(others).items():
+            self[key] = value
+
+    def __ior__(self, others: Any) -> Entries:  # type: ignore[override,misc]
+        self.update(others)
+        return self
+
+
+class Members(set[Any]):
+    """A set with a largest size, whose items have a type."""
+
+    def __init__(self, item: Any, size: int, values: Iterable[Any] = ()) -> None:
+        super().__init__(fit(item, value) for value in values)
+        self.item, self.size = item, size
+        self.check()
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return Members, (self.item, self.size, [*self])
+
+    def check(self) -> None:
+        if len(self) > self.size:
+            raise Stopped("the set is full")
+
+    def add(self, value: Any) -> None:
+        super().add(fit(self.item, value))
+        self.check()
+
+    def update(self, *others: Iterable[Any]) -> None:
+        super().update(*others)
+        self.check()
+
+    def symmetric_difference_update(self, other: Iterable[Any]) -> None:
+        super().symmetric_difference_update(other)
+        self.check()
+
+    def __ior__(self, other: Any) -> Members:  # type: ignore[override,misc]
+        self.update(other)
+        return self
+
+    def __ixor__(self, other: Any) -> Members:  # type: ignore[override,misc]
+        self.symmetric_difference_update(other)
+        return self
 
 
 def fit(annotation: Any, value: Any) -> Any:
@@ -559,6 +766,10 @@ def fit(annotation: Any, value: Any) -> Any:
             if len(value.encode()) > size:
                 raise Stopped("the text is too long")
             return value
+        if kind == "dict":
+            return value if isinstance(value, Entries) else Entries(item, size, value)
+        if kind == "set":
+            return value if isinstance(value, Members) else Members(item, size, value)
         return value if isinstance(value, Items) else Items(item, size, value)
     return value
 
@@ -608,8 +819,11 @@ class _Translate(ast.NodeTransformer):
             return node
         kind, limit = node.slice.elts
         assert isinstance(limit, ast.Call)
+        if isinstance(kind, ast.Subscript) and isinstance(kind.slice, ast.Tuple):
+            types = ast.Tuple([self.annotation(part) for part in kind.slice.elts], ast.Load())
+            return _described("dict", types, limit.args[0])
         if isinstance(kind, ast.Subscript):
-            return _described("list", self.annotation(kind.slice), limit.args[0])
+            return _described(ast.unparse(kind.value), self.annotation(kind.slice), limit.args[0])
         return _described("text", ast.Constant(None), limit.args[0])
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> ast.stmt:
@@ -690,7 +904,7 @@ class Model:
         }
         exec(compile(tree, "program", "exec", dont_inherit=True), self.names)  # noqa: S102 - our own text
         pair, box = self.names["Pair"], self.names["Box"]
-        self.state = self.names["State"](0, 0, False, None, pair(0, 0), box(pair(0, 0), []), [], [], [], "")
+        self.state = self.names["State"](0, 0, False, None, pair(0, 0), box(pair(0, 0), []), [], [], [], "", {}, {}, set())
 
     def run(self, name: str, x: int, y: int, z: int) -> int | None:
         """The result, or None if the program fails; then nothing changes."""
@@ -698,7 +912,7 @@ class Model:
         try:
             result = self.names[name](self.state, INTEGERS["u64"](x), INTEGERS["i64"](y), INTEGERS["u8"](z))
             return int(fit(INTEGERS["i64"], result))
-        except (Stopped, StopIteration, IndexError, ZeroDivisionError, OverflowError, TypeError, ValueError, self.names.get("TooLarge", ValueError)):
+        except (Stopped, StopIteration, LookupError, RuntimeError, ZeroDivisionError, OverflowError, TypeError, ValueError, self.names.get("TooLarge", ValueError)):
             self.state = self.restore(before)
             return None
 
@@ -713,11 +927,19 @@ class Model:
         values["pair"] = pair(*values["pair"].values())
         values["box"] = box(pair(*values["box"]["pair"].values()), values["box"]["items"])
         values["pairs"] = [pair(*item.values()) for item in values["pairs"]]
+        values["votes"], values["groups"] = dict(values["votes"]), dict(values["groups"])
         return self.names["State"](*values.values())
 
 
 def plain(value: Any) -> Any:
-    """Copies without any classes, to compare."""
+    """Copies without any classes, to compare. A dict becomes a list, because
+    its order counts, too."""
+    if isinstance(value, Record):
+        return {name: plain(field) for name, field in value.items()}
+    if isinstance(value, dict):
+        return [(plain(key), plain(item)) for key, item in value.items()]
+    if isinstance(value, set):
+        return {plain(item) for item in value}
     if isinstance(value, Object):
         return {name: plain(getattr(value, name)) for name in value.fields}
     if isinstance(value, list):

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..address import Address
 from ..addresses import TOKEN_PROGRAM
+from ..compiler.idl import with_own_types
 from .chain import Chain, Receipt
 from .codec import Codec, Record
 from .instructions import AccountMeta, Instruction
@@ -32,6 +33,7 @@ class Program:
         self.chain = chain
         self.address = address
         self.name = str(idl["metadata"]["name"])
+        idl = with_own_types(idl)
         self.codec = Codec(idl.get("types", []))
         self.errors = {e["code"]: e.get("msg") or e["name"] for e in idl.get("errors", [])}
         extra = idl["metadata"].get("suncoil", {})
@@ -276,6 +278,10 @@ def _type_text(t: Any) -> str:
         return str(inner["name"] if isinstance(inner, Mapping) else inner)
     if kind == "option":
         return f"{_type_text(inner)} | None"
+    if kind == "dict":
+        return f"dict[{_type_text(inner[0])}, {_type_text(inner[1])}]"
+    if kind == "set":
+        return f"set[{_type_text(inner)}]"
     return f"list[{_type_text(inner[0] if kind == 'array' else inner)}]"
 
 

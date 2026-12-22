@@ -213,6 +213,17 @@ pub struct List<T, const N: usize> {
 }
 
 impl<T: Value, const N: usize> List<T, N> {
+    /// Items of a constant, which fit.
+    pub(crate) const fn constant<const M: usize>(items: [T; M]) -> Self {
+        let mut all = [T::ZERO; N];
+        let mut i = 0;
+        while i < M {
+            all[i] = items[i];
+            i += 1;
+        }
+        List { items: all, length: M as u32 }
+    }
+
     /// The compiler checks that `items` fit.
     #[inline(always)]
     pub fn of(items: &[T]) -> Self {

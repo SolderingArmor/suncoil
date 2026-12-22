@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from ..addresses import TOKEN_PROGRAM
+from .idl import with_own_types
 
 Json = Mapping[str, Any]  # JSON objects have values of any type
 
@@ -21,7 +22,8 @@ RUNTIME = Path(__file__).parent / "client_runtime.ts"
 _NUMBERS = {"u8", "u16", "u32", "i8", "i16", "i32"}
 _LARGE_NUMBERS = {"u64", "u128", "i64", "i128"}
 _GLOBAL_NAMES = {
-    "Array", "BigInt", "Error", "JSON", "Number", "Object", "Promise", "RangeError", "Readonly", "Record", "String",
+    "Array", "BigInt", "Error", "JSON", "Map", "Number", "Object", "Promise", "RangeError", "Readonly", "Record",
+    "ReadonlyMap", "ReadonlySet", "Set", "String",
     "TextDecoder", "TextEncoder", "Uint8Array", "accounts", "errors", "events", "instructions", "programAddress",
     "returned", "Event",
 }
@@ -33,7 +35,7 @@ class UnsupportedIdl(Exception):
 
 def generate_typescript(idl: Json) -> str:
     """The content of ``<program>.ts``."""
-    return _Generator(idl).generate()
+    return _Generator(with_own_types(dict(idl))).generate()
 
 
 def camel_case(name: str) -> str:
@@ -116,10 +118,14 @@ class _Generator:
             return f"{self.type(inner)} | null"
         if kind == "defined":
             return self.type_name(_defined_name(inner))
+        if kind == "dict":
+            return f"Map<{self.type(inner[0])}, {self.type(inner[1])}>"
+        if kind == "set":
+            return f"Set<{self.type(inner)}>"
         if kind == "array" and inner[0] == "u8":
             return "Uint8Array"
         item = self.type(inner[0] if kind == "array" else inner)
-        return f"({item})[]" if " " in item else f"{item}[]"
+        return f"({item})[]" if " " in item and not item.startswith("Map<") else f"{item}[]"
 
     def codec(self, t: Any) -> str:
         if isinstance(t, str):
@@ -129,6 +135,10 @@ class _Generator:
             return f"optional({self.codec(inner)})"
         if kind == "defined":
             return f"codecOf{_defined_name(inner)}()"
+        if kind == "dict":
+            return f"dictionary({self.codec(inner[0])}, {self.codec(inner[1])})"
+        if kind == "set":
+            return f"collection({self.codec(inner)})"
         if kind == "array":
             item, count = inner
             return f"fixedBytes({count})" if item == "u8" else f"list({self.codec(item)}, {count})"

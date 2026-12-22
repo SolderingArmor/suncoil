@@ -178,7 +178,7 @@ class Texts:
             parts = placed(ast.ListComp(parts.elt, parts.generators), parts)
         if isinstance(parts, (ast.List, ast.Tuple)):
             return self.join_values(text, parts, span)
-        items = self.checker.value(parts)
+        items = self.checker.value(self.checker.dicts.as_list(parts))
         if items is None:
             return None
         if isinstance(items.type, TextType):

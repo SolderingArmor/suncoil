@@ -17,7 +17,7 @@ from . import ir
 from .diagnostics import Span
 from .typed import Literal, has_order, is_mutable, without_none
 from .types import (
-    BOOL, I64, U64, ArrayType, BoolType, EnumType, IntType, ListType, OptionType, TextType, TupleType, ValueType,
+    BOOL, I64, U64, ArrayType, BoolType, DictType, EnumType, IntType, ListType, OptionType, SetType, TextType, TupleType, ValueType,
 )
 
 if TYPE_CHECKING:
@@ -158,6 +158,13 @@ class Idioms:
                 yield from self.for_loop(s)
             case ast.Match():
                 yield from self.match(s)
+            case ast.Expr(value=ast.Call(func=ast.Attribute(value=ast.Call() as inner))) \
+                    if self.checker.dicts.method(inner) == "setdefault" and len(inner.args) == 2:
+                yield from self.changed_default(s, inner)
+            case ast.Assign(targets=[ast.Subscript(value=ast.Call() as inner)]) \
+                    | ast.AugAssign(target=ast.Subscript(value=ast.Call() as inner)) \
+                    if self.checker.dicts.method(inner) == "setdefault" and len(inner.args) == 2:
+                yield from self.changed_default(s, inner)
             case ast.With():
                 yield from self.checker.closures.with_statement(s)
             case _:
@@ -338,6 +345,49 @@ class Idioms:
 
     # ---- loops ----
 
+    def changed_default(self, s: ast.stmt, call: ast.Call) -> Iterator[ast.stmt]:
+        """``items.setdefault(key, []).append(value)`` and
+        ``items.setdefault(key, {})[other] = value`` change the value in the
+        dict."""
+        assert isinstance(call.func, ast.Attribute)
+        items, (key, default) = call.func.value, call.args
+        is_empty = any(self.is_call(default, name) for name in ("dict", "set", "list")) \
+            and isinstance(default, ast.Call) and not default.args and not default.keywords
+        simple = [items] if is_empty else [items, default]
+        if isinstance(s, ast.Assign):
+            # Python finds the value before it looks for the key.
+            simple += [key, s.value]
+            if any(ast.unparse(part) == ast.unparse(items) for part in ast.walk(s.value) if isinstance(part, ast.expr)):
+                simple.append(call)
+        if any(isinstance(part, (ast.Call, ast.NamedExpr)) for node in simple for part in ast.walk(node)):
+            self.diag.error("SC0102", "`setdefault` needs a dict, key and values without calls here", call,
+                            hint="use two statements: `if key not in items: items[key] = ...`")
+            return
+        t = self.checker.dicts.type_at(items)
+        assert isinstance(t, DictType)
+        name, key_type = self.temporary("key"), t.key
+
+        def keep_key() -> ir.Stmt | None:
+            value = self.checker.expect(key, key_type)
+            return self.checker.new_variable(name, value) if value is not None else None
+
+        yield placed(Step(keep_key), s)
+        if self.checker.lookup(name) is None:
+            return
+        is_missing = ast.Compare(_load(name), [ast.NotIn()], [items])
+        yield placed(ast.If(is_missing, [ast.Assign([ast.Subscript(items, _load(name), ast.Store())], default)], []), s)
+        changed = deepcopy(s)
+        found = ast.Subscript(items, _load(name), ast.Load())
+        if isinstance(changed, (ast.Assign, ast.AugAssign)):
+            target = changed.targets[0] if isinstance(changed, ast.Assign) else changed.target
+            assert isinstance(target, ast.Subscript)
+            target.value = found
+        else:
+            assert isinstance(changed, ast.Expr) and isinstance(changed.value, ast.Call)
+            assert isinstance(changed.value.func, ast.Attribute)
+            changed.value.func.value = found
+        yield placed(changed, s)
+
     def for_loop(self, s: ast.For) -> Iterator[ast.stmt]:
         """Loops with ``zip``, a start for ``enumerate``, or several names."""
         target, source, counter = s.target, s.iter, None
@@ -391,7 +441,9 @@ class Idioms:
                             hint="give the function of the program with one of these names another name")
             return
         lists: list[ast.expr] = []
-        for arg in call.args:
+        dicts = self.checker.dicts
+        sources = [view[0] if (view := dicts.view(arg)) is not None else arg for arg in call.args]
+        for arg in [dicts.as_list(arg) for arg in call.args]:
             if _is_name(arg):
                 lists.append(arg)
                 continue
@@ -407,7 +459,7 @@ class Idioms:
         before = len(self.checker.object_changes)
         yield placed(ast.For(_store(index), _call("range", length), [*body, *s.body], []), s)
         changes = [change for change, _ in self.checker.object_changes[before:]]
-        for items in lists:
+        for items in [*lists, *(source for source in sources if dicts.type_at(source) is not None)]:
             if any(self.checker.changes_list(change, items) for change in changes):
                 self.diag.error("SC0420", f"`{ast.unparse(items)}` changes inside a loop over it with `zip`", call,
                                 hint="collect the changes in a variable, and make them after the loop")
@@ -551,6 +603,7 @@ class Idioms:
         if name in ("any", "all"):
             return self.any_or_all(name, source, node)
         if key is not None:
+            source = self.checker.dicts.as_list(source)
             return self.best(name, source, key, default, node)
         return self.sum(source, node) if name == "sum" else self.smallest(name, source, default, node)
 
@@ -859,7 +912,7 @@ class Idioms:
             return None
         return ir.Compute([step, *result.stmts], result.result, result.type, result.span)
 
-    def most_items(self, node: ast.ListComp | ast.GeneratorExp) -> int | None:
+    def most_items(self, node: ast.ListComp | ast.GeneratorExp | ast.SetComp | ast.DictComp) -> int | None:
         """How many items a comprehension can give, if its source says so."""
         if len(node.generators) != 1:
             return None
@@ -877,8 +930,11 @@ class Idioms:
             rooms = [self.room_of(arg) for arg in (source.args if self.is_call(source, "zip") else source.args[:1])]
             known = [room for room in rooms if room is not None]
             return min(known) if known and len(known) == len(rooms) else None
-        items = self.checker.quiet_value(source)
+        view = self.checker.dicts.view(source)
+        items = self.checker.quiet_value(view[0] if view is not None else source)
         t = without_none(items.type) if items is not None else None
+        if isinstance(t, (DictType, SetType)):
+            return t.max
         if isinstance(t, TextType):
             return max(t.max, 1)
         if isinstance(t, ListType):
@@ -1024,7 +1080,7 @@ class Idioms:
         if order is None:
             return None
         descending, key = order
-        source = node.args[0]
+        source = self.checker.dicts.as_list(node.args[0])
         value: ir.Expr | None
         limit = self.most_items(source) if isinstance(source, (ast.GeneratorExp, ast.ListComp)) else None
         if isinstance(source, (ast.GeneratorExp, ast.ListComp)) and (t is not None or limit is not None):

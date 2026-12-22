@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from .types import (
-    AddressType, ArrayType, BoolType, EnumType, IntType, ListType, OptionType, StructType, TextType, ValueType,
+    AddressType, ArrayType, BoolType, DictType, EnumType, IntType, ListType, OptionType, SetType, StructType, TextType, ValueType,
 )
 
 RUST_KEYWORDS = frozenset("""
@@ -68,6 +68,10 @@ def rust_type(t: ValueType) -> str:
             return f"rt::Text<{t.max}>"
         case ListType():
             return f"rt::List<{rust_type(t.item)}, {t.max}>"
+        case DictType():
+            return f"rt::Dict<{rust_type(t.key)}, {rust_type(t.value)}, {t.max}>"
+        case SetType():
+            return f"rt::Set<{rust_type(t.item)}, {t.max}>"
         case ArrayType():
             return f"[{rust_type(t.item)}; {t.count}]"
         case OptionType():

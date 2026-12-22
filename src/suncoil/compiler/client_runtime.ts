@@ -28,6 +28,8 @@ export interface Instruction {
 export type Input<T> = T extends bigint ? bigint | number
     : T extends Address ? AddressLike
     : T extends string | number | boolean | null | Uint8Array ? T
+    : T extends Map<infer K, infer V> ? ReadonlyMap<Input<K>, Input<V>>
+    : T extends Set<infer I> ? ReadonlySet<Input<I>>
     : T extends readonly (infer I)[] ? readonly Input<I>[]
     : { readonly [K in keyof T]: Input<T[K]> };
 
@@ -122,6 +124,31 @@ function optional<T>(item: Codec<T>): Codec<T | null> {
             if (value !== null) item.write(out, value as Input<T>);
         },
         read: (source) => (source.take(1)[0] === 0 ? null : item.read(source)),
+    };
+}
+
+/** A `dict`: its entries after their number. Keys that are bytes are compared
+ * as objects by `Map`, so look for them in `[...map.keys()]`. */
+function dictionary<K, V>(key: Codec<K>, value: Codec<V>): Codec<Map<K, V>> {
+    return {
+        write: (out, map) => {
+            const entries = [...(map as ReadonlyMap<Input<K>, Input<V>>)];
+            u32.write(out, entries.length);
+            for (const [k, v] of entries) { key.write(out, k); value.write(out, v); }
+        },
+        read: (source) => new Map(Array.from({ length: u32.read(source) }, () => [key.read(source), value.read(source)])),
+    };
+}
+
+/** A `set`: its items after their number. */
+function collection<T>(item: Codec<T>): Codec<Set<T>> {
+    return {
+        write: (out, set) => {
+            const items = [...(set as ReadonlySet<Input<T>>)];
+            u32.write(out, items.length);
+            for (const each of items) item.write(out, each);
+        },
+        read: (source) => new Set(Array.from({ length: u32.read(source) }, () => item.read(source))),
     };
 }
 

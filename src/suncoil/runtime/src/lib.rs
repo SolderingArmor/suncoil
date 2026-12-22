@@ -11,6 +11,7 @@
 //! - `invoke`: calls to any other program;
 //! - `values`: Borsh encoding;
 //! - `collections`: lists, and how text is held;
+//! - `dicts`: dicts and sets;
 //! - `text`: methods and formats of text;
 //! - `types`: definitions of a program's own value types;
 //! - `memory`: where account data is held;
@@ -23,6 +24,7 @@ pub use pinocchio::{self, address::Address, error::ProgramError, AccountView, Pr
 
 mod accounts;
 mod collections;
+mod dicts;
 mod errors;
 mod invoke;
 mod log;
@@ -37,6 +39,7 @@ mod values;
 
 pub use accounts::*;
 pub use collections::*;
+pub use dicts::*;
 pub use errors::*;
 pub use invoke::*;
 pub use log::*;

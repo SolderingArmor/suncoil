@@ -2,19 +2,22 @@
 
 The format is Anchor's (specification 0.1.0), so Anchor clients, explorers
 and code generators can use Suncoil programs. What Anchor has no place for
-(all seeds of an account type, lists of accounts) is under
-``metadata.suncoil``, which other tools ignore.
+(all seeds of an account type, lists of accounts, dicts and sets) is under
+``metadata.suncoil``, which other tools ignore. They see a dict as a list of
+entries and a set as a list.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
+from copy import deepcopy
 from typing import Any
 
 from . import ir
 from .rust import discriminator
 from .types import (
-    AddressType, ArrayType, BoolType, EnumType, IntType, ListType, OptionType, StructType, TextType, ValueType,
+    AddressType, ArrayType, BoolType, DictType, EnumType, IntType, ListType, OptionType, SetType, StructType, TextType,
+    ValueType, parts_of,
 )
 
 Json = dict[str, Any]  # JSON objects have values of any type
@@ -29,12 +32,22 @@ def generate_idl(program: ir.Program, address: str = "", version: str = "0.1.0")
     types += [_struct(e.name, [(f.name, f.type) for f in e.fields]) for e in program.events]
     types += [{"name": e.name, "type": {"kind": "enum", "variants": [{"name": v} for v in e.variants]}}
               for e in program.enums]
+    entries = _entry_types(program)
+    types += [_struct(mark, [("key", t.key), ("value", t.value)]) for mark, t in entries.items()]
     extra: Json = {
         "seeds": {a.name: [_seed(s) for s in a.seeds] for a in program.accounts if a.seeds is not None},
         "rest": {i.name: {"name": i.rest.name, "writable": i.rest.writable}
                  for i in program.instructions if i.rest is not None},
     }
-    return {
+    if any(_has_own_type(t) for t in _all_types(program)):
+        extra["types"] = {
+            "fields": {name: _own_types(fields) for name, fields in _fields_of_types(program) if _own_types(fields)},
+            "args": {i.name: own for i in program.instructions if (own := _own_types((a.name, a.type) for a in i.args))},
+            "returns": {i.name: idl_type(i.returns, is_own=True) for i in program.instructions
+                        if i.returns is not None and _has_own_type(i.returns)},
+            "entries": list(entries),
+        }
+    idl = {
         "address": address,
         "metadata": {"name": program.name, "version": version, "spec": SPEC, "suncoil": extra},
         "instructions": [_instruction(i) for i in program.instructions],
@@ -44,10 +57,123 @@ def generate_idl(program: ir.Program, address: str = "", version: str = "0.1.0")
         "errors": [{"code": e.code, "name": _error_name(e.message), "msg": e.message} for e in program.errors],
         "types": types,
     }
+    named: Json = _replaced(idl, _entry_names(entries, {t["name"] for t in types}))
+    return named
 
 
-def idl_type(t: ValueType) -> Any:
-    """A type in IDL notation: a name, or an object such as ``{"vec": "u8"}``."""
+def _entry_names(entries: dict[str, DictType], taken: set[str]) -> dict[str, str]:
+    """A name such as ``AddressToU64`` for each mark. No class of the program
+    and no other entry has it."""
+    names: dict[str, str] = {}
+    for mark, t in entries.items():
+        name = f"{_word(t.key)}To{_word(t.value)}"
+        while name in taken:
+            name += "Entry"
+        taken.add(name)
+        names[mark] = name
+    return names
+
+
+def _replaced(value: Any, names: dict[str, str]) -> Any:
+    """``value`` with a name for each mark in it."""
+    if isinstance(value, dict):
+        return {key: _replaced(item, names) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_replaced(item, names) for item in value]
+    return names.get(value, value) if isinstance(value, str) else value
+
+
+def with_own_types(idl: Json) -> Json:
+    """The IDL with ``{"dict": [key, value]}`` and ``{"set": item}``, for the
+    clients of Suncoil."""
+    own = idl["metadata"].get("suncoil", {}).get("types")
+    if own is None:
+        return idl
+    idl = deepcopy(idl)
+    idl["types"] = [t for t in idl["types"] if t["name"] not in own["entries"]]
+    for definition in idl["types"]:
+        for f in definition["type"].get("fields", []):
+            f["type"] = own["fields"].get(definition["name"], {}).get(f["name"], f["type"])
+    for i in idl["instructions"]:
+        for arg in i["args"]:
+            arg["type"] = own["args"].get(i["name"], {}).get(arg["name"], arg["type"])
+        if i["name"] in own["returns"]:
+            i["returns"] = own["returns"][i["name"]]
+    return idl
+
+
+def _fields_of_types(program: ir.Program) -> list[tuple[str, list[tuple[str, ValueType]]]]:
+    """Each type with fields, and its fields."""
+    found = [(a.name, [(f.name, f.type) for f in a.fields]) for a in program.accounts]
+    found += [(s.name, list(s.fields)) for s in program.structs]
+    return found + [(e.name, [(f.name, f.type) for f in e.fields]) for e in program.events]
+
+
+def _all_types(program: ir.Program) -> Iterator[ValueType]:
+    """The types of everything that clients see."""
+    for _, fields in _fields_of_types(program):
+        yield from (t for _, t in fields)
+    for i in program.instructions:
+        yield from (a.type for a in i.args)
+        if i.returns is not None:
+            yield i.returns
+
+
+def _has_own_type(t: ValueType) -> bool:
+    """True if Anchor's format has no word for the type. Structs say it where
+    they are defined."""
+    if isinstance(t, StructType):
+        return False
+    return isinstance(t, (DictType, SetType)) or any(_has_own_type(part) for part in parts_of(t))
+
+
+def _own_types(fields: Iterable[tuple[str, ValueType]]) -> Json:
+    return {name: idl_type(t, is_own=True) for name, t in fields if _has_own_type(t)}
+
+
+def _entry_types(program: ir.Program) -> dict[str, DictType]:
+    """Each type of dict that others see as a list of entries, by its mark."""
+    found: dict[str, DictType] = {}
+
+    def visit(t: ValueType) -> None:
+        if isinstance(t, DictType):
+            found.setdefault(_mark(t), t)
+        if not isinstance(t, StructType):
+            for part in parts_of(t):
+                visit(part)
+
+    for t in _all_types(program):
+        visit(t)
+    return found
+
+
+def _mark(t: DictType) -> str:
+    """Stands for the name of the entries of ``t``, until all names are known.
+    It cannot be the name of a class."""
+    return f"entry {idl_type(t.key)} {idl_type(t.value)}"
+
+
+def _word(t: ValueType) -> str:
+    match t:
+        case TextType():
+            return "Text"
+        case ListType():
+            return "Bytes" if t.is_bytes else f"ListOf{_word(t.item)}"
+        case ArrayType():
+            return f"{t.count}{_word(t.item)}"
+        case SetType():
+            return f"SetOf{_word(t.item)}"
+        case DictType():
+            return f"DictOf{_word(t.key)}To{_word(t.value)}"
+        case OptionType():
+            return f"Optional{_word(t.item)}"
+    name = str(t)
+    return name[0].upper() + name[1:]
+
+
+def idl_type(t: ValueType, is_own: bool = False) -> Any:
+    """A type in IDL notation: a name, or an object such as ``{"vec": "u8"}``.
+    ``is_own``: with words for dicts and sets, which Anchor does not know."""
     match t:
         case IntType():
             return t.name
@@ -58,11 +184,17 @@ def idl_type(t: ValueType) -> Any:
         case TextType():
             return "string"
         case ListType():
-            return "bytes" if t.is_bytes else {"vec": idl_type(t.item)}
+            return "bytes" if t.is_bytes else {"vec": idl_type(t.item, is_own)}
+        case SetType():
+            return {"set" if is_own else "vec": idl_type(t.item, is_own)}
+        case DictType() if is_own:
+            return {"dict": [idl_type(t.key, is_own), idl_type(t.value, is_own)]}
+        case DictType():
+            return {"vec": {"defined": {"name": _mark(t)}}}
         case ArrayType():
-            return {"array": [idl_type(t.item), t.count]}
+            return {"array": [idl_type(t.item, is_own), t.count]}
         case OptionType():
-            return {"option": idl_type(t.item)}
+            return {"option": idl_type(t.item, is_own)}
         case StructType() | EnumType():
             return {"defined": {"name": t.name}}
 

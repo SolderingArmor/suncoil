@@ -30,10 +30,11 @@ from .closures import LocalFunction, without_star
 from .diagnostics import CompileError, Diagnostic, Diagnostics, Span
 from .idioms import placed
 from .names import DECORATORS, STANDARD_NAMES, SUNCOIL_NAMES
-from .typed import Literal, Typed, is_mutable
+from .typed import Literal, Typed, is_hashable, is_mutable
 from .types import (
-    ADDRESS, BOOL, INT_TYPES, U8, ArrayType, BoolType, EnumType, IntType, ListType, OptionType, StructType, TextType,
-    TupleType, ValueType, memory_layout,
+    ADDRESS, BOOL, INT_TYPES, U8, ArrayType, BoolType, DictType, EnumType, IntType, ListType, OptionType, SetType, StructType,
+    TextType,
+    TupleType, ValueType, memory_layout, parts_of,
 )
 
 RESERVED_FIELDS = frozenset({"key"})  # of accounts, where it is the address
@@ -854,7 +855,7 @@ class Frontend:
             self.constants[name] = value
             return True
         constant_kinds = (ir.IntConst, ir.BoolConst, ir.AddressConst, ir.EnumConst, ir.TextConst, ir.BytesConst)
-        if isinstance(value, (ir.ListNew, ir.StructNew, ir.ConstantList)):
+        if isinstance(value, (ir.ListNew, ir.CollectionNew, ir.StructNew, ir.ConstantList)):
             return self.constant_list(name, value, node)
         is_optional = isinstance(value, ir.NoneConst) or (isinstance(value, ir.Some) and isinstance(value.value, constant_kinds))
         if not isinstance(value, constant_kinds) and not is_optional:
@@ -870,7 +871,10 @@ class Frontend:
             self.diag.error("SC0404", f"`{name}` needs `Exactly(...)` instead of `Max(...)`", node,
                             hint="the size of a constant list never changes")
             return False
+        errors = len(self.diag.items)
         plain = self.without_names(value)
+        if plain is None and len(self.diag.items) > errors:
+            return False
         if plain is None:
             self.diag.error("SC0404", f"`{name}` must be a constant value", node,
                             hint="a constant list can have numbers, True/False, text, bytes, addresses, Enum variants, "
@@ -884,13 +888,17 @@ class Frontend:
         names. None if it is not constant."""
         if isinstance(value, ir.ConstantList):
             return self.constant_lists[value.name]
-        parts = value.items if isinstance(value, ir.ListNew) else value.values if isinstance(value, ir.StructNew) else []
+        parts = value.items if isinstance(value, ir.ListNew) else value.values if isinstance(value, ir.StructNew) else \
+            [*value.keys, *value.values] if isinstance(value, ir.CollectionNew) else []
         checked = [self.without_names(part) for part in parts]
         found = [part for part in checked if part is not None]
         if len(found) < len(checked):
             return None
         if isinstance(value, ir.ListNew) and isinstance(value.type, ArrayType):
             return replace(value, items=found)
+        if isinstance(value, ir.CollectionNew):
+            keys, values = found[:len(value.keys)], found[len(value.keys):]
+            return replace(value, keys=keys, values=values) if self.are_different(keys) else None
         if isinstance(value, ir.StructNew):
             return replace(value, values=found)
         if isinstance(value, ir.Some):
@@ -898,6 +906,14 @@ class Frontend:
             return replace(value, value=inner) if inner is not None else None
         simple = (ir.IntConst, ir.BoolConst, ir.AddressConst, ir.EnumConst, ir.TextConst, ir.BytesConst, ir.NoneConst)
         return value if isinstance(value, simple) else None
+
+    def are_different(self, keys: list[ir.Expr]) -> bool:
+        """False, with an error, if a constant dict or set has a key twice."""
+        shown = [replace(key, span=Span(1, 0, 1, 1)) for key in keys]
+        twice = next((key for i, key in enumerate(keys) if shown[i] in shown[:i]), None)
+        if twice is not None:
+            self.diag.error("SC0404", "this key is there twice", twice.span, hint="remove one of them")
+        return twice is None
 
     def value_type(self, node: ast.expr) -> ValueType | None:
         """A type usable for fields, arguments and locals."""
@@ -942,9 +958,10 @@ class Frontend:
                 return None
             if node.id in self.broken_types:
                 return None
-            if node.id in ("str", "bytes", "list"):
+            if node.id in ("str", "bytes", "list", "dict", "set"):
                 example = {"str": "Annotated[str, Max(32)]", "bytes": "Annotated[bytes, Max(64)]",
-                           "list": "Annotated[list[u64], Max(10)]"}[node.id]
+                           "list": "Annotated[list[u64], Max(10)]", "dict": "Annotated[dict[Address, u64], Max(10)]",
+                           "set": "Annotated[set[Address], Max(10)]"}[node.id]
                 self.diag.error("SC0301", f"`{node.id}` needs a maximum size", node,
                                 hint=f"accounts have a fixed space; write e.g. `{example}`")
                 return None
@@ -954,7 +971,7 @@ class Frontend:
                 return None
         self.diag.error("SC0301", f"`{ast.unparse(node)}` is not a supported value type", node,
                         hint="supported: u8…u128, i8…i128, bool, Address, Enum and @struct classes, `T | None`, "
-                             "and str, bytes and list with a size, e.g. `Annotated[str, Max(32)]`")
+                             "and str, bytes, list, dict and set with a size, e.g. `Annotated[str, Max(32)]`")
         return None
 
     def stored_type(self, t: ValueType | None, node: ast.expr | ast.arg) -> ValueType | None:
@@ -973,7 +990,8 @@ class Frontend:
         return isinstance(inner, ast.Name) and inner.id in self.accounts and self.visible(inner.id)
 
     def annotated_type(self, node: ast.Subscript) -> ValueType | None:
-        """``Annotated[str | bytes | list[T], Max(n) | Exactly(n)]``"""
+        """``Annotated[str | bytes | list[T] | dict[K, V] | set[T], Max(n)]``,
+        or ``Exactly(n)`` for bytes and lists."""
         parts = node.slice.elts if isinstance(node.slice, ast.Tuple) else []
         limit = parts[1] if len(parts) == 2 else None
         kind = self.resolve(limit.func) if isinstance(limit, ast.Call) else None
@@ -994,6 +1012,12 @@ class Frontend:
                 self.diag.error("SC0301", "text has a maximum size, not an exact one", limit, hint="use Max(...)")
                 return None
             return TextType(count)
+        name = base.value.id if isinstance(base, ast.Subscript) and isinstance(base.value, ast.Name) else ""
+        if name in ("dict", "set") and isinstance(base, ast.Subscript):
+            if kind == "Exactly":
+                self.diag.error("SC0301", f"a {name} has a maximum size, not an exact one", limit, hint="use Max(...)")
+                return None
+            return self.collection_type(base, name, count)
         item: ValueType | None = None
         if isinstance(base, ast.Name) and base.id == "bytes":
             item = U8
@@ -1003,10 +1027,31 @@ class Frontend:
                 return None
         if item is None:
             self.diag.error("SC0301", f"`{ast.unparse(base)}` cannot have a size", base,
-                            hint="only str, bytes and list[...] take Max(...) or Exactly(...)")
+                            hint="only str, bytes, list[...], dict[...] and set[...] take Max(...)")
             return None
         is_bytes = isinstance(base, ast.Name)
         return ListType(item, count, is_bytes) if kind == "Max" else ArrayType(item, count, is_bytes)
+
+    def collection_type(self, node: ast.Subscript, name: str, count: int) -> ValueType | None:
+        """``dict[K, V]`` or ``set[T]`` with room for ``count`` keys"""
+        parts = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
+        if len(parts) != (2 if name == "dict" else 1):
+            self.diag.error("SC0301", f"`{ast.unparse(node)}` needs "
+                            + ("a type of keys and one of values" if name == "dict" else "one type"), node,
+                            hint="for example: dict[Address, u64]" if name == "dict" else "for example: set[Address]")
+            return None
+        types = [self.value_type(part) for part in parts]
+        key = types[0]
+        if key is None or any(t is None for t in types):
+            return None
+        if not is_hashable(key):
+            self.diag.error("SC0301", f"{key} cannot be {'a key of a dict' if name == 'dict' else 'in a set'}", parts[0],
+                            hint="Python needs a value that never changes: a number, text, bytes, an Address, an Enum")
+            return None
+        if name == "set":
+            return SetType(key, count)
+        assert types[1] is not None
+        return DictType(key, types[1], count)
 
     def constant_int(self, node: ast.expr) -> int | None:
         value = self.constants.get(node.id) if isinstance(node, ast.Name) and self.visible(node.id) else None
@@ -1513,9 +1558,7 @@ def _without_mut(frontend: Frontend, node: ast.expr) -> ast.expr:
 
 
 def _has_tuple(t: ValueType) -> bool:
-    if isinstance(t, (ListType, ArrayType, OptionType)):
-        return _has_tuple(t.item)
-    return isinstance(t, TupleType) or (isinstance(t, StructType) and any(_has_tuple(f) for _, f in t.fields))
+    return isinstance(t, TupleType) or any(_has_tuple(part) for part in parts_of(t))
 
 
 class _PlainNames(ast.NodeTransformer):
@@ -1541,8 +1584,4 @@ def with_plain_names(tree: ast.Module, modules: dict[str, str]) -> ast.Module:
 
 
 def _contains(t: ValueType, wanted: StructType) -> bool:
-    if isinstance(t, (ListType, ArrayType, OptionType)):
-        return _contains(t.item, wanted)
-    if isinstance(t, StructType):
-        return t == wanted or any(_contains(f, wanted) for _, f in t.fields)
-    return False
+    return t == wanted or any(_contains(part, wanted) for part in parts_of(t))

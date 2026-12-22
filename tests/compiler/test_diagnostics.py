@@ -579,7 +579,7 @@ IDIOM_CASES = [
     ("if counter.items and not counter.title:\n    pass", None, ""),
     ("x: bool = counter.items", "SC0305", "expected bool"),
     ("x = (amount, amount)", None, ""),
-    ("x = {1: 2}", "SC0102", "is not supported"),
+    ("x = {1: 2}", "SC0307", "cannot infer the type of this dict"),
     ("x = int(amount)", "SC0102", "calling `int` is not supported"),
     ("x = pow(amount, 2, 7)", "SC0409", "`pow` takes 2 arguments"),
     ("x = str(counter.items)", "SC0305", "str(...) does not work with"),
@@ -731,6 +731,101 @@ def test_change_of_a_list_in_a_read_only_account() -> None:
     d = one(errors(body_source("pass").replace("\nLIMIT:", CHANGING.format("add(counter.items, 1)") + "\nLIMIT:")))
     assert d.code == "SC0411"
     assert "it is read-only" in d.message
+
+
+DICTS = """
+Votes = Annotated[dict[u8, u64], Max(4)]
+Tags = Annotated[set[u64], Max(4)]
+Groups = Annotated[dict[u8, Annotated[list[u64], Max(3)]], Max(4)]
+
+@struct
+class Point:
+    x: u64
+
+def vote(votes: Votes, key: u8) -> u64:
+    votes[key] = 5
+    return 1
+
+def run(votes: Votes, tags: Tags, groups: Groups, amount: u64) -> None:
+"""
+DICT_CASES = [
+    ("votes[1] = 5\nvotes[1] += amount\ndel votes[1]", None, ""),
+    ("groups.setdefault(1, []).append(amount)", None, ""),
+    ("both: Annotated[dict[u8, u64], Max(8)] = votes | {1: 2}\nboth.update({k: amount for k in votes})", None, ""),
+    ("x = {}", "SC0307", "cannot infer the type of this dict"),
+    ("x = set()", "SC0307", "cannot infer the type of this set"),
+    ("x = {1, 2}", "SC0307", "cannot infer the type of this set"),
+    ("x = votes[amount]", "SC0305", "expected u8, found u64"),
+    ("x = votes[300]", "SC0306", "300 does not fit in u8"),
+    ("votes['a'] = 1", "SC0305", "expected u8"),
+    ("votes = {}", "SC0410", "cannot assign to parameter `votes`"),
+    ("x: Annotated[dict[u8, u64], Max(1)] = {1: 1, 2: 2}", "SC0306", "2 keys do not fit dict[u8, u64] (at most 1)"),
+    ("x: Annotated[set[u8], Max(1)] = {1, 2}", "SC0306", "2 items do not fit set[u8] (at most 1)"),
+    ("x: dict[u8, u64] = {}", "SC0301", "is not a supported value type"),
+    ("x: dict = {}", "SC0301", "`dict` needs a maximum size"),
+    ("x: Annotated[dict[u8, u64], Exactly(2)] = {}", "SC0301", "a dict has a maximum size, not an exact one"),
+    ("x: Annotated[dict[u8], Max(2)] = {}", "SC0301", "needs a type of keys and one of values"),
+    ("x: Annotated[set[u8, u8], Max(2)] = set()", "SC0301", "needs one type"),
+    ("x: Annotated[dict[Point, u8], Max(2)] = {}", "SC0301", "Point cannot be a key of a dict"),
+    ("x: Annotated[set[Annotated[list[u8], Max(2)]], Max(2)] = set()", "SC0301", "cannot be in a set"),
+    ("x = votes.keys()", "SC0102", "`votes.keys()` changes with the dict"),
+    ("x = votes.items()", "SC0102", "changes with the dict"),
+    ("for k, a in zip(votes, tags):\n    del votes[k]", "SC0420", "`votes` changes inside a loop over it with `zip`"),
+    ("groups.setdefault(1, [0])[0] = u64(len(groups))", "SC0102", "`setdefault` needs a dict, key and values without calls"),
+    ("for k in reversed(votes):\n    pass", "SC0102", "`reversed` does not work with a dict or set"),
+    ("x = tags[0]", "SC0303", "has no items"),
+    ("del tags[0]", "SC0303", "has no items with a key"),
+    ("x = tags.add(1)", "SC0409", "`tags.add` does not return a value"),
+    ("x = votes.update({1: 2})", "SC0409", "`votes.update` does not return a value"),
+    ("votes.get(1)", "SC0101", "this expression has no effect"),
+    ("x = votes.get(key=1)", "SC0409", "`get` takes its arguments without a name"),
+    ("x = votes.get()", "SC0409", "`get`"),
+    ("votes.append(1)", "SC0303", "has no `append`"),
+    ("x = votes < votes", "SC0302", "can only be compared with == and !="),
+    ("x = votes & votes", "SC0302", "this operator does not work with dict"),
+    ("x = tags + tags", "SC0302", "this operator does not work with set"),
+    ("x = tags | votes", "SC0305", "expected set[u64]"),
+    ("d: Votes = {}\nx = d | {1: vote(d, 2)}", "SC0422", "the right side changes `d[...]`, which the left side also uses"),
+    ("d: Votes = {}\nx = d == {1: vote(d, 2)}", "SC0422", "the right side changes `d[...]`"),
+    ("d: Votes = {}\nx = {1: vote(d, 2)} | d", None, ""),
+    ("tags |= [1]", "SC0305", "expected set[u64]"),
+    ("x = groups.copy()", "SC0411", "would be the same object in two dicts"),
+    ("a = groups[1]\na.append(1)", "SC0411", "`a` is a copy"),
+    ("a = groups[1]\ngroups[1].append(1)\nx = a[0]", "SC0422", "`a` is a copy of `groups[...]`"),
+    ("a = groups[1]\ngroups.pop(2)\nx = a[0]", None, ""),
+    ("a = groups.get(1)\ngroups[1] = [1]\nif a is not None:\n    x = a[0]", None, ""),
+    ("a = groups.get(1)\ngroups[1].append(1)\nx = a is None", "SC0422", "is a copy of"),
+    ("for a in groups.values():\n    a.append(1)", "SC0411", "`a` is a copy"),
+    ("for k, a in groups.items():\n    a.append(1)", "SC0411", "`a` is a copy"),
+    ("a: Annotated[list[u64], Max(3)] = [1]\ngroups[1] = a\na.append(1)", "SC0411", "`a` is a copy"),
+    ("a: Annotated[list[u64], Max(3)] = [1]\nx: Groups = {1: a}", "SC0411", "would be the same object in two lists"),
+    ("for k in groups:\n    for a in groups[k]:\n        groups[k] = [1]", "SC0420", "gets a new value inside a loop over it"),
+    ("x = votes\nvotes[1] = 1\ny = len(x)", "SC0422", "`x` is a copy of `votes`"),
+    ("a = votes\na[1] = 5", "SC0411", "`a` is a copy"),
+    ("x = dict(a=1)", "SC0409", "dict(...) takes one value to copy"),
+    ("x = f'{votes}'", "SC0305", "cannot print dict[u8, u64]"),
+    ("print(tags)", "SC0305", "cannot print set[u64]"),
+    ("x = str(tags)", "SC0305", "str(...) does not work with set[u64]"),
+    ("x = frozenset(tags)", "SC0102", "calling `frozenset` is not supported"),
+]
+
+
+@pytest.mark.parametrize("body, code, fragment", DICT_CASES, ids=[c[0] for c in DICT_CASES])
+def test_dicts_and_sets(body: str, code: str | None, fragment: str) -> None:
+    lines = "".join(f"    {line}\n" for line in body.splitlines())
+    source = HEADER + DICTS + lines + "@instruction\ndef noop() -> None:\n    pass\n"
+    if code is None:
+        compile_source(source)
+        return
+    d = one(errors(source))
+    assert d.code == code, d.message
+    assert fragment in d.message
+
+
+def test_constant_dict_has_no_key_twice() -> None:
+    source = HEADER + "D: Annotated[dict[u8, u8], Max(3)] = {1: 2, 1: 3}\n@instruction\ndef noop() -> None:\n    pass\n"
+    d = one(errors(source))
+    assert (d.code, d.message) == ("SC0404", "this key is there twice")
 
 
 DEFINITION_CASES = [

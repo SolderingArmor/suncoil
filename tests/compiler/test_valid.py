@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -253,3 +254,12 @@ def check(oracle: Oracle, one: Hash, two: Hashes, maybe: Hash | None) -> None:
     assert [str(arg.type) for arg in instruction.args] == [
         "bytes (exactly 32)", "list[bytes (exactly 32)] (exactly 2)", "bytes (exactly 32) | None"]
     assert instruction.accounts[0].address is not None
+
+
+@pytest.mark.parametrize("operator", ["+", "*", "|", "-"])
+def test_long_expressions_are_checked_quickly(operator: str) -> None:
+    """Each operator looks at the type of its sides once, not at each level."""
+    terms = f" {operator} ".join(["a"] * 50)
+    start = time.monotonic()
+    compile_source(f"from suncoil import instruction, u64\n\n@instruction\ndef run(a: u64) -> u64:\n    return {terms}\n")
+    assert time.monotonic() - start < 10

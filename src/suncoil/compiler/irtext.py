@@ -110,7 +110,8 @@ def _loop(s: ir.While | ir.ForRange | ir.ForEach | ir.ForAccounts) -> str:
             stop = _expr(s.stop) if s.stop is not None else "0 inclusive"
             return f"for {s.name}: {s.type} in {'reversed ' if s.is_reversed else ''}{_expr(s.start)}..{stop}{step}"
         case ir.ForEach():
-            return f"for {_index(s)}{s.name}: {s.type} in {'reversed ' if s.is_reversed else ''}{_expr(s.items)}"
+            value = f", {s.value_name}" if s.value_name is not None else ""
+            return f"for {_index(s)}{s.name}{value}: {s.type} in {'reversed ' if s.is_reversed else ''}{_expr(s.items)}"
         case ir.ForAccounts():
             return f"for {_index(s)}account {s.account.name} in {s.rest.name}"
 
@@ -125,6 +126,8 @@ def _stmt(s: ir.Stmt) -> str:
             return f"let {s.name}: {s.type} = {_expr(s.value)}"
         case ir.Assign():
             return f"{_expr(s.target)} = {_expr(s.value)}"
+        case ir.CollectionChange():
+            return f"{_expr(s.items)}.{s.name}({', '.join(_expr(a) for a in s.args)})"
         case ir.Raise():
             return f"raise error {s.error.code}"
         case ir.Require():
@@ -194,6 +197,11 @@ def _expr(e: ir.Expr) -> str:
         case ir.StructNew():
             values = ", ".join(f"{n}={_expr(v)}" for (n, _), v in zip(e.type.fields, e.values))
             return f"{e.type}({values})"
+        case ir.CollectionNew():
+            shown = [f": {_expr(v)}" for v in e.values] or [""] * len(e.keys)
+            return "{" + ", ".join(f"{_expr(k)}{v}" for k, v in zip(e.keys, shown)) + "}"
+        case ir.CollectionCall():
+            return f"{_expr(e.items)}.{e.name}({', '.join(_expr(a) for a in e.args)})"
         case ir.ConstantList():
             return e.name
         case ir.Slice():

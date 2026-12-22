@@ -176,6 +176,19 @@ class Bag:
     def plus(self, *more: u64, times: u64 = 1) -> u64:
         return (self.size + sum(more)) * times
 
+FEES: Annotated[dict[u8, u16], Max(3)] = {1: 30, 2: 500}
+PRIMES: Annotated[set[u8], Max(4)] = {2, 3, 5, 7}
+
+def add_vote(votes: Annotated[dict[u8, u16], Max(4)], key: u8, by: u16 = 1) -> None:
+    votes[key] = votes.get(key, 0) + by
+
+def winner(votes: Annotated[dict[u8, u16], Max(4)]) -> u8:
+    best = max(votes.values())
+    for key, count in votes.items():
+        if count == best:
+            return key
+    return 0
+
 def add_all(items: Annotated[list[u16], Max(5)], n: u8) -> None:
     if len(items) < 5:
         items.append(u16(n))
@@ -539,6 +552,103 @@ ALL_CASES = {
                                     "halve(state.numbers)\nreturn i64(sum(state.numbers))",
     "change items of two lists": "def swap(a: Pair, b: Pair) -> None:\n    a.b, b.b = b.b, a.b\nswap(state.pairs[z % 2], state.box.pair)\nreturn state.box.pair.b",
     "clear a list": "def reset(items: Annotated[list[u16], Max(5)]) -> None:\n    del items[:]\n    items += [1, 2]\n    items[0] = 7\n    items.sort(reverse=True)\nreset(state.numbers)\nreturn i64(state.numbers[0])",
+    # dicts and sets
+    "dict entry": "state.votes[z] = 4\nstate.votes[3] = u16(z)\ndel state.votes[2]\nstate.votes[z] += 1\nreturn i64(state.votes[z]) + i64(len(state.votes))",
+    "dict without the key": "return i64(state.votes[5])",
+    "dict entry that its new value removes": "state.votes[2] ^= state.votes.pop(2) + 1\nstate.votes[z] = state.votes.pop(z, 4) + 1\nreturn i64(state.votes[2])",
+    "dict get": "a = state.votes.get(5)\nb = state.votes.get(z, 9)\nc = state.votes.get(200)\nif a is None:\n    return i64(b)\nreturn i64(a) + (i64(1) if c is None else 2)",
+    "dict count": "for n in state.numbers:\n    state.votes[u8(n % 7)] = state.votes.get(u8(n % 7), 0) + 1\nreturn i64(state.votes[0])",
+    "dict loops": "t = 0 * y\nfor k in state.votes:\n    t = t * 10 + i64(k)\nfor v in state.votes.values():\n    t = t * 3 + i64(v)\n"
+                  "for k, v in state.votes.items():\n    t += i64(k) * i64(v)\nfor i, (k, v) in enumerate(state.votes.items()):\n    t += i64(i) * i64(k)\n"
+                  "for pair in state.votes.items():\n    t += i64(pair[0]) - i64(pair[1])\nfor i, k in enumerate(state.votes, 1):\n    t += i64(i) * i64(k)\n"
+                  "for k in state.votes.keys():\n    state.votes[k] = 1\nreturn t",
+    "dict that grows in a loop": "for k in state.votes:\n    state.votes[k + 1] = 2\nreturn 1",
+    "dict that shrinks in a loop": "for k in state.votes:\n    if k == 2:\n        del state.votes[k]\nreturn 1",
+    "dict that shrinks before break": "for k in state.votes:\n    if k == 2:\n        del state.votes[k]\n        break\nreturn 1",
+    "dict loop over a copy": "for k in list(state.votes):\n    if k > 1:\n        del state.votes[k]\nreturn i64(len(state.votes))",
+    "dict literal": "d: Annotated[dict[u64, bool], Max(4)] = {x // 2: True, 3: z > 5, 3: False}\nreturn i64(len(d)) * 10 + (i64(1) if d[3] else 0) + (i64(5) if d.get(x) else 0)",
+    "dict comprehension": "d = {u8(n % 5): n for n in state.numbers if n != 8}\nstate.votes = {k: v // 2 for k, v in d.items()}\nstate.votes = {k: v for k, v in state.votes.items() if v > 3}\n"
+                          "e: Annotated[dict[u8, u8], Max(3)] = {i: i * 2 for i in range(z % 4)}\nreturn i64(len(d)) + i64(len(e)) * 10",
+    "dict pop": "a = state.votes.pop(2)\nb = state.votes.pop(99, 7)\nc = state.votes.pop(98, None)\nd = state.votes.pop(z)\nstate.votes.pop(z, 0)\n"
+                "return i64(a) * 100 + i64(b) * 10 + (i64(0) if c is None else i64(c)) + i64(d)",
+    "dict popitem": "k, v = state.votes.popitem()\nif z > 5:\n    state.votes.popitem()\nreturn i64(k) * 100 + i64(v)",
+    "dict popitem of nothing": "state.votes.clear()\nk, v = state.votes.popitem()\nreturn i64(k)",
+    "dict setdefault": "a = state.votes.setdefault(5, u16(z))\nstate.votes.setdefault(2, 1)\nstate.groups.setdefault(3, []).append(5)\nstate.groups.setdefault(3, []).append(6)\n"
+                       "return i64(a) + i64(state.groups[3][1])",
+    "dict update": "state.votes.update({3: 1, 2: 8})\nother: Annotated[dict[u8, u16], Max(2)] = {z: 5}\nstate.votes.update(other)\nstate.votes |= {2: 9}\n"
+                   "both = state.votes | other\nmore = {**other, 200: 1}\nmore[1] = 1\nreturn i64(len(both)) * 10 + i64(both[z]) + i64(len(more))"
+                   .replace("more = {**", "more: Annotated[dict[u8, u16], Max(6)] = {**"),
+    "dict is full": "for i in range(z % 9):\n    state.votes[100 + u8(i)] = 1\nreturn i64(len(state.votes))",
+    "dict of lists": "state.groups[7].append(3)\nstate.groups[7][0] += 5\nif z in state.groups and len(state.groups[u16(z)]) == 0:\n    state.groups[u16(z)] = [4, 5]\n"
+                     "t = 0 * y\nfor k, items in state.groups.items():\n    t += i64(k) * i64(sum(items))\nfor items in state.groups.values():\n    t += i64(len(items))\n"
+                     "add_all(state.groups[7], 0)\nreturn t".replace("add_all(state.groups[7], 0)", "state.groups[7].sort()").replace("z in state", "u16(z) in state"),
+    "dict get of a list": "a = state.groups.get(7)\nb = state.groups.get(8, [9])\nc = state.groups.pop(7)\nd = state.groups.pop(7, None)\nif a is None or d is not None:\n    return -1\n"
+                          "return i64(len(b) + len(c)) + i64(b[0])",
+    "dict in functions": "add_vote(state.votes, z)\nadd_vote(state.votes, 9, 2)\nlocal = state.votes.copy()\nadd_vote(local, 9)\nreturn i64(winner(state.votes)) * 1000 + i64(local[9])",
+    "dict totals": "return i64(sum(state.votes.values())) + i64(max(state.votes)) * 10 + i64(min(state.votes.values())) + i64(max(state.votes, key=lambda k: state.votes[k])) + i64(len(state.votes.keys()))",
+    "dict sorted": "a = sorted(state.votes)\nb = sorted(state.votes, key=lambda k: state.votes[k], reverse=True)\nc = list(state.votes.values())\nd = sorted(state.votes.values())\n"
+                   "e = [k for k, v in state.votes.items() if v < 5]\nreturn i64(a[0]) + i64(b[0]) * 7 + i64(c[0]) * 13 + i64(d[0]) * 17 + i64(len(e))",
+    "dict any and all": "a = any(v > 4 for v in state.votes.values())\nb = all(k < 50 for k in state.votes)\nc = 5 in state.votes.values()\nd = z in state.votes.keys()\n"
+                        "return (i64(1) if a else 0) + (i64(2) if b else 0) + (i64(4) if c else 0) + (i64(8) if d else 0) + (i64(16) if state.votes else 0) + (i64(32) if 77 not in state.votes else 0)",
+    "dict equality": "a: Annotated[dict[u8, u16], Max(3)] = {2: 5}\na[z] = 3\nr: i64 = 1 if a == state.votes else 2\na[z] = 9\nreturn r * 10 + (i64(1) if state.votes != a else 0) + (i64(5) if state.votes == {z: 3, 2: 5} else 0)",
+    "dict with text and tuples": "d: Annotated[dict[Annotated[str, Max(8)], u64], Max(3)] = {'a': 1, f'{z}': 2}\nd['a'] += 1\n"
+                                 "e: Annotated[dict[tuple[u8, bool], u64], Max(3)] = {(z, True): x // 2}\ne[(1, False)] = 5\nreturn i64(d['a'] + d.get('5', 7)) + i64(len(e)) + i64(e[(z, True)] % 9)",
+    "dict of structs": "d: Annotated[dict[Color, Pair], Max(3)] = {Color.RED: Pair(z, 1)}\nd[Color.BLUE] = Pair(2)\nd[Color.RED].b += 5\nfor k in d:\n    d[k].b *= 2\nraise_pair(d[Color.BLUE], 3)\n"
+                       "return sum(p.b for p in d.values()) + d[Color.RED].b * 100",
+    "dict from pairs": "d = dict(zip(state.numbers, state.signed))\ne = dict(d)\ne[1] = 5\nf = {n: i for i, n in enumerate(state.numbers)}\nreturn i64(len(d)) * 100 + i64(len(e)) * 10 + i64(f[7])",
+    "dict delete without the key": "del state.votes[77]\nreturn 1",
+    "constant dict": "return i64(FEES[1]) + i64(FEES.get(z, 77)) + sum(i64(v) for v in FEES.values()) + (i64(1) if z in PRIMES else 0) + i64(len(PRIMES))",
+    "default is evaluated": "a = state.votes.get(z, u16(state.bump(1) % 9))\nb = state.votes.pop(z, u16(state.bump(1) % 9))\nreturn i64(a) + i64(b) + i64(state.count)",
+    "key evaluated once": "state.votes[2] = 1\nstate.votes[u8(state.bump(1) % 2) + 2] = 5\nstate.votes[2] += u16(state.bump(2) % 7)\nstate.votes[u8(2 + 0 * state.bump(1))] += 1\nreturn i64(state.count)",
+    "set changes": "state.tags.add(5)\nstate.tags.add(4)\nstate.tags.discard(77)\nstate.tags.discard(9)\nif 4 in state.tags:\n    state.tags.remove(4)\nreturn i64(len(state.tags))",
+    "set without the item": "state.tags.remove(77)\nreturn 1",
+    "set is full": "for i in range(z % 9):\n    state.tags.add(100 + u16(i))\nreturn i64(len(state.tags))",
+    "set operators": "a: Annotated[set[u16], Max(4)] = {1, 4, u16(z)}\nb = state.tags | a\nc = state.tags & a\nd = state.tags - a\ne = a ^ {4, 6}\n"
+                     "return i64(len(b)) * 1000 + i64(sum(c)) + i64(sum(d)) * 3 + i64(sum(e)) + i64(len(b | {500, 501, 502}))",
+    "set in place": "state.tags |= {1, 4}\nstate.tags &= {1, 4, 5, u16(z)}\nstate.tags -= {5}\nstate.tags ^= {1, 8}\nstate.tags |= state.tags\nreturn i64(sum(state.tags))",
+    "set methods": "a = state.tags.union({3})\nb = state.tags.intersection({9, 3})\nstate.tags.update([3, u16(z), 4])\nc = state.tags.difference(b)\nd = a.symmetric_difference({3})\n"
+                   "state.tags.difference_update({3})\nstate.tags.intersection_update({4, 9})\nreturn i64(sum(a)) + i64(sum(b)) * 3 + i64(sum(c)) * 5 + i64(sum(d)) * 7",
+    "set comparisons": "a: Annotated[set[u16], Max(3)] = {4, 9}\nr: i64 = 1 if a <= state.tags else 0\nr += 2 if a < state.tags else 0\nr += 4 if state.tags >= {4} else 0\nr += 8 if a > {4, 9} else 0\n"
+                       "r += 16 if a == {9, 4} else 0\nr += 32 if a.issubset(state.tags) else 0\nr += 64 if a.isdisjoint({1, u16(z)}) else 0\nr += 128 if state.tags.issuperset(a) else 0\nreturn r",
+    "set comprehension": "a = {n % 3 for n in state.numbers}\nb = set(state.numbers)\nc = set(n // 2 for n in state.numbers)\nd: Annotated[set[u64], Max(4)] = set()\nd.add(x // 3)\n"
+                         "e = [n for n in a if n > 0]\nreturn i64(len(a)) + i64(len(b)) * 10 + i64(sum(c)) * 100 + i64(len(e)) + i64(len(d))",
+    "set loop": "t = 0 * y\nfor tag in state.tags:\n    t += i64(tag)\nif state.tags and u16(z) in state.tags:\n    t += i64(max(state.tags)) + i64(sorted(state.tags)[0])\nreturn t",
+    "set that changes in a loop": "for tag in state.tags:\n    state.tags.discard(tag)\nreturn 1",
+    "set pop": "n = i64(len(state.tags))\none: Annotated[set[u8], Max(2)] = {z}\nreturn i64(one.pop()) + n + i64(len(one))",
+    "in a set of values": "return (i64(1) if z in {1, 2, 5} else 0) + (i64(2) if z not in {7, 9} else 0)",
+    "dict: join": "d: Annotated[dict[Annotated[str, Max(4)], u8], Max(3)] = {'a': 1, 'b': 2}\nt = ','.join(d)\nreturn i64(len(t))",
+    "dict: enumerate sorted": 't = 0 * y\nfor i, k in enumerate(sorted(state.votes)):\n    t += i64(i) * i64(k)\nreturn t',
+    "dict: zip dict": 't: u64 = 0\nfor k, n in zip(state.votes, state.numbers):\n    t += u64(k) + u64(n)\nfor v, k in zip(state.votes.values(), state.votes):\n    t += u64(v) * u64(k)\nreturn i64(t)',
+    "dict: sorted items key": 'a = sorted(state.votes.items(), key=lambda p: p[1], reverse=True)\nreturn i64(a[0][0])',
+    "dict: max items key": 'k, v = max(state.votes.items(), key=lambda p: p[1])\nreturn i64(k) + i64(v)',
+    "dict: sum gen": 'return i64(sum(k * 2 for k in state.votes)) + i64(sum(v for k, v in state.votes.items() if k > 1))',
+    "dict: nested loops": 't = 0 * y\nfor a in state.votes:\n    for b in state.votes:\n        t += i64(a) * i64(b)\nreturn t',
+    "dict: nested loops change": 'for a in state.votes:\n    for b in state.tags:\n        state.votes[a] += b\nreturn i64(state.votes[2])',
+    "dict: walrus": 'if (v := state.votes.get(2)) is not None:\n    return i64(v)\nreturn -1',
+    "dict: ternary": 'e: Annotated[dict[u8, u16], Max(4)] = {1: 2}\nd = state.votes.copy() if z > 3 else e.copy()\nreturn i64(len(d))',
+    "dict: continue": 't = 0 * y\nfor k, v in state.votes.items():\n    if k == 2:\n        continue\n    t += i64(v)\nelse:\n    t += 100\nreturn t',
+    "dict: while pop": 't = 0 * y\nwhile state.votes:\n    k, v = state.votes.popitem()\n    t = t * 10 + i64(v % 10)\nreturn t',
+    "dict: set of tuples": 's: Annotated[set[tuple[u8, u8]], Max(4)] = {(z, 1), (1, z)}\nreturn i64(len(s)) + (i64(1) if (z, 1) in s else 0)',
+    "dict: list of dicts": 'l: Annotated[list[Annotated[dict[u8, u8], Max(2)]], Max(2)] = [{1: z}]\nl.append({2: 3})\nl[0][5] = 1\nreturn i64(l[0][1]) + i64(len(l[0])) + i64(l[1][2])',
+    "dict: tuple with dict": 'p = (state.votes.copy(), z)\nreturn i64(len(p[0]))',
+    "dict: optional dict": 'd: Annotated[dict[u8, u8], Max(2)] | None = None\nif z > 3:\n    d = {1: z}\nif d is not None and 1 in d:\n    return i64(d[1])\nreturn 0',
+    "dict: nested dict": 'd: Annotated[dict[u8, Annotated[dict[u8, u8], Max(2)]], Max(2)] = {1: {2: 3}}\nd[1][z] = 4\nd[1][2] += 1\ndel d[1][z]\nd.setdefault(4, {})[7] = z\nd.setdefault(4, {})[7] += 1\nreturn i64(d[1].get(2, 0)) + i64(d[4][7])',
+    "dict: dict of sets": 'd: Annotated[dict[u8, Annotated[set[u8], Max(3)]], Max(3)] = {}\nd.setdefault(z, set()).add(4)\nd.setdefault(z, set()).add(5)\nd[z] |= {4, 6}\nreturn i64(sum(d[z]))',
+    "dict: assert len": "assert len(state.votes) < 5, 'x'\nreturn i64(len(set(state.votes.values())))",
+    "dict: unpack": 'a, b = sorted(state.votes)\nreturn i64(a) + i64(b)',
+    "dict: list(set)": 'l = list(state.tags)\nl.sort()\nreturn i64(l[0])',
+    "dict: len comp": 'return i64(len({k for k in state.votes if k > 1}))',
+    "dict: in tuple values": 'return i64(1) if (2, 5) in state.votes.items() else 2',
+    "dict: dict isnot": 'return i64(1) if not state.votes else 2',
+    "dict: reversed": 't = 0 * y\nfor k in reversed(list(state.votes)):\n    t = t * 10 + i64(k)\nreturn t',
+    "dict: next": 'return i64(next(k for k, v in state.votes.items() if v == 5))',
+    "dict: min default": 'return i64(min(state.votes.values(), default=3))',
+    "dict: any gen over set": 'return i64(1) if any(t > 5 for t in state.tags) else 0',
+    "dict: swap": 'state.votes[2], state.votes[z] = state.votes[z], state.votes[2]\nreturn i64(state.votes[2])',
+    "dict: chained": 'state.votes[3] = state.votes[4] = 8\nreturn i64(state.votes[3])',
+    "dict: slice": 'l = list(state.votes)[:1]\nreturn i64(l[0])',
+    "dict: match": 'match state.votes.get(z):\n    case None:\n        return 1\n    case 3:\n        return 2\n    case _:\n        return 3',
+    "dict: own key loop": 'for k, v in state.votes.items():\n    state.votes[k] = v + u16(k)\nreturn i64(sum(state.votes.values()))',
 }
 ARGUMENTS = [(0, 0, 0), (1, -1, 1), (7, 5, 2), (300, -321, 5), (2**64 - 1, 2**63 - 1, 7), (12, -7, 9), (40, 99, 200), (5, 5, 255)]
 
@@ -581,8 +691,10 @@ def test_like_python(chain: LocalChain, path: Path, name: str) -> None:
                 found, reason = None, str(failure)
             chain.advance(slots=1)
             assert found == expected, f"{called}({x}, {y}, {z}): {reason}"
-            assert dict(program.State.at(state)) == plain(model.state)
+            assert plain(program.State.at(state)) == plain(model.state)
             model.separate()
         results.add(found)
-    is_failing = name in ("list + too long", "min of nothing", "min by key of nothing")
+    is_failing = name in ("list + too long", "min of nothing", "min by key of nothing", "dict that grows in a loop",
+                            "dict that shrinks in a loop", "dict popitem of nothing",
+                            "dict delete without the key", "set without the item", "set that changes in a loop")
     assert (results == {None}) == is_failing, results

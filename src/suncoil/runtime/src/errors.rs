@@ -40,6 +40,10 @@ pub mod code {
     pub const UNSUPPORTED_LETTER: u32 = 5910;
     pub const EMPTY_SEPARATOR: u32 = 5911;
     pub const NOT_A_CHARACTER: u32 = 5912;
+    pub const KEY_IS_MISSING: u32 = 5913;
+    pub const DICT_IS_FULL: u32 = 5914;
+    pub const DICT_IS_EMPTY: u32 = 5915;
+    pub const DICT_CHANGED_IN_LOOP: u32 = 5916;
 }
 
 #[inline(always)]
@@ -128,6 +132,10 @@ fn describe(error: &ProgramError) -> &'static str {
             code::UNSUPPORTED_LETTER => "`lower()` does not support the letter `Σ`",
             code::EMPTY_SEPARATOR => "the separator is empty",
             code::NOT_A_CHARACTER => "this is not one character",
+            code::KEY_IS_MISSING => "the dict or set does not contain this key",
+            code::DICT_IS_FULL => "the dict or set is full",
+            code::DICT_IS_EMPTY => "the dict or set is empty",
+            code::DICT_CHANGED_IN_LOOP => "the dict or set got or lost a key inside a loop over it",
             code::LIST_IS_EMPTY => "the list is empty",
             code::OUTSIDE_ACCOUNT_DATA => "outside the account's data, or not a valid value",
             code::NO_RETURNED_VALUE => "the program did not return a value of this type",

@@ -143,6 +143,34 @@ show([
 
 
 @node
+def test_dicts_and_sets_match_python(tmp_path: Path) -> None:
+    path = TEST_PROGRAMS / "dicts.py"
+    (tmp_path / "dicts.ts").write_text(generate_typescript(idl_of(path)))
+    program = python_client(path)
+    team = {"lead": ALICE, "points": {"é": 7}}
+    data = program.Board.encode(owner=ALICE, shares={BOB: 2**60}, roles={ALICE: "ADMIN"}, banned={BOB}, teams={1: team},
+                                rounds=[{3}, set()], extra={"x": True})
+    result = run_node(tmp_path, f"""
+import {{ accounts, instructions, Role }} from "./dicts.ts";
+const alice = "{ALICE}" as any, bob = "{BOB}" as any;
+const board = accounts.Board.decode(Uint8Array.from({list(data)}));
+show([
+    await instructions.create({{ payer: alice, board: bob, shares: new Map([[bob, 5], [alice, 6n]]) }}),
+    await instructions.play({{ board: bob, numbers: new Set([1, 2]), extra: null }}),
+    await instructions.giveRoles({{ board: bob, roles: new Map([[alice, Role.ADMIN]]) }}),
+    [...board.shares], [...board.roles], [...board.banned], board.teams.get(1)?.points.get("é"),
+    board.rounds.map((round) => [...round]), [...(board.extra ?? [])],
+]);
+""")
+    assert result == [
+        as_json(program.create.instruction(payer=ALICE, board=BOB, shares={BOB: 5, ALICE: 6})),
+        as_json(program.play.instruction(board=BOB, numbers={1, 2}, extra=None)),
+        as_json(program.give_roles.instruction(board=BOB, roles={ALICE: "ADMIN"})),
+        [[str(BOB), f"{2**60}n"]], [[str(ALICE), 2]], [str(BOB)], 7, [[3], []], [["x", True]],
+    ]
+
+
+@node
 def test_addresses_match_python(tmp_path: Path) -> None:
     (tmp_path / "vault.ts").write_text(generate_typescript(idl_of(ROOT / "examples/vault.py")))
     owners = [Keypair(bytes([n]) * 32).address for n in range(40)] + [Address(bytes(32)), Address(b"\xff" * 32)]

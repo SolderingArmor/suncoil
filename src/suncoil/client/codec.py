@@ -50,6 +50,15 @@ class Codec:
         if kind == "vec":
             items = [self.encode(inner, v, f"{what}[{i}]") for i, v in enumerate(value)]
             return _length(len(items)) + b"".join(items)
+        if kind == "dict":
+            _expect(isinstance(value, Mapping), what, "a dict", value)
+            pairs = [self.encode(inner[0], k, f"a key of {what}") + self.encode(inner[1], v, f"{what}[{k!r}]")
+                     for k, v in value.items()]
+            return _length(len(pairs)) + b"".join(pairs)
+        if kind == "set":
+            _expect(isinstance(value, (set, frozenset, list, tuple)), what, "a set", value)
+            members = sorted({self.encode(inner, v, f"an item of {what}") for v in value})
+            return _length(len(members)) + b"".join(members)
         if kind == "array":
             item, count = inner
             if len(value) != count:
@@ -110,6 +119,20 @@ class Codec:
         (kind, inner), = t.items()
         if kind == "option":
             return self.decode(inner, data, offset + 1) if data[offset] else (None, offset + 1)
+        if kind == "dict":
+            count, offset = _integer_at(data, offset, 4, False)
+            entries: dict[Any, Any] = {}
+            for _ in range(count):
+                key, offset = self.decode(inner[0], data, offset)
+                entries[key], offset = self.decode(inner[1], data, offset)
+            return entries, offset
+        if kind == "set":
+            count, offset = _integer_at(data, offset, 4, False)
+            members: set[Any] = set()
+            for _ in range(count):
+                member, offset = self.decode(inner, data, offset)
+                members.add(member)
+            return members, offset
         if kind in ("vec", "array"):
             item, count = inner if kind == "array" else (inner, 0)
             if kind == "vec":

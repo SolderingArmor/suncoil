@@ -940,6 +940,10 @@ Your own messages have codes from 6000. Codes below 5000 mean the same as in Anc
 | 5910 | `lower()` does not support the letter `Σ` | Its small form depends on its place in the word. |
 | 5911 | the separator is empty | `split(...)` needs text to look for. |
 | 5912 | this is not one character | `ord(...)` takes text with one character, and `chr(...)` the number of one. |
+| 5913 | the dict or set does not contain this key | Test `key in items` first, or use `items.get(key, default)` or `discard`. |
+| 5914 | the dict or set is full | `Max(...)` is reached. |
+| 5915 | the dict or set is empty | `popitem()` and `pop()` of a set need an item. |
+| 5916 | the dict or set got or lost a key inside a loop over it | Loop over a copy: `for key in list(items)`. |
 | | arithmetic overflow, or division by zero | A number got too large or negative. Check first; use `u128` for products. |
 | | not enough lamports | Check `lamports_of(...)` first. |
 

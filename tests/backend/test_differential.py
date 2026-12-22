@@ -86,7 +86,7 @@ def test_like_python(chain: LocalChain, tmp_path: Path, seed: int) -> None:
             results["failed" if found is None else "worked"] += 1
         call = f"{path}: {name}(x={x}, y={y}, z={z}): {reason}"
         assert found == expected, call
-        on_chain, in_python = dict(program.State.at(state)), plain(model.state)
+        on_chain, in_python = plain(program.State.at(state)), plain(model.state)
         differences = {key: (on_chain[key], in_python[key]) for key in in_python if on_chain[key] != in_python[key]}
         assert not differences, call
         model.separate()

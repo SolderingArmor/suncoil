@@ -124,6 +124,37 @@ class ArrayType:
 
 
 @dataclass(frozen=True)
+class DictType:
+    """``Annotated[dict[K, V], Max(n)]``"""
+
+    key: ValueType
+    value: ValueType
+    max: int
+
+    @property
+    def size(self) -> int:
+        return 4 + self.max * (self.key.size + self.value.size)
+
+    def __str__(self) -> str:
+        return f"dict[{self.key}, {self.value}] (at most {self.max})"
+
+
+@dataclass(frozen=True)
+class SetType:
+    """``Annotated[set[T], Max(n)]``"""
+
+    item: ValueType
+    max: int
+
+    @property
+    def size(self) -> int:
+        return 4 + self.max * self.item.size
+
+    def __str__(self) -> str:
+        return f"set[{self.item}] (at most {self.max})"
+
+
+@dataclass(frozen=True)
 class OptionType:
     """``T | None``."""
 
@@ -164,7 +195,7 @@ class TupleType(StructType):
 
 
 ValueType = (
-    IntType | BoolType | AddressType | EnumType | TextType | ListType | ArrayType | OptionType | StructType
+    IntType | BoolType | AddressType | EnumType | TextType | ListType | ArrayType | DictType | SetType | OptionType | StructType
 )
 
 INT_TYPES: dict[str, IntType] = {
@@ -193,6 +224,12 @@ def memory_layout(t: ValueType) -> tuple[int, int]:
         case ListType():
             size, align = memory_layout(t.item)
             return _padded([(size * t.max, align), (4, 4)])
+        case SetType():
+            size, align = memory_layout(t.item)
+            return _padded([(size * t.max, align), (4, 4)])
+        case DictType():
+            size, align = _padded([memory_layout(t.key), memory_layout(t.value)])
+            return _padded([(size * t.max, align), (4, 4)])
         case ArrayType():
             size, align = memory_layout(t.item)
             return size * t.count, align
@@ -212,10 +249,22 @@ def _padded(parts: list[tuple[int, int]]) -> tuple[int, int]:
     return (size + align - 1) // align * align, align
 
 
+def parts_of(t: ValueType) -> list[ValueType]:
+    """The types of the values in a value."""
+    match t:
+        case DictType():
+            return [t.key, t.value]
+        case ListType() | ArrayType() | SetType() | OptionType():
+            return [t.item]
+        case StructType():
+            return [field_type for _, field_type in t.fields]
+    return []
+
+
 def has_fixed_size(t: ValueType) -> bool:
     """True if every value of the type has the same encoded length."""
     match t:
-        case TextType() | ListType() | OptionType():
+        case TextType() | ListType() | DictType() | SetType() | OptionType():
             return False
         case ArrayType():
             return has_fixed_size(t.item)

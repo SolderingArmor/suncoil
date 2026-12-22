@@ -85,7 +85,7 @@ fn load_into<T: Value>(
     let data = a.try_borrow()?;
     ensure(data.starts_with(discriminator), code::ACCOUNT_DISCRIMINATOR_MISMATCH)?;
     ensure(data.len() == 8 + T::SIZE, code::ACCOUNT_DID_NOT_DESERIALIZE)?;
-    value.fill(&mut Reader::new(&data[8..])).ok_or(err(code::ACCOUNT_DID_NOT_DESERIALIZE))
+    value.fill(&mut Reader::own(&data[8..])).ok_or(err(code::ACCOUNT_DID_NOT_DESERIALIZE))
 }
 
 /// Decodes an account again after a call that may have changed it.

@@ -6,12 +6,24 @@ use pinocchio::{address::Address, error::ProgramError};
 /// Reads values one after another.
 pub struct Reader<'a> {
     data: &'a [u8],
+    is_own: bool,
 }
 
 impl<'a> Reader<'a> {
     #[inline(always)]
     pub fn new(data: &'a [u8]) -> Self {
-        Reader { data }
+        Reader { data, is_own: false }
+    }
+
+    /// Reads what this program wrote, which needs fewer checks.
+    #[inline(always)]
+    pub fn own(data: &'a [u8]) -> Self {
+        Reader { data, is_own: true }
+    }
+
+    #[inline(always)]
+    pub fn is_own(&self) -> bool {
+        self.is_own
     }
 
     /// The next `length` bytes, or None if there are not enough.

@@ -19,7 +19,7 @@ from typing import Any
 from . import ir
 from .diagnostics import Span
 from .rustnames import byte_string, comment, ident, integer, native_ident, rust_type, string
-from .types import U8, AddressType, ArrayType, EnumType, IntType, ListType, TextType
+from .types import U8, AddressType, ArrayType, DictType, EnumType, IntType, ListType, SetType, TextType
 
 _CHECKED = {
     ir.BinOpKind.ADD: "py_add", ir.BinOpKind.SUB: "py_sub", ir.BinOpKind.MUL: "py_mul",
@@ -132,6 +132,16 @@ class BodyWriter:
                 self.emit(f"let mut l_{s.name}: {rust_type(s.type)} = {self.bare(s.value)};")
             case ir.Assign():
                 self.assign(s)
+            case ir.CollectionChange():
+                items = self.settled(s.items)
+                given: list[str] = []
+                for i, arg in enumerate(s.args):
+                    if isinstance(arg.type, (DictType, SetType)) and isinstance(arg, _SIMPLE):
+                        self.emit(f"let value_{i} = {self.bare(arg)};")  # it may be the one that changes
+                        given.append(f"value_{i}")
+                    else:
+                        given.append(self.simple(arg, f"value_{i}"))
+                self.emit(f"{self.place(items, mutable=True)[0]}.{s.name}({by_reference(s.args, given)}){at(s.span)};")
             case ir.Append():
                 items = self.settled(s.items)
                 value = self.simple(s.value, "value")
@@ -229,6 +239,11 @@ class BodyWriter:
             target = self.settled(s.target)
         else:
             value, target = self.bare(s.value), s.target
+        if isinstance(target, ir.Index) and isinstance(target.base.type, DictType):
+            self.emit(f"let value = {value};")  # this also adds a key, which the value may have removed
+            items = self.place(target.base, mutable=True)[0]
+            self.emit(f"{items}.put({self.bare(target.index)}, value){at(s.span)};")
+            return
         text, is_ref = self.place(target, mutable=True)
         self.emit(f"{'*' if is_ref else ''}{text} = {value};")
 
@@ -288,6 +303,9 @@ class BodyWriter:
         else:
             self.emit(f"let items = {self.bare(s.items)};")
             items = "items"
+        if isinstance(s.items.type, (DictType, SetType)):
+            self.for_keys(s, items)
+            return
         if s.is_reversed:
             self.each_reversed(s, items)
             return
@@ -296,6 +314,24 @@ class BodyWriter:
         first += [f"let mut l_{s.index} = position as u64;"] if s.index is not None else []
         first.append("position += 1;")
         self.nested(f"while let Some(item) = {items}.as_slice().get(position)", s.body, first)
+        self.emit("}")
+
+    def for_keys(self, s: ir.ForEach, items: str) -> None:
+        """A loop over a dict or set. It fails if the body adds or removes
+        keys, like in Python."""
+        is_dict = isinstance(s.items.type, DictType)
+        self.emit("let mut position = 0usize;")
+        first = [f"let mut l_{s.name} = {'item.key' if is_dict else '*item'};"]
+        first += [f"let mut l_{s.value_name} = item.value;"] if s.value_name is not None else []
+        first += [f"let mut l_{s.index} = position as u64;"] if s.index is not None else []
+        first.append("position += 1;")
+        item = f"{items}.as_slice().get(position)"
+        if s.can_change:
+            self.emit(f"let length = {items}.as_slice().len();")
+            self.emit("let mut last = None;")
+            first.append(f"last = Some(l_{s.name});")
+            item = f"{{ {items}.check_loop(position, length, last){at(s.span)}; {item} }}"
+        self.nested(f"while let Some(item) = {item}", s.body, first)
         self.emit("}")
 
     def for_characters(self, s: ir.ForEach) -> None:
@@ -523,6 +559,9 @@ class BodyWriter:
                 return f"d_{e.account.name}.{ident(e.field.name)}", False
             case ir.StructField():
                 return f"{postfix(self.place(e.base, mutable)[0])}.{ident(e.name)}", False
+            case ir.Index() if isinstance(e.base.type, DictType) and (mutable or is_place(e)):
+                base = postfix(self.place(e.base, mutable)[0])
+                return f"{base}.{'at_mut' if mutable else 'at'}(&{self.atom(e.index)}){at(e.span)}", True
             case ir.Index() if mutable:  # with settled indexes
                 base = postfix(self.place(e.base, mutable)[0])
                 return f"rt::item_mut({base}.as_mut_slice(), {self.index(e.index)}){at(e.span)}", True
@@ -541,6 +580,9 @@ class BodyWriter:
             lines: list[str] = []
             pinned = self.pinned(e, lines)  # evaluate the indexes before borrowing the list
             return f"{{ {' '.join(lines)} let item = {self.expr(pinned)}; item }}"
+        if isinstance(e.base.type, DictType):
+            return (f"{{ let items = {self.bare(e.base)}; let key = {self.bare(e.index)}; "
+                    f"let item = *items.at(&key){at(e.span)}; item }}")
         return (f"{{ let items = {self.bare(e.base)}; "
                 f"let item = *rt::item(items.as_slice(), {self.index(e.index)}){at(e.span)}; item }}")
 
@@ -644,12 +686,28 @@ class BodyWriter:
     def pop(self, e: ir.Pop) -> str:
         lines: list[str] = []
         items = postfix(self.place(self.pinned(e.items, lines), mutable=True)[0])
+        is_dict = isinstance(e.items.type, (DictType, SetType))
+        if is_dict and e.index is not None:
+            lines.append(f"let key = {self.bare(e.index)};")
+            return f"{{ {' '.join(lines)} {items}.remove(&key){at(e.span)} }}"
         index = self.index(e.index) if e.index is not None else ""
         if e.index is not None and not isinstance(e.index, _SIMPLE):  # it may read the list
             lines.append(f"let index = {index};")
             index = "index"
         text = f"{items}.pop(){at(e.span)}" if e.index is None else f"{items}.pop_at({index}){at(e.span)}"
         return f"{{ {' '.join([*lines, text])} }}" if lines else text
+
+    def collection_new(self, e: ir.CollectionNew) -> str:
+        zero = f"<{rust_type(e.type)} as rt::Value>::ZERO"
+        if not e.keys:
+            return zero
+        steps: list[str] = []
+        if isinstance(e.type, SetType):
+            steps = [f"let key = {self.bare(key)}; set.add(key){at(key.span)};" for key in e.keys]
+            return f"{{ let mut set = {zero}; {' '.join(steps)} set }}"
+        for key, value in zip(e.keys, e.values):
+            steps.append(f"let key = {self.bare(key)}; let value = {self.bare(value)}; dict.put(key, value){at(key.span)};")
+        return f"{{ let mut dict = {zero}; {' '.join(steps)} dict }}"
 
     def expr(self, e: ir.Expr) -> str:
         """The value of ``e``. Compound expressions are parenthesised."""
@@ -737,9 +795,21 @@ class BodyWriter:
                 return f"{postfix(self.place(e.value)[0])}.is_none()"
             case ir.Length():
                 return f"({postfix(self.place(e.value)[0])}.as_slice().len() as u64)"
+            case ir.CollectionNew():
+                return self.collection_new(e)
+            case ir.CollectionCall():
+                lets = [f"let value_{i} = {self.bare(arg)};" for i, arg in enumerate(e.args) if not isinstance(arg, _SIMPLE)]
+                given = [self.bare(arg) if isinstance(arg, _SIMPLE) else f"value_{i}" for i, arg in enumerate(e.args)]
+                items = postfix(self.place(e.items)[0])
+                text = f"{items}.{e.name}({by_reference(e.args, given)}){at(e.span) if e.can_fail else ''}"
+                return f"{{ {' '.join([*lets, text])} }}" if lets else text
             case ir.Contains():
                 item = self.bare(e.item)
                 items = postfix(self.place(e.items)[0])
+                if isinstance(e.items.type, (DictType, SetType)):
+                    if has_effect(e.item) or has_effect(e.items):
+                        return f"{{ let key = {item}; {items}.has(&key) }}"
+                    return f"{items}.has(&{self.atom(e.item)})"
                 if has_effect(e.item) or has_effect(e.items):
                     return f"{{ let item = {item}; {items}.as_slice().contains(&item) }}"
                 return f"{items}.as_slice().contains(&{self.atom(e.item)})"
@@ -974,6 +1044,11 @@ class ConstantWriter(BodyWriter):
             return f"rt::Text::<{e.type.max}>::constant({string(e.value)})"
         if isinstance(e, ir.BytesConst) and isinstance(e.type, ListType):
             return f"rt::List::<u8, {e.type.max}>::of_bytes({byte_string(e.value)})"
+        if isinstance(e, ir.CollectionNew) and isinstance(e.type, SetType):
+            return f"rt::Set::constant([{', '.join(self.bare(key) for key in e.keys)}])"
+        if isinstance(e, ir.CollectionNew):
+            entries = [f"rt::Entry {{ key: {self.bare(k)}, value: {self.bare(v)} }}" for k, v in zip(e.keys, e.values)]
+            return f"rt::Dict::constant([{', '.join(entries)}])"
         return super().expr(e)
 
 
@@ -990,6 +1065,11 @@ def has_effect(e: ir.Expr) -> bool:
     """True if evaluating ``e`` may change something, or borrows the data of
     an account like a call does."""
     return isinstance(e, (ir.Call, ir.Pop, ir.Compute)) or any(has_effect(c) for c in children(e))
+
+
+def by_reference(args: Sequence[ir.Expr], texts: Sequence[str]) -> str:
+    """Arguments of a method of a dict or set: others of them by reference."""
+    return ", ".join(f"&{text}" if isinstance(arg.type, (DictType, SetType)) else text for arg, text in zip(args, texts))
 
 
 def has_indexes(e: ir.Expr) -> bool:
