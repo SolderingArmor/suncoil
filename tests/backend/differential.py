@@ -26,7 +26,7 @@ Expression = Callable[[], str]
 HEADER = f'''
 from copy import deepcopy
 from typing import Annotated
-from suncoil import Init, Max, Mut, Payer, account, instruction, mul_div, mul_div_up, struct
+from suncoil import Exactly, Init, Max, Mut, Payer, account, instruction, mul_div, mul_div_up, struct
 from suncoil import {", ".join(RANGES)}
 
 @struct
@@ -58,6 +58,9 @@ class State:
 
     def first(self) -> Pair:
         return self.pairs[0]
+
+TABLE: Annotated[list[u16], Exactly(5)] = [3, 65535, 0, 1, 7]
+PAIRS: Annotated[list[Pair], Exactly(2)] = [Pair(1, -5), Pair(255, 9)]
 
 @instruction
 def create(payer: Payer, state: Init[State]) -> None:
@@ -174,6 +177,7 @@ class Writer:
                   "Numbers": ["state.numbers", "state.box.items"], "Signed": ["state.signed"], "Box": ["state.box"]}[t]
         inside = {"Pair": "pair", "Numbers": "items"}.get(t)
         places = places + self.variables(t) * 2
+        places += ["PAIRS[0]"] if t == "Pair" and self.rng.random() < 0.1 else []
         places += [f"{box}.{inside}" for box in self.variables("Box") if inside]
         return self.rng.choice(places)
 
@@ -215,9 +219,14 @@ class Writer:
         self.emit(depth, self.rng.choice([
             f"{items}.append({value})", f"{items}.append({value})", f"{items}.insert({self.number('u64', 0)} % 4, {value})",
             f"{items}.pop()", f"{items}.pop({index})", f"del {items}[{index}]", f"{items}.remove({value})",
-            f"{items}.extend({self.place(t)})", f"{items}.clear()", f"{items} = {self.shared(t)}" if "." in items else
+            f"{items}.extend({self.place(t)})", f"{items}.extend({self.part(t)})", f"{items} = {self.part(t)}", f"{items}.clear()", f"{items} = {self.shared(t)}" if "." in items else
             f"{items}.append({value})", f"{items}[{index}] = {value}",
         ]))
+
+    def part(self, t: str) -> str:
+        """A slice."""
+        bounds = [self.rng.choice(["", "0", "1", "2", "4", "9", f"{self.number('u64', 0)} % 5"]) for _ in range(2)]
+        return f"{self.place(t)}[{bounds[0]}:{bounds[1]}]"
 
     def change_pair(self, depth: int) -> None:
         pair = self.shared("Pair")
@@ -293,8 +302,9 @@ class Writer:
                     lambda: f"total({self.place('Numbers')})"],
             "i8": [lambda: "state.small"],
             "u8": [lambda: f"{self.place('Pair')}.a"],
-            "i64": [lambda: f"{self.place('Pair')}.b"],
-            "u16": [lambda: f"{self.place('Numbers')}[{self.index()}]"],
+            "i64": [lambda: f"{self.place('Pair')}.b", lambda: f"PAIRS[{self.rng.choice(['0', '-1', 'state.count % 3'])}].b"],
+            "u16": [lambda: f"{self.place('Numbers')}[{self.index()}]", lambda: f"TABLE[{self.index()}]",
+                    lambda: f"{self.part('Numbers')}[0]", lambda: f"TABLE[{self.rng.choice(['1:', ':3', '2:4'])}][-1]"],
             "i32": [lambda: f"{self.place('Signed')}[{self.index()}]"],
             "u32": [lambda: "(u32(7) if state.maybe is None else state.maybe)"],
         }.get(t, [])
@@ -452,7 +462,7 @@ class _Translate(ast.NodeTransformer):
         for name in ("Mut", "Init"):
             text = text.removeprefix(f"{name}[").removesuffix("]") if text.startswith(f"{name}[") else text
         if text.startswith("Annotated[list["):
-            item, size = text.removeprefix("Annotated[list[").removesuffix(")]").split("], Max(")
+            item, size = text.removeprefix("Annotated[list[").removesuffix(")]").replace("Exactly", "Max").split("], Max(")
             text = f"('list', {item}, {size})"
         elif text.startswith("Annotated[str"):
             text = f"('text', None, {text.removeprefix('Annotated[str, Max(').removesuffix(')]')})"

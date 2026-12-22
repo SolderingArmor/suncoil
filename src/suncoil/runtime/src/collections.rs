@@ -4,6 +4,36 @@ use crate::errors::{code, err};
 use crate::values::{Reader, Value, Writer};
 use pinocchio::{error::ProgramError, ProgramResult};
 
+/// `items[start:stop]`, where bounds behind the end mean the end.
+#[inline(always)]
+pub fn slice<T: Value, const N: usize>(items: &[T], start: u64, stop: u64) -> List<T, N> {
+    let stop = stop.min(items.len() as u64) as usize;
+    let start = start.min(stop as u64) as usize;
+    List::of(&items[start..stop])
+}
+
+/// The same where the compiler knows the bounds and the size of `items`.
+#[inline(always)]
+pub fn slice_exactly<T: Value, const N: usize>(items: &[T], start: u64) -> [T; N] {
+    let mut part = [T::ZERO; N];
+    part.copy_from_slice(&items[start as usize..start as usize + N]);
+    part
+}
+
+/// `u64.from_bytes(data, "little")`, or `"big"`.
+#[inline(always)]
+pub fn from_bytes<T: TryFrom<u128>>(data: &[u8], is_big: bool) -> Result<T, ProgramError> {
+    let mut value: u128 = 0;
+    for i in 0..data.len() {
+        let byte = if is_big { data[i] } else { data[data.len() - 1 - i] };
+        if value >> 120 != 0 {
+            return Err(err(code::INVALID_NUMERIC_CONVERSION));
+        }
+        value = value << 8 | byte as u128;
+    }
+    T::try_from(value).map_err(|_| err(code::INVALID_NUMERIC_CONVERSION))
+}
+
 /// `Annotated[list[T], Max(N)]`. Slots after `length` stay `T::ZERO`.
 #[derive(Clone, Copy)]
 pub struct List<T, const N: usize> {
@@ -127,6 +157,19 @@ impl<T: Value, const N: usize> Value for List<T, N> {
     }
 }
 
+impl<const N: usize> List<u8, N> {
+    /// Like `of`, for the program's constants.
+    pub const fn of_bytes(bytes: &[u8]) -> Self {
+        let mut items = [0; N];
+        let mut i = 0;
+        while i < bytes.len() {
+            items[i] = bytes[i];
+            i += 1;
+        }
+        List { items, length: bytes.len() as u32 }
+    }
+}
+
 /// `Annotated[str, Max(N)]`: UTF-8 text of at most `N` bytes.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Text<const N: usize>(List<u8, N>);
@@ -136,6 +179,11 @@ impl<const N: usize> Text<N> {
     #[inline(always)]
     pub fn of(text: &str) -> Self {
         Text(List::of(text.as_bytes()))
+    }
+
+    /// The same for the program's constants.
+    pub const fn constant(text: &str) -> Self {
+        Text(List::of_bytes(text.as_bytes()))
     }
 
     #[inline(always)]

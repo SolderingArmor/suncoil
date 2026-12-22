@@ -86,6 +86,7 @@ BODY_CASES = [
     ("amount = 1", "SC0410", "cannot assign to parameter `amount`"),
     ("amount += 1", "SC0410", "cannot assign to parameter `amount`"),
     ("LIMIT = 1", "SC0410", "cannot assign to `LIMIT`"),
+    ("f = amount\nprint(f)", None, ""),  # the name of an instruction
     ("y = undefined", "SC0201", "`undefined` is not defined"),
     ("counter.missing = 1", "SC0303", "`Counter` has no field `missing`"),
     ("x = authority.name", "SC0303", "a Signer has no attribute `name`"),
@@ -123,7 +124,7 @@ BODY_CASES = [
     ("counter.grid[2] = 1", "SC0306", "index 2 is out of range"),
     ("counter.items[amount - amount + counter.small] = 1", "SC0302", "cannot combine u64 and u8"),
     ("counter.items[i64(1)] = 1", "SC0305", "an index must be an unsigned integer"),
-    ("x = counter.items[1:2]", "SC0102", "slices are not supported"),
+    ("x = counter.items[::2]", "SC0102", "slices are only supported without a step"),
     ("x = amount[0]", "SC0303", "has no items"),
     ("counter.items.sort()", "SC0102", "is not supported"),
     ("items = counter.items\nitems.append(1)", "SC0411", "is a copy"),
@@ -149,7 +150,13 @@ BODY_CASES = [
     ("counter.items += amount", "SC0305", "expected list[u64]"),
     ("counter.blob.append(1)", "SC0303", "bytes (at most 4) has no `append`"),
     ("counter.blob[0] = 1", "SC0411", "bytes cannot be changed in place"),
-    ("x = bytes(5)", "SC0409", "bytes(...) takes a list of values"),
+    ("x = bytes(amount)", "SC0409", "bytes(...) takes a list of values"),
+    ("x = int.from_bytes(bytes(8), 'little')", "SC0102", "`int.from_bytes` has no fixed size"),
+    ("x = u64.from_bytes(bytes(8), 'middle')", "SC0409", "the byte order"),
+    ("x = i64.from_bytes(bytes(8), 'big')", "SC0409", "from_bytes gives unsigned numbers"),
+    ("x = u64.from_bytes(amount, 'big')", "SC0305", "from_bytes needs bytes"),
+    ("x = sha256(counter.maybe)", "SC0413", "`counter.maybe` can be None, so its bytes are not clear"),
+    ("x = bytes(8)[3:3]", "SC0306", "always empty"),
 ]
 
 
@@ -575,6 +582,90 @@ def test_a_broken_parameter_is_one_error() -> None:
     assert d.hint is not None and "list[Mut[Wallet]]" in d.hint
 
 
+@pytest.mark.parametrize(("method", "parameter", "body", "message"), [
+    ("transfer_lamports(self, target, 1)", "Init", "v.use(target, program)", "`v` is created when the instruction ends"),
+    ("transfer_lamports(self, self, 1)", "Mut", "v.use(target, program)", "cannot send lamports to itself"),
+    ("invoke(program, accounts=[self], data=[u8(1)])", "Mut", "v.use(target, program)",
+     "a method cannot say if the called program may change `self`"),
+])
+def test_self_as_an_account(method: str, parameter: str, body: str, message: str) -> None:
+    source = HEADER + pda("return ('v', self.n)", extra=(
+        f"    def use(self, target: Mut[Wallet], program: Program) -> None:\n        self.owner = target.key\n        {method}\n"))
+    source = source.split("@instruction")[0] + (
+        f"@instruction\ndef f(p: Payer, v: {parameter}[V], target: Mut[Wallet], program: Program) -> None:\n"
+        + ("    v.n = 1\n" if parameter == "Init" else "") + f"    {body}\n")
+    d = one(errors(source))
+    assert d.code == "SC0418"
+    assert message in d.message
+
+
+def test_a_wrong_type_alias_is_one_error() -> None:
+    source = HEADER + """
+Names = Annotated[list[Names], Max(4)]
+
+@instruction
+def fill(payer: Payer, names: Names) -> None:
+    print("hello")
+"""
+    d = one(errors(source))
+    assert (d.code, d.message) == ("SC0301", "`Names` is not a supported value type")
+
+
+@pytest.mark.parametrize("line, message", [
+    ("ROW: Annotated[list[u64], Max(3)] = [1, 2]", "`ROW` needs `Exactly(...)` instead of `Max(...)`"),
+    ("ROW: Annotated[list[bytes32], Exactly(1)] = [sha256(b'a')]", "`ROW` must be a constant value"),
+])
+def test_constant_lists(line: str, message: str) -> None:
+    source = HEADER + f"""
+bytes32 = Annotated[bytes, Exactly(32)]
+{line}
+
+@instruction
+def show(payer: Payer) -> None:
+    print("hello")
+"""
+    d = one(errors(source))
+    assert (d.code, d.message) == ("SC0404", message)
+
+
+def test_a_constant_list_never_changes() -> None:
+    source = HEADER + """
+ROW: Annotated[list[u64], Exactly(2)] = [1, 2]
+
+@instruction
+def show(payer: Payer) -> None:
+    ROW[0] = 5
+"""
+    assert one(errors(source)).code == "SC0411"
+
+
+def test_a_broken_constant_is_one_error() -> None:
+    source = HEADER + """
+FEE: u8 = 300
+FEES: Annotated[list[u8], Exactly(1)] = [FEE]
+
+@instruction
+def show(payer: Payer) -> None:
+    x = FEES[0] + FEE
+"""
+    assert one(errors(source)).code == "SC0306"
+
+
+def test_a_smaller_list_must_be_copied() -> None:
+    source = HEADER + """
+@account
+class Box:
+    items: Annotated[list[u64], Max(4)]
+
+@instruction
+def fill(box: Mut[Box], few: Annotated[list[u64], Max(2)]) -> None:
+    box.items = few[:]
+    box.items = few
+"""
+    d = one(errors(source))
+    assert d.code == "SC0305" and d.hint is not None and "`few[:]`" in d.hint
+
+
 def test_a_missing_decorator_is_one_error() -> None:
     source = HEADER + """
 class Point:
@@ -618,6 +709,7 @@ def test_a_token_needs_a_name() -> None:
 
 # (body, code, message fragment) with the parameters `counter`, `transaction` and `amount`
 TRANSACTION_CASES = [
+    ("f: u64 = 1\nprint(transaction.instructions[0].calls(f))", "SC0409", "`f` is a variable here"),
     ("x = transaction.instructions[0]\nx = transaction.instructions[1]", "SC0410", "`x` is an instruction"),
     ("x = transaction.instructions[0]\nprint(x)", "SC0412", "`x` is an instruction, not a value"),
     ("print(transaction.instructions[0])", "SC0412", "an instruction cannot be used as a value"),

@@ -14,8 +14,9 @@ import ast
 import hashlib
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import TypeGuard
 
 from ..addresses import INSTRUCTIONS_SYSVAR
 from ..project import ProjectError
@@ -87,7 +88,7 @@ class Module:
     file: str
     imports: dict[str, str] = field(default_factory=dict)  # local name -> suncoil name
     names: set[str] = field(default_factory=set)  # the program's own names usable in this file
-    constants: list[ast.AnnAssign] = field(default_factory=list)
+    constants: list[ast.AnnAssign | ast.Assign] = field(default_factory=list)
     classes: list[ast.ClassDef] = field(default_factory=list)
     functions: list[ast.FunctionDef] = field(default_factory=list)
 
@@ -107,6 +108,7 @@ class FunctionInfo:
     links: set[tuple[PlacePath, PlacePath]] = field(default_factory=set)  # places that get the same object
     replaces: set[PlacePath] = field(default_factory=set)  # fields of its accounts that get a new value
     reads_bump: bool = False  # of its own account
+    uses_state: bool = False  # its account must exist on the chain already
 
 
 class Frontend:
@@ -123,6 +125,9 @@ class Frontend:
         self.broken_fields: set[tuple[str, str]] = set()  # class and name of those without a valid type
         self.pending_structs: dict[str, tuple[ast.ClassDef, Module]] = {}
         self.constants: dict[str, ir.Expr] = {}
+        self.constant_lists: dict[str, ir.Expr] = {}
+        self.aliases: dict[str, tuple[ast.expr, Module]] = {}  # with the file whose names it uses
+        self.broken_constants: set[str] = set()
         self.accounts: dict[str, ir.AccountDef] = {}
         self.events: dict[str, ir.EventDef] = {}
         self.functions: dict[str, FunctionInfo] = {}
@@ -157,7 +162,10 @@ class Frontend:
         for module in self.modules.values():
             with self.inside(module):
                 for node in module.constants:
-                    self.constant(node)
+                    if isinstance(node, ast.AnnAssign):
+                        self.constant(node)
+                    else:
+                        self.alias(node)
         for name in list(self.pending_structs):
             self.struct_type(name)
         for cls, module in accounts:
@@ -209,6 +217,7 @@ class Frontend:
             functions=[info.function for info in self.functions.values()],
             sources=self.sources,
             native=self.native,
+            constant_lists=self.constant_lists,
         )
 
     def check_discriminators(self, instructions: list[ir.Instruction]) -> None:
@@ -293,6 +302,8 @@ class Frontend:
             self.diag.error("SC0101", "async functions are not supported", stmt)
         elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.value is not None:
             module.constants.append(stmt)
+        elif self.is_alias(stmt):
+            module.constants.append(stmt)
         elif isinstance(stmt, ast.Assign):
             self.diag.error("SC0101", "a constant needs a type annotation", stmt,
                             hint="for example: FEE: u64 = 5")
@@ -300,9 +311,32 @@ class Frontend:
             self.diag.error("SC0101", f"{describe(stmt)} is not allowed at module level", stmt,
                             hint="a program contains imports, constants, classes and functions")
 
+    def is_alias(self, stmt: ast.stmt) -> TypeGuard[ast.Assign]:
+        """``Hash = Annotated[bytes, Exactly(32)]``"""
+        if not isinstance(stmt, ast.Assign) or len(stmt.targets) != 1 or not isinstance(stmt.targets[0], ast.Name):
+            return False
+        return isinstance(stmt.value, ast.Subscript) and self.resolve(stmt.value.value) == "Annotated"
+
+    def alias(self, stmt: ast.Assign) -> None:
+        """Remember a name for a type. It is checked first, so it cannot
+        contain itself."""
+        name = defined_name(stmt)
+        value = stmt.value
+        is_fixed = isinstance(value, ast.Subscript) and self.fixed_address(value) is not None
+        if is_fixed or self.value_type(value) is not None:
+            self.aliases[name] = (value, self.module)
+        else:
+            self.broken_types.add(name)
+
+    def alias_of(self, node: ast.expr) -> tuple[ast.expr, Module] | None:
+        """The type that a name stands for, and the file that defines it."""
+        if isinstance(node, ast.Name) and self.visible(node.id):
+            return self.aliases.get(node.id)
+        return None
+
     def definitions(self, module: Module) -> None:
         """Collect the names a file defines; the program shares one set of names."""
-        nodes: list[tuple[str, ast.AST]] = [(c.target.id, c) for c in module.constants if isinstance(c.target, ast.Name)]
+        nodes: list[tuple[str, ast.AST]] = [(defined_name(c), c) for c in module.constants]
         nodes += [(cls.name, cls) for cls in module.classes]
         nodes += [(fn.name, fn) for fn in module.functions]
         for name, node in nodes:
@@ -319,7 +353,7 @@ class Frontend:
     @staticmethod
     def own_names(module: Module) -> set[str]:
         names = {cls.name for cls in module.classes} | {fn.name for fn in module.functions}
-        return names | {c.target.id for c in module.constants if isinstance(c.target, ast.Name)}
+        return names | {defined_name(c) for c in module.constants}
 
     def import_from(self, stmt: ast.ImportFrom) -> None:
         module_name = stmt.module or ""
@@ -566,20 +600,65 @@ class Frontend:
         name = node.target.id
         t = self.value_type(node.annotation)
         if t is None:
+            self.broken_constants.add(name)
             return
         value = BodyChecker(self, [], []).expect(node.value, t)
-        if value is None:
-            return
+        if value is None or not self.store_constant(name, value, node.value):
+            self.broken_constants.add(name)
+
+    def store_constant(self, name: str, value: ir.Expr, node: ast.expr) -> bool:
+        """False, with an error, if the value is not constant."""
         constant_kinds = (ir.IntConst, ir.BoolConst, ir.AddressConst, ir.EnumConst, ir.TextConst, ir.BytesConst)
+        if isinstance(value, (ir.ListNew, ir.ConstantList)):
+            return self.constant_list(name, value, node)
         if not isinstance(value, constant_kinds):
-            self.diag.error("SC0404", f"`{name}` must be a constant value", node.value,
-                            hint="numbers, True/False, text, bytes, Address(\"...\"), Enum variants, "
+            self.diag.error("SC0404", f"`{name}` must be a constant value", node,
+                            hint="numbers, True/False, text, bytes, Address(\"...\"), Enum variants, lists, "
                                  "and arithmetic on them")
-            return
+            return False
         self.constants[name] = value
+        return True
+
+    def constant_list(self, name: str, value: ir.Expr, node: ast.expr) -> bool:
+        if isinstance(value.type, ListType):
+            self.diag.error("SC0404", f"`{name}` needs `Exactly(...)` instead of `Max(...)`", node,
+                            hint="the size of a constant list never changes")
+            return False
+        plain = self.without_names(value)
+        if plain is None:
+            self.diag.error("SC0404", f"`{name}` must be a constant value", node,
+                            hint="a constant list can have numbers, True/False, text, bytes, addresses, Enum variants, "
+                                 "None, and structs and lists of them")
+            return False
+        self.constant_lists[name] = plain
+        return True
+
+    def without_names(self, value: ir.Expr) -> ir.Expr | None:
+        """The value with the content of other constant lists instead of their
+        names. None if it is not constant."""
+        if isinstance(value, ir.ConstantList):
+            return self.constant_lists[value.name]
+        parts = value.items if isinstance(value, ir.ListNew) else value.values if isinstance(value, ir.StructNew) else []
+        checked = [self.without_names(part) for part in parts]
+        found = [part for part in checked if part is not None]
+        if len(found) < len(checked):
+            return None
+        if isinstance(value, ir.ListNew) and isinstance(value.type, ArrayType):
+            return replace(value, items=found)
+        if isinstance(value, ir.StructNew):
+            return replace(value, values=found)
+        if isinstance(value, ir.Some):
+            inner = self.without_names(value.value)
+            return replace(value, value=inner) if inner is not None else None
+        simple = (ir.IntConst, ir.BoolConst, ir.AddressConst, ir.EnumConst, ir.TextConst, ir.BytesConst, ir.NoneConst)
+        return value if isinstance(value, simple) else None
 
     def value_type(self, node: ast.expr) -> ValueType | None:
         """A type usable for fields, arguments and locals."""
+        alias = self.alias_of(node)
+        if alias is not None:
+            with self.inside(alias[1]):
+                return self.value_type(alias[0])
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
             if isinstance(node.right, ast.Constant) and node.right.value is None:
                 if self.is_account_type(node.left):
@@ -742,6 +821,8 @@ class Frontend:
         info.changes = checker.changes
         info.value_reads = checker.value_reads
         info.reads_bump = checker.reads_bump
+        info.uses_state = checker.uses_self_state
+        function.uses_self_account = checker.uses_self_account
         info.links = checker.all_links
         function.returns_fresh = checker.returns_fresh
         function.returned = checker.returned
@@ -860,6 +941,17 @@ class Frontend:
         if isinstance(ann, ast.Subscript) and self.resolve(ann.value) in ("Mut", "Init", "InitIfNeeded"):
             wrapper = self.resolve(ann.value)
             inner = ann.slice
+        alias = self.alias_of(inner)
+        if alias is None:
+            return self.typed_param(arg, ann, wrapper, inner)
+        with self.inside(alias[1]):
+            return self.typed_param(arg, ann if wrapper is not None else alias[0], wrapper, alias[0])
+
+    def typed_param(
+        self, arg: ast.arg, ann: ast.expr, wrapper: str | None, inner: ast.expr,
+    ) -> ir.AccountParam | ir.DataParam | None:
+        """A parameter of type ``inner``, in ``wrapper`` (``Mut``, ``Init``)."""
+        span = Span.of(arg)
         address: bytes | None = None
         if isinstance(inner, ast.Subscript) and self.resolve(inner.value) == "Annotated":
             fixed = self.fixed_address(inner)
@@ -943,6 +1035,13 @@ class Frontend:
         if message not in self.errors:
             self.errors[message] = ir.ErrorDef(FIRST_USER_ERROR + len(self.errors), message)
         return self.errors[message]
+
+
+def defined_name(stmt: ast.AnnAssign | ast.Assign) -> str:
+    """The name of a constant or of a type alias."""
+    target = stmt.targets[0] if isinstance(stmt, ast.Assign) else stmt.target
+    assert isinstance(target, ast.Name)
+    return target.id
 
 
 def read_source(path: Path) -> str:

@@ -45,7 +45,19 @@ that cannot be written.
   that there are two.
 - **Random programs are compared with Python** (`tests/backend/differential.py`):
   the same text runs compiled and in CPython, with range-checked integers. The
-  compiler must reject a program, or both must give the same results.
+  compiler must reject a program, or both must give the same results. Programs
+  that move money (`differential_money.py`) run against a model in Python of
+  SOL, tokens and Suncoil's rules instead, because CPython has no accounts.
+- **Constant lists are data of the program**, not copied into each use. They
+  need `Exactly(...)`, because they never change; changing a variable that
+  still is the constant is an error, as Python would change the constant.
+- **Slices are copies** and clip like in Python. With constant bounds of a list
+  of exact size, the size stays exact, so `digest[:8]` has 8 bytes.
+- **Hashes and signed messages reject values that can be None.** Their encoding
+  has an extra byte, which a client that hashes the plain value would not
+  have, and the result would differ without an error.
+- **Methods can use the account of `self`**, for `transfer_lamports(self, ...)`,
+  because data and account are one object for the reader.
 - **A divisor that is not a constant is read through `rt::divisor`**, because
   the code generator for BPF moves divisions in front of their check for zero.
   This costs two instructions.

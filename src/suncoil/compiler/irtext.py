@@ -11,6 +11,7 @@ from .types import ValueType, has_fixed_size
 
 def format_program(p: ir.Program) -> str:
     out: list[str] = [f"program {p.name}"]
+    out += [f"\nconstant {name} = {_expr(value)}" for name, value in p.constant_lists.items()]
     for enum in p.enums:
         out.append(f"\nenum {enum.name}: {', '.join(enum.variants)}")
     for struct in p.structs:
@@ -190,6 +191,12 @@ def _expr(e: ir.Expr) -> str:
         case ir.StructNew():
             values = ", ".join(f"{n}={_expr(v)}" for (n, _), v in zip(e.type.fields, e.values))
             return f"{e.type}({values})"
+        case ir.ConstantList():
+            return e.name
+        case ir.Slice():
+            return f"{_expr(e.value)}[{_expr(e.start)}:{_expr(e.stop) if e.stop is not None else ''}]"
+        case ir.FromBytes():
+            return f"{e.type}.from_bytes({_expr(e.data)}, {'big' if e.is_big else 'little'})"
         case ir.ListNew():
             return f"[{', '.join(_expr(i) for i in e.items)}]"
         case ir.KeyRef():

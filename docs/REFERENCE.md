@@ -314,7 +314,7 @@ The address of this program.
 #### `read`
 
 ```text
-read(account: AnyAccount | TransactionInstruction, offset: u64, type: type[T]) -> T
+read(account: AnyAccount | TransactionInstruction, offset: u64, type: object) -> Any
 ```
 
 Decode a value from an account's data: `read(price_feed, 8, u64)`, or
@@ -495,7 +495,7 @@ In `invoke`: pass an account without the right to change it.
 #### `returned_value`
 
 ```text
-returned_value(program: Program, type: type[T]) -> T
+returned_value(program: Program, type: object) -> Any
 ```
 
 What `program` returned from the last call.

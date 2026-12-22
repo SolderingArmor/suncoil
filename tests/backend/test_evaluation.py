@@ -29,6 +29,7 @@ def state(chain: LocalChain, evaluation: Program) -> Keypair:
     ("index_before_appended", {"n": 3, "lists": [[5], [1, 2], []]}),
     ("index_reads_the_list", {"kept": [1, 7, 5], "items": [20, 20, 30], "pairs": [{"a": 1, "b": 7}]}),
     ("list_with_itself", {"kept": [1, 2, 1, 2, 1, 2, 1, 2]}),
+    ("slice_after_its_list", {"n": 4, "kept": [1, 2], "lists": [[6, 7], [5, 6, 7], []]}),
     ("keywords_in_order", {"n": 3, "pairs": [{"a": 0, "b": 1}, {"a": 2, "b": 7}]}),
 ])
 def test_changes(evaluation: Program, state: Keypair, instruction: str, expected: dict[str, Any]) -> None:

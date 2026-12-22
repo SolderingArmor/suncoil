@@ -226,3 +226,30 @@ def test_payer_without_init() -> None:
     i = compile_body("require(payer.key == counter.authority, 'x')", params="payer: Payer, counter: Counter")
     assert [(a.name, a.signer, a.writable, a.payer) for a in i.accounts] == [
         ("payer", True, True, True), ("counter", False, False, False)]
+
+
+def test_type_aliases_of_another_file(tmp_path: Path) -> None:
+    """They use the names of the file that defines them."""
+    (tmp_path / "shared.py").write_text('''
+from typing import Annotated
+from suncoil import Address, At, Exactly, Program, u64
+
+SIZE: u64 = 32
+ORACLE: Address = Address("7wzPJoUZCdZbCNkgxFrvfHJuzL8pRGFCMGiqEsnjJAJT")
+Hash = Annotated[bytes, Exactly(SIZE)]
+Hashes = Annotated[list[Hash], Exactly(2)]
+Oracle = Annotated[Program, At(ORACLE)]
+''')
+    main = tmp_path / "main.py"
+    main.write_text('''
+from suncoil import instruction
+from shared import Hash, Hashes, Oracle
+
+@instruction
+def check(oracle: Oracle, one: Hash, two: Hashes, maybe: Hash | None) -> None:
+    print("fine")
+''')
+    instruction = compile_file(main).instructions[0]
+    assert [str(arg.type) for arg in instruction.args] == [
+        "bytes (exactly 32)", "list[bytes (exactly 32)] (exactly 2)", "bytes (exactly 32) | None"]
+    assert instruction.accounts[0].address is not None

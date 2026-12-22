@@ -11,6 +11,15 @@ rt::pinocchio::program_entrypoint!(process_instruction);
 rt::pinocchio::no_allocator!();
 rt::pinocchio::nostd_panic_handler!();
 
+#[allow(non_upper_case_globals)]
+static LIST_ROWS: [[u8; 3]; 3] = [[1u8, 2u8, 3u8], [4u8, 5u8, 6u8], [7u8, 8u8, 9u8]];
+
+#[allow(non_upper_case_globals)]
+static LIST_ITEMS: [types::Item; 2] = [types::Item { name: rt::Text::<12>::constant("first"), votes: 1u32, voter: None }, types::Item { name: rt::Text::<12>::constant("second"), votes: 2u32, voter: Some(ADDRESS_1) }];
+
+/// `SysvarC1ock11111111111111111111111111111111`
+const ADDRESS_1: Address = Address::new_from_array([6, 167, 213, 23, 24, 199, 116, 201, 40, 86, 99, 152, 105, 29, 94, 182, 139, 94, 184, 163, 155, 75, 109, 92, 115, 85, 91, 33, 0, 0, 0, 0]);
+
 // ---- User errors (`require`), Anchor custom error codes ----
 
 // 6000: 'nothing there'
@@ -80,6 +89,12 @@ pub mod types {
     }
 }
 
+// ---- Events (Anchor layout: discriminator, then Borsh fields) ----
+
+pub mod events {
+    pub const Pieces: [u8; 8] = [134, 208, 220, 80, 55, 20, 243, 105];
+}
+
 // ---- Instructions (data: discriminator, then Borsh arguments) ----
 
 pub fn process_instruction(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
@@ -136,6 +151,21 @@ pub fn process_instruction(program_id: &Address, accounts: &mut [AccountView], d
     }
     if let Some(args) = data.strip_prefix(&[206, 55, 2, 106, 113, 220, 17, 163]) {
         return ix_join(program_id, accounts, args);
+    }
+    if let Some(args) = data.strip_prefix(&[254, 86, 110, 10, 232, 38, 37, 207]) {
+        return ix_cut(program_id, accounts, args);
+    }
+    if let Some(args) = data.strip_prefix(&[235, 99, 39, 108, 159, 115, 74, 220]) {
+        return ix_number(program_id, accounts, args);
+    }
+    if let Some(args) = data.strip_prefix(&[112, 175, 213, 62, 55, 56, 65, 169]) {
+        return ix_large_number(program_id, accounts, args);
+    }
+    if let Some(args) = data.strip_prefix(&[79, 137, 151, 48, 44, 37, 220, 85]) {
+        return ix_table(program_id, accounts, args);
+    }
+    if let Some(args) = data.strip_prefix(&[98, 63, 129, 146, 24, 170, 185, 45]) {
+        return ix_rename(program_id, accounts, args);
     }
     Err(rt::fail(rt::err(rt::code::INSTRUCTION_FALLBACK_NOT_FOUND), "unknown instruction"))
 }
@@ -232,7 +262,7 @@ fn ix_add_item(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
     'body: {
         // data.items.append(Item(name=name, votes=0, voter=None))
         let value = types::Item { name: arg_name, votes: 0u32, voter: None };
-        d_data.items.append(value).at("language.py:90")?;
+        d_data.items.append(value).at("language.py:91")?;
     }
     rt::store(&mut a_data, &types::Data::DISCRIMINATOR, d_data)?;
     Ok(())
@@ -259,9 +289,9 @@ fn ix_vote(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_distinct(&a_voter, &a_data).at("accounts `voter` and `data`")?;
     'body: {
         // data.items[index].votes += times
-        rt::item_mut(d_data.items.as_mut_slice(), arg_index).at("language.py:95")?.votes = rt::item(d_data.items.as_slice(), arg_index).at("language.py:95")?.votes.py_add(arg_times).at("language.py:95")?;
+        rt::item_mut(d_data.items.as_mut_slice(), arg_index).at("language.py:96")?.votes = rt::item(d_data.items.as_slice(), arg_index).at("language.py:96")?.votes.py_add(arg_times).at("language.py:96")?;
         // data.items[index].voter = voter.key
-        rt::item_mut(d_data.items.as_mut_slice(), arg_index).at("language.py:96")?.voter = Some(*a_voter.address());
+        rt::item_mut(d_data.items.as_mut_slice(), arg_index).at("language.py:97")?.voter = Some(*a_voter.address());
     }
     rt::store(&mut a_data, &types::Data::DISCRIMINATOR, d_data)?;
     Ok(())
@@ -282,7 +312,7 @@ fn ix_remove_item(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     let d_data = rt::load::<types::Data>(&a_data, program_id, &types::Data::DISCRIMINATOR).at("account `data`")?;
     let returned: u32 = 'body: {
         // last = data.items.pop()
-        let mut l_last: types::Item = d_data.items.pop().at("language.py:101")?;
+        let mut l_last: types::Item = d_data.items.pop().at("language.py:102")?;
         // return last.votes
         break 'body l_last.votes;
     };
@@ -308,7 +338,7 @@ fn ix_use_maybe(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
         // if data.maybe is not None:
         if !d_data.maybe.is_none() {
             // data.total = data.maybe + 1
-            d_data.total = rt::some(d_data.maybe).at("language.py:108")?.py_add(1u64).at("language.py:108")?;
+            d_data.total = rt::some(d_data.maybe).at("language.py:109")?.py_add(1u64).at("language.py:109")?;
         } else {
             // data.total = 0
             d_data.total = 0u64;
@@ -335,9 +365,9 @@ fn ix_force_maybe(program_id: &Address, accounts: &mut [AccountView], data: &[u8
         // value = data.maybe
         let mut l_value: Option<u64> = d_data.maybe;
         // assert value is not None, "nothing there"
-        rt::require(!l_value.is_none(), 6000, "language.py:116: nothing there")?;
+        rt::require(!l_value.is_none(), 6000, "language.py:117: nothing there")?;
         // data.total = value
-        d_data.total = rt::some(l_value).at("language.py:117")?;
+        d_data.total = rt::some(l_value).at("language.py:118")?;
     }
     rt::store(&mut a_data, &types::Data::DISCRIMINATOR, d_data)?;
     Ok(())
@@ -360,7 +390,7 @@ fn ix_unwrap_best(program_id: &Address, accounts: &mut [AccountView], data: &[u8
         // if data.best is not None:
         if !d_data.best.is_none() {
             // data.best.votes = data.best.votes + 1
-            rt::some(d_data.best.as_mut()).at("language.py:123")?.votes = rt::some(d_data.best).at("language.py:123")?.votes.py_add(1u32).at("language.py:123")?;
+            rt::some(d_data.best.as_mut()).at("language.py:124")?.votes = rt::some(d_data.best).at("language.py:124")?.votes.py_add(1u32).at("language.py:124")?;
         }
     }
     rt::store(&mut a_data, &types::Data::DISCRIMINATOR, d_data)?;
@@ -397,8 +427,8 @@ fn ix_loops(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
                 break;
             }
             // data.numbers.append(i * i)
-            let value = l_i.py_mul(l_i).at("language.py:134")?;
-            d_data.numbers.append(value).at("language.py:134")?;
+            let value = l_i.py_mul(l_i).at("language.py:135")?;
+            d_data.numbers.append(value).at("language.py:135")?;
         }
         // total: u64 = 0
         let mut l_total: u64 = 0u64;
@@ -407,16 +437,16 @@ fn ix_loops(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
         // while left > 0:
         while l_left > 0u64 {
             // left -= 1
-            l_left = l_left.py_sub(1u64).at("language.py:138")?;
+            l_left = l_left.py_sub(1u64).at("language.py:139")?;
             // total += data.numbers[left]
-            l_total = l_total.py_add(*rt::item(d_data.numbers.as_slice(), l_left).at("language.py:139")?).at("language.py:139")?;
+            l_total = l_total.py_add(*rt::item(d_data.numbers.as_slice(), l_left).at("language.py:140")?).at("language.py:140")?;
         }
         // data.total = total
         d_data.total = l_total;
         // for i in range(1, SLOTS):
         for mut l_i in 1u32..4u32 {
             // data.grid[i] = u16(i)
-            *rt::item_mut(d_data.grid.as_mut_slice(), l_i).at("language.py:142")? = rt::convert::<_, u16>(l_i).at("language.py:142")?;
+            *rt::item_mut(d_data.grid.as_mut_slice(), l_i).at("language.py:143")? = rt::convert::<_, u16>(l_i).at("language.py:143")?;
         }
     }
     rt::store(&mut a_data, &types::Data::DISCRIMINATOR, d_data)?;
@@ -447,8 +477,8 @@ fn ix_grow_while_looping(program_id: &Address, accounts: &mut [AccountView], dat
             // if number < 5:
             if l_number < 5u64 {
                 // data.numbers.append(number + 1)
-                let value = l_number.py_add(1u64).at("language.py:150")?;
-                d_data.numbers.append(value).at("language.py:150")?;
+                let value = l_number.py_add(1u64).at("language.py:151")?;
+                d_data.numbers.append(value).at("language.py:151")?;
             }
         }
     }
@@ -478,7 +508,7 @@ fn ix_helpers(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
         // data.numbers = [3, amount, 7]
         d_data.numbers = rt::List::<u64, 8>::of(&[3u64, arg_amount, 7u64]);
         // return largest(data.numbers) + data.add(1)
-        break 'body ({ let value_0 = d_data.numbers; f_largest(program_id, value_0)? }).py_add(m_Data_add(program_id, &mut *d_data, 1u64)?).at("language.py:158")?;
+        break 'body ({ let value_0 = d_data.numbers; f_largest(program_id, value_0)? }).py_add(m_Data_add(program_id, &mut *d_data, 1u64)?).at("language.py:159")?;
     };
     rt::store(&mut a_data, &types::Data::DISCRIMINATOR, d_data)?;
     rt::return_value(rt::Buffer::<8>::new().value(returned).as_slice());
@@ -502,11 +532,11 @@ fn ix_order(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
         // data.total = 1
         d_data.total = 1u64;
         // data.total = data.total + data.add(10)
-        d_data.total = d_data.total.py_add(m_Data_add(program_id, &mut *d_data, 10u64)?).at("language.py:165")?;
+        d_data.total = d_data.total.py_add(m_Data_add(program_id, &mut *d_data, 10u64)?).at("language.py:166")?;
         // require(data.total == 12, "left side first")
-        rt::require(d_data.total == 12u64, 6001, "language.py:166: left side first")?;
+        rt::require(d_data.total == 12u64, 6001, "language.py:167: left side first")?;
         // require(data.total != data.add(1), "compares the old value")
-        rt::require(({ let left = d_data.total; left }) != m_Data_add(program_id, &mut *d_data, 1u64)?, 6002, "language.py:167: compares the old value")?;
+        rt::require(({ let left = d_data.total; left }) != m_Data_add(program_id, &mut *d_data, 1u64)?, 6002, "language.py:168: compares the old value")?;
         // data.numbers = [0, 0, 0]
         d_data.numbers = rt::List::<u64, 8>::of(&[0u64, 0u64, 0u64]);
         // data.total = 1
@@ -514,9 +544,9 @@ fn ix_order(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
         // data.numbers[data.add(1)] = data.total
         let value = d_data.total;
         let l_1 = m_Data_add(program_id, &mut *d_data, 1u64)?;
-        *rt::item_mut(d_data.numbers.as_mut_slice(), l_1).at("language.py:170")? = value;
+        *rt::item_mut(d_data.numbers.as_mut_slice(), l_1).at("language.py:171")? = value;
         // require(data.numbers[2] == 1, "value before target")
-        rt::require(*rt::item(d_data.numbers.as_slice(), 2u64).at("language.py:171")? == 1u64, 6003, "language.py:171: value before target")?;
+        rt::require(*rt::item(d_data.numbers.as_slice(), 2u64).at("language.py:172")? == 1u64, 6003, "language.py:172: value before target")?;
     }
     rt::store(&mut a_data, &types::Data::DISCRIMINATOR, d_data)?;
     Ok(())
@@ -536,7 +566,7 @@ fn ix_operators(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     };
     let returned: types::Results = 'body: {
         // return Results(
-        break 'body types::Results { power: arg_a.py_pow(rt::convert::<_, u32>(arg_b).at("language.py:192")?).at("language.py:192")?, left: arg_a.py_shl(rt::convert::<_, u32>(arg_b).at("language.py:193")?).at("language.py:193")?, right: arg_s.py_shr(rt::convert::<_, u32>(arg_b).at("language.py:194")?), bits: (arg_a & 12u64) | (arg_a ^ 5u64), flipped: !arg_s, smallest: arg_a.min(100u64), distance: rt::abs(arg_s).at("language.py:198")?, wrapped: 0u64.wrapping_sub(arg_a).wrapping_mul(arg_a.wrapping_add(1u64)), between: (1u64 < arg_a) && (arg_a <= 1024u64), member: (arg_a == 1u64) || (arg_a == 2u64) || (arg_a == 2048u64), hashed: rt::sha256(rt::Buffer::<13>::new().content(rt::Text::<1>::of("x")).content(arg_a).as_slice()) };
+        break 'body types::Results { power: arg_a.py_pow(rt::convert::<_, u32>(arg_b).at("language.py:193")?).at("language.py:193")?, left: arg_a.py_shl(rt::convert::<_, u32>(arg_b).at("language.py:194")?).at("language.py:194")?, right: arg_s.py_shr(rt::convert::<_, u32>(arg_b).at("language.py:195")?), bits: (arg_a & 12u64) | (arg_a ^ 5u64), flipped: !arg_s, smallest: arg_a.min(100u64), distance: rt::abs(arg_s).at("language.py:199")?, wrapped: 0u64.wrapping_sub(arg_a).wrapping_mul(arg_a.wrapping_add(1u64)), between: (1u64 < arg_a) && (arg_a <= 1024u64), member: (arg_a == 1u64) || (arg_a == 2u64) || (arg_a == 2048u64), hashed: rt::sha256(rt::Buffer::<13>::new().content(rt::Text::<1>::of("x")).content(arg_a).as_slice()) };
     };
     rt::return_value(rt::Buffer::<98>::new().value(returned).as_slice());
     Ok(())
@@ -584,27 +614,27 @@ fn ix_failing(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
         // if kind == 0:
         if arg_kind == 0u8 {
             // data.total = data.numbers[index]
-            d_data.total = *rt::item(d_data.numbers.as_slice(), arg_index).at("language.py:214")?;
+            d_data.total = *rt::item(d_data.numbers.as_slice(), arg_index).at("language.py:215")?;
             // elif kind == 1:
         } else if arg_kind == 1u8 {
             // data.numbers.clear()
             d_data.numbers.clear();
             // data.numbers.pop()
-            d_data.numbers.pop().at("language.py:217")?;
+            d_data.numbers.pop().at("language.py:218")?;
             // elif kind == 2:
         } else if arg_kind == 2u8 {
             // while True:
             while true {
                 // data.numbers.append(1)
-                d_data.numbers.append(1u64).at("language.py:220")?;
+                d_data.numbers.append(1u64).at("language.py:221")?;
             }
             // elif kind == 3:
         } else if arg_kind == 3u8 {
             // data.total = data.total - 1 - index
-            d_data.total = d_data.total.py_sub(1u64).at("language.py:222")?.py_sub(arg_index).at("language.py:222")?;
+            d_data.total = d_data.total.py_sub(1u64).at("language.py:223")?.py_sub(arg_index).at("language.py:223")?;
         } else {
             // data.grid[index] = 1
-            *rt::item_mut(d_data.grid.as_mut_slice(), arg_index).at("language.py:224")? = 1u16;
+            *rt::item_mut(d_data.grid.as_mut_slice(), arg_index).at("language.py:225")? = 1u16;
         }
     }
     rt::store(&mut a_data, &types::Data::DISCRIMINATOR, d_data)?;
@@ -675,25 +705,132 @@ fn ix_join(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     'body: {
         // data.title += "-"
         let value = rt::Text::<1>::of("-");
-        d_data.title.extend(value.as_slice()).at("language.py:243")?;
+        d_data.title.extend(value.as_slice()).at("language.py:244")?;
         // data.title += text
-        d_data.title.extend(arg_text.as_slice()).at("language.py:244")?;
+        d_data.title.extend(arg_text.as_slice()).at("language.py:245")?;
         // data.blob += chunk
-        d_data.blob.extend(arg_chunk.as_slice()).at("language.py:245")?;
+        d_data.blob.extend(arg_chunk.as_slice()).at("language.py:246")?;
         // data.blob += bytes([1, len_of(chunk)])
         let value = [1u8, f_len_of(program_id, arg_chunk)?];
-        d_data.blob.extend(value.as_slice()).at("language.py:246")?;
+        d_data.blob.extend(value.as_slice()).at("language.py:247")?;
         // data.blob += b"end"
         let value = *b"end";
-        d_data.blob.extend(value.as_slice()).at("language.py:247")?;
+        d_data.blob.extend(value.as_slice()).at("language.py:248")?;
         // data.numbers += [1, 2]
         let value = [1u64, 2u64];
-        d_data.numbers.extend(value.as_slice()).at("language.py:248")?;
+        d_data.numbers.extend(value.as_slice()).at("language.py:249")?;
         // data.numbers += data.numbers
         let value = d_data.numbers;
-        d_data.numbers.extend(value.as_slice()).at("language.py:249")?;
+        d_data.numbers.extend(value.as_slice()).at("language.py:250")?;
     }
     rt::store(&mut a_data, &types::Data::DISCRIMINATOR, d_data)?;
+    Ok(())
+}
+
+// ---- def cut(blob: Annotated[bytes, Max(20)], digest: Hash, first: u64, last: u64, status: Status) -> None: ----
+
+#[inline(never)]
+fn ix_cut(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
+    let mut args = rt::Args::new(data);
+    let arg_blob: rt::List<u8, 20> = args.read().at("argument `blob`")?;
+    let arg_digest: [u8; 32] = args.read().at("argument `digest`")?;
+    let arg_first: u64 = args.read().at("argument `first`")?;
+    let arg_last: u64 = args.read().at("argument `last`")?;
+    let arg_status: types::Status = args.read().at("argument `status`")?;
+    args.finish().at("arguments of `cut`")?;
+    let [..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`cut` needs 0 accounts: "));
+    };
+    'body: {
+        // emit(Pieces(
+        rt::emit(rt::Buffer::<102>::new().value(events::Pieces).value({ let start = arg_first; let stop = arg_last; rt::slice::<u8, 20>(arg_blob.as_slice(), start, stop) }).value({ let items = { let start = 2u64; let stop = u64::MAX; rt::slice::<u8, 18>(arg_blob.as_slice(), start, stop) }; let start = 0u64; let stop = u64::MAX; rt::slice::<u8, 20>(items.as_slice(), start, stop) }).value(rt::slice_exactly::<u8, 4>(arg_digest.as_slice(), 28u64)).value(*b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00").value(rt::from_bytes::<u64>(rt::slice_exactly::<u8, 8>(arg_digest.as_slice(), 0u64).as_slice(), true).at("language.py:279")?).value(arg_status == types::Status::PAUSED).value(arg_status != types::Status::DONE).as_slice());
+    }
+    Ok(())
+}
+
+// ---- def number(blob: Annotated[bytes, Max(20)], is_big: bool) -> u32: ----
+
+#[inline(never)]
+fn ix_number(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
+    let mut args = rt::Args::new(data);
+    let arg_blob: rt::List<u8, 20> = args.read().at("argument `blob`")?;
+    let arg_is_big: bool = args.read().at("argument `is_big`")?;
+    args.finish().at("arguments of `number`")?;
+    let [..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`number` needs 0 accounts: "));
+    };
+    let returned: u32 = 'body: {
+        // return u32.from_bytes(blob, "big") if is_big else u32.from_bytes(blob, "little")
+        break 'body if arg_is_big { rt::from_bytes::<u32>(arg_blob.as_slice(), true).at("language.py:285")? } else { rt::from_bytes::<u32>(arg_blob.as_slice(), false).at("language.py:285")? };
+    };
+    rt::return_value(rt::Buffer::<4>::new().value(returned).as_slice());
+    Ok(())
+}
+
+// ---- def large_number(blob: Annotated[bytes, Max(20)]) -> u128: ----
+
+#[inline(never)]
+fn ix_large_number(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
+    let mut args = rt::Args::new(data);
+    let arg_blob: rt::List<u8, 20> = args.read().at("argument `blob`")?;
+    args.finish().at("arguments of `large_number`")?;
+    let [..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`large_number` needs 0 accounts: "));
+    };
+    let returned: u128 = 'body: {
+        // return u128.from_bytes(blob, "little")
+        break 'body rt::from_bytes::<u128>(arg_blob.as_slice(), false).at("language.py:290")?;
+    };
+    rt::return_value(rt::Buffer::<16>::new().value(returned).as_slice());
+    Ok(())
+}
+
+// ---- def table(row: u64, column: u64) -> u8: ----
+
+#[inline(never)]
+fn ix_table(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
+    let mut args = rt::Args::new(data);
+    let arg_row: u64 = args.read().at("argument `row`")?;
+    let arg_column: u64 = args.read().at("argument `column`")?;
+    args.finish().at("arguments of `table`")?;
+    let [..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`table` needs 0 accounts: "));
+    };
+    let returned: u8 = 'body: {
+        // return ROWS[row][column]
+        break 'body *rt::item(rt::item(LIST_ROWS.as_slice(), arg_row).at("language.py:295")?.as_slice(), arg_column).at("language.py:295")?;
+    };
+    rt::return_value(rt::Buffer::<1>::new().value(returned).as_slice());
+    Ok(())
+}
+
+// ---- def rename(data: Mut[Data], index: u64, name: Annotated[str, Max(6)]) -> bool: ----
+
+#[inline(never)]
+fn ix_rename(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
+    let mut args = rt::Args::new(data);
+    let arg_index: u64 = args.read().at("argument `index`")?;
+    let arg_name: rt::Text<6> = args.read().at("argument `name`")?;
+    args.finish().at("arguments of `rename`")?;
+    let [a_data, ..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`rename` needs 1 accounts: data"));
+    };
+    let (mut a_data,) = (*a_data,);
+    // data: Mut[Data]
+    rt::check_writable(&a_data).at("account `data`")?;
+    let d_data = rt::load::<types::Data>(&a_data, program_id, &types::Data::DISCRIMINATOR).at("account `data`")?;
+    let returned: bool = 'body: {
+        // data.title = name
+        d_data.title = rt::Line::new().show(arg_name).to_text::<20>().at("language.py:301")?;
+        // data.items = [deepcopy(ITEMS[index])]
+        d_data.items = rt::List::<types::Item, 4>::of(&[*rt::item(LIST_ITEMS.as_slice(), arg_index).at("language.py:302")?]);
+        // data.items[0].votes += 1
+        rt::item_mut(d_data.items.as_mut_slice(), 0u64).at("language.py:303")?.votes = rt::item(d_data.items.as_slice(), 0u64).at("language.py:303")?.votes.py_add(1u32).at("language.py:303")?;
+        // return data.title == name and data.items[0].name != name
+        break 'body (d_data.title == rt::Line::new().show(arg_name).to_text::<20>().at("language.py:304")?) && (rt::item(d_data.items.as_slice(), 0u64).at("language.py:304")?.name != rt::Line::new().show(arg_name).to_text::<12>().at("language.py:304")?);
+    };
+    rt::store(&mut a_data, &types::Data::DISCRIMINATOR, d_data)?;
+    rt::return_value(rt::Buffer::<1>::new().value(returned).as_slice());
     Ok(())
 }
 
@@ -701,7 +838,7 @@ fn ix_join(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
 
 fn m_Data_add(program_id: &Address, d_self: &mut types::Data, arg_amount: u64) -> Result<u64, rt::ProgramError> {
     // self.total += amount
-    d_self.total = d_self.total.py_add(arg_amount).at("language.py:47")?;
+    d_self.total = d_self.total.py_add(arg_amount).at("language.py:48")?;
     // return self.total
     return Ok(d_self.total);
 }
@@ -747,5 +884,5 @@ fn f_bump_twice(program_id: &Address, mut a_data: AccountView, d_data: &mut type
 
 fn f_len_of(program_id: &Address, arg_chunk: rt::List<u8, 16>) -> Result<u8, rt::ProgramError> {
     // return u8(len(chunk))
-    return Ok(rt::convert::<_, u8>(arg_chunk.as_slice().len() as u64).at("language.py:253")?);
+    return Ok(rt::convert::<_, u8>(arg_chunk.as_slice().len() as u64).at("language.py:254")?);
 }

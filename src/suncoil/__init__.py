@@ -362,7 +362,11 @@ def find_address(*seeds: Seed) -> Address:
     _on_chain_only()
 
 
-def read(account: AnyAccount | TransactionInstruction, offset: u64, type: type[T]) -> T:
+@overload
+def read(account: AnyAccount | TransactionInstruction, offset: u64, type: type[T]) -> T: ...
+@overload  # for `Annotated[...]`, which type checkers do not see as a class
+def read(account: AnyAccount | TransactionInstruction, offset: u64, type: object) -> Any: ...
+def read(account: AnyAccount | TransactionInstruction, offset: u64, type: object) -> Any:
     """Decode a value from an account's data: ``read(price_feed, 8, u64)``, or
     from the data of an instruction in ``transaction.instructions``."""
     _on_chain_only()
@@ -491,7 +495,11 @@ def discriminator(name: str) -> bytes:
     return hashlib.sha256(name.encode()).digest()[:8]
 
 
-def returned_value(program: Program, type: type[T]) -> T:
+@overload
+def returned_value(program: Program, type: type[T]) -> T: ...
+@overload  # for `Annotated[...]`
+def returned_value(program: Program, type: object) -> Any: ...
+def returned_value(program: Program, type: object) -> Any:
     """What ``program`` returned from the last call."""
     _on_chain_only()
 

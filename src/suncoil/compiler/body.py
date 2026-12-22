@@ -122,7 +122,7 @@ _RUNTIME_CALLS: dict[str, tuple[tuple[ValueType, ...], ValueType]] = {
     "minimum_balance": ((U64,), U64),
 }
 
-_FRESH = (ir.Copied, ir.StructNew, ir.ListNew, ir.Call, ir.NoneConst, ir.BytesConst, ir.ReadData, ir.ReturnedValue, ir.Hash)
+_FRESH = (ir.Slice, ir.Copied, ir.StructNew, ir.ListNew, ir.Call, ir.NoneConst, ir.BytesConst, ir.ReadData, ir.ReturnedValue, ir.Hash)
 """Expressions that give a new value, not a view of an existing one."""
 
 
@@ -239,6 +239,8 @@ def byte_items(node: ast.expr) -> ast.List | None:
     return None
 
 
+MAX_ZEROS = 1024  # of `bytes(n)`
+
 PlacePath = ir.PlacePath
 Link = tuple[PlacePath, PlacePath]
 """Two places, at least one in an account, that are the same object in Python."""
@@ -309,6 +311,8 @@ def path_of(place: ir.Expr) -> PlacePath | None:
             return ("", place.name)
         case ir.FieldRef():
             return (place.account.name, place.field.name)
+        case ir.ConstantList():
+            return (f"#{place.name}",)
         case ir.StructField():
             base = path_of(place.base)
             return (*base, place.name) if base is not None else None
@@ -341,7 +345,7 @@ def overlaps(a: PlacePath, b: PlacePath) -> bool:
 
 def describe_path(path: PlacePath) -> str:
     """``market.asks[0]``"""
-    first, *parts = [part.removeprefix("@") for part in path if part]
+    first, *parts = [part.removeprefix("@").removeprefix("#") for part in path if part]
     return first + "".join("[...]" if p == "*" else f"[{p}]" if p.isdigit() else f".{p}" for p in parts)
 
 
@@ -427,6 +431,8 @@ class BodyChecker:
         self.broken: set[str] = set()  # names whose definition has an error; using them is no further one
         self.breaks: list[Flow] = []  # for each loop around this statement, where `break` leaves it
         self.continues: list[Flow] = []
+        self.uses_self_account = False
+        self.uses_self_state = False  # what the chain knows about it
         self.changes: set[Change] = set()  # to accounts
         self.all_links: set[Link] = set()  # that were there at some time, without variables
         self.returned: list[ir.Origin] = []
@@ -874,6 +880,8 @@ class BodyChecker:
     def at_caller(self, origin: ir.Origin, call: ir.Call) -> list[Origin]:
         """A place in a function, by the names that its caller uses."""
         name, *inner = origin.place
+        if name.startswith("#"):
+            return [Origin(origin.part, origin.place)]  # a constant is the same everywhere
         if call.receiver is not None and name == "self":
             return [Origin(origin.part, (call.receiver.name, *inner))]
         for param, argument in zip(call.function.params, call.args):
@@ -1047,7 +1055,9 @@ class BodyChecker:
                             hint=f"parameters are read-only; copy it into a local, e.g. `n = {name}`"
                             if name in self.args else "parameters are read-only")
             return False
-        if self.fe.is_global(name):
+        # Instructions cannot be called here, so their names are free.
+        is_instruction = name in self.fe.instruction_names and name not in self.fe.functions
+        if self.fe.is_global(name) and not is_instruction:
             self.diag.error("SC0410", f"cannot assign to `{name}`", target,
                             hint="the program already uses this name; choose another one")
             return False
@@ -1530,6 +1540,13 @@ class BodyChecker:
             receiver = self.accounts[call.func.value.id]
             if not self.check_open(receiver, call) or not self.check_receiver(receiver, function, text, call):
                 return None
+            if info.uses_state and receiver.init and receiver.account is not None and receiver.account.pda:
+                self.diag.error("SC0418", f"`{receiver.name}` is created when the instruction ends, and `{text}` "
+                                          "needs its account before", call,
+                                hint="call it in a later instruction")
+                return None
+            if function.uses_self_account:
+                self.use_self(receiver, info.uses_state)
         bound = self.bind(call, text, [p.name for p in function.params])
         if bound is None:
             return None
@@ -1590,6 +1607,12 @@ class BodyChecker:
                                     hint=f"pass what it needs of `{name}` as numbers, or the index of the item")
                     return
 
+    def use_self(self, account: ir.AccountParam, needs_state: bool = True) -> None:
+        """Methods get the data of ``self``, and the account only if they use it."""
+        if account.is_self:
+            self.uses_self_account = True
+            self.uses_self_state = self.uses_self_state or needs_state
+
     def read_bump(self, account: ir.AccountParam, node: ast.AST) -> None:
         if account.is_self:
             self.reads_bump = True
@@ -1614,9 +1637,10 @@ class BodyChecker:
         """An account passed on to a function parameter."""
         account = self.accounts.get(node.id) if isinstance(node, ast.Name) else None
         wanted = f"Mut[{type_name(p)}]" if p.writable and not p.payer else type_name(p)
-        if account is None or account.is_self:
+        if account is None:
             self.diag.error("SC0418", f"`{p.name}` of {text} must be an account ({wanted})", node)
             return None
+        self.use_self(account)
         if not self.check_open(account, node):
             return None
         same = account.kind is p.kind and account.account is p.account
@@ -1632,13 +1656,15 @@ class BodyChecker:
             self.diag.error("SC0418", f"`{account.name}` is created when the instruction ends and cannot be passed on",
                             node, hint="set its fields here, or with a method of its class")
             return None
-        if account.account is not None and account.writable and p.account is None:
+        if account.account is not None and (account.writable or account.is_self) and p.account is None:
             # The function would work on the account's data, and the caller on its own copy.
             self.diag.error("SC0418", f"`{account.name}` cannot be passed as `{type_name(p)}`, because its data "
                                       "may have changed here", node,
                             hint=f"declare `{p.name}: Mut[{account.account.name}]`, or pass "
                                  f"`address_of({account.name})` if the address is enough")
             return None
+        if p.writable and account.is_self:
+            account.writable = True
         if p.writable and not account.writable:
             self.diag.error("SC0411", f"`{text}` changes `{account.name}`, which is read-only", node,
                             hint=f"declare the parameter as `{account.name}: {wanted}`")
@@ -1698,9 +1724,10 @@ class BodyChecker:
         account = self.accounts.get(node.id) if isinstance(node, ast.Name) else None
         if isinstance(node, ast.Name) and self.is_broken(node.id):
             return None
-        if account is None or account.is_self:
+        if account is None:
             self.diag.error("SC0418", f"`{role}` of {action} must be an account parameter", node)
             return None
+        self.use_self(account)
         if not self.check_open(account, node):
             return None
         if account.kind not in kinds:
@@ -1709,6 +1736,8 @@ class BodyChecker:
             self.diag.error("SC0418", f"`{role}` of {action} must be {wanted}, not a {type_name(account)}", node,
                             hint=hint)
             return None
+        if writable and account.is_self:
+            account.writable = True  # the method changes its account
         if writable and not account.writable:
             self.diag.error("SC0411", f"{action} changes `{account.name}`, which is read-only", node,
                             hint=f"declare the parameter as `{account.name}: Mut[{type_name(account)}]`")
@@ -1772,6 +1801,17 @@ class BodyChecker:
             return None
         return value
 
+    def hashed_value(self, node: ast.expr) -> ir.Expr | None:
+        """A part of a hash or of a signed message, whose bytes others must be
+        able to compute."""
+        value = self.typed_value(node, "an integer here")
+        if value is not None and isinstance(value.type, OptionType):
+            self.diag.error("SC0413", f"`{ast.unparse(node)}` can be None, so its bytes are not clear", node,
+                            hint="store it in a variable whose type has no `| None`, for example `known: u64 = maybe`; "
+                                 "None then aborts")
+            return None
+        return value
+
     def constant_seed(self, node: ast.expr) -> bytes | None:
         """The bytes of a constant in ``seeds()`` of an account class."""
         is_constant = isinstance(node, (ast.Constant, ast.Name)) or (
@@ -1815,6 +1855,10 @@ class BodyChecker:
         if amount is None or source is None or target is None:
             return None
         if isinstance(source, ir.AccountParam) and source.account is not None:
+            if source is target:
+                self.diag.error("SC0418", f"`{source.name}` cannot send lamports to itself", call,
+                                hint="source and target must be different accounts")
+                return None
             self.withdraws = True
             self.flow = self.flow.merge(Flow(withdrawn=source.name))
         else:
@@ -2005,6 +2049,10 @@ class BodyChecker:
             return None
         if read_only:
             return account, False, account is signer
+        if account.is_self:
+            self.diag.error("SC0418", "a method cannot say if the called program may change `self`", node,
+                            hint="write `readonly(self)`, or use a function that takes the account as a parameter")
+            return None
         return account, account.writable, account.kind is ir.AccountKind.SIGNER or account is signer
 
     def encoded_values(self, nodes: list[ast.expr], where: ast.AST) -> list[tuple[ir.Expr, bool]] | None:
@@ -2112,13 +2160,33 @@ class BodyChecker:
             return replace(typed, type=t)  # the length is checked when it is known
         if isinstance(typed, ir.BytesConst) and isinstance(t, ListType) and t.item == U8 and len(typed.value) <= t.max:
             return ir.BytesConst(typed.value, t, typed.span)
+        wider = self.with_more_room(typed, t)
+        # A variable stays shared with what it is stored in, so a copy must be asked for.
+        if wider is not None and (isinstance(typed, _FRESH) or not is_mutable(typed.type)):
+            return wider
         hint = None
-        if isinstance(t, IntType) and isinstance(typed.type, IntType):
+        if wider is not None:
+            hint = f"this would be the same list twice in Python; to copy it, write `{ast.unparse(node)}[:]`"
+        elif isinstance(t, IntType) and isinstance(typed.type, IntType):
             hint = f"convert explicitly: {t}({ast.unparse(node)})"
         elif t == BOOL:
             hint = condition_hint(typed.type, ast.unparse(node))
         self.diag.error("SC0305", f"expected {t}, found {typed.type}", node, hint=hint)
         return None
+
+    @staticmethod
+    def with_more_room(value: ir.Expr, t: ValueType) -> ir.Expr | None:
+        """Text or a list as a type with the same content and a larger
+        ``Max``. None if it might not fit."""
+        found = value.type
+        if isinstance(found, TextType) and isinstance(t, TextType) and found.max <= t.max:
+            return ir.Format([value], t, value.span)
+        if not isinstance(found, (ListType, ArrayType)) or not isinstance(t, ListType):
+            return None
+        size = found.max if isinstance(found, ListType) else found.count
+        if found.item != t.item or found.is_bytes != t.is_bytes or is_mutable(t.item) or size > t.max:
+            return None
+        return ir.Slice(value, ir.IntConst(0, U64, value.span), None, t, value.span)
 
     def plain(self, typed: Typed) -> Typed:
         """``T | None`` where a ``T`` is needed: None aborts."""
@@ -2218,6 +2286,10 @@ class BodyChecker:
             return None
         if self.fe.visible(node.id) and node.id in self.fe.constants:
             return replace(self.fe.constants[node.id], span=span)
+        if self.fe.visible(node.id) and node.id in self.fe.constant_lists:
+            return ir.ConstantList(node.id, self.fe.constant_lists[node.id].type, span)
+        if self.fe.visible(node.id) and node.id in self.fe.broken_constants:
+            return None  # already reported
         library_name = self.fe.resolve(node)
         if library_name in ADDRESSES:
             return ir.AddressConst(ADDRESSES[library_name], span)
@@ -2313,6 +2385,8 @@ class BodyChecker:
         if not isinstance(unwrapped.type, (ListType, ArrayType)):
             self.diag.error("SC0303", f"{unwrapped.type} has no items", node)
             return None
+        if isinstance(node.slice, ast.Slice):
+            return self.slice(unwrapped, unwrapped.type, node.slice, node)
         index = self.index_value(node.slice)
         if index is None:
             return None
@@ -2321,6 +2395,56 @@ class BodyChecker:
             self.diag.error("SC0306", f"index {index.value} is out of range for {unwrapped.type}", node.slice)
             return None
         return ir.Index(unwrapped, index, unwrapped.type.item, Span.of(node))
+
+    def slice(self, items: ir.Expr, t: ListType | ArrayType, bounds: ast.Slice, node: ast.Subscript) -> ir.Expr | None:
+        """``items[start:stop]``: a copy, cut like in Python."""
+        span = Span.of(node)
+        if bounds.step is not None or is_mutable(t.item):
+            self.diag.error("SC0102", "slices are only supported without a step, and not for items that can change", node,
+                            hint="use a loop over the indexes")
+            return None
+        found = [self.expr(bound) if bound is not None else None for bound in (bounds.lower, bounds.upper)]
+        if any(bound is not None and value is None for bound, value in zip((bounds.lower, bounds.upper), found)):
+            return None
+        constants = [v.value if isinstance(v, (Literal, ir.IntConst)) else None for v in found]
+        is_constant = all(v is None or c is not None for v, c in zip(found, constants))
+        if is_constant and isinstance(t, ArrayType):
+            start, stop, _ = slice(*constants).indices(t.count)
+            exact = ArrayType(t.item, max(stop - start, 0), t.is_bytes)
+            if exact.count == 0:
+                self.diag.error("SC0306", f"this slice of {t} is always empty", node)
+                return None
+            return ir.Slice(items, ir.IntConst(start, U64, span), None, exact, span)
+        checked = [self.index_value(bound, can_be_last=False) if bound is not None else None
+                   for bound in (bounds.lower, bounds.upper)]
+        if any(bound is not None and value is None for bound, value in zip((bounds.lower, bounds.upper), checked)):
+            return None
+        largest = t.max if isinstance(t, ListType) else t.count
+        if is_constant:
+            first, last, _ = slice(*constants).indices(largest)
+            largest = max(last - first, 1)
+        return ir.Slice(items, checked[0] or ir.IntConst(0, U64, span), checked[1], ListType(t.item, largest, t.is_bytes), span)
+
+    def from_bytes(self, t: IntType, node: ast.Call) -> ir.Expr | None:
+        """``u64.from_bytes(data, "little")``"""
+        bound = self.bind(node, f"{t}.from_bytes", ["bytes", "byteorder"])
+        if bound is None:
+            return None
+        order = bound["byteorder"]
+        if not isinstance(order, ast.Constant) or order.value not in ("little", "big"):
+            self.diag.error("SC0409", 'the byte order must be "little" or "big"', order)
+            return None
+        if t.signed:
+            self.diag.error("SC0409", f"from_bytes gives unsigned numbers, not {t}", node,
+                            hint=f"for example: u{t.bits}.from_bytes(...)")
+            return None
+        data = self.value(bound["bytes"])
+        if data is None:
+            return None
+        if not isinstance(data.type, (ListType, ArrayType)) or not data.type.is_bytes:
+            self.diag.error("SC0305", f"from_bytes needs bytes, not {data.type}", bound["bytes"])
+            return None
+        return ir.FromBytes(data, order.value == "big", t, Span.of(node))
 
     def index_value(self, node: ast.expr, can_be_last: bool = True) -> ir.Expr | None:
         """An index. A constant one can be negative and count from the end."""
@@ -2359,6 +2483,9 @@ class BodyChecker:
             return None
         if a.type == b.type:
             return a, b
+        wide_a, wide_b = self.with_more_room(a, b.type), self.with_more_room(b, a.type)
+        if wide_a is not None or wide_b is not None:
+            return (wide_a, b) if wide_a is not None else (a, wide_b or b)
         hint = None
         if isinstance(a.type, IntType) and isinstance(b.type, IntType):
             wide, narrow = (a.type, nb) if a.type.bits >= b.type.bits else (b.type, na)
@@ -2536,7 +2663,16 @@ class BodyChecker:
 
     def compare_none(self, left: ast.expr, right: ast.expr, negated: bool, node: ast.Compare) -> ir.Expr | None:
         if not (isinstance(right, ast.Constant) and right.value is None):
-            self.diag.error("SC0302", "`is` only compares with None", node, hint="use == to compare values")
+            # Each Enum variant is one object, so `is` and `==` are the same.
+            same = ast.copy_location(ast.Compare(left, [ast.NotEq() if negated else ast.Eq()], [right]), node)
+            same.suncoil_file = Span.of(node).file  # type: ignore[attr-defined]
+            compared = self.compare(same)
+            if compared is None:
+                return None
+            if isinstance(compared, ir.Compare) and isinstance(compared.left.type, EnumType):
+                return compared
+            self.diag.error("SC0302", "`is` only compares with None and Enum variants", node,
+                            hint="use == to compare values")
             return None
         value = self.value(left)
         if value is None:
@@ -2606,6 +2742,15 @@ class BodyChecker:
         name = self.fe.resolve(node.func)
         if name is not None:
             return self.library_call(name, node)
+        if isinstance(node.func, ast.Attribute) and node.func.attr == "from_bytes" \
+                and isinstance(node.func.value, ast.Name):
+            number = self.fe.resolve(node.func.value)
+            if number in INT_TYPES:
+                return self.from_bytes(INT_TYPES[number], node)
+            if node.func.value.id == "int":
+                self.diag.error("SC0102", "`int.from_bytes` has no fixed size", node,
+                                hint="use a sized type, for example `u64.from_bytes(data[:8], \"little\")`")
+                return None
         builtin = node.func.id if isinstance(node.func, ast.Name) else ""
         if not self.fe.visible(builtin):
             if builtin in ("min", "max", "abs"):
@@ -2613,10 +2758,13 @@ class BodyChecker:
             if builtin == "len":
                 return self.length(node)
             if builtin == "bytes":
+                size = node.args[0].value if len(node.args) == 1 and isinstance(node.args[0], ast.Constant) else None
+                if type(size) is int and 0 < size <= MAX_ZEROS and not node.keywords:
+                    return ir.BytesConst(bytes(size), ArrayType(U8, size, is_bytes=True), Span.of(node))
                 items = byte_items(node)
                 if items is None:
                     self.diag.error("SC0409", "bytes(...) takes a list of values", node,
-                                    hint="for example: bytes([1, 2]) or bytes([value])")
+                                    hint="for example: bytes([1, 2]), bytes([value]) or, for zeros, bytes(32)")
                     return None
                 return self.list_new(items, ArrayType(U8, len(items.elts), is_bytes=True))
         elif builtin in self.fe.structs:
@@ -2665,7 +2813,7 @@ class BodyChecker:
             checked = [a for a in args if a is not None]
             return ir.RuntimeCall(name, checked, result, span) if len(checked) == len(args) else None
         if name in HASHES:
-            hashed = [self.typed_value(a, "an integer here") for a in node.args]
+            hashed = [self.hashed_value(a) for a in node.args]
             values = [v for v in hashed if v is not None]
             if len(values) != len(hashed) or not self.check_buffer(values, node):
                 return None
@@ -2726,9 +2874,10 @@ class BodyChecker:
         if name == "data_size" and self.gives_instruction(arg):
             return self.instruction_info("data_size", arg, [], U64, node)
         account = self.accounts.get(arg.id) if isinstance(arg, ast.Name) else None
-        if account is None or account.is_self:
+        if account is None:
             self.diag.error("SC0418", f"{name}(...) takes one account parameter", arg)
             return None
+        self.use_self(account, needs_state=name != "address_of")
         if name == "address_of":
             return ir.KeyRef(account, Span.of(node))
         if not self.check_open(account, arg):
@@ -2870,7 +3019,7 @@ class BodyChecker:
             return None
         found = self.instruction(instruction)
         signer = self.expect(node.args[0], ADDRESS)
-        values = [self.typed_value(a, "an integer here") for a in node.args[1:]]
+        values = [self.hashed_value(a) for a in node.args[1:]]
         message = [v for v in values if v is not None]
         if found is None or signer is None or len(message) != len(values) or not self.check_buffer(message, node):
             return None
@@ -2879,6 +3028,10 @@ class BodyChecker:
     def instruction_calls(self, node: ast.Call, instruction: ast.expr) -> ir.Expr | None:
         """``instruction.calls(repay, pool=address_of(pool))``"""
         target = node.args[0] if len(node.args) == 1 else None
+        if isinstance(target, ast.Name) and self.lookup(target.id) is not None:
+            self.diag.error("SC0409", f"`{target.id}` is a variable here, not an instruction", target,
+                            hint="give the variable another name")
+            return None
         names = [k.arg for k in node.keywords if k.arg is not None]
         if not (isinstance(target, ast.Name) and target.id in self.fe.instruction_names and self.fe.visible(target.id)) \
                 or len(names) != len(node.keywords):

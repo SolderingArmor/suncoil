@@ -1,10 +1,11 @@
 """Test program: every kind of value and statement."""
 
+from copy import deepcopy
 from enum import Enum
 from typing import Annotated
 
 from suncoil import (
-    Address, Exactly, Init, Max, Mut, Payer, account, instruction, require, sha256, struct, u8, u16, u32, u64, i64,
+    Address, Exactly, Init, Max, Mut, Payer, account, emit, event, instruction, require, sha256, struct, u8, u16, u32, u64, i64,
     i128, u128, wrapping_add, wrapping_mul, wrapping_sub,
 )
 
@@ -251,3 +252,53 @@ def join(data: Mut[Data], text: Annotated[str, Max(20)], chunk: Annotated[bytes,
 
 def len_of(chunk: Annotated[bytes, Max(16)]) -> u8:
     return u8(len(chunk))
+
+
+Hash = Annotated[bytes, Exactly(32)]
+Row = Annotated[list[u8], Exactly(3)]
+CLOCK: Address = Address("SysvarC1ock11111111111111111111111111111111")
+ROWS: Annotated[list[Row], Exactly(3)] = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+ITEMS: Annotated[list[Item], Exactly(2)] = [Item("first", 1, None), Item("second", 2, CLOCK)]
+
+
+@event
+class Pieces:
+    part: Annotated[bytes, Max(20)]
+    end: Annotated[bytes, Max(20)]
+    start: Annotated[bytes, Exactly(4)]
+    empty: Hash
+    number: u64
+    is_paused: bool
+    is_other: bool
+
+
+@instruction
+def cut(blob: Annotated[bytes, Max(20)], digest: Hash, first: u64, last: u64, status: Status) -> None:
+    emit(Pieces(
+        part=blob[first:last], end=blob[2:], start=digest[-4:], empty=bytes(32),
+        number=u64.from_bytes(digest[:8], "big"), is_paused=status is Status.PAUSED, is_other=status is not Status.DONE,
+    ))
+
+
+@instruction
+def number(blob: Annotated[bytes, Max(20)], is_big: bool) -> u32:
+    return u32.from_bytes(blob, "big") if is_big else u32.from_bytes(blob, "little")
+
+
+@instruction
+def large_number(blob: Annotated[bytes, Max(20)]) -> u128:
+    return u128.from_bytes(blob, "little")
+
+
+@instruction
+def table(row: u64, column: u64) -> u8:
+    return ROWS[row][column]
+
+
+@instruction
+def rename(data: Mut[Data], index: u64, name: Annotated[str, Max(6)]) -> bool:
+    """Short text fits where longer text does; constant lists give copies."""
+    data.title = name
+    data.items = [deepcopy(ITEMS[index])]
+    data.items[0].votes += 1
+    return data.title == name and data.items[0].name != name

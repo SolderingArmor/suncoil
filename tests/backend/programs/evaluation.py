@@ -104,3 +104,17 @@ def list_with_itself(state: Mut[State]) -> None:
 def keywords_in_order(state: Mut[State]) -> None:
     state.pairs.append(Pair(a=state.next(), b=state.next()))
     state.pairs.append(Pair(b=7, a=state.next()))
+
+
+def three_from(state: Mut[State]) -> Annotated[list[u64], Exactly(3)]:
+    start = state.next() * 10
+    return [start, start + 1, start + 2]
+
+
+@instruction
+def slice_after_its_list(state: Mut[State]) -> None:
+    """The list, then the start, then the end."""
+    state.kept = three_from(state)[state.next():state.next() + 1]
+    state.lists[1] = [5, 6, 7]
+    state.n = 1
+    state.lists[0] = state.lists[state.next()][state.next() - 1:state.next()]

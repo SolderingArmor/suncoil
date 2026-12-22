@@ -1,5 +1,9 @@
 program language
 
+constant ROWS = [[1u8, 2u8, 3u8], [4u8, 5u8, 6u8], [7u8, 8u8, 9u8]]
+
+constant ITEMS = [Item(name='first', votes=1u32, voter=None), Item(name='second', votes=2u32, voter=Some(value=SysvarC1ock11111111111111111111111111111111))]
+
 enum Status: OPEN, PAUSED, DONE
 
 struct Item
@@ -19,6 +23,15 @@ struct Results
   between: bool
   member: bool
   hashed: bytes (exactly 32)
+
+event Pieces
+  part: bytes (at most 20)
+  end: bytes (at most 20)
+  start: bytes (exactly 4)
+  empty: bytes (exactly 32)
+  number: u64
+  is_paused: bool
+  is_other: bool
 
 account Data  # 480 bytes
   [0..8] discriminator
@@ -232,6 +245,41 @@ instruction join  # ce37026a71dc11a3
   Extend(items=data.blob, value=b'end')
   Extend(items=data.numbers, value=[1u64, 2u64])
   Extend(items=data.numbers, value=data.numbers)
+
+instruction cut  # fe566e0ae82625cf
+  arg blob: bytes (at most 20)
+  arg digest: bytes (exactly 32)
+  arg first: u64
+  arg last: u64
+  arg status: Status
+  emit Pieces(arg.blob[arg.first:arg.last], arg.blob[2u64:][0u64:], arg.digest[28u64:], b'\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00', u64.from_bytes(arg.digest[0u64:], big), (arg.status == Status.PAUSED), (arg.status != Status.DONE))
+
+instruction number  # eb63276c9f734adc
+  arg blob: bytes (at most 20)
+  arg is_big: bool
+  returns u32
+  return (u32.from_bytes(arg.blob, big) if arg.is_big else u32.from_bytes(arg.blob, little))
+
+instruction large_number  # 70afd53e373841a9
+  arg blob: bytes (at most 20)
+  returns u128
+  return u128.from_bytes(arg.blob, little)
+
+instruction table  # 4f8997302c25dc55
+  arg row: u64
+  arg column: u64
+  returns u8
+  return ROWS[arg.row][arg.column]
+
+instruction rename  # 623f819218aab92d
+  account data: Data [writable]
+  arg index: u64
+  arg name: str (at most 6 bytes)
+  returns bool
+  data.title = Format(parts=[arg.name])
+  data.items = [Copied(value=ITEMS[arg.index])]
+  data.items[0u64].votes = (data.items[0u64].votes + 1u32):u32
+  return ((data.title == Format(parts=[arg.name])) and (data.items[0u64].name != Format(parts=[arg.name])))
 
 errors
   6000: 'nothing there'

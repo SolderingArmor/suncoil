@@ -171,3 +171,45 @@ def test_text_bytes_and_lists_grow(program: Program, data: Keypair) -> None:
 def test_countdown(program: Program) -> None:
     assert program.countdown(start=2).returned == -3
     assert program.countdown(start=-9).returned == -9
+
+
+BLOB = bytes(range(10, 25))
+DIGEST = bytes(range(100, 132))
+
+
+@pytest.mark.parametrize(("first", "last"), [(0, 15), (3, 7), (7, 3), (14, 99), (50, 60), (2**64 - 1, 2**64 - 1), (4, 4)])
+def test_slices_are_cut_like_in_python(program: Program, first: int, last: int) -> None:
+    pieces = program.cut(blob=BLOB, digest=DIGEST, first=first, last=last, status="PAUSED").events[0]
+    assert (pieces.part, pieces.end) == (BLOB[first:last], BLOB[2:])
+    assert (pieces.start, pieces.empty) == (DIGEST[-4:], bytes(32))
+    assert pieces.number == int.from_bytes(DIGEST[:8], "big")
+    assert (pieces.is_paused, pieces.is_other) == (True, True)
+
+
+@pytest.mark.parametrize("blob", [b"", b"\x01", b"\x01\x02\x03", b"\xff\xff\xff\xff", b"\x00\x00\x00\x00\x07", bytes(20)])
+def test_numbers_from_bytes(program: Program, blob: bytes) -> None:
+    for is_big in (True, False):
+        value = int.from_bytes(blob, "big" if is_big else "little")
+        if value < 2**32:
+            assert program.number(blob=blob, is_big=is_big).returned == value
+        else:
+            with fails(4102, "does not fit"):
+                program.number(blob=blob, is_big=is_big)
+
+
+def test_large_numbers_from_bytes(program: Program) -> None:
+    assert program.large_number(blob=b"\xff" * 16 + bytes(4)).returned == 2**128 - 1
+    for blob in (bytes(16) + b"\x01", b"\xff" * 20):
+        with fails(4102, "does not fit"):
+            program.large_number(blob=blob)
+
+
+def test_constant_lists(program: Program, data: Keypair) -> None:
+    assert [program.table(row=r, column=c).returned for r in range(3) for c in range(3)] == list(range(1, 10))
+    with fails(5900, "index is out of range"):
+        program.table(row=3, column=0)
+    for index, (name, votes) in enumerate([("first", 2), ("second", 3)]):
+        assert program.rename(data=data, index=index, name="new").returned is True
+        item = program.Data.at(data)["items"][0]
+        voter = "SysvarC1ock11111111111111111111111111111111" if index else None
+        assert (item.name, item.votes, item.voter and str(item.voter)) == (name, votes, voter)

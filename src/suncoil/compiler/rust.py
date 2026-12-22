@@ -34,7 +34,8 @@ from pathlib import Path
 from .. import base58
 from . import ir
 from .rustbody import (
-    KIND_CHECKS, BodyWriter, Constants, SourceLines, data_type, function_name, load, pda_check, program_view, store, view,
+    KIND_CHECKS, BodyWriter, ConstantWriter, Constants, SourceLines, data_type, function_name, load, pda_check,
+    program_view, store, view,
 )
 from .rustnames import byte_array, byte_string, crate_name, ident, rust_type, string
 from .types import AddressType, StructType
@@ -151,6 +152,11 @@ class _Generator:
             "rt::pinocchio::no_allocator!();",
             "rt::pinocchio::nostd_panic_handler!();",
         ]
+        for name, constant in self.p.constant_lists.items():
+            # Written first, because it can use addresses.
+            text = ConstantWriter(self.source, self.constants, [], is_instruction=False).expr(constant)
+            head += ["", "#[allow(non_upper_case_globals)]",
+                     f"static LIST_{name}: {rust_type(constant.type)} = {text};"]
         for value, name in self.constants.names.items():
             head += ["", f"/// `{base58.encode(value)}`",
                      f"const {name}: Address = Address::new_from_array({byte_array(value)});"]
@@ -252,6 +258,7 @@ class _Generator:
     def function(self, f: ir.Function) -> None:
         params = ["program_id: &Address"]
         if f.self_ is not None:
+            params += ["mut a_self: AccountView"] if f.uses_self_account else []
             params.append(f"d_self: &mut {data_type(f.self_)}")
         loaded: list[ir.AccountParam] = []
         for p in f.params:

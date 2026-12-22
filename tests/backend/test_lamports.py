@@ -29,6 +29,16 @@ def test_deposit_and_withdraw(chain: LocalChain, bank: Program, alice: Keypair) 
     assert bank.Vault.get(owner=alice).deposited == 0
 
 
+def test_a_method_sends_lamports(chain: LocalChain, bank: Program, alice: Keypair) -> None:
+    bank.open(owner=alice, amount=sol(2))
+    before = chain.balance(alice)
+    bank.send(owner=alice, amount=sol(1))
+    assert chain.balance(alice) == before + sol(1)
+    assert bank.Vault.get(owner=alice).deposited == sol(1)
+    with fails(None, "arithmetic overflow"):
+        bank.send(owner=alice, amount=sol(1) + 1)
+
+
 def test_withdraw_too_much(bank: Program, alice: Keypair) -> None:
     bank.open(owner=alice, amount=5)
     with fails(None, "arithmetic overflow"):

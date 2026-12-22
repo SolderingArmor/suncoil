@@ -246,6 +246,7 @@ class Function:
     native: str | None = None
     programs: list[AccountKind] = field(default_factory=list)  # programs it calls, passed by the caller
     returns_fresh: bool = True  # False: it returns a value that is also stored elsewhere
+    uses_self_account: bool = False  # it also gets the account of ``self``, not only its data
     returned: list[Origin] = field(default_factory=list)  # where, by the names of its parameters
 
     @property
@@ -270,6 +271,7 @@ class Program:
     functions: list[Function] = field(default_factory=list)
     sources: dict[str, str] = field(default_factory=dict)  # file name -> Python source
     native: dict[str, str] = field(default_factory=dict)  # module name -> Rust source
+    constant_lists: dict[str, Expr] = field(default_factory=dict)
 
 
 # ---- Expressions -----------------------------------------------------------
@@ -395,6 +397,36 @@ class StructNew:
 class ListNew:
     type: ListType | ArrayType
     items: list[Expr]
+    span: Span
+
+
+@dataclass
+class ConstantList:
+    """The name of a constant list."""
+
+    name: str
+    type: ValueType
+    span: Span
+
+
+@dataclass
+class Slice:
+    """``items[start:stop]``. An ``ArrayType`` is cut at constant places."""
+
+    value: Expr
+    start: Expr
+    stop: Expr | None
+    type: ListType | ArrayType
+    span: Span
+
+
+@dataclass
+class FromBytes:
+    """``u64.from_bytes(data, "little")``"""
+
+    data: Expr
+    is_big: bool
+    type: IntType
     span: Span
 
 
@@ -717,7 +749,7 @@ class IfExpr:
 
 Expr = (
     IntConst | BoolConst | AddressConst | EnumConst | TextConst | Format | BytesConst | NoneConst
-    | Local | Arg | FieldRef | StructField | Index | StructNew | ListNew | Copied | Some | Unwrap | IsNone
+    | Local | Arg | FieldRef | StructField | Index | StructNew | ListNew | ConstantList | Slice | FromBytes | Copied | Some | Unwrap | IsNone
     | Length | Contains | Pop | Position | KeyRef | AccountInfo | TokenField | ReadData | TransactionInfo | InstructionCalls
     | InstructionVerifies | RuntimeCall | ReturnedValue
     | Hash | FindAddress | Call | IntCall | BinOp | Neg | Invert | Compare | BoolOp | Not | Convert | IfExpr

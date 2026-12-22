@@ -193,6 +193,10 @@ def bid(bidder: Signer, auction: Mut[Auction], amount: u64) -> None:
 - Text, bytes and lists grow with `+=`. Lists have `append`, `insert`,
   `extend`, `pop`, `remove`, `index` and `clear`, and `del items[0]`.
   `items[-1]` is the last one.
+- Lists and bytes can be cut like in Python: `items[1:3]`, `items[-2:]`. A
+  slice is a copy, also `items[:]`.
+- `u64.from_bytes(data[:8], "little")` makes a number of bytes, and `bytes(32)`
+  is 32 zeros.
 - `f"Cat #{number}"` is text, for `print` and as a value.
 - Storing a list or struct copies it, as the account keeps its own data. If
   Python would see a difference, `suncoil check` reports it. For example,
@@ -200,10 +204,37 @@ def bid(bidder: Signer, auction: Mut[Auction], amount: u64) -> None:
   `best.size`; here it is an error to read it.
 - If you want two separate values, say so: with `from copy import deepcopy`,
   `book.last = deepcopy(book.bids[0])`.
+- Shorter text and lists fit where longer ones do; for a list in a variable,
+  write `book.items = few[:]`.
+- A value that can be None must get a type without None before it goes into a
+  hash or a signed message: `known: u64 = maybe`.
 - Addresses, text and bytes can be compared with `<`, for example to pass the
   two tokens of a pool in one fixed order.
 - `for bid in auction.bids` gives copies. To change an item, use its index:
   `for i, bid in enumerate(auction.bids)`, then `auction.bids[i].amount = 5`.
+
+A name for a type, and a list that never changes:
+
+```python
+from typing import Annotated
+
+from suncoil import Exactly, Max, Signer, instruction, u8, u64
+
+Hash = Annotated[bytes, Exactly(32)]
+Name = Annotated[str, Max(8)]
+NAMES: Annotated[list[Name], Exactly(3)] = ["stone", "paper", "scissors"]
+WINS: Annotated[list[Annotated[list[bool], Exactly(3)]], Exactly(3)] = [
+    [False, False, True],
+    [True, False, False],
+    [False, True, False],
+]
+
+
+@instruction
+def compare(player: Signer, mine: u64, other: u64, salt: Hash) -> bool:
+    print(f"{NAMES[mine]} against {NAMES[other]}")
+    return WINS[mine][other]
+```
 
 ## SOL
 
@@ -220,6 +251,9 @@ class Jar:
     def seeds(self) -> tuple[Seed, ...]:
         return ("jar", self.owner)
 
+    def pay(self, target: Mut[Wallet], amount: u64) -> None:
+        transfer_lamports(self, target, amount)
+
 
 @instruction
 def tip(guest: Mut[Signer], jar: Mut[Jar], amount: u64) -> None:
@@ -229,7 +263,7 @@ def tip(guest: Mut[Signer], jar: Mut[Jar], amount: u64) -> None:
 @instruction
 def take(owner: Mut[Signer], jar: Mut[Jar], amount: u64) -> None:
     assert jar.owner == owner.key, "not your jar"
-    transfer_lamports(jar, owner, amount)
+    jar.pay(owner, amount)
 
 
 @instruction
@@ -245,7 +279,8 @@ def pay_from_pot(player: Signer, pot: Mut[Wallet], winner: Mut[Wallet], amount: 
 ```
 
 An account always keeps the lamports that Solana requires for its size. A PDA
-without data, like `pot`, is given by its seeds.
+without data, like `pot`, is given by its seeds. In a method, `self` is also
+the account.
 
 ## Tokens
 

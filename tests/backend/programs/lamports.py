@@ -15,6 +15,12 @@ class Vault:
     def seeds(self) -> tuple[Seed, ...]:
         return ("vault", self.owner)
 
+    def send(self, target: Mut[Wallet], amount: u64) -> None:
+        """A method can also use the account that it belongs to."""
+        print(f"from {address_of(self)}")
+        self.deposited -= amount
+        transfer_lamports(self, target, amount)
+
 
 def pay(source: Mut[Vault], target: Mut[Wallet], amount: u64) -> None:
     source.deposited -= amount
@@ -95,3 +101,9 @@ def share(source: Mut[Signer], amount: u64, targets: list[Mut[AnyAccount]]) -> N
         transfer_lamports(source, target, each)
     first = targets[0]
     transfer_lamports(source, first, amount % len(targets))
+
+
+@instruction
+def send(owner: Mut[Signer], vault: Mut[Vault], amount: u64) -> None:
+    require(vault.owner == owner.key, "not your vault")
+    vault.send(owner, amount)

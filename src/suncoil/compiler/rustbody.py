@@ -19,7 +19,7 @@ from typing import Any
 from . import ir
 from .diagnostics import Span
 from .rustnames import byte_string, comment, ident, integer, native_ident, rust_type, string
-from .types import AddressType, ListType
+from .types import AddressType, ArrayType, ListType
 
 _CHECKED = {
     ir.BinOpKind.ADD: "py_add", ir.BinOpKind.SUB: "py_sub", ir.BinOpKind.MUL: "py_mul",
@@ -454,6 +454,8 @@ class BodyWriter:
                 return f"l_{e.name}", False
             case ir.Arg():
                 return f"arg_{e.param.name}", False
+            case ir.ConstantList():
+                return f"LIST_{e.name}", False
             case ir.FieldRef():
                 return f"d_{e.account.name}.{ident(e.field.name)}", False
             case ir.StructField():
@@ -484,6 +486,23 @@ class BodyWriter:
         if isinstance(e, ir.IntConst) and e.value < 0:
             return f"rt::FromEnd({-e.value})"
         return self.bare(e)
+
+    def slice(self, e: ir.Slice) -> str:
+        item = rust_type(e.type.item)
+        if isinstance(e.type, ArrayType):
+            items = f"{postfix(self.place(e.value)[0])}.as_slice()"
+            return f"rt::slice_exactly::<{item}, {e.type.count}>({items}, {self.bare(e.start)})"
+        # Python's order is: list, start, stop. A stored list is borrowed at the
+        # end, because the bounds may read or change its account.
+        lines: list[str] = []
+        if is_variable(ir.root(e.value)):
+            items = postfix(self.place(self.pinned(e.value, lines))[0])
+        else:
+            lines.append(f"let items = {self.bare(e.value)};")
+            items = "items"
+        lines.append(f"let start = {self.bare(e.start)};")
+        lines.append(f"let stop = {self.bare(e.stop) if e.stop is not None else 'u64::MAX'};")
+        return f"{{ {' '.join(lines)} rt::slice::<{item}, {e.type.max}>({items}.as_slice(), start, stop) }}"
 
     def pop(self, e: ir.Pop) -> str:
         lines: list[str] = []
@@ -517,7 +536,7 @@ class BodyWriter:
                 return f"*{byte_string(e.value)}"
             case ir.NoneConst():
                 return "None"
-            case ir.Local() | ir.Arg() | ir.FieldRef() | ir.StructField() | ir.Index():
+            case ir.Local() | ir.Arg() | ir.FieldRef() | ir.StructField() | ir.Index() | ir.ConstantList():
                 text, is_ref = self.place(e)
                 return f"*{text}" if is_ref else text
             case ir.StructNew():
@@ -528,6 +547,11 @@ class BodyWriter:
                 if isinstance(e.type, ListType):
                     return f"rt::List::<{rust_type(e.type.item)}, {e.type.max}>::of(&[{items}])"
                 return f"[{items}]"
+            case ir.Slice():
+                return self.slice(e)
+            case ir.FromBytes():
+                data = postfix(self.place(e.data)[0])
+                return f"rt::from_bytes::<{e.type.name}>({data}.as_slice(), {_bool(e.is_big)}){at(e.span)}"
             case ir.Copied():
                 return self.expr(e.value)
             case ir.Some():
@@ -648,6 +672,7 @@ class BodyWriter:
         lets: list[str] = []
         args = ["program_id"]
         if e.receiver is not None:
+            args += [f"a_{e.receiver.name}"] if f.uses_self_account else []
             args.append(f"&mut *d_{e.receiver.name}")
         for i, a in enumerate(e.args):
             if isinstance(a, ir.AccountParam):
@@ -732,6 +757,17 @@ def at(span: Span, detail: str = "") -> str:
     return f".at({string(place_name(span) + (', ' + detail if detail else ''))})?"
 
 
+class ConstantWriter(BodyWriter):
+    """Writes the values of constant lists, which Rust computes when it compiles."""
+
+    def expr(self, e: ir.Expr) -> str:
+        if isinstance(e, ir.TextConst):
+            return f"rt::Text::<{e.type.max}>::constant({string(e.value)})"
+        if isinstance(e, ir.BytesConst) and isinstance(e.type, ListType):
+            return f"rt::List::<u8, {e.type.max}>::of_bytes({byte_string(e.value)})"
+        return super().expr(e)
+
+
 def children(e: object) -> Iterator[ir.Expr]:
     """The direct parts of an expression."""
     for f in dataclasses.fields(e):  # type: ignore[arg-type]  # every IR node is a dataclass
@@ -760,7 +796,7 @@ def has_indexes(e: ir.Expr) -> bool:
 
 
 def is_variable(e: ir.Expr) -> bool:
-    return isinstance(e, (ir.Local, ir.Arg, ir.FieldRef))
+    return isinstance(e, (ir.Local, ir.Arg, ir.FieldRef, ir.ConstantList))
 
 
 def is_place(e: ir.Expr) -> bool:
