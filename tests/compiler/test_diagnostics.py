@@ -93,10 +93,10 @@ BODY_CASES = [
     ("x = amount.name", "SC0303", "has no attribute `name`"),
     ("x = counter", "SC0412", "account `counter` cannot be used as a value"),
     ("x = authority", "SC0412", "account `authority` cannot be used as a value"),
-    ("while amount > 0:\n    pass\nelse:\n    pass", "SC0102", "`else` after a loop"),
+    ("while amount > 0:\n    pass\nelse:\n    pass", None, None),
     ("for i in amount:\n    pass", "SC0305", "cannot loop over u64"),
-    ("for i in range(1, 2, 3):\n    pass", "SC0102", "only `range(stop)`"),
-    ("for a, b in counter.items:\n    pass", "SC0102", "needs one variable"),
+    ("for i in range(1, 2, amount):\n    pass", "SC0102", "the step of a range must be a constant"),
+    ("for a, b in counter.items:\n    pass", "SC0305", "cannot unpack u64 into 2 names"),
     ("break", "SC0101", "outside a loop"),
     ("try:\n    pass\nexcept Exception:\n    pass", "SC0102", "is not supported"),
     ("raise ValueError", "SC0409", "raise takes an exception of Python with a message"),
@@ -107,14 +107,14 @@ BODY_CASES = [
     ("raise ValueError('')", "SC0409", "cannot be empty"),
     ("raise ValueError('x') from None", "SC0409", "raise takes an exception"),
     ("raise ValueError('x')", None, None),
-    ("a, b = 1, 2", "SC0101", "only single assignments"),
+    ("a, b = amount, 1, 2", "SC0306", "3 values for 2 names"),
     ("amount + 1", "SC0101", "has no effect"),
     ("x = len(amount)", "SC0305", "u64 has no length"),
-    ("x = sorted(counter.items)", "SC0102", "calling `sorted` is not supported"),
+    ("x = sorted(amount)", "SC0305", "sorted(...) needs a list"),
     ("x = u8(counter.authority)", "SC0305", "cannot convert Address to u8"),
     ("x = u8(300)", "SC0306", "300 does not fit in u8"),
     ("x = u8(1, 2)", "SC0409", "exactly one argument"),
-    ("if amount > 0:\n    t = amount\ncounter.count = t", "SC0201", "`t` is not defined"),
+    ("if amount > 0:\n    t = amount\ncounter.count = t", "SC0201", "`t` may not exist here"),
     ("x: u64 = 1\nx: u64 = 2", "SC0203", "`x` is already defined"),
     ("x = amount\nx = counter.small", "SC0305", "expected u64, found u8"),
     ("counter.count = None", "SC0305", "None is only possible"),
@@ -126,7 +126,7 @@ BODY_CASES = [
     ("counter.items[i64(1)] = 1", "SC0305", "an index must be an unsigned integer"),
     ("x = counter.items[::2]", "SC0102", "slices are only supported without a step"),
     ("x = amount[0]", "SC0303", "has no items"),
-    ("counter.items.sort()", "SC0102", "is not supported"),
+    ("counter.items.sort(key=amount)", "SC0409", "takes only `reverse=True`"),
     ("items = counter.items\nitems.append(1)", "SC0411", "is a copy"),
     ("x = Address('nope')", "SC0306", "not a Solana address"),
     ("print(counter)", "SC0412", "cannot be used as a value"),
@@ -210,7 +210,6 @@ MODULE_CASES = [
     ("class E(Enum):\n    pass\n", "SC0404", "between 1 and 256 variants"),
     ("@struct\nclass E(Enum):\n    A = 0\n", "SC0402", "takes no decorator"),
     ("@struct\nclass S:\n    s: S\n", "SC0404", "cannot contain itself"),
-    ("@struct\nclass S:\n    x: u8\n    def f(self) -> None:\n        pass\n", "SC0101", "only account classes"),
     ("@struct\nclass S:\n    x: Annotated[bytes, Max(3000)]\n", "SC0404", "at most 2000"),
     ("@account\nclass S:\n    x: Annotated[bytes, Max(20000)]\n", "SC0404", "at most 10232"),
     ("@account\nclass A:\n    x: Annotated[str, Exactly(3)]\n", "SC0301", "not an exact one"),
@@ -537,6 +536,99 @@ def test_memory_of_optional_values() -> None:
     assert "bytes of memory" in d.message
 
 
+IDIOM_CASES = [
+    ("a, *b = counter.items", "SC0102", "`*name` is not supported"),
+    ("a = b = amount", None, ""),
+    ("a, b = amount", "SC0305", "cannot unpack u64 into 2 names"),
+    ("for a, b in zip(counter.items):\n    pass", "SC0102", "zip needs one variable for each"),
+    ("for a, b in zip(counter.items, counter.grid):\n    counter.items.append(a)", "SC0420", "changes inside a loop"),
+    ("for a, b in zip(counter.items, counter.grid):\n    counter.items = [a]", "SC0420", "changes inside a loop"),
+    ("for i in range(0, amount, 0):\n    pass", "SC0102", "the step of a range must be a constant"),
+    ("for i in range():\n    pass", "SC0409", "range(...) takes one to three integers"),
+    ("for i in reversed(range(0, 9, 2)):\n    pass", "SC0102", "ranges that have no step"),
+    ("for i in reversed(counter.items, 1):\n    pass", "SC0409", "reversed(...) takes one list"),
+    ("for i in ():\n    pass", "SC0305", "there is nothing in this list"),
+    ("x = sum(counter.items, 5)", "SC0409", "sum(...) takes one list"),
+    ("x = sum(counter.title)", "SC0305", "cannot loop over str"),
+    ("x = min(k > 1 for k in counter.items)", "SC0305", "`min` needs integers, not bool"),
+    ("x = min(counter.items, default=max(amount, 1))", "SC0409", "`default` must be a simple value"),
+    ("x = any(a > b for a in counter.items for b in counter.items)", "SC0102", "`any` works with one `for`"),
+    ("x = all(k for k in counter.items)", "SC0305", "expected bool, found u64"),
+    ("x = counter.items.count(max(amount, 1))", None, ""),
+    ("x = [k for k in counter.items]", "SC0307", "cannot infer the type of"),
+    ("x: Annotated[list[u64], Exactly(3)] = [k for k in counter.items]", "SC0305", "a comprehension cannot give"),
+    ("counter.items = counter.items + [amount]", None, ""),
+    ("x = counter.items + b'a'", "SC0302", "cannot combine"),
+    ("counter.items[0:2] = [1, 2]", "SC0411", "cannot be assigned"),
+    ("if counter.items and not counter.title:\n    pass", None, ""),
+    ("x: bool = counter.items", "SC0305", "expected bool"),
+    ("x = (amount, amount)", "SC0102", "is not supported"),
+    ("x = {1: 2}", "SC0102", "is not supported"),
+    ("x = int(amount)", "SC0102", "calling `int` is not supported"),
+    ("x = pow(amount, 2, 7)", "SC0409", "`pow` takes 2 arguments"),
+    ("x = str(counter.items)", "SC0305", "str(...) does not work with"),
+    ("x = amount.to_bytes(amount, 'little')", "SC0409", "to_bytes takes a constant length"),
+    ("x = i64(amount).to_bytes(8, 'little')", "SC0305", "to_bytes needs an unsigned integer"),
+    ("x = amount.encode()", "SC0303", "u64 has no `encode`"),
+    ("x = counter.title.startswith(b'a')", "SC0305", "expected text"),
+    ("x = counter.title.upper()", "SC0102", "is not supported"),
+    ("counter.title.sort()", "SC0303", "has no `sort`"),
+    ("print(f'{amount:>5}')", "SC0102", "format options are not supported"),
+    ("match amount:\n    case [1, 2]:\n        pass", "SC0102", "the pattern `[1, 2]` is not supported"),
+    ("match amount:\n" + "".join(f"    case {i}:\n        pass\n" for i in range(61)), "SC0101", "at most 60 cases"),
+    ("match missing:\n    case 1:\n        pass", "SC0201", "`missing` is not defined"),
+    ("if amount > 5:\n    fee = amount\nprint(fee)", "SC0201", "`fee` may not exist here"),
+    ("if amount > 5:\n    fee = amount\nelse:\n    fee = 1\nprint(fee)", None, ""),
+    ("if amount > 5:\n    fee = amount\nelse:\n    fee = True\nprint(fee)", "SC0201", "has a different type in each branch: u64 and bool"),
+    ("with amount:\n    pass", "SC0102", "`with` is not supported"),
+]
+
+
+@pytest.mark.parametrize("body, code, fragment", IDIOM_CASES, ids=[c[0].split("\n")[0] for c in IDIOM_CASES])
+def test_idioms(body: str, code: str | None, fragment: str) -> None:
+    if code is None:
+        compile_source(body_source(body))
+        return
+    d = one(body_errors(body))
+    assert d.code == code, d.message
+    assert fragment in d.message
+
+
+DEFINITION_CASES = [
+    ("def f(x: u64 = 1, y: u64 = 2) -> u64:\n    return x + y\n", None, ""),
+    ("def f(x: u64, y: Annotated[list[u64], Max(2)] = []) -> u64:\n    return x\n", "SC0404", "must be a constant"),
+    ("def f(x: u64 = missing) -> u64:\n    return x\n", "SC0201", "`missing` is not defined"),
+    ("def f(x: Signer = 1) -> None:\n    pass\n", "SC0405", "an account cannot have a default value"),
+    ("@instruction\ndef f(x: u64 = 1) -> None:\n    pass\n", "SC0405", "parameters of an instruction cannot have default"),
+    ("@instruction\ndef f() -> tuple[u64, u64]:\n    return 1, 2\n", "SC0301", "an instruction cannot return a tuple"),
+    ("def f() -> tuple[u64, u64]:\n    return 1, 2, 3\n", "SC0306", "3 values do not fit tuple[u64, u64]"),
+    ("def f() -> tuple[u64, u64]:\n    return 1, 2\ndef g() -> u64:\n    t = f()\n    return t[2]\n", "SC0306", "must be a number in it"),
+    ("@struct\nclass P:\n    a: u64\n    def twice(self) -> u64:\n        return self.a * 2\n", None, ""),
+    ("@struct\nclass P:\n    a: u64\n    def a(self) -> u64:\n        return 1\n", "SC0203", "defined more than once"),
+    ("@struct\nclass P:\n    a: u64\n    def set(self) -> None:\n        self.a = 1\n", "SC0411", "cannot be changed"),
+    ("@struct\nclass P:\n    a: u64\n    def __eq__(self) -> bool:\n        return True\n", "SC0405", "special method"),
+    ("@struct\nclass P:\n    a: u64\n    def b(self) -> u64:\n        return self.b()\n", "SC0419", "calls itself"),
+    ("@struct\nclass P:\n    a: u64 = 1\n    b: u64\n", "SC0404", "needs a default value"),
+    ("@event\nclass P:\n    a: u64\n    def b(self) -> u64:\n        return 1\n", "SC0101", "an event cannot have methods"),
+    ("class Color(Enum):\n    RED = 0\n    BLUE = 1\nX: Color = Color(2)\n", "SC0306", "no variant with the value 2"),
+    ("class Color(Enum):\n    RED = 0\n    BLUE = 1\ndef f(c: Color) -> u64:\n    match c:\n        case Color.RED:\n"
+     "            return 1\n        case Color.BLUE:\n            return 2\n", None, ""),
+    ("class Color(Enum):\n    RED = 0\n    BLUE = 1\ndef f(c: Color) -> u64:\n    match c:\n        case Color.RED:\n"
+     "            return 1\n", "SC0416", "must return a u64 on every path"),
+]
+
+
+@pytest.mark.parametrize("src, code, fragment", DEFINITION_CASES)
+def test_definitions(src: str, code: str | None, fragment: str) -> None:
+    src = HEADER + src + "@instruction\ndef noop() -> None:\n    pass\n"
+    if code is None:
+        compile_source(src)
+        return
+    d = one(errors(src))
+    assert d.code == code, d.message
+    assert fragment in d.message
+
+
 LIST_CASES = [
     ("counter.count += 1 if amount > 5 else 2", None, ""),
     ("counter.small -= 1 if amount > 5 else 300", "SC0306", "300 does not fit in u8"),
@@ -553,7 +645,7 @@ LIST_CASES = [
     ("del counter", "SC0102", "`del` removes one item of a list"),
     ("x = counter.grid[-3]", "SC0306", "index -3 is out of range"),
     ("x = counter.blob.index(1)", "SC0303", "has no `index`"),
-    ("for i, x in counter.items:\n    pass", "SC0102", "a `for` loop needs one variable"),
+    ("for i, x in counter.items:\n    pass", "SC0305", "cannot unpack u64"),
     ("for x in enumerate(counter.items):\n    pass", "SC0102", "enumerate needs two variables"),
     ("for x, x in enumerate(counter.items):\n    pass", "SC0203", "`x` is already defined"),
     ("x = mul_div(amount, 5)", "SC0409", "`mul_div` is missing `divisor`"),

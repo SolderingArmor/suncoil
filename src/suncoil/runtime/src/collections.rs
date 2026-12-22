@@ -34,6 +34,125 @@ pub fn from_bytes<T: TryFrom<u128>>(data: &[u8], is_big: bool) -> Result<T, Prog
     T::try_from(value).map_err(|_| err(code::INVALID_NUMERIC_CONVERSION))
 }
 
+/// `number.to_bytes(N, "little")`, or `"big"`.
+#[inline(always)]
+pub fn to_bytes<const N: usize>(number: u128, is_big: bool) -> Result<[u8; N], ProgramError> {
+    let mut bytes = [0; N];
+    let mut rest = number;
+    for i in 0..N {
+        bytes[if is_big { N - 1 - i } else { i }] = rest as u8;
+        rest >>= 8;
+    }
+    if rest != 0 {
+        return Err(err(code::INVALID_NUMERIC_CONVERSION));
+    }
+    Ok(bytes)
+}
+
+/// `Color(number)`
+#[inline(always)]
+pub fn variant<T: Value>(number: u8) -> Result<T, ProgramError> {
+    T::read(&mut Reader::new(&[number])).ok_or(err(code::INVALID_NUMERIC_CONVERSION))
+}
+
+/// `range(start, stop, -step)`
+#[inline(always)]
+pub fn count_down<T: PartialOrd + Copy>(start: T, stop: T, step: usize) -> impl Iterator<Item = T>
+where
+    core::ops::RangeInclusive<T>: DoubleEndedIterator<Item = T>,
+{
+    (stop..=start).rev().step_by(step).take_while(move |number| *number > stop)
+}
+
+/// The item before `position`, in `reversed(items)`.
+#[inline(always)]
+pub fn before<T>(items: &[T], position: usize) -> Option<&T> {
+    items.get(position.wrapping_sub(1))
+}
+
+/// The result of `min(...)` or `max(...)` of a list, which fails without items.
+#[inline(always)]
+pub fn not_empty<T>(value: Option<T>) -> Result<T, ProgramError> {
+    value.ok_or(err(code::LIST_IS_EMPTY))
+}
+
+/// `items.sort()`: a heap sort, which is short and needs no memory. Items that
+/// are equal are the same, so their order does not matter.
+pub fn sort<T: PartialOrd + Copy>(items: &mut [T], is_descending: bool) {
+    let mut end = items.len();
+    let mut start = end / 2;
+    while end > 1 {
+        if start > 0 {
+            start -= 1; // build the heap
+        } else {
+            end -= 1; // the first item is the last one in order
+            items.swap(0, end);
+        }
+        sift(&mut items[..end], start, is_descending);
+    }
+}
+
+/// Moves the item at `parent` down to its place in the heap.
+#[inline(always)]
+fn sift<T: PartialOrd + Copy>(heap: &mut [T], mut parent: usize, is_descending: bool) {
+    let comes_after = |a: &T, b: &T| if is_descending { a < b } else { a > b };
+    loop {
+        let mut child = 2 * parent + 1;
+        if child >= heap.len() {
+            return;
+        }
+        if child + 1 < heap.len() && comes_after(&heap[child + 1], &heap[child]) {
+            child += 1;
+        }
+        if !comes_after(&heap[child], &heap[parent]) {
+            return;
+        }
+        heap.swap(child, parent);
+        parent = child;
+    }
+}
+
+/// `text.startswith(prefix)`
+#[inline(always)]
+pub fn startswith(content: &[u8], prefix: &[u8]) -> bool {
+    content.starts_with(prefix)
+}
+
+/// `text.endswith(suffix)`
+#[inline(always)]
+pub fn endswith(content: &[u8], suffix: &[u8]) -> bool {
+    content.ends_with(suffix)
+}
+
+/// `part in text`. The empty text is in every text.
+#[inline(always)]
+pub fn contains(content: &[u8], part: &[u8]) -> bool {
+    part.is_empty() || content.windows(part.len()).any(|window| window == part)
+}
+
+/// `text.encode()`
+#[inline(always)]
+pub fn encode<const N: usize>(text: &[u8]) -> List<u8, N> {
+    List::of(text)
+}
+
+/// `data.decode()`
+#[inline(always)]
+pub fn decode<const N: usize>(data: &[u8]) -> Result<Text<N>, ProgramError> {
+    core::str::from_utf8(data).map(Text::of).map_err(|_| err(code::INVALID_TEXT))
+}
+
+/// `data.hex()`, with room for `N` digits.
+#[inline(always)]
+pub fn hex<const N: usize>(data: &[u8]) -> Text<N> {
+    let mut text = Text::ZERO;
+    for (i, digit) in data.iter().flat_map(|byte| [byte >> 4, byte & 15]).enumerate() {
+        text.0.items[i] = b"0123456789abcdef"[digit as usize];
+        text.0.length += 1;
+    }
+    text
+}
+
 /// `Annotated[list[T], Max(N)]`. Slots after `length` stay `T::ZERO`.
 #[derive(Clone, Copy)]
 pub struct List<T, const N: usize> {
@@ -250,6 +369,12 @@ index!(u8, u16, u32, u64, u128, usize);
 #[inline(always)]
 pub fn position<T: PartialEq>(items: &[T], item: &T) -> Result<u64, ProgramError> {
     items.iter().position(|other| other == item).map(|index| index as u64).ok_or(err(code::NOT_IN_LIST))
+}
+
+/// `items.count(item)`
+#[inline(always)]
+pub fn count<T: PartialEq>(items: &[T], item: &T) -> u64 {
+    items.iter().filter(|other| *other == item).count() as u64
 }
 
 /// `items[index]`

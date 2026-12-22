@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 import reference
 
-from suncoil.client import LocalChain, TransactionFailed, sol, transfer
+from suncoil.client import Keypair, LocalChain, TransactionFailed, sol, transfer
 from suncoil.compiler.build import find_cargo_build_sbf
 from suncoil.compiler.frontend import compile_source
 
@@ -97,6 +97,21 @@ def test_signed_voucher(tmp_path: Path, chain: LocalChain) -> None:
     with pytest.raises(TransactionFailed, match="the owner did not sign this"):
         exec(send, {**values, "user": thief, "voucher": 2, "owner": thief})
     assert chain.balance(shop) == before
+
+
+def test_guide_cart(tmp_path: Path, chain: LocalChain) -> None:
+    path = tmp_path / "cart.py"
+    path.write_text(next(b for name, b in BLOCKS if name == GUIDE.name and "class Cart" in b), encoding="utf-8")
+    program, cart = chain.load(path), Keypair()
+    program.create(payer=chain.wallet(), cart=cart)
+    with pytest.raises(TransactionFailed, match="the cart is empty"):
+        program.checkout(cart=cart, size=0)
+    program.add(cart=cart, price=30, count=1)
+    program.add(cart=cart, price=20, count=2)
+    result = program.checkout(cart=cart, size=1)
+    assert program.Cart.at(cart).prices == [20, 30]
+    assert result.returned == 90  # 30 + 40 + 20 for shipping
+    assert [line for line in result.logs if ". " in line][:2] == ["Program log: 1. 30", "Program log: 2. 20"]
 
 
 def test_reference_is_up_to_date() -> None:

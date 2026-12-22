@@ -24,9 +24,10 @@ from . import ir
 from .body import BodyChecker, Change, PlacePath, describe, is_docstring, suggest
 from .diagnostics import CompileError, Diagnostic, Diagnostics, Span
 from .names import DECORATORS, STANDARD_NAMES, SUNCOIL_NAMES
+from .typed import is_mutable
 from .types import (
     ADDRESS, BOOL, INT_TYPES, U8, ArrayType, BoolType, EnumType, IntType, ListType, OptionType, StructType, TextType,
-    ValueType, memory_layout,
+    TupleType, ValueType, memory_layout,
 )
 
 RESERVED_FIELDS = frozenset({"key"})
@@ -111,6 +112,17 @@ class FunctionInfo:
     uses_state: bool = False  # its account must exist on the chain already
 
 
+@dataclass
+class Default:
+    """``fee: u64 = FEE`` of a parameter or a @struct field."""
+
+    node: ast.expr
+    type: ValueType
+    module: Module
+    value: ir.Expr | None = None
+    is_checked: bool = False
+
+
 class Frontend:
     def __init__(self, source: str, path: str) -> None:
         self.source = source
@@ -132,6 +144,10 @@ class Frontend:
         self.events: dict[str, ir.EventDef] = {}
         self.functions: dict[str, FunctionInfo] = {}
         self.methods: dict[tuple[str, str], FunctionInfo] = {}
+        self.struct_methods: dict[tuple[str, str], FunctionInfo] = {}
+        self.pending_methods: list[tuple[str, ast.FunctionDef, Module]] = []  # of @struct classes
+        self.defaults: dict[tuple[str, str], Default] = {}  # by function or @struct class, and name
+        self.tuples: dict[tuple[ValueType, ...], TupleType] = {}
         self.instruction_names: set[str] = set()
         self.instruction_calls: list[tuple[ir.InstructionCalls, ast.Call]] = []
         self.errors: dict[str, ir.ErrorDef] = {}
@@ -192,7 +208,12 @@ class Frontend:
                 info = self.signature(method, acct)
             self.methods[acct.name, method.name] = info
             acct.methods.append(info.function)
-        for info in [*self.functions.values(), *self.methods.values()]:
+        for owner, method, module in self.pending_methods:
+            with self.inside(module):
+                self.struct_methods[owner, method.name] = self.signature(method, self.structs[owner])
+        for owner, name in self.defaults:
+            self.default_value(owner, name)
+        for info in [*self.functions.values(), *self.methods.values(), *self.struct_methods.values()]:
             self.check_function(info)
 
         checked: list[ir.Instruction] = []
@@ -214,7 +235,8 @@ class Frontend:
             enums=list(self.enums.values()),
             structs=list(self.structs.values()),
             events=list(self.events.values()),
-            functions=[info.function for info in self.functions.values()],
+            functions=[info.function for info in [*self.functions.values(), *self.struct_methods.values()]],
+            tuples=list(self.tuples.values()),
             sources=self.sources,
             native=self.native,
             constant_lists=self.constant_lists,
@@ -292,8 +314,11 @@ class Frontend:
         if isinstance(stmt, ast.ImportFrom):
             self.import_from(stmt)
         elif isinstance(stmt, ast.Import):
-            self.diag.error("SC0202", "use `from suncoil import ...`", stmt,
-                            hint="for example: from suncoil import account, instruction, u64")
+            hints = {"math": "from math import isqrt", "copy": "from copy import deepcopy", "enum": "from enum import Enum",
+                     "typing": "from typing import Annotated"}
+            example = hints.get(stmt.names[0].name, "from suncoil import account, instruction, u64")
+            self.diag.error("SC0202", "use `from suncoil import ...`" if stmt.names[0].name not in hints
+                            else f"use `{example}`", stmt, hint=f"for example: {example}")
         elif isinstance(stmt, ast.ClassDef):
             module.classes.append(stmt)
         elif isinstance(stmt, ast.FunctionDef):
@@ -418,9 +443,11 @@ class Frontend:
             return names[0]
         if not names:
             self.broken_types.add(cls.name)
-            self.diag.error("SC0402", f"class `{cls.name}` has no Suncoil decorator", cls,
-                            hint="use @account for data stored in an account, @struct for a group of values, "
-                                 "or @event for something the program logs")
+            hint = "use @account for data stored in an account, @struct for a group of values, " \
+                   "or @event for something the program logs"
+            if any(isinstance(b, ast.Name) and b.id.endswith(("Error", "Exception")) for b in cls.bases):
+                hint = "write `raise ValueError(\"what is wrong\")`; each message gets an error code of its own"
+            self.diag.error("SC0402", f"class `{cls.name}` has no Suncoil decorator", cls, hint=hint)
         else:
             self.decorator_error(cls)
         return None
@@ -474,7 +501,7 @@ class Frontend:
         placeholder = StructType(name, ())
         self.structs[name] = placeholder
         with self.inside(module):
-            fields = tuple((n, t) for n, t, _ in self.plain_fields(cls))
+            fields = tuple((n, t) for n, t, _ in self.struct_fields(cls))
         if any(_contains(t, placeholder) for _, t in fields):
             self.diag.error("SC0404", f"`{name}` cannot contain itself", cls)
         del self.structs[name]  # keep definition order: inner structs first
@@ -485,10 +512,24 @@ class Frontend:
         """The fields of a class that only declares fields."""
         fields, methods = self.class_fields(cls, MAX_VALUE_SIZE)
         for node in methods:
-            self.diag.error("SC0101", "only account classes can have methods", node, hint="write a function instead")
+            self.diag.error("SC0101", "an event cannot have methods", node, hint="write a function instead")
         return fields
 
-    def class_fields(self, cls: ast.ClassDef, limit: int) -> tuple[list[tuple[str, ValueType, ast.AST]], list[ast.FunctionDef]]:
+    def struct_fields(self, cls: ast.ClassDef) -> list[tuple[str, ValueType, ast.AST]]:
+        """The fields of a @struct class. Its methods are checked later."""
+        fields, methods = self.class_fields(cls, MAX_VALUE_SIZE, has_defaults=True)
+        taken = {name for name, _, _ in fields}
+        for method in methods:
+            if method.name in taken:
+                self.diag.error("SC0203", f"`{method.name}` is defined more than once", method)
+                continue
+            taken.add(method.name)
+            self.pending_methods.append((cls.name, method, self.module))
+        return fields
+
+    def class_fields(
+        self, cls: ast.ClassDef, limit: int, has_defaults: bool = False,
+    ) -> tuple[list[tuple[str, ValueType, ast.AST]], list[ast.FunctionDef]]:
         fields: list[tuple[str, ValueType, ast.AST]] = []
         seen: set[str] = set()
         methods: list[ast.FunctionDef] = []
@@ -499,13 +540,17 @@ class Frontend:
                 methods.append(stmt)
                 continue
             if not (isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name)):
-                self.diag.error("SC0404", f"{describe(stmt)} is not allowed in this class", stmt,
-                                hint="declare fields with their type, e.g. `count: u64`")
+                hint = "declare fields with their type, e.g. `count: u64`"
+                if isinstance(stmt, ast.Assign):
+                    hint += "; constants belong outside of the class, e.g. `LIMIT: u64 = 5`"
+                self.diag.error("SC0404", f"{describe(stmt)} is not allowed in this class", stmt, hint=hint)
                 continue
             name = stmt.target.id
-            if stmt.value is not None:
+            if stmt.value is not None and not has_defaults:
                 self.diag.error("SC0404", f"field `{name}` cannot have a default value", stmt.value,
                                 hint="account fields start as zero and are set by instructions")
+            elif stmt.value is None and any((cls.name, other) in self.defaults for other in seen):
+                self.diag.error("SC0404", f"field `{name}` needs a default value, because one before it has one", stmt)
             if name in RESERVED_FIELDS:
                 self.diag.error("SC0404", f"`{name}` is reserved and cannot be a field name", stmt.target)
             elif name in seen:
@@ -515,6 +560,8 @@ class Frontend:
                 t = self.value_type(stmt.annotation)
                 if t is not None:
                     fields.append((name, t, stmt))
+                    if stmt.value is not None:
+                        self.defaults[cls.name, name] = Default(stmt.value, t, self.module)
                 else:
                     self.broken_fields.add((cls.name, name))
         size = sum(t.size for _, t, _ in fields)
@@ -609,12 +656,13 @@ class Frontend:
     def store_constant(self, name: str, value: ir.Expr, node: ast.expr) -> bool:
         """False, with an error, if the value is not constant."""
         constant_kinds = (ir.IntConst, ir.BoolConst, ir.AddressConst, ir.EnumConst, ir.TextConst, ir.BytesConst)
-        if isinstance(value, (ir.ListNew, ir.ConstantList)):
+        if isinstance(value, (ir.ListNew, ir.StructNew, ir.ConstantList)):
             return self.constant_list(name, value, node)
-        if not isinstance(value, constant_kinds):
+        is_optional = isinstance(value, ir.NoneConst) or (isinstance(value, ir.Some) and isinstance(value.value, constant_kinds))
+        if not isinstance(value, constant_kinds) and not is_optional:
             self.diag.error("SC0404", f"`{name}` must be a constant value", node,
-                            hint="numbers, True/False, text, bytes, Address(\"...\"), Enum variants, lists, "
-                                 "and arithmetic on them")
+                            hint="numbers, True/False, text, bytes, Address(\"...\"), Enum variants, None, lists, "
+                                 "structs, and arithmetic on them")
             return False
         self.constants[name] = value
         return True
@@ -757,26 +805,35 @@ class Frontend:
 
     # ---- functions ----
 
-    def signature(self, fn: ast.FunctionDef, owner: ir.AccountDef | None) -> FunctionInfo:
+    def signature(self, fn: ast.FunctionDef, owner: ir.AccountDef | StructType | None) -> FunctionInfo:
         """A helper function or method; its body is checked later."""
         self_: ir.AccountParam | None = None
-        arguments = self.plain_arguments(fn)
+        arguments = self.plain_arguments(fn, has_defaults=True)
         if owner is not None:
             if fn.decorator_list:
-                self.diag.error("SC0402", "methods take no decorator", fn.decorator_list[0])
+                self.diag.error("SC0402", "methods take no decorator", fn.decorator_list[0],
+                                hint="for `@property`, write a method and call it; for `@staticmethod`, a function")
             if not arguments or arguments[0].arg != "self":
                 self.diag.error("SC0405", "the first parameter of a method is `self`", fn)
+            if isinstance(owner, StructType) and fn.name.startswith("__"):
+                self.diag.error("SC0405", f"`{fn.name}` is a special method, which @struct classes cannot define", fn,
+                                hint="use another name, and call the method")
             arguments = arguments[1:]
-            self_ = ir.AccountParam("self", ir.AccountKind.PROGRAM_ACCOUNT, owner, Span.of(fn), is_self=True)
         params: list[ir.AccountParam | ir.DataParam] = []
+        if isinstance(owner, StructType):
+            params.append(ir.DataParam("self", owner, Span.of(fn)))
+        elif owner is not None:
+            self_ = ir.AccountParam("self", ir.AccountKind.PROGRAM_ACCOUNT, owner, Span.of(fn), is_self=True)
         for arg in arguments:
             p = self.param(arg)
             if isinstance(p, ir.RestParam) or (isinstance(p, ir.AccountParam) and p.init):
                 self.diag.error("SC0405", "only instructions can take new accounts or a list of accounts", arg)
             elif p is not None:
                 params.append(p)
-        returns = self.return_type(fn)
-        function = ir.Function(fn.name, params, returns, [], Span.of(fn), self_)
+        returns = self.function_return_type(fn)
+        function = ir.Function(fn.name, params, returns, [], Span.of(fn), self_,
+                               owner=owner.name if isinstance(owner, StructType) else None)
+        self.parameter_defaults(function, fn)
         info = FunctionInfo(function, fn, self.module)
         if owner is None and fn.decorator_list:
             self.native_function(info, fn.decorator_list[0])
@@ -813,6 +870,7 @@ class Frontend:
                 accounts.append(function.self_)
             checker = BodyChecker(self, accounts, values, returns=function.returns)
             checker.broken = _missing_parameters(info.node, [*accounts, *values])
+            checker.has_broken_return_type = function.returns is None and not _returns_nothing(info.node)
             function.body = checker.whole_body(info.node)
         function.programs = sorted(checker.programs, key=lambda kind: kind.value)
         info.calls_programs = checker.calls_programs
@@ -828,22 +886,71 @@ class Frontend:
         function.returned = checker.returned
         info.state = "done"
 
+    def parameter_defaults(self, function: ir.Function, fn: ast.FunctionDef) -> None:
+        with_default = fn.args.args[len(fn.args.args) - len(fn.args.defaults):]
+        for arg, node in zip(with_default, fn.args.defaults):
+            param = next((p for p in function.params if p.name == arg.arg), None)
+            if isinstance(param, ir.DataParam):
+                self.defaults[function.title, arg.arg] = Default(node, param.type, self.module)
+            elif param is not None:
+                self.diag.error("SC0405", "an account cannot have a default value", node)
+
+    def default_value(self, owner: str, name: str) -> ir.Expr | None:
+        """The default value of a parameter or field. None after an error."""
+        default = self.defaults[owner, name]
+        if default.is_checked:
+            return default.value
+        default.is_checked = True
+        with self.inside(default.module):
+            value = BodyChecker(self, [], []).expect(default.node, default.type)
+        constant = self.without_names(value) if value is not None else None
+        if value is not None and (constant is None or is_mutable(default.type)):
+            self.diag.error("SC0404", f"the default value of `{name}` must be a constant", default.node,
+                            hint="Python shares a list or struct between all calls; give it where the function is called"
+                            if is_mutable(default.type) else "numbers, True/False, text, bytes, Enum variants or None")
+            return None
+        default.value = constant
+        return constant
+
+    def function_return_type(self, fn: ast.FunctionDef) -> ValueType | None:
+        """Functions can also return ``tuple[A, B]``."""
+        node = fn.returns
+        if not (isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id == "tuple"
+                and isinstance(node.slice, ast.Tuple) and len(node.slice.elts) > 1):
+            return self.return_type(fn)
+        items = [self.value_type(item) for item in node.slice.elts]
+        types = tuple(t for t in items if t is not None)
+        if len(types) != len(items):
+            return None
+        if types not in self.tuples:
+            number = len(self.tuples) + 1
+            while f"Tuple_{number}" in self.structs or any(f"Tuple_{number}" in m.names for m in self.modules.values()):
+                number += len(self.tuples) + 1
+            self.tuples[types] = TupleType(f"Tuple_{number}", tuple((f"item_{i}", t) for i, t in enumerate(types)))
+        return self.tuples[types]
+
     def return_type(self, fn: ast.FunctionDef) -> ValueType | None:
         if fn.returns is None:
             self.diag.error("SC0406", "the function must be annotated `-> None` or with the type it returns", fn,
                             hint="for example: def run(owner: Signer) -> None:")
             return None
-        if isinstance(fn.returns, ast.Constant) and fn.returns.value is None:
+        if _returns_nothing(fn):
+            return None
+        if isinstance(fn.returns, ast.Subscript) and isinstance(fn.returns.value, ast.Name) and fn.returns.value.id == "tuple":
+            self.diag.error("SC0301", "an instruction cannot return a tuple", fn.returns,
+                            hint="define a @struct class, so that clients see the names of the values")
             return None
         return self.value_type(fn.returns)
 
-    def plain_arguments(self, fn: ast.FunctionDef) -> list[ast.arg]:
+    def plain_arguments(self, fn: ast.FunctionDef, has_defaults: bool = False) -> list[ast.arg]:
         a = fn.args
         extra = [*a.posonlyargs, *a.kwonlyargs, *([a.vararg] if a.vararg else []), *([a.kwarg] if a.kwarg else [])]
         for arg in extra:
-            self.diag.error("SC0405", "only plain parameters are supported", arg)
-        for d in a.defaults:
-            self.diag.error("SC0405", "parameters cannot have default values", d)
+            self.diag.error("SC0405", "only plain parameters are supported", arg,
+                            hint="write each parameter with its type; for many values, take a list")
+        for d in a.defaults if not has_defaults else []:
+            self.diag.error("SC0405", "parameters of an instruction cannot have default values", d,
+                            hint="clients always send all arguments; take `T | None` for one that may be missing")
         return a.args
 
     # ---- instructions ----
@@ -873,6 +980,7 @@ class Frontend:
                             hint="use an @event or an account for more data")
         checker = BodyChecker(self, accounts, args, returns=returns, rest=rest, is_instruction=True)
         checker.broken = _missing_parameters(fn, [*accounts, *args, *([rest] if rest is not None else [])])
+        checker.has_broken_return_type = returns is None and not _returns_nothing(fn)
         body = checker.whole_body(fn)
         programs = set(checker.programs)
         if inits:
@@ -1060,6 +1168,11 @@ def _held_size(account: ir.AccountDef) -> int:
     """The memory for one account, at most; see ``hold`` in ``memory.rs``."""
     size, align = memory_layout(StructType(account.name, tuple((f.name, f.type) for f in account.fields)))
     return size + max(align, 8) - 1
+
+
+def _returns_nothing(fn: ast.FunctionDef) -> bool:
+    """True for ``-> None``."""
+    return isinstance(fn.returns, ast.Constant) and fn.returns.value is None
 
 
 def _missing_parameters(

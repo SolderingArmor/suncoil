@@ -236,6 +236,119 @@ def compare(player: Signer, mine: u64, other: u64, salt: Hash) -> bool:
     return WINS[mine][other]
 ```
 
+## Python
+
+Programs are ordinary Python with types. This one uses much of it:
+
+```python
+from enum import Enum
+from typing import Annotated
+
+from suncoil import Max, Mut, Payer, Init, account, instruction, struct, u8, u64
+
+
+class Size(Enum):
+    SMALL = 0
+    LARGE = 1
+
+
+@struct
+class Item:
+    price: u64
+    count: u64 = 1
+
+    def cost(self, discount: u64 = 0) -> u64:
+        return self.price * self.count - discount
+
+
+@account
+class Cart:
+    items: Annotated[list[Item], Max(8)]
+    prices: Annotated[list[u64], Max(8)]
+
+
+def cheapest_and_best(prices: Annotated[list[u64], Max(8)]) -> tuple[u64, u64]:
+    return min(prices), max(prices)
+
+
+def shipping(size: Size) -> u64:
+    match size:
+        case Size.SMALL:
+            return 5
+        case Size.LARGE:
+            return 20
+
+
+@instruction
+def create(payer: Payer, cart: Init[Cart]) -> None:
+    pass
+
+
+@instruction
+def add(cart: Mut[Cart], price: u64, count: u64) -> None:
+    cart.items.append(Item(price, count))
+    cart.prices = sorted(item.price for item in cart.items)
+
+
+@instruction
+def checkout(cart: Mut[Cart], size: u8) -> u64:
+    if not cart.items:
+        raise ValueError("the cart is empty")
+    low, high = cheapest_and_best(cart.prices)
+    total = sum(item.cost() for item in cart.items) + shipping(Size(size))
+    if any(item.count >= 10 for item in cart.items):
+        rate: u64 = 90
+    else:
+        rate = 100 if high < low * 2 else 95
+    whole, rest = divmod(total * rate, 100)
+    for i, price in enumerate(reversed(cart.prices), start=1):
+        print(f"{i}. {price}")
+    return whole + (1 if rest > 0 else 0)
+```
+
+**What works:**
+
+- `if`, `while`, `for`, both loops with `else`, `break`, `continue`, `match`
+  with numbers, text, Enum variants, `None`, `a | b`, a name and `_`.
+- Loops over lists, bytes, `(1, 2, 3)`, an Enum class, `range` with any
+  constant step, `enumerate`, `zip` and `reversed`.
+- `a, b = b, a`, `a = b = 0`, `divmod`, and functions that return a tuple.
+- `sum`, `min`, `max`, `any`, `all` and `sorted`, also with
+  `x for x in items if ...`; `len`, `abs`, `pow`, `str`, `bool`.
+- List comprehensions, where the type is known:
+  `book.prices = [p * 2 for p in book.prices if p > 0]`.
+- `items + more`, `[0] * 8`, `sort`, `reverse`, `count`, `copy`.
+- Text and bytes: `+`, `in`, `startswith`, `endswith`, `encode`, `decode`,
+  `hex`, and `number.to_bytes(8, "little")`.
+- Default values of parameters and `@struct` fields, and methods of `@struct`
+  classes that read their value.
+- `if items:` for lists, text and bytes; `status.value` and `Status(1)`.
+
+**What does not work, and what to write instead:**
+
+| Python | Instead |
+|---|---|
+| `float`, `/`, `round` | integers in the smallest unit, `//`, `mul_div` |
+| `int`, `x = 5` without a type | `u64`, `x: u64 = 5` |
+| `if amount:`, `maybe or 5` | `if amount != 0:`, `5 if maybe is None else maybe`; 0 and None are easily confused |
+| `dict`, `set` | a list of structs, or one account for each key, found by its seeds |
+| `try`, own exception classes | check first; a failure undoes the whole transaction |
+| recursion | a loop, because Solana's call stack is small |
+| inheritance, `@property`, `@staticmethod`, methods of an Enum | functions, and methods without a decorator |
+| a function that changes a list or struct it gets | give it the account, `book: Mut[Book]`, or return the new value |
+| a variable for a tuple, `*args`, `*rest` | a `@struct` class, a list |
+| `lambda`, functions inside functions, generators with `yield` | functions of the file |
+| `a := b`, `with`, `global`, `async` | plain assignments |
+| `items[::2]`, `items[1:3] = ...` | `range(0, len(items), 2)`, `items = items[:1] + more` |
+| `len(text)`, `text[0]`, `upper`, `split`, `join` | `text != ""`, `text.encode()`; do the rest in the client |
+| `f"{x:>5}"` | `f"{x}"` |
+| an Enum with other numbers than 0, 1, 2 | constants, or a `match` that gives the number |
+| `import` of other packages | `suncoil`, files in the same folder, and `isqrt`, `deepcopy`, `Enum`, `Annotated` |
+
+Each of these gives an error with a hint, never a program that does something
+else. A variable that only one branch of an `if` assigns does not exist after
+it, as Python could fail there too.
+
 ## SOL
 
 One SOL is 1,000,000,000 lamports.
@@ -547,7 +660,6 @@ pays and is the only one that can upgrade the program.
   enough.
 - Text and lists need a maximum size, because an account's size is fixed when
   it is created.
-- Not available: floating-point numbers, inheritance, `try`, dicts (use
-  one account per key, found by its seeds), enums whose variants hold values,
-  and optional accounts (use a list of accounts).
+- Not available: what [Python](#python) lists, enums whose variants hold
+  values, and optional accounts (use a list of accounts).
 - Programs do not run as plain Python; tests run the compiled program.

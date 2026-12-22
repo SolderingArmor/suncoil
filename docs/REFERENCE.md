@@ -929,12 +929,13 @@ Your own messages have codes from 6000. Codes below 5000 mean the same as in Anc
 | 5900 | the index is out of range | Compare it with `len(...)` first. |
 | 5901 | the value is None | Test `is not None` first. |
 | 5902 | the list is full | `Max(...)` is reached. |
-| 5903 | the list is empty | `pop()` needs an item. |
+| 5903 | the list is empty | `pop()`, `min(items)` and `max(items)` need an item. |
 | 5904 | outside the account's data, or not a valid value | Check the offset of `read` or `write`. |
 | 5905 | the program did not return a value of this type | Use `returned_value` right after `invoke`. |
 | 5906 | the accounts of this instruction need too much memory | Use fewer or smaller accounts at once. |
 | 5907 | the text is too long | `Max(...)` counts bytes: `é` has two. |
 | 5908 | the list does not contain this value | Test `value in items` before `index(...)` and `remove(...)`. |
+| 5909 | these bytes are not UTF-8 text | `decode()` needs the bytes of a text. |
 | | arithmetic overflow, or division by zero | A number got too large or negative. Check first; use `u128` for products. |
 | | not enough lamports | Check `lamports_of(...)` first. |
 

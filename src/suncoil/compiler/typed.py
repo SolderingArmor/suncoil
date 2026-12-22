@@ -1,0 +1,51 @@
+"""What the front end knows about a checked expression."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from . import ir
+from .diagnostics import Span
+from .types import (
+    U8, AddressType, ArrayType, IntType, ListType, OptionType, StructType, TextType, ValueType,
+)
+
+
+@dataclass
+class Literal:
+    """An integer literal (or literal-only expression) not yet given a type."""
+
+    value: int
+    span: Span
+
+
+Typed = ir.Expr | Literal
+
+
+def is_mutable(t: ValueType) -> bool:
+    """True if Python can change a value of the type in place."""
+    match t:
+        case ListType() | ArrayType():
+            return not t.is_bytes
+        case OptionType():
+            return is_mutable(t.item)
+    return isinstance(t, StructType)
+
+
+def has_order(value_type: ValueType) -> bool:
+    """True if ``<`` works: numbers, and everything made of bytes, which is
+    ordered like in Python, by the first byte that differs."""
+    if isinstance(value_type, (ListType, ArrayType)):
+        return value_type.item == U8
+    return isinstance(value_type, (IntType, AddressType, TextType))
+
+
+def is_temporary(name: str) -> bool:
+    """True for a variable that ``idioms`` added. No Python name starts with
+    a digit."""
+    return name[:1].isdigit()
+
+
+def shown_name(name: str) -> str:
+    """The name of a variable in a message."""
+    return name.partition("_")[2] if is_temporary(name) else name

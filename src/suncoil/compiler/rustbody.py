@@ -19,7 +19,7 @@ from typing import Any
 from . import ir
 from .diagnostics import Span
 from .rustnames import byte_string, comment, ident, integer, native_ident, rust_type, string
-from .types import AddressType, ArrayType, ListType
+from .types import U8, AddressType, ArrayType, ListType
 
 _CHECKED = {
     ir.BinOpKind.ADD: "py_add", ir.BinOpKind.SUB: "py_sub", ir.BinOpKind.MUL: "py_mul",
@@ -78,6 +78,7 @@ class BodyWriter:
         self.constants = constants
         self.loaded = loaded  # program accounts, whose data is held in `d_` variables
         self.is_instruction = is_instruction
+        self.has_comments = True
         self.held: list[ir.AccountParam | None] = []  # for each loop around: an account that its round holds
         self.out: list[str] = []
         self.indent = 1
@@ -94,7 +95,7 @@ class BodyWriter:
 
     def block(self, stmts: list[ir.Stmt]) -> None:
         for s in stmts:
-            line = self.source.at(s.span)
+            line = self.source.at(s.span) if self.has_comments else None
             if line:
                 self.emit(f"// {line}")
             self.stmt(s)
@@ -125,6 +126,8 @@ class BodyWriter:
 
     def stmt(self, s: ir.Stmt) -> None:
         match s:
+            case ir.Let() if s.is_declared:
+                self.emit(f"l_{s.name} = {self.bare(s.value)};")
             case ir.Let():
                 self.emit(f"let mut l_{s.name}: {rust_type(s.type)} = {self.bare(s.value)};")
             case ir.Assign():
@@ -148,6 +151,11 @@ class BodyWriter:
                 self.emit(f"{self.place(items, mutable=True)[0]}.extend({value}.as_slice()){at(s.span)};")
             case ir.Clear():
                 self.emit(f"{self.place(self.settled(s.items), mutable=True)[0]}.clear();")
+            case ir.Sort():
+                items = self.settled(s.items)
+                self.emit(f"rt::sort({self.place(items, mutable=True)[0]}.as_mut_slice(), {_bool(s.is_descending)});")
+            case ir.Reverse():
+                self.emit(f"{self.place(self.settled(s.items), mutable=True)[0]}.as_mut_slice().reverse();")
             case ir.Raise():
                 message = string(f"{place_name(s.span)}: {s.error.message}")
                 self.emit(f"return Err(rt::fail(rt::err({s.error.code}), {message}));")
@@ -155,12 +163,14 @@ class BodyWriter:
                 message = string(f"{place_name(s.span)}: {s.error.message}")
                 self.emit(f"rt::require({self.bare(s.cond)}, {s.error.code}, {message})?;")
             case ir.If():
+                for name, value_type in s.defines:
+                    self.emit(f"let mut l_{name}: {rust_type(value_type)};")
                 self.if_chain(s)
             case ir.While():
                 self.nested(f"while {self.bare(s.cond)}", s.body)
                 self.emit("}")
             case ir.ForRange():
-                self.nested(f"for mut l_{s.name} in {self.atom(s.start)}..{self.atom(s.stop)}", s.body)
+                self.nested(f"for mut l_{s.name} in {self.range(s)}", s.body)
                 self.emit("}")
             case ir.ForEach():
                 self.for_each(s)
@@ -218,8 +228,8 @@ class BodyWriter:
     def if_chain(self, s: ir.If, prefix: str = "") -> None:
         self.nested(f"{prefix}if {self.bare(s.cond)}", s.then)
         only = s.else_[0] if len(s.else_) == 1 else None
-        if isinstance(only, ir.If):
-            line = self.source.at(only.span)
+        if isinstance(only, ir.If) and not only.defines:
+            line = self.source.at(only.span) if self.has_comments else None
             if line:
                 self.emit(f"    // {line}")
             self.if_chain(only, prefix="} else ")
@@ -237,9 +247,22 @@ class BodyWriter:
             self.store_held(self.held)
         if self.is_instruction:
             # The instruction still has to store its accounts.
+            value = f"({value})" if value is not None and value.startswith("{") else value
             self.emit(f"break 'body {value};" if value is not None else "break 'body;")
         else:
             self.emit(f"return Ok({value if value is not None else '()'});")
+
+    def range(self, s: ir.ForRange) -> str:
+        """What a ``for`` loop of Rust goes over."""
+        start = self.atom(s.start)
+        if s.stop is None:
+            return f"(0..={start}).rev().step_by({-s.step})"
+        if s.step < 0:
+            return f"rt::count_down({self.bare(s.start)}, {self.bare(s.stop)}, {-s.step})"
+        numbers = f"{start}..{self.atom(s.stop)}"
+        if s.is_reversed:
+            return f"({numbers}).rev()"
+        return f"({numbers}).step_by({s.step})" if s.step > 1 else numbers
 
     def for_each(self, s: ir.ForEach) -> None:
         """Looks at the list anew in each round, so the body can change it."""
@@ -252,11 +275,25 @@ class BodyWriter:
         else:
             self.emit(f"let items = {self.bare(s.items)};")
             items = "items"
+        if s.is_reversed:
+            self.each_reversed(s, items)
+            return
         self.emit("let mut position = 0usize;")
         first = [f"let mut l_{s.name} = *item;"]
         first += [f"let mut l_{s.index} = position as u64;"] if s.index is not None else []
         first.append("position += 1;")
         self.nested(f"while let Some(item) = {items}.as_slice().get(position)", s.body, first)
+        self.emit("}")
+
+    def each_reversed(self, s: ir.ForEach, items: str) -> None:
+        """``for name in reversed(items)``. It ends early where the list has
+        become shorter, like in Python."""
+        self.emit(f"let mut position = {items}.as_slice().len();")
+        first = ["position -= 1;", f"let mut l_{s.name} = *item;"]
+        if s.index is not None:
+            self.emit("let mut count = 0u64;")
+            first += [f"let mut l_{s.index} = count;", "count += 1;"]
+        self.nested(f"while let Some(item) = rt::before({items}.as_slice(), position)", s.body, first)
         self.emit("}")
 
     def settled(self, e: ir.Expr) -> ir.Expr:
@@ -504,6 +541,26 @@ class BodyWriter:
         lines.append(f"let stop = {self.bare(e.stop) if e.stop is not None else 'u64::MAX'};")
         return f"{{ {' '.join(lines)} rt::slice::<{item}, {e.type.max}>({items}.as_slice(), start, stop) }}"
 
+    def compute(self, e: ir.Compute) -> str:
+        """A block with the statements, that ends in the result."""
+        writer = BodyWriter(self.source, self.constants, self.loaded, self.is_instruction)
+        writer.has_comments = False  # they are all on the same line
+        writer.indent = self.indent + 1
+        writer.block(e.stmts)
+        writer.emit(writer.bare(e.result))
+        return "\n".join(["{", *writer.out, "    " * self.indent + "}"])
+
+    def view_call(self, e: ir.ViewCall) -> str:
+        """Borrows its arguments, unless one of them may change another."""
+        generics = f"::<{e.generics}>" if e.generics else ""
+        end = at(e.span) if e.can_fail else ""
+        if len(e.args) > 1 and any(has_effect(a) for a in e.args):
+            lets = " ".join(f"let value_{i} = {self.bare(a)};" for i, a in enumerate(e.args))
+            args = ", ".join(f"value_{i}.as_slice()" for i in range(len(e.args)))
+            return f"{{ {lets} rt::{e.name}{generics}({args}){end} }}"
+        args = ", ".join(f"{postfix(self.place(a)[0])}.as_slice()" for a in e.args)
+        return f"rt::{e.name}{generics}({args}){end}"
+
     def pop(self, e: ir.Pop) -> str:
         lines: list[str] = []
         items = postfix(self.place(self.pinned(e.items, lines), mutable=True)[0])
@@ -554,10 +611,29 @@ class BodyWriter:
                 return f"rt::from_bytes::<{e.type.name}>({data}.as_slice(), {_bool(e.is_big)}){at(e.span)}"
             case ir.Copied():
                 return self.expr(e.value)
+            case ir.Compute():
+                return self.compute(e)
+            case ir.NotEmpty():
+                return f"rt::not_empty({self.bare(e.value)}){at(e.span)}"
+            case ir.ViewCall():
+                return self.view_call(e)
+            case ir.EnumNumber():
+                return f"({self.atom(e.value)} as u8)"
+            case ir.EnumOfNumber():
+                number = self.bare(e.number)
+                if e.number.type != U8:
+                    number = f"rt::convert::<_, u8>({number}){at(e.span)}"
+                return f"rt::variant::<{rust_type(e.type)}>({number}){at(e.span)}"
+            case ir.NumberBytes():
+                return f"rt::to_bytes::<{e.type.count}>({self.atom(e.number)}.into(), {_bool(e.is_big)}){at(e.span)}"
             case ir.Some():
                 return f"Some({self.bare(e.value)})"
+            case ir.Unwrap(value=ir.NoneConst()):
+                return f"rt::some(None::<{rust_type(e.type)}>){at(e.span)}"
             case ir.Unwrap():
                 return f"rt::some({self.bare(e.value)}){at(e.span)}"
+            case ir.IsNone(value=ir.NoneConst()):
+                return "true"
             case ir.IsNone():
                 return f"{postfix(self.place(e.value)[0])}.is_none()"
             case ir.Length():
@@ -574,6 +650,10 @@ class BodyWriter:
                 item = self.bare(e.item)
                 items = postfix(self.place(e.items)[0])
                 return f"{{ let item = {item}; rt::position({items}.as_slice(), &item){at(e.span)} }}"
+            case ir.Count():
+                item = self.bare(e.item)
+                items = postfix(self.place(e.items)[0])
+                return f"{{ let item = {item}; rt::count({items}.as_slice(), &item) }}"
             case ir.KeyRef():
                 return f"*a_{e.account.name}.address()"
             case ir.AccountInfo():
@@ -712,6 +792,8 @@ def function_name(f: ir.Function) -> str:
         # The count tells where the class ends: `A.b_c` and `A_b.c` differ.
         owner = f.self_.account.name
         return f"m{owner.count('_') or ''}_{owner}_{f.name}"
+    if f.owner is not None:
+        return f"m{f.owner.count('_') or ''}_{f.owner}_{f.name}"
     return f"f_{f.name}"
 
 
@@ -780,7 +862,7 @@ def children(e: object) -> Iterator[ir.Expr]:
 def has_effect(e: ir.Expr) -> bool:
     """True if evaluating ``e`` may change something, or borrows the data of
     an account like a call does."""
-    return isinstance(e, (ir.Call, ir.Pop)) or any(has_effect(c) for c in children(e))
+    return isinstance(e, (ir.Call, ir.Pop, ir.Compute)) or any(has_effect(c) for c in children(e))
 
 
 def has_indexes(e: ir.Expr) -> bool:

@@ -72,6 +72,15 @@ def read(boxes: list[Box]) -> u64:
 
 
 @instruction
+def summary(boxes: list[Mut[Box]], limit: u64) -> u64:
+    """Loops that are part of an expression."""
+    is_large = any(box.value > limit for box in boxes)
+    if all(box.number < 9 for box in boxes) and is_large:
+        return max(box.value for box in boxes) * 100 + u64(sum(box.value > limit for box in boxes))
+    return sum(box.value for box in boxes if box.number != 1)
+
+
+@instruction
 def collect(owner: Mut[Signer], boxes: list[Mut[Box]], amount: u64) -> None:
     for box in boxes:
         require(box.owner == owner.key, "not your box")

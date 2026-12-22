@@ -36,6 +36,7 @@ pub mod code {
     pub const OUT_OF_MEMORY: u32 = 5906;
     pub const TEXT_IS_FULL: u32 = 5907;
     pub const NOT_IN_LIST: u32 = 5908;
+    pub const INVALID_TEXT: u32 = 5909;
 }
 
 #[inline(always)]
@@ -120,6 +121,7 @@ fn describe(error: &ProgramError) -> &'static str {
             code::LIST_IS_FULL => "the list is full",
             code::TEXT_IS_FULL => "the text is too long",
             code::NOT_IN_LIST => "the list does not contain this value",
+            code::INVALID_TEXT => "these bytes are not UTF-8 text",
             code::LIST_IS_EMPTY => "the list is empty",
             code::OUTSIDE_ACCOUNT_DATA => "outside the account's data, or not a valid value",
             code::NO_RETURNED_VALUE => "the program did not return a value of this type",

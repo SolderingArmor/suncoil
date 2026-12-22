@@ -32,7 +32,8 @@ Read before working:
   `cargo build-sbf` and run them in LiteSVM; `tests/client/test_cluster.py`
   deploys to `solana-test-validator`. Without these tools they are skipped.
 - Compiler code: `src/suncoil/compiler/`. In order: `frontend.py`
-  (declarations), `body.py` (statements, types), `ir.py`, `rust.py` and
+  (declarations), `idioms.py` (Python idioms as simpler statements), `body.py`
+  (statements, types), `ir.py`, `rust.py` and
   `rustbody.py` (Rust), `idl.py`, `typescript.py` with `client_runtime.ts`,
   `build.py`, `cli.py`. The compiler must not need any package.
 - The user-facing API is `src/suncoil/__init__.py` (in programs) and

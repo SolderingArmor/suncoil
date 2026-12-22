@@ -26,7 +26,7 @@ def format_program(p: ir.Program) -> str:
         for method in a.methods:
             out += _function(f"method {a.name}.{method.name}", method)
     for f in p.functions:
-        out += _function(f"function {f.name}", f)
+        out += _function(f"{'method' if f.owner is not None else 'function'} {f.title}", f)
     for i in p.instructions:
         out.append(f"\ninstruction {i.name}  # {i.discriminator.hex()}")
         out += [f"  account {_param(acc)}" for acc in i.accounts]
@@ -87,6 +87,7 @@ def _block(stmts: list[ir.Stmt], ind: str) -> list[str]:
     for s in stmts:
         match s:
             case ir.If():
+                out += [f"{ind}declare {name}: {t}" for name, t in s.defines]
                 out.append(f"{ind}if {_expr(s.cond)}:")
                 out += _block(s.then, ind + "  ") or [f"{ind}  pass"]
                 if s.else_:
@@ -105,9 +106,11 @@ def _loop(s: ir.While | ir.ForRange | ir.ForEach | ir.ForAccounts) -> str:
         case ir.While():
             return f"while {_expr(s.cond)}"
         case ir.ForRange():
-            return f"for {s.name}: {s.type} in {_expr(s.start)}..{_expr(s.stop)}"
+            step = f" step {s.step}" if s.step != 1 else ""
+            stop = _expr(s.stop) if s.stop is not None else "0 inclusive"
+            return f"for {s.name}: {s.type} in {'reversed ' if s.is_reversed else ''}{_expr(s.start)}..{stop}{step}"
         case ir.ForEach():
-            return f"for {_index(s)}{s.name}: {s.type} in {_expr(s.items)}"
+            return f"for {_index(s)}{s.name}: {s.type} in {'reversed ' if s.is_reversed else ''}{_expr(s.items)}"
         case ir.ForAccounts():
             return f"for {_index(s)}account {s.account.name} in {s.rest.name}"
 
@@ -197,6 +200,9 @@ def _expr(e: ir.Expr) -> str:
             return f"{_expr(e.value)}[{_expr(e.start)}:{_expr(e.stop) if e.stop is not None else ''}]"
         case ir.FromBytes():
             return f"{e.type}.from_bytes({_expr(e.data)}, {'big' if e.is_big else 'little'})"
+        case ir.Compute():
+            steps = "; ".join(line.strip() for line in _block(e.stmts, ""))
+            return f"({steps}; {_expr(e.result)})"
         case ir.ListNew():
             return f"[{', '.join(_expr(i) for i in e.items)}]"
         case ir.KeyRef():

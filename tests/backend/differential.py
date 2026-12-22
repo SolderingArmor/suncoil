@@ -12,6 +12,7 @@ import builtins
 import random
 from collections.abc import Callable, Iterable
 from copy import deepcopy
+from enum import Enum
 from typing import Any
 
 RANGES = {f"{sign}{bits}": (0, 2**bits - 1) if sign == "u" else (-(2 ** (bits - 1)), 2 ** (bits - 1) - 1)
@@ -32,7 +33,10 @@ from suncoil import {", ".join(RANGES)}
 @struct
 class Pair:
     a: u8
-    b: i64
+    b: i64 = -7
+
+    def is_small(self, limit: i64 = 50) -> bool:
+        return self.b < limit
 
 @struct
 class Box:
@@ -83,6 +87,9 @@ def fill(state: Mut[State], x: u64, y: i64, z: u8) -> i64:
 def change_pair(state: Mut[State], pair: Pair, by: i64) -> i64:
     state.pair.b += by
     return pair.b
+
+def split(x: u64, by: u64 = 7) -> tuple[u64, bool]:
+    return x // by, x % by == 0
 
 def total(items: Annotated[list[u16], Max(5)]) -> u64:
     result: u64 = 0
@@ -139,7 +146,8 @@ class Writer:
             self.change_list, self.change_list, self.change_pair, self.change_pair, self.set_text,
         ]
         if depth < 4:
-            choices += [self.write_if, self.write_if, self.write_for, self.write_while]
+            choices += [self.write_if, self.write_if, self.write_for, self.write_while, self.write_match]
+        choices += [self.unpack, self.reorder, self.define_in_branches]
         self.rng.choice(choices)(depth)
 
     def define(self, depth: int) -> None:
@@ -147,6 +155,18 @@ class Writer:
         value = str(self.literal(t)) if self.rng.random() < 0.3 else self.number(t, 2)
         self.emit(depth, f"{self.new_name('?')}: {t} = {value}")
         self.scopes[-1][f"v{self.names}"] = t
+
+    def define_in_branches(self, depth: int) -> None:
+        """A variable that is new in both branches exists after them."""
+        t = self.rng.choice([*TYPES, "Pair", "Numbers"])
+        name = f"v{self.names + 1}"
+        self.names += 1
+        for head in (f"if {self.condition(1)}:", "else:"):
+            self.emit(depth, head)
+            leaves = head == "else:" and self.rng.random() < 0.2
+            value = self.place(t) if t in ("Pair", "Numbers") else self.number(t, 1)
+            self.emit(depth + 1, 'raise ValueError("stop")' if leaves else f"{name} = {value}")
+        self.scopes[-1][name] = t
 
     def define_shared(self, depth: int) -> None:
         """A name for a list or a struct that exists already, or for a new one."""
@@ -223,6 +243,47 @@ class Writer:
             f"{items}.append({value})", f"{items}[{index}] = {value}",
         ]))
 
+    def unpack(self, depth: int) -> None:
+        """Assignments to more than one place."""
+        (first, t), (second, other) = self.number_place(), self.number_place()
+        kind = self.rng.random()
+        if kind < 0.4 and t == other:
+            self.emit(depth, f"{first}, {second} = {second}, {first}")
+        elif kind < 0.6:
+            self.emit(depth, f"{first}, {second} = {self.number(t, 1)}, {self.number(other, 1)}")
+        elif kind < 0.7 and t == other:
+            self.emit(depth, f"{first} = {second} = {self.number(t, 1)}")
+        else:
+            source = self.rng.choice([f"split({self.number('u64', 1)})", f"split({self.number('u64', 0)}, 3)"])
+            names = [f"v{self.names + 1}", f"v{self.names + 2}"]
+            if self.rng.random() < 0.5:
+                source = f"divmod({self.number('u64', 1)}, {self.number('u64', 0)})"
+            self.names += 2
+            self.emit(depth, f"{names[0]}, {names[1]} = {source}")
+            self.scopes[-1][names[0]] = "u64"
+
+    def reorder(self, depth: int) -> None:
+        t = self.rng.choice(["Numbers", "Numbers", "Signed"])
+        item, _ = LISTS[t]
+        items, place = self.place(t), self.place(t)
+        fitting = f"i for i in {place} if {self.condition(0)}"
+        self.emit(depth, self.rng.choice([
+            f"{items}.sort()", f"{items}.sort(reverse=True)", f"{items}.reverse()", "state.pairs.reverse()",
+            f"{items} = sorted({place})", f"{items} = {place} + [{self.number(item, 1)}]", f"{items} = {place} + {self.part(t)}",
+            f"{items} = [{fitting}]", f"{items} = [{self.number(item, 1)} for i in {place}]",
+        ] if "." in items else [f"{items}.sort()", f"{items}.reverse()"]))
+
+    def write_match(self, depth: int) -> None:
+        t = self.rng.choice(TYPES)
+        self.emit(depth, f"match {self.number(t, 1)}:")
+        for pattern in self.rng.sample(["1", "2 | 3", "7", "0"], 2):
+            guard = f" if {self.condition(0)}" if self.rng.random() < 0.3 else ""
+            self.emit(depth + 1, f"case {pattern}{guard}:")
+            self.block(self.rng.randrange(1, 3), depth + 2)
+        if self.rng.random() < 0.6:
+            self.emit(depth + 1, "case _:")
+            self.block(1, depth + 2)
+
     def part(self, t: str) -> str:
         """A slice."""
         bounds = [self.rng.choice(["", "0", "1", "2", "4", "9", f"{self.number('u64', 0)} % 5"]) for _ in range(2)]
@@ -256,22 +317,36 @@ class Writer:
         self.emit(depth, self.rng.choice(choices + ["break", "continue", "break", "continue"] * bool(self.loops)))
 
     def write_for(self, depth: int) -> None:
-        t = self.rng.choice(["Numbers", "Signed", "Pair", "range", "range"])
+        t = self.rng.choice(["Numbers", "Signed", "Pair", "range", "range", "zip"])
         self.scopes.append({})
         if t == "range":
-            head = f"for {self.new_name('u64')} in range({self.rng.randrange(1, 5)}):"
+            low, high = self.rng.randrange(0, 4), self.rng.randrange(2, 7)
+            numbers = self.rng.choice([
+                f"range({high})", f"range({low}, {high})", f"reversed(range({low}, {high}))", f"range({high}, {low}, -1)",
+                f"range({low}, {high}, 2)", f"range({high}, -1, -3)", f"range({self.number('u64', 0)} % 6, -1, -1)",
+                f"range({self.number('u64', 0)} % 6, {low}, -2)", f"({low}, {high}, {high})",
+            ])
+            head = f"for {self.new_name('u64')} in {numbers}:"
+        elif t == "zip":
+            first, second = self.place("Numbers"), self.place("Signed")
+            head = f"for {self.new_name('u16')}, {self.new_name('i32')} in zip({first}, {second}):"
         else:
             items = "state.pairs" if t == "Pair" else self.place(t)
+            start = self.rng.choice(["", "", ", 1", f", {self.number('u64', 0)}"])
             index = self.new_name("u64")
             name = self.new_name("Pair" if t == "Pair" else LISTS[t][0])
+            items = f"reversed({items})" if self.rng.random() < 0.3 else items
             if self.rng.random() < 0.5:
-                head = f"for {index}, {name} in enumerate({items}):"
+                head = f"for {index}, {name} in enumerate({items}{start}):"
             else:
                 head = f"for {name} in {items}:"
                 del self.scopes[-1][index]
         self.emit(depth, head)
         self.body_of_loop(depth)
         self.scopes.pop()
+        if self.rng.random() < 0.2:
+            self.emit(depth, "else:")
+            self.block(1, depth + 1)
 
     def write_while(self, depth: int) -> None:
         counter = self.new_name("?")  # nothing else changes it, so the loop ends
@@ -299,13 +374,19 @@ class Writer:
         found: list[Expression] = [lambda name=name: name for name in self.variables(t) * 2]  # type: ignore[misc]
         found += {
             "u64": [lambda: "state.count", lambda: "len(state.numbers)",
-                    lambda: f"total({self.place('Numbers')})"],
-            "i8": [lambda: "state.small"],
+                    lambda: f"total({self.place('Numbers')})",
+                    lambda: f"u64(sum(i > {self.number('u16', 0)} for i in {self.place('Numbers')}))",
+                    lambda: f"u64({self.place('Numbers')}.count({self.rng.choice(['0', '7', '65535'])}))"],
+            "i8": [lambda: "state.small", lambda: f"i8({self.condition(0)})"],
             "u8": [lambda: f"{self.place('Pair')}.a"],
             "i64": [lambda: f"{self.place('Pair')}.b", lambda: f"PAIRS[{self.rng.choice(['0', '-1', 'state.count % 3'])}].b"],
             "u16": [lambda: f"{self.place('Numbers')}[{self.index()}]", lambda: f"TABLE[{self.index()}]",
+                    lambda: f"sum({self.place('Numbers')})", lambda: f"min({self.place('Numbers')}, default=3)",
+                    lambda: f"max({self.place('Numbers')})", lambda: f"max(i ^ 5 for i in {self.place('Numbers')})",
+                    lambda: f"sorted({self.place('Numbers')})[{self.index()}]",
                     lambda: f"{self.part('Numbers')}[0]", lambda: f"TABLE[{self.rng.choice(['1:', ':3', '2:4'])}][-1]"],
-            "i32": [lambda: f"{self.place('Signed')}[{self.index()}]"],
+            "i32": [lambda: f"{self.place('Signed')}[{self.index()}]", lambda: f"min({self.place('Signed')})",
+                    lambda: f"sum(-i for i in {self.place('Signed')})"],
             "u32": [lambda: "(u32(7) if state.maybe is None else state.maybe)"],
         }.get(t, [])
         return self.rng.choice([*found, lambda: f"{t}({self.literal(t)})"])()
@@ -327,6 +408,7 @@ class Writer:
             lambda: f"({self.number(t, down)} {self.rng.choice(['<<', '>>'])} "
                     f"{self.rng.choice(['1', '3', '9', self.atom('u8')])})",
             lambda: f"{self.rng.choice(['min', 'max'])}({self.number(t, down)}, {self.number(t, 0)})",
+            lambda: f"{self.rng.choice(['min', 'max'])}({self.number(t, 0)}, {self.number(t, 0)}, {self.number(t, 0)})",
             lambda: f"({self.number(t, down)} if {self.condition(down)} else {self.number(t, 0)})",
             lambda: f"{t}({self.number(self.rng.choice(TYPES), down)})",
             lambda: self.atom(t),
@@ -349,6 +431,11 @@ class Writer:
             lambda: f"({self.number('u16', 0)} in {self.place('Numbers')})",
             lambda: f"({self.place('Pair')} == {self.place('Pair')})",
             lambda: f"({self.place('Signed')} != {self.place('Signed')})",
+            lambda: f"(not {self.place('Numbers')})", lambda: '("1" in state.text)', lambda: 'state.text.startswith("1")',
+            lambda: f"{self.rng.choice(['any', 'all'])}(i > {self.number('i32', 0)} for i in {self.place('Signed')})",
+            lambda: f"any({self.number('u16', 0)} // i > 1 for i in {self.place('Numbers')})",
+            lambda: f"({self.place('Numbers')} == [7, {self.number('u16', 0)}])",
+            lambda: f"{self.rng.choice(['state.pair', 'state.box.pair', 'state.pairs[0]'])}.is_small()",
         ]
         if depth > 0:
             choices += [
@@ -382,7 +469,7 @@ def _operator(name: str) -> Callable[..., Integer]:
 
     def run(self: Integer, *others: int) -> Integer:
         for other in others:
-            assert type(other) in (int, type(self)) or "shift" in name, "the program mixes types"
+            assert type(other) in (int, type(self)) or "shift" in name or "pow" in name, "the program mixes types"
         return type(self)(function(int(self), *(int(other) for other in others)))
     return run
 
@@ -390,8 +477,16 @@ def _operator(name: str) -> Callable[..., Integer]:
 for _name in ("add", "sub", "mul", "floordiv", "mod", "and", "or", "xor"):
     setattr(Integer, f"__{_name}__", _operator(f"__{_name}__"))
     setattr(Integer, f"__r{_name}__", _operator(f"__r{_name}__"))
-for _name in ("lshift", "rshift", "neg", "abs", "invert"):
+for _name in ("lshift", "rshift", "pow", "neg", "abs", "invert"):
     setattr(Integer, f"__{_name}__", _operator(f"__{_name}__"))
+
+
+
+def _divmod(self: Integer, other: Integer) -> tuple[Integer, Integer]:
+    return self // other, self % other
+
+
+Integer.__divmod__ = _divmod  # type: ignore[assignment,method-assign]
 
 INTEGERS: dict[str, type[Integer]] = {
     name: type(name, (Integer,), {"low": low, "high": high}) for name, (low, high) in RANGES.items()}
@@ -442,10 +537,12 @@ class Object:
     """Base of the structs: fields fit their types, and ``==`` compares them."""
 
     fields: dict[str, Any]
+    defaults: dict[str, Any]
 
-    def __init__(self, *values: Any) -> None:
-        for name, value in zip(self.fields, values, strict=True):
-            setattr(self, name, value)
+    def __init__(self, *values: Any, **named: Any) -> None:
+        given = dict(zip(self.fields, values)) | named
+        for name in self.fields:
+            setattr(self, name, given[name] if name in given else self.defaults[name])
 
     def __setattr__(self, name: str, value: Any) -> None:
         super().__setattr__(name, fit(self.fields[name], value))
@@ -456,6 +553,14 @@ class Object:
 
 class _Translate(ast.NodeTransformer):
     """Turns annotations into values, and checks where Python would not."""
+
+    def __init__(self) -> None:
+        self.fields: set[ast.stmt] = set()
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> ast.stmt:
+        self.fields |= set(node.body)
+        self.generic_visit(node)
+        return node
 
     def annotation(self, node: ast.expr) -> ast.expr:
         text = ast.unparse(node)
@@ -472,7 +577,7 @@ class _Translate(ast.NodeTransformer):
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> ast.stmt:
         self.generic_visit(node)
-        if node.value is None:
+        if node.value is None or node in self.fields:
             node.annotation = self.annotation(node.annotation)
             return node
         value = ast.Call(ast.Name("fit", ast.Load()), [self.annotation(node.annotation), node.value], [])
@@ -493,7 +598,14 @@ class _Translate(ast.NodeTransformer):
 def _struct(cls: type) -> type:
     """``@struct`` and ``@account``"""
     methods = {name: value for name, value in vars(cls).items() if callable(value)}
-    return type(cls.__name__, (Object,), {**methods, "fields": dict(cls.__annotations__)})
+    defaults = {name: value for name, value in vars(cls).items() if name in cls.__annotations__}
+    return type(cls.__name__, (Object,), {**methods, "fields": dict(cls.__annotations__), "defaults": defaults})
+
+
+def _numbers(*bounds: int) -> list[Integer]:
+    """``range``: the type is that of its bounds, or u64."""
+    kind = next((type(b) for b in bounds if isinstance(b, Integer)), INTEGERS["u64"])
+    return [kind(i) for i in builtins.range(*bounds)]
 
 
 def _mul_div(a: Integer, b: int, divisor: int) -> Integer:
@@ -513,8 +625,9 @@ class Model:
         self.names: dict[str, Any] = {
             **INTEGERS, "fit": fit, "deepcopy": deepcopy, "struct": _struct, "account": _struct, "instruction": lambda function: function,
             "mul_div": _mul_div, "mul_div_up": _mul_div_up, "len": lambda value: INTEGERS["u64"](builtins.len(value)),
-            "range": lambda stop: [INTEGERS["u64"](i) for i in builtins.range(stop)],
-            "enumerate": lambda items: ((INTEGERS["u64"](i), item) for i, item in builtins.enumerate(items)),
+            "range": _numbers, "Enum": Enum,
+            "enumerate": lambda items, start=0: (
+                (INTEGERS["u64"](i), item) for i, item in builtins.enumerate(items, start)),
         }
         exec(compile(tree, "program", "exec", dont_inherit=True), self.names)  # noqa: S102 - our own text
         pair, box = self.names["Pair"], self.names["Box"]
@@ -526,7 +639,7 @@ class Model:
         try:
             result = self.names[name](self.state, INTEGERS["u64"](x), INTEGERS["i64"](y), INTEGERS["u8"](z))
             return int(fit(INTEGERS["i64"], result))
-        except (Stopped, IndexError, ZeroDivisionError, ValueError):
+        except (Stopped, IndexError, ZeroDivisionError, OverflowError, ValueError):
             self.state = self.restore(before)
             return None
 

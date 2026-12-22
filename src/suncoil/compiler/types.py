@@ -142,6 +142,14 @@ class StructType:
         return self.name
 
 
+@dataclass(frozen=True)
+class TupleType(StructType):
+    """``tuple[A, B]``, which a function returns: fields ``item_0``, ..."""
+
+    def __str__(self) -> str:
+        return f"tuple[{', '.join(str(t) for _, t in self.fields)}]"
+
+
 ValueType = (
     IntType | BoolType | AddressType | EnumType | TextType | ListType | ArrayType | OptionType | StructType
 )

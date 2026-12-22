@@ -54,6 +54,17 @@ def test_read(program: Program, alice: Keypair) -> None:
     assert program.read(boxes=[mine[3], mine[3]]).returned == 10 + 6000
 
 
+def test_loops_in_expressions(program: Program, alice: Keypair) -> None:
+    mine, total = boxes(program, alice, 3), new_total(program, alice)
+    program.add(owner=alice, total=total, boxes=mine, amount=5, stop_at=0)
+    before = values(program, mine)
+    assert before == [5, 5, 11]
+    assert program.summary(boxes=mine, limit=6).returned == 1101
+    assert program.summary(boxes=mine, limit=20).returned == 16
+    assert program.summary(boxes=[], limit=0).returned == 0
+    assert values(program, mine) == before
+
+
 def test_the_same_account_twice(program: Program, alice: Keypair) -> None:
     """Each round sees what the round before has saved."""
     mine, total = boxes(program, alice, 1), new_total(program, alice)

@@ -1,0 +1,711 @@
+"""Python idioms, written in simpler Python.
+
+``sum(p.votes for p in polls)``, ``a, b = b, a``, ``match`` and the like are
+rewritten here into the loops, conditions and assignments that ``body.py``
+checks. So they follow the same rules, also for values that Python would share.
+"""
+
+from __future__ import annotations
+
+import ast
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from copy import deepcopy
+from typing import TYPE_CHECKING, TypeVar
+
+from . import ir
+from .diagnostics import Span
+from .typed import Literal, has_order, is_mutable
+from .types import (
+    BOOL, I64, U64, ArrayType, BoolType, EnumType, IntType, ListType, OptionType, TextType, TupleType, ValueType,
+)
+
+if TYPE_CHECKING:
+    from .body import BodyChecker
+
+NodeType = TypeVar("NodeType", bound=ast.AST)
+MAX_REPEATED = 1024  # items of `[0] * n`
+MAX_CASES = 60  # each is one more level of `else`
+
+
+class Step(ast.stmt):
+    """The innermost statement of a rewritten loop. ``run`` checks it, where
+    the variables of the loop are known."""
+
+    _fields = ()
+
+    def __init__(self, run: Callable[[], ir.Stmt | None]) -> None:
+        super().__init__()
+        self.run = run
+
+
+class _Broken(ast.NodeTransformer):
+    """Sets a variable before each ``break`` of one loop."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.count = 0
+
+    def visit_Break(self, node: ast.Break) -> list[ast.stmt]:
+        self.count += 1
+        return [placed(ast.Assign([_store(self.name)], ast.Constant(True)), node), node]
+
+    def visit_For(self, node: ast.For) -> ast.stmt:
+        return self.inner_loop(node)
+
+    def visit_While(self, node: ast.While) -> ast.stmt:
+        return self.inner_loop(node)
+
+    def inner_loop(self, node: ast.For | ast.While) -> ast.stmt:
+        """A ``break`` in the body leaves the inner loop, one in its ``else``
+        this one."""
+        node.orelse = [new for s in node.orelse for new in _listed(self.visit(s))]
+        return node
+
+
+class _Renamed(ast.NodeTransformer):
+    """Gives a variable another name."""
+
+    def __init__(self, old: str, new: str) -> None:
+        self.old = old
+        self.new = new
+
+    def visit_Name(self, node: ast.Name) -> ast.Name:
+        if node.id == self.old:
+            node.id = self.new
+        return node
+
+
+def _listed(found: ast.stmt | list[ast.stmt]) -> list[ast.stmt]:
+    return found if isinstance(found, list) else [found]
+
+
+def placed(new: NodeType, like: ast.AST) -> NodeType:
+    """``new``, whose nodes that are not in the source have the place of
+    ``like`` in messages."""
+    file = Span.of(like).file
+    for node in ast.walk(new):
+        if "lineno" in node._attributes and not hasattr(node, "lineno"):
+            ast.copy_location(node, like)
+        if not hasattr(node, "suncoil_file"):
+            node.suncoil_file = file  # type: ignore[attr-defined]
+    return new
+
+
+def _load(name: str) -> ast.Name:
+    return ast.Name(name, ast.Load())
+
+
+def _store(name: str) -> ast.Name:
+    return ast.Name(name, ast.Store())
+
+
+def _call(name: str, *args: ast.expr) -> ast.Call:
+    return ast.Call(_load(name), list(args), [])
+
+
+def names_in(node: ast.AST) -> set[str]:
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+
+
+def _is_name(node: ast.expr) -> bool:
+    """True for ``a`` and ``a.b.c``."""
+    return isinstance(node, ast.Name) or (isinstance(node, ast.Attribute) and _is_name(node.value))
+
+
+def is_simple(node: ast.expr) -> bool:
+    """True if evaluating ``node`` twice is the same as once."""
+    return not any(isinstance(n, (ast.Call, ast.GeneratorExp, ast.ListComp)) for n in ast.walk(node))
+
+
+class Idioms:
+    """The rewriting for one body."""
+
+    def __init__(self, checker: BodyChecker) -> None:
+        self.checker = checker
+        self.diag = checker.diag
+        self.temporaries = 0
+
+    def temporary(self, what: str) -> str:
+        """A variable that no program can have."""
+        self.temporaries += 1
+        return f"{self.temporaries}_{what}"
+
+    def is_call(self, node: ast.AST, name: str) -> bool:
+        """True for a call of this built-in function of Python."""
+        return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == name \
+            and self.checker.is_builtin(name)
+
+    def is_constant(self, node: ast.expr) -> bool:
+        """True for literals, which take the type of the place they go to."""
+        return isinstance(node, ast.Constant) or isinstance(self.checker.quiet(node), Literal)
+
+    # ---- statements --------------------------------------------------------
+
+    def statements(self, s: ast.stmt) -> Iterator[ast.stmt]:
+        """``s``, or simpler statements that do the same. The caller checks
+        each one before it asks for the next."""
+        match s:
+            case ast.Expr(value=ast.Constant(value=v)) if v is Ellipsis:
+                return
+            case ast.Assign() if len(s.targets) > 1:
+                yield from self.chained_assignment(s)
+            case ast.Assign(targets=[ast.Tuple() | ast.List() as target]):
+                yield from self.unpack(target, s.value, s)
+            case ast.For() | ast.While() if s.orelse:
+                yield from self.loop_else(s)
+            case ast.For():
+                yield from self.for_loop(s)
+            case ast.Match():
+                yield from self.match(s)
+            case _:
+                yield s
+
+    def chained_assignment(self, s: ast.Assign) -> Iterator[ast.stmt]:
+        """``a = b = value``"""
+        value = s.value
+        if not self.is_constant(value):
+            name = self.temporary("value")
+            yield placed(ast.Assign([_store(name)], value), s)
+            value = _load(name)
+        for target in s.targets:
+            yield from self.statements(placed(ast.Assign([target], value), s))
+
+    def unpack(self, target: ast.Tuple | ast.List, value: ast.expr, s: ast.stmt) -> Iterator[ast.stmt]:
+        """``a, b = value``. Python computes all values before it assigns."""
+        targets = target.elts
+        if any(isinstance(t, ast.Starred) for t in targets):
+            self.diag.error("SC0102", "`*name` is not supported here", target, hint="use a slice, e.g. `rest = items[1:]`")
+            self.give_up(targets)
+            return
+        if self.is_call(value, "divmod") and isinstance(value, ast.Call) and len(value.args) == 2 and not value.keywords:
+            names: list[ast.expr] = []
+            for arg in value.args:
+                if self.is_constant(arg):
+                    names.append(arg)
+                    continue
+                name = self.temporary("divided")
+                yield placed(ast.Assign([_store(name)], arg), arg)
+                names.append(_load(name))
+            quotient, rest = ast.BinOp(names[0], ast.FloorDiv(), names[1]), ast.BinOp(names[0], ast.Mod(), names[1])
+            value = placed(ast.Tuple([quotient, rest], ast.Load()), value)
+        if isinstance(value, (ast.Tuple, ast.List)):
+            yield from self.unpack_values(targets, value.elts, s)
+            return
+        if isinstance(value, ast.Name) and self.checker.lookup(value.id) is not None:
+            name = value.id
+        else:
+            name = self.temporary("values")
+            yield placed(ast.Assign([_store(name)], value), s)
+        variable = self.checker.lookup(name)
+        if variable is None:
+            self.give_up(targets)
+            return
+        t = variable.type
+        parts: list[ast.expr]
+        if isinstance(t, TupleType):
+            parts = [ast.Attribute(_load(name), field, ast.Load()) for field, _ in t.fields]
+        elif isinstance(t, ArrayType):
+            parts = [ast.Subscript(_load(name), ast.Constant(i), ast.Load()) for i in range(min(t.count, 256))]
+        else:
+            self.diag.error("SC0305", f"cannot unpack {t} into {len(targets)} names", s,
+                            hint="only tuples and lists with an `Exactly(...)` size have a known number of items")
+            self.give_up(targets)
+            return
+        yield from self.assign_all(targets, [placed(part, value) for part in parts], s)
+
+    def unpack_values(self, targets: Sequence[ast.expr], values: Sequence[ast.expr], s: ast.stmt) -> Iterator[ast.stmt]:
+        """``a, b = x, y``"""
+        is_direct = all(isinstance(t, ast.Name) for t in targets) and not any(
+            isinstance(t, ast.Name) and t.id in names_in(value)
+            for i, t in enumerate(targets) for value in values[i + 1:])
+        if is_direct or len(targets) != len(values):
+            yield from self.assign_all(targets, values, s)
+            return
+        kept: list[ast.expr] = []
+        for target, value in zip(targets, values):
+            if self.is_constant(value):
+                kept.append(value)
+                continue
+            name = self.temporary("value")
+            yield self.assignment(name, value, target)
+            kept.append(placed(_load(name), value))
+        yield from self.assign_all(targets, kept, s)
+
+    def assignment(self, name: str, value: ast.expr, target: ast.expr) -> ast.stmt:
+        """``name = value``, with the type of ``target`` if that exists: then
+        ``value`` can be ``1 if a else 2``."""
+        known = self.checker.quiet_value(target)
+        t = known.type if known is not None else None
+        store = placed(_store(name), value)
+        return placed(Step(lambda: self.checker.first_or_new_value(store, value, t, Span.of(value))), value)
+
+    def assign_all(self, targets: Sequence[ast.expr], values: Sequence[ast.expr], s: ast.stmt) -> Iterator[ast.stmt]:
+        if len(targets) != len(values):
+            self.diag.error("SC0306", f"{len(values)} values for {len(targets)} names", s)
+            self.give_up(targets)
+            return
+        for target, value in zip(targets, values):
+            yield from self.statements(placed(ast.Assign([target], value), s))
+
+    def give_up(self, targets: Iterable[ast.expr]) -> None:
+        """Later uses of these names are no further errors."""
+        for target in targets:
+            self.checker.broken |= names_in(target)
+
+    def loop_else(self, s: ast.For | ast.While) -> Iterator[ast.stmt]:
+        """``else`` runs unless a ``break`` left the loop."""
+        name = self.temporary("is_broken")
+        marker = _Broken(name)
+        loop = deepcopy(s)
+        loop.orelse = []
+        loop.body = [new for inner in loop.body for new in _listed(marker.visit(inner))]
+        if marker.count == 0:
+            yield from self.statements(loop)
+            for statement in s.orelse:
+                yield from self.statements(statement)
+            return
+        yield placed(ast.Assign([_store(name)], ast.Constant(False)), s)
+        yield from self.statements(loop)
+        yield placed(ast.If(ast.UnaryOp(ast.Not(), _load(name)), s.orelse, []), s.orelse[0])
+
+    # ---- loops ----
+
+    def for_loop(self, s: ast.For) -> Iterator[ast.stmt]:
+        """Loops with ``zip``, a start for ``enumerate``, or several names."""
+        target, source, counter = s.target, s.iter, None
+        if self.is_call(source, "enumerate") and isinstance(source, ast.Call) and isinstance(target, ast.Tuple) \
+                and len(target.elts) == 2 and isinstance(target.elts[0], ast.Name):
+            start = self.start_of(source)
+            if start is not None:
+                if not isinstance(start, ast.Constant):
+                    first = self.temporary("start")
+                    yield placed(ast.Assign([_store(first)], start), start)
+                    start = _load(first)
+                raw = self.temporary("index")
+                counted = ast.Assign([target.elts[0]], ast.BinOp(_load(raw), ast.Add(), start))
+                plain = ast.Call(source.func, source.args[:1], [])
+                loop = ast.For(ast.Tuple([_store(raw), target.elts[1]], ast.Store()), plain, [counted, *s.body], [])
+                yield from self.for_loop(placed(loop, s))
+                return
+            if len(source.args) == 1 and not source.keywords:
+                counter, target, source = target.elts[0], target.elts[1], source.args[0]
+        if self.is_call(source, "zip") and isinstance(source, ast.Call):
+            yield from self.zip_loop(s, target, source, counter)
+        elif isinstance(target, (ast.Tuple, ast.List)) and not self.is_call(source, "enumerate"):
+            item = self.temporary("item")
+            body = [ast.Assign([target], _load(item)), *s.body]
+            name: ast.expr = _store(item)
+            if counter is not None:
+                name = ast.Tuple([counter, name], ast.Store())
+            yield placed(ast.For(name, s.iter, body, []), s)
+        else:
+            yield s
+
+    @staticmethod
+    def start_of(call: ast.Call) -> ast.expr | None:
+        """``start`` in ``enumerate(items, start)``, if it is not simply 0."""
+        start = call.args[1] if len(call.args) == 2 and not call.keywords else None
+        if len(call.args) == 1 and len(call.keywords) == 1 and call.keywords[0].arg == "start":
+            start = call.keywords[0].value
+        return start
+
+    def zip_loop(
+        self, s: ast.For, target: ast.expr, call: ast.Call, counter: ast.expr | None,
+    ) -> Iterator[ast.stmt]:
+        names = target.elts if isinstance(target, (ast.Tuple, ast.List)) else []
+        if len(names) != len(call.args) or len(names) < 2 or call.keywords:
+            self.diag.error("SC0102", "zip needs one variable for each of its lists", s.target,
+                            hint="for example: for name, amount in zip(names, amounts)")
+            self.give_up([target])
+            return
+        if not all(self.checker.is_builtin(name) for name in ("range", "len", "min")):
+            self.diag.error("SC0102", "zip needs the `range`, `len` and `min` of Python", call,
+                            hint="give the function of the program with one of these names another name")
+            return
+        lists: list[ast.expr] = []
+        for arg in call.args:
+            if _is_name(arg):
+                lists.append(arg)
+                continue
+            name = self.temporary("list")
+            yield placed(ast.Assign([_store(name)], arg), arg)
+            lists.append(placed(_load(name), arg))
+        index = self.temporary("index")
+        length = _call("len", lists[0])
+        for items in lists[1:]:
+            length = _call("min", length, _call("len", items))
+        body: list[ast.stmt] = [ast.Assign([counter], _load(index))] if counter is not None else []
+        body += [ast.Assign([name], ast.Subscript(items, _load(index), ast.Load())) for name, items in zip(names, lists)]
+        before = len(self.checker.object_changes)
+        yield placed(ast.For(_store(index), _call("range", length), [*body, *s.body], []), s)
+        changes = [change for change, _ in self.checker.object_changes[before:]]
+        for items in lists:
+            if any(self.checker.changes_list(change, items) for change in changes):
+                self.diag.error("SC0420", f"`{ast.unparse(items)}` changes inside a loop over it with `zip`", call,
+                                hint="collect the changes in a variable, and make them after the loop")
+
+    # ---- match ----
+
+    def match(self, s: ast.Match) -> Iterator[ast.stmt]:
+        """``match`` as ``if``, ``elif`` and ``else``"""
+        subject = s.subject
+        if len(s.cases) > MAX_CASES:
+            self.diag.error("SC0101", f"a `match` can have at most {MAX_CASES} cases", s,
+                            hint="split it into functions, or use a list")
+            return
+        if not isinstance(subject, ast.Name):
+            name = self.temporary("subject")
+            yield placed(ast.Assign([_store(name)], subject), subject)
+            subject = placed(_load(name), subject)
+        value = self.checker.value(subject)
+        if value is None:
+            return
+        t = value.type
+        tests: list[ast.expr | None] = []
+        bodies: list[list[ast.stmt]] = []
+        covered: set[str] = set()
+        for case in s.cases:
+            body = case.body
+            pattern = case.pattern
+            if isinstance(pattern, ast.MatchAs) and pattern.pattern is None and pattern.name is not None:
+                if case.guard is not None:
+                    self.unsupported(pattern)
+                    return
+                body, test = [placed(ast.Assign([_store(pattern.name)], subject), pattern), *body], None
+            else:
+                found = self.pattern(pattern, subject)
+                if found is None:
+                    self.unsupported(pattern)
+                    return
+                test = None if isinstance(found, bool) else found
+            if case.guard is None and test is not None:
+                covered |= {ast.unparse(p) for p in self.values(pattern)}
+            if case.guard is not None:
+                test = case.guard if test is None else ast.BoolOp(ast.And(), [test, case.guard])
+            tests.append(test)
+            bodies.append(body)
+        if None not in tests and self.is_everything(t, covered) and s.cases[-1].guard is None:
+            tests[-1] = None  # what is left is always the last case
+        else_: list[ast.stmt] = []
+        for test, body, case in reversed(list(zip(tests, bodies, s.cases))):
+            else_ = body if test is None else [placed(ast.If(test, body, else_), case.pattern)]
+        if tests[0] is None:
+            else_ = [placed(ast.If(ast.Constant(True), else_, []), s)]  # a block of its own
+        yield from else_
+
+    def unsupported(self, pattern: ast.pattern) -> None:
+        self.diag.error("SC0102", f"the pattern `{ast.unparse(pattern)}` is not supported", pattern,
+                        hint="supported: numbers, text, Enum variants, None, `a | b`, a name, and `_`")
+
+    def pattern(self, pattern: ast.pattern, subject: ast.expr) -> ast.expr | bool | None:
+        """The condition for a pattern. True: it always matches."""
+        match pattern:
+            case ast.MatchValue():
+                return placed(ast.Compare(subject, [ast.Eq()], [pattern.value]), pattern)
+            case ast.MatchSingleton(value=None):
+                return placed(ast.Compare(subject, [ast.Is()], [ast.Constant(None)]), pattern)
+            case ast.MatchSingleton():
+                return subject if pattern.value else placed(ast.UnaryOp(ast.Not(), subject), pattern)
+            case ast.MatchAs(pattern=None, name=None):
+                return True
+            case ast.MatchOr():
+                tests: list[ast.expr] = []
+                for part in pattern.patterns:
+                    test = self.pattern(part, subject)
+                    if test is None or isinstance(test, bool):
+                        return test
+                    tests.append(test)
+                return placed(ast.BoolOp(ast.Or(), tests), pattern)
+        return None
+
+    def values(self, pattern: ast.pattern) -> list[ast.expr]:
+        if isinstance(pattern, ast.MatchOr):
+            return [value for part in pattern.patterns for value in self.values(part)]
+        if isinstance(pattern, ast.MatchSingleton):
+            return [ast.Constant(pattern.value)]
+        return [pattern.value] if isinstance(pattern, ast.MatchValue) else []
+
+    @staticmethod
+    def is_everything(t: ValueType, covered: set[str]) -> bool:
+        if isinstance(t, EnumType):
+            return covered >= {f"{t.name}.{variant}" for variant in t.variants}
+        return isinstance(t, BoolType) and covered >= {"True", "False"}
+
+    # ---- values that need a loop -------------------------------------------
+
+    def looped(
+        self, source: ast.expr, step: Callable[[ast.expr], ir.Stmt | None],
+    ) -> list[ir.Stmt] | None:
+        """Runs ``step`` for each item of a list or of ``x for x in items``."""
+        checker = self.checker
+        if isinstance(source, (ast.GeneratorExp, ast.ListComp)):
+            source = self.with_own_names(source)
+            item, generators = source.elt, source.generators
+        else:
+            name = self.temporary("item")
+            item = placed(_load(name), source)
+            generators = [ast.comprehension(_store(name), source, [], 0)]
+        body: ast.stmt = Step(lambda: step(item))
+        for generator in reversed(generators):
+            for condition in reversed(generator.ifs):
+                body = ast.If(condition, [body], [])
+            body = ast.For(generator.target, generator.iter, [body], [])
+        errors, statement = len(self.diag.items), checker.statement
+        found = checker.block([placed(body, source)])
+        checker.statement = statement
+        return found if len(self.diag.items) == errors else None
+
+    def with_own_names(self, source: ast.GeneratorExp | ast.ListComp) -> ast.GeneratorExp | ast.ListComp:
+        """The variables of a comprehension are its own: ``p`` in
+        ``sum(p.votes for p in polls)`` may also be a name outside."""
+        names = {n for generator in source.generators for n in names_in(generator.target) if n != "_"}
+        taken = sorted(n for n in names if self.checker.is_taken(n))
+        if not taken:
+            return source
+        source = deepcopy(source)
+        first = source.generators[0].iter  # looked up outside
+        source.generators[0].iter = ast.Constant(None)
+        for name in taken:
+            source = _Renamed(name, self.temporary(name)).visit(source)
+        source.generators[0].iter = first
+        return source
+
+    def aggregate(self, name: str, node: ast.Call) -> ir.Expr | None:
+        """``sum``, ``min``, ``max``, ``any`` and ``all`` of many values"""
+        default = next((k.value for k in node.keywords if k.arg == "default" and name in ("min", "max")), None)
+        if len(node.args) != 1 or len(node.keywords) != (default is not None):
+            self.diag.error("SC0409", f"{name}(...) takes one list, or `... for item in items`", node,
+                            hint=f"for example: {name}(item.amount for item in items)" if name in ("sum", "min", "max")
+                            else f"for example: {name}(item.amount > 0 for item in items)")
+            return None
+        source = node.args[0]
+        if name in ("any", "all"):
+            return self.any_or_all(name, source, node)
+        return self.sum(source, node) if name == "sum" else self.smallest(name, source, default, node)
+
+    def sum(self, source: ast.expr, node: ast.Call) -> ir.Expr | None:
+        span, total = Span.of(node), self.temporary("sum")
+        found: list[IntType] = []
+
+        def add(item: ast.expr) -> ir.Stmt | None:
+            value = self.integer(item)
+            if value is None:
+                return None
+            if isinstance(value.type, BoolType):  # counts how often it is True
+                found.append(U64)
+                one = ir.BinOp(ir.BinOpKind.ADD, ir.Local(total, U64, span), ir.IntConst(1, U64, span), U64, span)
+                return ir.If(value, [ir.Assign(ir.Local(total, U64, span), one, span)], [], span)
+            assert isinstance(value.type, IntType)
+            found.append(value.type)
+            target = ir.Local(total, value.type, span)
+            return ir.Assign(target, ir.BinOp(ir.BinOpKind.ADD, target, value, value.type, span), span)
+
+        steps = self.looped(source, add)
+        if steps is None or not found:
+            return None
+        t = found[0]
+        return ir.Compute([ir.Let(total, t, ir.IntConst(0, t, span), span), *steps], ir.Local(total, t, span), t, span)
+
+    def integer(self, item: ast.expr) -> ir.Expr | None:
+        """An item to add or compare: an integer, or True or False."""
+        typed = self.checker.expr(item)
+        if typed is None:
+            return None
+        if isinstance(typed, Literal):
+            return self.checker.expect(item, I64 if isinstance(item, ast.UnaryOp) else U64)
+        value = self.checker.plain(typed)
+        assert not isinstance(value, Literal)
+        if not isinstance(value.type, (IntType, BoolType)):
+            self.diag.error("SC0305", f"this needs integers, not {value.type}", item)
+            return None
+        return value
+
+    def smallest(self, name: str, source: ast.expr, default: ast.expr | None, node: ast.Call) -> ir.Expr | None:
+        """``min`` or ``max``; without items, ``default``, or it fails."""
+        span, best, item_name = Span.of(node), self.temporary("best"), self.temporary("value")
+        found: list[IntType] = []
+        if default is not None and not is_simple(default):
+            self.diag.error("SC0409", "`default` must be a simple value", default, hint="assign it to a variable first")
+            return None
+
+        def compare(item: ast.expr) -> ir.Stmt | None:
+            value = self.integer(item)
+            if value is None:
+                return None
+            if not isinstance(value.type, IntType):
+                self.diag.error("SC0305", f"`{name}` needs integers, not {value.type}", item)
+                return None
+            t = value.type
+            found.append(t)
+            target, new = ir.Local(best, OptionType(t), span), ir.Local(item_name, t, span)
+            kind = ir.CompareKind.LT if name == "min" else ir.CompareKind.GT
+            better = ir.Compare(kind, new, ir.Unwrap(target, t, span), span)
+            is_first = ir.IsNone(target, span)
+            keep = ir.If(ir.BoolOp("or", [is_first, better], span), [ir.Assign(target, ir.Some(new, OptionType(t), span), span)],
+                         [], span)
+            return ir.If(ir.BoolConst(True, span), [ir.Let(item_name, t, value, span), keep], [], span)
+
+        steps = self.looped(source, compare)
+        if steps is None or not found:
+            return None
+        t = found[0]
+        result = ir.Local(best, OptionType(t), span)
+        value: ir.Expr = ir.NotEmpty(result, t, span)
+        if default is not None:
+            other = self.checker.expect(default, t)
+            if other is None:
+                return None
+            value = ir.IfExpr(ir.IsNone(result, span), other, ir.Unwrap(result, t, span), t, span)
+        start = ir.Let(best, OptionType(t), ir.NoneConst(OptionType(t), span), span)
+        return ir.Compute([start, *steps], value, t, span)
+
+    def any_or_all(self, name: str, source: ast.expr, node: ast.Call) -> ir.Expr | None:
+        """Stops at the first item that decides."""
+        span, result, is_any = Span.of(node), self.temporary(name), name == "any"
+        if isinstance(source, (ast.GeneratorExp, ast.ListComp)) and len(source.generators) > 1:
+            self.diag.error("SC0102", f"`{name}` works with one `for`", source, hint="use two loops")
+            return None
+        target = ir.Local(result, BOOL, span)
+
+        def test(item: ast.expr) -> ir.Stmt | None:
+            value = self.checker.condition(item)
+            if value is None:
+                return None
+            breaks = self.checker.breaks
+            breaks[-1] = breaks[-1].merge(self.checker.flow)
+            decides = value if is_any else ir.Not(value, span)
+            return ir.If(decides, [ir.Assign(target, ir.BoolConst(is_any, span), span), ir.Break(span)], [], span)
+
+        steps = self.looped(source, test)
+        if steps is None:
+            return None
+        return ir.Compute([ir.Let(result, BOOL, ir.BoolConst(not is_any, span), span), *steps], target, BOOL, span)
+
+    # ---- new lists ----
+
+    def comprehension(self, node: ast.ListComp | ast.GeneratorExp, t: ListType) -> ir.Expr | None:
+        """``[value for item in items if condition]``"""
+        span, name = Span.of(node), self.temporary("list")
+        target = ir.Local(name, t, span)
+
+        def append(item: ast.expr) -> ir.Stmt | None:
+            value = self.checker.expect(item, t.item)
+            if value is None or not self.is_new(value, item):
+                return None
+            return ir.Append(target, value, span)
+
+        steps = self.looped(node, append)
+        if steps is None:
+            return None
+        return ir.Compute([ir.Let(name, t, ir.ListNew(t, [], span), span), *steps], target, t, span)
+
+    def is_new(self, value: ir.Expr, node: ast.expr) -> bool:
+        """An error if the new list would share an item with another place."""
+        if not self.checker.is_shared_part(value):
+            return True
+        self.diag.error("SC0411", f"`{ast.unparse(node)}` would be the same object in two lists", node,
+                        hint=f"store a copy: `deepcopy({ast.unparse(node)})`")
+        return False
+
+    def joined(self, node: ast.BinOp, t: ListType) -> ir.Expr | None:
+        """``left + right`` as a ``t``. It fails if there are too many items."""
+        parts = [self.checker.extension(t, side) for side in (node.left, node.right)]
+        checked = [part for part in parts if part is not None]
+        return self.together(checked, t, node) if len(checked) == len(parts) else None
+
+    def concatenated(self, left: ir.Expr, right: ir.Expr, node: ast.AST) -> ir.Expr | None:
+        """The same without a type to fit: there is room for everything."""
+        assert isinstance(left.type, (ListType, ArrayType)) and isinstance(right.type, (ListType, ArrayType))
+        sizes = [t.max if isinstance(t, ListType) else t.count for t in (left.type, right.type)]
+        if left.type.item != right.type.item:
+            self.diag.error("SC0302", f"cannot combine {left.type} and {right.type} in `+`", node)
+            return None
+        return self.together([left, right], ListType(left.type.item, sum(sizes), left.type.is_bytes), node)
+
+    def together(self, parts: list[ir.Expr], t: ListType, node: ast.AST) -> ir.Expr | None:
+        span, name = Span.of(node), self.temporary("list")
+        if is_mutable(t.item):
+            self.diag.error("SC0102", f"`+` does not work with lists of {t.item}", node,
+                            hint="use `items.append(...)`, with a `deepcopy(...)` of what is stored elsewhere")
+            return None
+        for part in parts:
+            if isinstance(part.type, (ListType, ArrayType)) and part.type.is_bytes != t.is_bytes:
+                self.diag.error("SC0302", "cannot combine a list and bytes in `+`", node)
+                return None
+        target = ir.Local(name, t, span)
+        steps: list[ir.Stmt] = [ir.Let(name, t, ir.ListNew(t, [], span), span)]
+        steps += [ir.Extend(target, part, span) for part in parts]
+        return ir.Compute(steps, target, t, span)
+
+    def repeated(self, node: ast.BinOp) -> ast.List | None:
+        """``[0] * 8`` with all its items. None if ``node`` is something else."""
+        items, count = (node.left, node.right) if isinstance(node.left, ast.List) else (node.right, node.left)
+        if not isinstance(node.op, ast.Mult) or not isinstance(items, ast.List):
+            return None
+        times = self.checker.constant_number(count)
+        if times is None or not 0 <= times * len(items.elts) <= MAX_REPEATED or not all(map(is_simple, items.elts)):
+            return None
+        return placed(ast.List(items.elts * times, ast.Load()), node)
+
+    def sorted(self, node: ast.Call, t: ListType | None) -> ir.Expr | None:
+        """``sorted(items)``"""
+        descending = self.descending(node, 1)
+        if descending is None:
+            return None
+        source = node.args[0]
+        value: ir.Expr | None
+        if isinstance(source, (ast.GeneratorExp, ast.ListComp)) and t is not None:
+            value = self.comprehension(source, t)
+        else:
+            value = self.checker.value(source)
+        if value is None:
+            return None
+        found = value.type
+        if not isinstance(found, (ListType, ArrayType)) or not self.can_sort(found, node):
+            if not isinstance(found, (ListType, ArrayType)):
+                self.diag.error("SC0305", f"sorted(...) needs a list, not {found}", source)
+            return None
+        span, name = Span.of(node), self.temporary("sorted")
+        target = ir.Local(name, found, span)
+        return ir.Compute([ir.Let(name, found, value, span), ir.Sort(target, descending, span)], target, found, span)
+
+    def can_sort(self, t: ListType | ArrayType, node: ast.AST) -> bool:
+        if has_order(t.item) and not t.is_bytes:
+            return True
+        self.diag.error("SC0302", f"items of {t} cannot be sorted", node,
+                        hint="lists of numbers, addresses and text can; keep a list of structs in order with `insert`")
+        return False
+
+    def descending(self, call: ast.Call, arguments: int) -> bool | None:
+        """``reverse=True`` of ``sorted`` and ``sort``. None after an error."""
+        keyword = call.keywords[0] if len(call.keywords) == 1 else None
+        value = keyword.value.value if keyword is not None and isinstance(keyword.value, ast.Constant) else None
+        is_known = not call.keywords or (keyword is not None and keyword.arg == "reverse" and isinstance(value, bool))
+        if len(call.args) != arguments or not is_known:
+            self.diag.error("SC0409", f"`{ast.unparse(call.func)}` takes only `reverse=True`", call,
+                            hint="`key=...` is not supported")
+            return None
+        return bool(value)
+
+    def display(self, node: ast.List | ast.Tuple) -> ir.Expr | None:
+        """``(a, b, c)`` where a loop goes over it: the first item that is no
+        bare number gives the type."""
+        typed = [self.checker.expr(item) for item in node.elts]
+        known = [value for value in typed if value is not None]
+        if len(known) != len(typed):
+            return None
+        if not known:
+            self.diag.error("SC0305", "there is nothing in this list", node)
+            return None
+        first = next((value for value in known if not isinstance(value, Literal)), None)
+        t: ValueType
+        if first is None:
+            t = I64 if any(value.value < 0 for value in known if isinstance(value, Literal)) else U64
+        else:
+            t = first.type
+            if isinstance(t, TextType):
+                t = TextType(max(value.type.max for value in known if not isinstance(value, Literal)
+                                 and isinstance(value.type, TextType)))
+        items = [self.checker.coerce(value, t, item) for value, item in zip(known, node.elts)]
+        checked = [item for item in items if item is not None]
+        return ir.ListNew(ArrayType(t, len(items)), checked, Span.of(node)) if len(checked) == len(items) else None

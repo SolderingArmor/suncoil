@@ -37,7 +37,7 @@ from .rustbody import (
     KIND_CHECKS, BodyWriter, ConstantWriter, Constants, SourceLines, data_type, function_name, load, pda_check,
     program_view, store, view,
 )
-from .rustnames import byte_array, byte_string, crate_name, ident, rust_type, string
+from .rustnames import byte_array, byte_string, comment, crate_name, ident, rust_type, string
 from .types import AddressType, StructType
 
 RUNTIME_DIR = Path(__file__).resolve().parent.parent / "runtime"
@@ -173,7 +173,7 @@ class _Generator:
             for module in self.p.native:
                 self.emit(f"pub mod {module};", 1)
             self.emit("}")
-        if self.p.accounts or self.p.structs or self.p.enums:
+        if self.p.accounts or self.p.structs or self.p.enums or self.p.tuples:
             self.types()
         if self.p.events:
             self.section("Events (Anchor layout: discriminator, then Borsh fields)")
@@ -200,6 +200,8 @@ class _Generator:
             self.emit("});", 1)
         for struct in self.p.structs:
             self.structure(struct, f"`{struct.name}`: at most {struct.size} bytes.")
+        for values in self.p.tuples:
+            self.structure(values, f"`{comment(str(values))}`, which a function returns.")
         for a in self.p.accounts:
             fields = StructType(a.name, tuple((f.name, f.type) for f in a.fields))
             self.structure(fields, f"Account `{a.name}`: {a.size} bytes with the discriminator.")

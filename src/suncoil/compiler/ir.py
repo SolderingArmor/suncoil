@@ -21,8 +21,8 @@ from enum import Enum
 
 from .diagnostics import Span
 from .types import (
-    ADDRESS, BOOL, HASH, U64, AddressType, ArrayType, BoolType, EnumType, IntType, ListType, OptionType, StructType,
-    TextType, ValueType, has_fixed_size,
+    ADDRESS, BOOL, HASH, U8, U64, AddressType, ArrayType, BoolType, EnumType, IntType, ListType, OptionType, StructType,
+    TextType, TupleType, ValueType, has_fixed_size,
 )
 
 # ---- Program structure -----------------------------------------------------
@@ -248,6 +248,13 @@ class Function:
     returns_fresh: bool = True  # False: it returns a value that is also stored elsewhere
     uses_self_account: bool = False  # it also gets the account of ``self``, not only its data
     returned: list[Origin] = field(default_factory=list)  # where, by the names of its parameters
+    owner: str | None = None  # the @struct class of a method; `self` is then its first parameter
+
+    @property
+    def title(self) -> str:
+        """Its name in the program: ``function``, or ``Class.method``."""
+        owner = self.self_.account.name if self.self_ is not None and self.self_.account is not None else self.owner
+        return f"{owner}.{self.name}" if owner is not None else self.name
 
     @property
     def has_effect(self) -> bool:
@@ -272,6 +279,7 @@ class Program:
     sources: dict[str, str] = field(default_factory=dict)  # file name -> Python source
     native: dict[str, str] = field(default_factory=dict)  # module name -> Rust source
     constant_lists: dict[str, Expr] = field(default_factory=dict)
+    tuples: list[TupleType] = field(default_factory=list)  # that functions return
 
 
 # ---- Expressions -----------------------------------------------------------
@@ -402,7 +410,7 @@ class ListNew:
 
 @dataclass
 class ConstantList:
-    """The name of a constant list."""
+    """The name of a constant list or struct."""
 
     name: str
     type: ValueType
@@ -490,6 +498,16 @@ class Pop:
     type: ValueType
     span: Span
     index: Expr | None = None  # None: the last one
+
+
+@dataclass
+class Count:
+    """``items.count(item)``"""
+
+    item: Expr
+    items: Expr
+    span: Span
+    type: IntType = U64
 
 
 @dataclass
@@ -747,12 +765,72 @@ class IfExpr:
     span: Span
 
 
+@dataclass
+class Compute:
+    """Statements that lead to a value, for example a loop that adds."""
+
+    stmts: list[Stmt]
+    result: Expr
+    type: ValueType
+    span: Span
+
+
+@dataclass
+class NotEmpty:
+    """``max(...)``: fails if there was no item, so ``value`` is None."""
+
+    value: Expr
+    type: ValueType
+    span: Span
+
+
+@dataclass
+class ViewCall:
+    """A function of the runtime crate that looks at lists, text or bytes.
+    ``generics`` and ``options`` are Rust."""
+
+    name: str
+    args: list[Expr]
+    type: ValueType
+    span: Span
+    generics: str = ""
+    can_fail: bool = False
+
+
+@dataclass
+class EnumNumber:
+    """``color.value``"""
+
+    value: Expr
+    span: Span
+    type: IntType = U8
+
+
+@dataclass
+class EnumOfNumber:
+    """``Color(number)``"""
+
+    number: Expr
+    type: EnumType
+    span: Span
+
+
+@dataclass
+class NumberBytes:
+    """``number.to_bytes(8, "little")``"""
+
+    number: Expr
+    is_big: bool
+    type: ArrayType
+    span: Span
+
+
 Expr = (
     IntConst | BoolConst | AddressConst | EnumConst | TextConst | Format | BytesConst | NoneConst
     | Local | Arg | FieldRef | StructField | Index | StructNew | ListNew | ConstantList | Slice | FromBytes | Copied | Some | Unwrap | IsNone
-    | Length | Contains | Pop | Position | KeyRef | AccountInfo | TokenField | ReadData | TransactionInfo | InstructionCalls
+    | Length | Contains | Pop | Position | Count | KeyRef | AccountInfo | TokenField | ReadData | TransactionInfo | InstructionCalls
     | InstructionVerifies | RuntimeCall | ReturnedValue
-    | Hash | FindAddress | Call | IntCall | BinOp | Neg | Invert | Compare | BoolOp | Not | Convert | IfExpr
+    | Compute | NotEmpty | ViewCall | EnumNumber | EnumOfNumber | NumberBytes | Hash | FindAddress | Call | IntCall | BinOp | Neg | Invert | Compare | BoolOp | Not | Convert | IfExpr
 )
 
 Place = FieldRef | StructField | Index | Local
@@ -770,6 +848,7 @@ class Let:
     type: ValueType
     value: Expr
     span: Span
+    is_declared: bool = False  # by an `if` around it, in its `defines`
 
 
 @dataclass
@@ -838,6 +917,7 @@ class If:
     then: list[Stmt]
     else_: list[Stmt]
     span: Span
+    defines: list[tuple[str, ValueType]] = field(default_factory=list)  # variables that exist after it
 
 
 @dataclass
@@ -854,9 +934,11 @@ class ForRange:
     name: str
     type: IntType
     start: Expr
-    stop: Expr
+    stop: Expr | None  # None: down to 0, for `range(n, -1, -1)`
     body: list[Stmt]
     span: Span
+    step: int = 1
+    is_reversed: bool = False  # `reversed(range(start, stop))`
 
 
 @dataclass
@@ -870,6 +952,7 @@ class ForEach:
     body: list[Stmt]
     span: Span
     index: str | None = None  # `for index, name in enumerate(items)`
+    is_reversed: bool = False
 
 
 @dataclass
@@ -1038,10 +1121,27 @@ class Print:
     span: Span
 
 
+@dataclass
+class Sort:
+    """``items.sort()``"""
+
+    items: Expr
+    is_descending: bool
+    span: Span
+
+
+@dataclass
+class Reverse:
+    """``items.reverse()``"""
+
+    items: Expr
+    span: Span
+
+
 Stmt = (
     Raise | Let | Assign | Append | Insert | Extend | Clear | Require | If | While | ForRange | ForEach | ForAccounts | LetAccount | Break | Continue
     | Return | ExprStmt | TransferLamports | CloseAccount | TokenCall | SetAuthority | CreateTokenAccount | CreateMint | Invoke
-    | WriteData | ResizeData | Emit | Print
+    | WriteData | ResizeData | Emit | Print | Sort | Reverse
 )
 
 

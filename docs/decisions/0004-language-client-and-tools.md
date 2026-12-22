@@ -121,6 +121,15 @@ that cannot be written.
 - `cargo-build-sbf` succeeds even if a function needs too much stack.
   Suncoil makes this an error that names the function.
 
+### Python
+
+- **Common Python works, or gives an error with a hint.** What a program does
+  never differs from what Python would do with the same text; random programs
+  are run as both to test that.
+- Idioms are rewritten into simpler statements, which keeps one set of rules.
+- `if number:` and `optional or default` are errors: with amounts, 0 and None
+  are easily confused.
+
 ### Client
 
 - **One API for the local chain and for clusters** (`suncoil.client`), used by

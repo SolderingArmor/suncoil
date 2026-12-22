@@ -111,7 +111,7 @@ class field is annotated; local variables are inferred.
 
 The language as implemented is in the [guide](GUIDE.md); decisions about it
 are in [ADR 0004](decisions/0004-language-client-and-tools.md). This section
-is the wider plan: maps, data enums and comprehensions are not implemented.
+is the wider plan: maps and data enums are not implemented.
 
 ### Types
 - **Integers**: `u8 … u128`, `i8 … i128`, all overflow-checked (overflow
@@ -161,14 +161,22 @@ is the wider plan: maps, data enums and comprehensions are not implemented.
 **Front end v0** (implemented) covers: integer types, `bool`, `Address`;
 `@account` classes with fields; `@instruction` with `Signer`, plain,
 `Mut[...]` and `Init[...]` accounts and data arguments; locals (inferred or
-annotated, block-scoped: a variable first assigned inside an `if` is not
-visible after it); `if/elif/else`; ternaries; `+ - * // %`, comparisons,
+annotated); `if/elif/else`; ternaries; `+ - * // %`, comparisons,
 `and/or/not`; checked conversions; `require(cond, "message")` with user
 error codes from 6000. `Init[T]` creates the account, paid for by the
 instruction's `Payer`, and the System Program account is added implicitly.
 For a class without `seeds()` the new account is a keypair account and must
 sign. Classes with `seeds()` are PDA types (ADR 0003, implemented in step 4):
 the account is created at the PDA of the seeds and its bump is stored.
+
+**Python idioms** (`sum`, `match`, `a, b = b, a`, comprehensions, `zip`) are
+rewritten into loops, conditions and assignments before they are checked
+(`idioms.py`). The rules for types and for shared objects then exist only once.
+Two decisions differ from Python on purpose:
+- Lists, text and bytes can be conditions; numbers and optional values cannot,
+  because `if amount` and `maybe or default` treat 0 like a missing value.
+- A variable that is first assigned inside an `if` exists after it only if
+  every branch assigns it with the same type.
 
 ### Not supported
 Floats, `eval`/`exec`, arbitrary imports (only `suncoil` and the program's

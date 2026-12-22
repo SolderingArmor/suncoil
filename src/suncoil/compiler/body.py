@@ -14,9 +14,12 @@ from typing import TYPE_CHECKING
 from .. import base58
 from . import ir
 from .diagnostics import Span
+from .idioms import Idioms, Step, placed
 from .names import ACCOUNT_INFO, ACTIONS, ADDRESSES, FULL_WIDTH, FUNCTIONS, HASHES, SUNCOIL_NAMES, WRAPPING, Action
+from .typed import Literal, Typed, has_order, is_mutable, is_temporary, shown_name
 from .types import (
-    ADDRESS, BOOL, I64, INT_TYPES, U8, U64, AddressType, ArrayType, EnumType, IntType, ListType, OptionType, StructType, TextType, ValueType,
+    ADDRESS, BOOL, I64, INT_TYPES, U8, U64, AddressType, ArrayType, BoolType, EnumType, IntType, ListType, OptionType,
+    StructType, TextType, TupleType, ValueType,
 )
 
 if TYPE_CHECKING:
@@ -32,16 +35,6 @@ MAX_FORMATTED = 256
 
 # ---- Helpers ---------------------------------------------------------------
 
-
-@dataclass
-class Literal:
-    """An integer literal (or literal-only expression) not yet given a type."""
-
-    value: int
-    span: Span
-
-
-Typed = ir.Expr | Literal
 
 _BINOPS: dict[type[ast.operator], ir.BinOpKind] = {
     ast.Add: ir.BinOpKind.ADD,
@@ -122,7 +115,7 @@ _RUNTIME_CALLS: dict[str, tuple[tuple[ValueType, ...], ValueType]] = {
     "minimum_balance": ((U64,), U64),
 }
 
-_FRESH = (ir.Slice, ir.Copied, ir.StructNew, ir.ListNew, ir.Call, ir.NoneConst, ir.BytesConst, ir.ReadData, ir.ReturnedValue, ir.Hash)
+_FRESH = (ir.Compute, ir.Slice, ir.Copied, ir.StructNew, ir.ListNew, ir.Call, ir.NoneConst, ir.BytesConst, ir.ReadData, ir.ReturnedValue, ir.Hash)
 """Expressions that give a new value, not a view of an existing one."""
 
 
@@ -144,16 +137,33 @@ def describe(node: ast.AST) -> str:
 
 _LIST_METHODS: dict[str, list[str]] = {
     "append": ["value"], "clear": [], "extend": ["items"], "insert": ["index", "value"], "pop": [], "remove": ["value"],
+    "reverse": [], "sort": [],
 }
 """The methods that change a list, with their parameters."""
 
 _INSTEAD = {
     ast.Try: "a failure undoes the whole transaction, so nothing can be caught; check first, with `if`",
-    ast.Match: "use if/elif",
+    ast.With: "there is nothing to clean up after a transaction",
     ast.FunctionDef: "define functions at module level",
     ast.Import: "import at the top of the file",
     ast.ImportFrom: "import at the top of the file",
 }
+
+
+_NO_VALUE: dict[type[ast.expr], str] = {
+    ast.Tuple: "functions can return tuples, and `a, b = ...` takes them apart; for anything else, "
+               "define a @struct class",
+    ast.ListComp: "annotate the variable, e.g. `items: Annotated[list[u64], Max(10)] = [...]`",
+    ast.GeneratorExp: "this only works inside of sum, min, max, any, all and sorted",
+    ast.Dict: "use a list of a @struct class with a key, or one account for each key, with `seeds()`",
+    ast.DictComp: "use a list of a @struct class with a key, or one account for each key, with `seeds()`",
+    ast.Set: "use a list, and `if item not in items` before `append`",
+    ast.SetComp: "use a list, and `if item not in items` before `append`",
+    ast.Lambda: "write a function",
+    ast.NamedExpr: "assign the variable in a statement before",
+    ast.Starred: "write the items one by one",
+}
+"""What to write instead of an expression."""
 
 
 def suggest(name: str, known: Iterable[str]) -> str | None:
@@ -180,16 +190,6 @@ def always_leaves(body: Sequence[ir.Stmt]) -> bool:
         if isinstance(s, ir.If) and always_leaves(s.then) and always_leaves(s.else_):
             return True
     return False
-
-
-def is_mutable(t: ValueType) -> bool:
-    """True if Python can change a value of the type in place."""
-    match t:
-        case ListType() | ArrayType():
-            return not t.is_bytes
-        case OptionType():
-            return is_mutable(t.item)
-    return isinstance(t, StructType)
 
 
 def type_name(p: ir.AccountParam) -> str:
@@ -240,6 +240,42 @@ def byte_items(node: ast.expr) -> ast.List | None:
 
 
 MAX_ZEROS = 1024  # of `bytes(n)`
+
+_BUILTINS = ("print", "len", "min", "max", "abs", "sum", "any", "all", "sorted", "pow", "divmod", "str", "bool", "bytes")
+"""Functions of Python that programs can call, besides those in loops."""
+_BUILTIN_PARAMS = {"pow": ["base", "exp"], "str": ["value"], "bool": ["value"]}
+_CONTENT_METHODS: dict[str, list[str]] = {
+    "startswith": ["prefix"], "endswith": ["suffix"], "encode": [], "decode": [], "hex": [],
+}
+"""Methods of text and bytes, with their parameters."""
+_INSTEAD_OF_CALL = {
+    "int": "use a sized type, such as u64(...) or i64(...)",
+    "float": "use integers, e.g. amounts in the smallest unit",
+    "round": "use integers, e.g. amounts in the smallest unit",
+    "isinstance": "the type of every value is known; use an Enum or `is None` to tell cases apart",
+    "list": "`items[:]` copies a list, and `[f(x) for x in items]` makes a new one",
+    "tuple": "use a list with `Exactly(...)`",
+    "dict": "use a list of a @struct class with a key, or one account for each key, with `seeds()`",
+    "set": "use a list, and `if item not in items` before `append`",
+    "map": "use a comprehension: `[f(x) for x in items]`",
+    "filter": "use a comprehension: `[x for x in items if ...]`",
+    "zip": "zip works in `for a, b in zip(...)`",
+    "enumerate": "enumerate works in `for i, item in enumerate(...)`",
+    "range": "range works in `for i in range(...)`",
+    "reversed": "reversed works in `for item in reversed(...)`; `items.reverse()` turns a list around",
+    "divmod": "write `quotient, rest = divmod(a, b)`",
+    "next": "use a `for` loop with `break`",
+    "iter": "use a `for` loop",
+    "input": "take the value as an argument of the instruction",
+    "open": "programs have no files; keep data in accounts",
+    ".upper": "programs compare text byte by byte; send it in the form you need",
+    ".lower": "programs compare text byte by byte; send it in the form you need",
+    ".strip": "send the text in the form you need",
+    ".split": "send the parts as separate arguments, or as a list",
+    ".join": "put text together with f\"...\", or `text += part` in a loop",
+    ".format": "use f\"...\"",
+}
+"""What to write instead of functions and methods of Python."""
 
 PlacePath = ir.PlacePath
 Link = tuple[PlacePath, PlacePath]
@@ -346,15 +382,8 @@ def overlaps(a: PlacePath, b: PlacePath) -> bool:
 def describe_path(path: PlacePath) -> str:
     """``market.asks[0]``"""
     first, *parts = [part.removeprefix("@").removeprefix("#") for part in path if part]
+    first = shown_name(first)
     return first + "".join("[...]" if p == "*" else f"[{p}]" if p.isdigit() else f".{p}" for p in parts)
-
-
-def has_order(value_type: ValueType) -> bool:
-    """True if ``<`` works: numbers, and everything made of bytes, which is
-    ordered like in Python, by the first byte that differs."""
-    if isinstance(value_type, (ListType, ArrayType)):
-        return value_type.item == U8
-    return isinstance(value_type, (IntType, AddressType, TextType))
 
 
 def condition_hint(value_type: ValueType, text: str) -> str | None:
@@ -417,6 +446,7 @@ class BodyChecker:
         self.returns = returns
         self.rest = rest
         self.is_instruction = is_instruction
+        self.has_broken_return_type = False
         self.scopes: list[dict[str, Variable]] = []
         self.loop_depth = 0
         self.flow = Flow()
@@ -442,6 +472,10 @@ class BodyChecker:
         self.value_reads: set[tuple[str, PlacePath]] = set()  # the parts of its value parameters that it reads
         self.copy_reads: list[tuple[str, PlacePath, ast.expr]] = []  # reads of variables that are copies
         self.bases: set[ast.expr] = set()  # `a` in `a.b` and `a[i]`: only a part of it is read
+        self.idioms = Idioms(self)
+        self.last_scope: dict[str, Variable] = {}  # of the block that was checked last
+        self.other_branch: dict[str, Variable] = {}  # variables of the `if` branch, while `else` is checked
+        self.gone: dict[str, str] = {}  # variables whose block has ended, and why they do not exist after it
         self.iterated: list[PlacePath] = []  # lists that loops around this statement go over
 
     @property
@@ -464,10 +498,12 @@ class BodyChecker:
         for i, s in enumerate(stmts):
             if docstring_ok and i == 0 and is_docstring(s):
                 continue
-            r = self.stmt(s)
-            if r is not None:
-                out.append(r)
-        self.scopes.pop()
+            for simpler in self.idioms.statements(s):
+                r = self.stmt(simpler)
+                if r is not None:
+                    out.append(r)
+        self.last_scope = self.scopes.pop()
+        self.gone |= {name: "may not exist here, because not every path assigns it" for name in self.last_scope}
         self.accounts = accounts
         return out
 
@@ -475,6 +511,8 @@ class BodyChecker:
         self.statement = s
         span = Span.of(s)
         match s:
+            case Step():
+                return s.run()
             case ast.Pass():
                 return None
             case ast.Return():
@@ -521,6 +559,9 @@ class BodyChecker:
         return None
 
     def return_(self, s: ast.Return) -> ir.Stmt | None:
+        if self.has_broken_return_type and s.value is not None:
+            self.report_errors(s.value)
+            return None
         if self.returns is None:
             if s.value is not None:
                 self.diag.error("SC0406", "a function annotated `-> None` cannot return a value", s.value,
@@ -538,58 +579,94 @@ class BodyChecker:
         return ir.Return(value, Span.of(s))
 
     def if_(self, s: ast.If) -> ir.Stmt | None:
-        cond = self.bool_expr(s.test)
+        cond = self.condition(s.test)
         before = self.flow
         then = self.block(s.body)
-        after_then = self.flow
+        after_then, then_scope = self.flow, self.last_scope
         self.flow = before
+        outer_branch, self.other_branch = self.other_branch, {**self.other_branch, **then_scope}
         else_ = self.block(s.orelse)
+        else_scope, self.other_branch = self.last_scope, outer_branch
         # A branch that leaves does not reach the statements after the `if`.
         if always_leaves(else_):
             self.flow = after_then
         elif not always_leaves(then):
             self.flow = after_then.merge(self.flow)
-        return ir.If(cond, then, else_, Span.of(s)) if cond is not None else None
+        branches = [(body, scope) for body, scope in ((then, then_scope), (else_, else_scope)) if not always_leaves(body)]
+        defines = self.defined_in_all(branches)
+        return ir.If(cond, then, else_, Span.of(s), defines) if cond is not None else None
+
+    def defined_in_all(self, branches: list[tuple[list[ir.Stmt], dict[str, Variable]]]) -> list[tuple[str, ValueType]]:
+        """Variables that every branch assigns, if it does not leave, also
+        exist after the ``if``."""
+        defines: list[tuple[str, ValueType]] = []
+        for name in branches[0][1] if branches else []:
+            found = [scope[name] for _, scope in branches if name in scope]
+            is_same = len(found) == len(branches) and all(v.type == found[0].type for v in found)
+            if len(found) == len(branches) and not is_same:
+                types = " and ".join(str(v.type) for v in found)
+                self.gone[name] = f"has a different type in each branch: {types}"
+            if not is_same or any(v.transaction is not None for v in found) or is_temporary(name):
+                continue
+            self.scopes[-1][name] = Variable(
+                found[0].type, all(v.fresh for v in found), any(v.has_shared_parts for v in found),
+                [change for v in found for change in v.changes], origins=[o for v in found for o in v.origins])
+            for body, _ in branches:
+                for statement in body:
+                    if isinstance(statement, ir.Let) and statement.name == name:
+                        statement.is_declared = True
+                    elif isinstance(statement, ir.If):
+                        statement.defines = [d for d in statement.defines if d[0] != name]
+            defines.append((name, found[0].type))
+        return defines
 
     # ---- loops ----
 
     def while_(self, s: ast.While) -> ir.Stmt | None:
-        self.no_loop_else(s)
         before, calls_before, reads_before = self.flow, len(self.program_calls), len(self.copy_reads)
-        cond = self.bool_expr(s.test)  # part of every round
+        cond = self.condition(s.test)  # part of every round
         body = self.loop_body(s.body, None, before, calls_before, reads_before)
         return ir.While(cond, body, Span.of(s)) if cond is not None else None
 
     def for_(self, s: ast.For) -> ir.Stmt | None:
-        self.no_loop_else(s)
         span = Span.of(s)
         items_node, target = s.iter, s.target
         index: ast.Name | None = None
-        is_counted = isinstance(s.iter, ast.Call) and isinstance(s.iter.func, ast.Name) \
-            and s.iter.func.id == "enumerate" and not self.fe.visible("enumerate")
-        if is_counted and isinstance(s.iter, ast.Call):
+        if self.idioms.is_call(s.iter, "enumerate") and isinstance(s.iter, ast.Call):
             names = target.elts if isinstance(target, ast.Tuple) else []
             if len(names) != 2 or not isinstance(names[0], ast.Name) or len(s.iter.args) != 1 or s.iter.keywords:
                 self.diag.error("SC0102", "enumerate needs two variables and one list", s.target,
                                 hint="for example: for i, item in enumerate(items)")
                 return None
-            index, target, items_node = names[0], names[1], s.iter.args[0]
+            index, target, items_node = self.unnamed(names[0]), names[1], s.iter.args[0]
         if not isinstance(target, ast.Name):
             self.diag.error("SC0102", "a `for` loop needs one variable", s.target,
                             hint="for an index: for i, item in enumerate(items)")
             return None
+        target = self.unnamed(target)
         name = target.id
         if not self.check_new_name(name, target) or (index is not None and not self.check_new_name(index.id, index)):
             return None
         if index is not None and index.id == name:
             self.diag.error("SC0203", f"`{name}` is already defined", target)
             return None
+        is_reversed = self.idioms.is_call(items_node, "reversed")
+        if is_reversed and isinstance(items_node, ast.Call):
+            if len(items_node.args) != 1 or items_node.keywords:
+                self.diag.error("SC0409", "reversed(...) takes one list or range", items_node)
+                return None
+            items_node = items_node.args[0]
         index_name = index.id if index is not None else None
         counter = {index_name: Variable(U64)} if index_name is not None else {}
-        if index is None and isinstance(s.iter, ast.Call) and isinstance(s.iter.func, ast.Name) \
-                and s.iter.func.id == "range":
-            return self.for_range(name, s.iter, s.body, span)
-        if self.rest is not None and isinstance(items_node, ast.Name) and items_node.id == self.rest.name:
+        if index is None and self.idioms.is_call(items_node, "range") and isinstance(items_node, ast.Call):
+            return self.for_range(name, items_node, s.body, span, is_reversed)
+        is_rest = self.rest is not None and isinstance(items_node, ast.Name) and items_node.id == self.rest.name
+        transaction = self.instructions_of(items_node)
+        if is_reversed and (is_rest or transaction is not None):
+            self.diag.error("SC0102", "`reversed` works with lists of values and ranges", s.iter,
+                            hint=f"for i in reversed(range(len({ast.unparse(items_node)})))")
+            return None
+        if self.rest is not None and is_rest:
             account = self.rest_account(name, target)
             if account.account is not None and self.is_in_rest:
                 self.diag.error("SC0418", f"a loop over `{self.rest.name}` runs inside another one", items_node,
@@ -601,7 +678,6 @@ class BodyChecker:
             self.is_in_rest = was_in_rest
             del self.accounts[name]
             return ir.ForAccounts(account, self.rest, body, span, index_name)
-        transaction = self.instructions_of(items_node)
         if transaction is not None:
             if index is not None:
                 self.diag.error("SC0102", "`enumerate` does not work with instructions", items_node,
@@ -610,7 +686,7 @@ class BodyChecker:
             count = ir.TransactionInfo("count", transaction, [], U64, span)
             body = self.loop_body(s.body, {name: Variable(U64, transaction=transaction)})
             return ir.ForRange(name, U64, ir.IntConst(0, U64, span), count, body, span)
-        items = self.value(items_node)
+        items = self.iterable(items_node)
         if items is None:
             return None
         if not isinstance(items.type, (ListType, ArrayType)):
@@ -622,39 +698,67 @@ class BodyChecker:
         item = Variable(items.type.item, fresh=False, origins=origins if is_mutable(items.type.item) else [])
         body = self.loop_body(s.body, {name: item, **counter})
         self.iterated = self.iterated[:-1] if path is not None else self.iterated
-        return ir.ForEach(name, items, items.type.item, body, span, index_name)
+        return ir.ForEach(name, items, items.type.item, body, span, index_name, is_reversed)
 
-    def for_range(self, name: str, call: ast.Call, stmts: list[ast.stmt], span: Span) -> ir.Stmt | None:
-        """``for i in range(stop)`` or ``for i in range(start, stop)``."""
-        if len(call.args) not in (1, 2) or call.keywords:
-            self.diag.error("SC0102", "only `range(stop)` and `range(start, stop)` are supported", call,
-                            hint="use a `while` loop for other steps")
+    def unnamed(self, target: ast.Name) -> ast.Name:
+        """``_`` takes any value, also many times in a function."""
+        return placed(ast.Name(self.idioms.temporary("unused"), ast.Store()), target) if target.id == "_" else target
+
+    def iterable(self, node: ast.expr) -> ir.Expr | None:
+        """What a loop goes over: a list, ``(1, 2)`` or an ``Enum`` class."""
+        if isinstance(node, (ast.Tuple, ast.List)):
+            return self.idioms.display(node)
+        if isinstance(node, ast.Name) and node.id in self.fe.enums and self.fe.visible(node.id):
+            enum, span = self.fe.enums[node.id], Span.of(node)
+            return ir.ListNew(ArrayType(enum, len(enum.variants)), [ir.EnumConst(v, enum, span) for v in enum.variants], span)
+        return self.value(node)
+
+    def for_range(
+        self, name: str, call: ast.Call, stmts: list[ast.stmt], span: Span, is_reversed: bool = False,
+    ) -> ir.Stmt | None:
+        """``range(stop)``, ``range(start, stop)`` and ``range(start, stop, step)``"""
+        if len(call.args) not in (1, 2, 3) or call.keywords:
+            self.diag.error("SC0409", "range(...) takes one to three integers", call,
+                            hint="range(stop), range(start, stop) or range(start, stop, step)")
             return None
-        stop_node = call.args[-1]
-        start_node = call.args[0] if len(call.args) == 2 else stop_node
-        start: Typed | None = self.expr(start_node) if len(call.args) == 2 else Literal(0, Span.of(call))
+        step = self.constant_number(call.args[2]) if len(call.args) == 3 else 1
+        if step is None or step == 0:
+            self.diag.error("SC0102", "the step of a range must be a constant, and not 0", call.args[2],
+                            hint="use a `while` loop for a step that is calculated")
+            return None
+        if is_reversed and step != 1:
+            self.diag.error("SC0102", "`reversed` works with ranges that have no step", call,
+                            hint="write the range that counts down, e.g. range(10, -1, -2)")
+            return None
+        stop_node = call.args[1] if len(call.args) > 1 else call.args[0]
+        start_node = call.args[0]
+        start: Typed | None = self.expr(start_node) if len(call.args) > 1 else Literal(0, Span.of(call))
         stop = self.expr(stop_node)
         if start is None or stop is None:
             return None
-        if isinstance(start, Literal) and isinstance(stop, Literal):
+        is_unsigned = start.value >= 0 if isinstance(start, Literal) else \
+            isinstance(start.type, IntType) and not start.type.signed
+        first: ir.Expr | None
+        last: ir.Expr | None
+        if step < 0 and is_unsigned and isinstance(stop, Literal) and stop.value < 0:
+            first, last = self.coerce(start, U64, start_node) if isinstance(start, Literal) else start, None  # down to 0
+        elif isinstance(start, Literal) and isinstance(stop, Literal):
             t = U64 if start.value >= 0 and stop.value >= 0 else I64
             first, last = self.coerce(start, t, start_node), self.coerce(stop, t, stop_node)
+            if last is None:
+                return None
         else:
             pair = self.unify(start, stop, call, "range", start_node, stop_node)
             if pair is None:
                 return None
             first, last = pair
-        if first is None or last is None:
+        if first is None:
             return None
         if not isinstance(first.type, IntType):
             self.diag.error("SC0305", f"range needs integers, not {first.type}", call)
             return None
         body = self.loop_body(stmts, {name: Variable(first.type)})
-        return ir.ForRange(name, first.type, first, last, body, span)
-
-    def no_loop_else(self, s: ast.While | ast.For) -> None:
-        if s.orelse:
-            self.diag.error("SC0102", "`else` after a loop is not supported", s.orelse[0])
+        return ir.ForRange(name, first.type, first, last, body, span, step, is_reversed)
 
     def loop_body(
         self, stmts: list[ast.stmt], variables: dict[str, Variable] | None = None,
@@ -741,6 +845,7 @@ class BodyChecker:
             self.changed(place)
             return ir.Assign(place, v, span)
 
+        target = self.unnamed(target)
         name = target.id
         existing = self.lookup(name)
         if existing is None and not self.check_new_name(name, target):
@@ -783,6 +888,8 @@ class BodyChecker:
                 return None
             self.scopes[-1][name] = Variable(U64, transaction=found[0])
             return ir.Let(name, U64, found[1], span)
+        if ann is None and name in self.other_branch and self.needs_type(value):
+            ann = self.other_branch[name].type
         if ann is not None:
             v = self.expect(value, ann)
         else:
@@ -799,6 +906,12 @@ class BodyChecker:
         self.share(v)
         return ir.Let(name, v.type, v, span)
 
+    def needs_type(self, node: ast.expr) -> bool:
+        """True if ``name = node`` does not say what type the variable has."""
+        is_none = isinstance(node, ast.Constant) and node.value is None
+        return is_none or isinstance(node, (ast.List, ast.ListComp)) or is_choice_of_numbers(node) \
+            or isinstance(self.quiet(node), Literal)
+
     def is_fresh(self, value: ir.Expr) -> bool:
         """False if Python would share a mutable value that is stored
         elsewhere, where the compiled program has a copy."""
@@ -814,6 +927,10 @@ class BodyChecker:
             case ir.Local():
                 variable = self.lookup(value.name)
                 return variable is not None and variable.fresh
+            case ir.StructField(base=ir.Local(name=name)) if is_temporary(name):
+                # `a, b = function()`: nothing else has the parts of the tuple.
+                variable = self.lookup(name)
+                return variable is not None and variable.fresh and not variable.has_shared_parts
         return isinstance(value, _FRESH)
 
     def has_shared_parts(self, value: ir.Expr) -> bool:
@@ -864,6 +981,8 @@ class BodyChecker:
             path = (f"@{root.param.name}", *path_of_argument(value))
         if path is None:
             return []
+        if isinstance(value, ir.StructField) and isinstance(root, ir.Local) and is_temporary(root.name):
+            return self.same_objects(path, part)  # the tuple itself is gone
         return [Origin(part, path), *self.same_objects(path, part)]
 
     def same_objects(self, path: PlacePath, part: PlacePath = ()) -> list[Origin]:
@@ -968,7 +1087,7 @@ class BodyChecker:
         variable = self.lookup(name)
         assert variable is not None
         original = describe_path(variable.origins[-1].place)
-        self.diag.error("SC0422", f"`{name}` is a copy of `{original}`, which has changed since", node,
+        self.diag.error("SC0422", f"`{shown_name(name)}` is a copy of `{original}`, which has changed since", node,
                         hint=f"read `{original}` again, or keep the number you need in a variable before the change")
 
     def store_part(self, place: ir.Expr, value: ir.Expr, as_item: bool = False) -> None:
@@ -1048,6 +1167,11 @@ class BodyChecker:
             self.diag.error("SC0420", f"`{'.'.join(p for p in path[:2] if p)}` gets a new value inside a loop over it",
                             node, hint="loop over a copy: assign the list to a variable before the loop")
 
+    def is_taken(self, name: str) -> bool:
+        """True if ``name`` has a meaning here already."""
+        is_parameter = name in self.accounts or name in self.args or (self.rest is not None and name == self.rest.name)
+        return is_parameter or self.lookup(name) is not None or self.fe.is_global(name)
+
     def check_new_name(self, name: str, target: ast.AST) -> bool:
         """Checks that ``name`` can be a new local variable."""
         if name in self.accounts or name in self.args or (self.rest is not None and name == self.rest.name):
@@ -1069,13 +1193,15 @@ class BodyChecker:
     def report_errors(self, node: ast.expr) -> None:
         """Look for errors in a value whose target is wrong. What only lacks
         a type because of that is no error."""
-        if isinstance(node, ast.List):
+        if isinstance(node, (ast.List, ast.Tuple)):
             for item in node.elts:
                 self.report_errors(item)
         elif is_choice_of_numbers(node) and isinstance(node, ast.IfExp):
             self.bool_expr(node.test)
         else:
+            before = len(self.diag.items)
             self.expr(node)
+            self.diag.items[before:] = [d for d in self.diag.items[before:] if d.code != "SC0307"]
 
     def aug_assign(self, s: ast.AugAssign) -> ir.Stmt | None:
         op = _BINOPS.get(type(s.op))
@@ -1140,7 +1266,9 @@ class BodyChecker:
         if value is None:
             return None
         if not isinstance(value, (ir.FieldRef, ir.StructField, ir.Index, ir.Local)):
-            self.diag.error("SC0411", f"`{ast.unparse(target)}` cannot be assigned", target)
+            self.diag.error("SC0411", f"`{ast.unparse(target)}` cannot be assigned", target,
+                            hint="put the parts together: `items = items[:2] + new_items`"
+                            if isinstance(value, ir.Slice) else None)
             return None
         if isinstance(value, ir.Index) and isinstance(value.base.type, (ListType, ArrayType)) \
                 and value.base.type.is_bytes:
@@ -1167,6 +1295,8 @@ class BodyChecker:
             return True
         if not isinstance(root, ir.FieldRef):
             hint = f"copy it into a local first: `x = {root.param.name}`" if isinstance(root, ir.Arg) else None
+            if isinstance(root, ir.Arg) and root.param.name == "self":
+                hint = "a method of a @struct class only reads it; return the new value, or change it where it is stored"
             self.diag.error("SC0411", f"`{text}` cannot be changed", node, hint=hint)
             return False
         acct = root.account
@@ -1218,8 +1348,10 @@ class BodyChecker:
 
     def list_change(self, func: ast.Attribute, call: ast.Call) -> ir.Stmt | None:
         """``items.append(x)`` and the other methods that change a list."""
-        if self.method_of(func) is not None:
+        if self.own_method(func) is not None:
             return None
+        if func.attr in ("sort", "reverse"):
+            return self.reorder(func, call)
         if func.attr == "remove":
             return self.remove(func, call)
         if func.attr == "pop":
@@ -1252,6 +1384,28 @@ class BodyChecker:
             return ir.Append(items, value, Span.of(call))
         self.check_items_replaced(items, call)
         return ir.Insert(items, index, value, Span.of(call))
+
+    def reorder(self, func: ast.Attribute, call: ast.Call) -> ir.Stmt | None:
+        """``items.sort()`` and ``items.reverse()``"""
+        self.bases.add(func.value)
+        items = self.value(func.value)
+        if items is None:
+            return None
+        if not isinstance(items.type, (ListType, ArrayType)) or items.type.is_bytes:
+            self.diag.error("SC0303", f"{items.type} has no `{func.attr}`", func)
+            return None
+        is_descending = self.idioms.descending(call, 0) if func.attr == "sort" else False
+        if func.attr == "reverse" and self.bind(call, "reverse", []) is None:
+            return None
+        if is_descending is None or (func.attr == "sort" and not self.idioms.can_sort(items.type, call)):
+            return None
+        if not self.check_mutable(items, func.value):
+            return None
+        self.changed(items, in_list=True, shifts=True)
+        path = path_of(items)
+        if path is not None and is_mutable(items.type.item):
+            self.check_replaced((*path, "*"), call)
+        return ir.Sort(items, is_descending, Span.of(call)) if func.attr == "sort" else ir.Reverse(items, Span.of(call))
 
     def remove(self, func: ast.Attribute, call: ast.Call) -> ir.Stmt | None:
         """``items.remove(value)``: ``items.pop(items.index(value))``"""
@@ -1294,8 +1448,8 @@ class BodyChecker:
         if path is not None and is_mutable(items.type.item):
             self.check_replaced((*path, "*"), node)
 
-    def position(self, call: ast.Call, func: ast.Attribute) -> ir.Expr | None:
-        """``items.index(value)``"""
+    def position(self, call: ast.Call, func: ast.Attribute) -> ir.Position | None:
+        """``items.index(value)``, and the parts of ``items.count(value)``"""
         items = self.value(func.value)
         bound = self.bind(call, func.attr, ["value"])
         if items is None or bound is None:
@@ -1397,7 +1551,7 @@ class BodyChecker:
         text = f"failed: {ast.unparse(test)}" if message is None else self.error_message(message)
         if text is None:
             return None
-        cond = self.bool_expr(test)
+        cond = self.condition(test)
         return ir.Require(cond, self.fe.error_for(text), Span.of(node)) if cond is not None else None
 
     def raise_(self, s: ast.Raise) -> ir.Stmt | None:
@@ -1445,10 +1599,11 @@ class BodyChecker:
         self, call: ast.Call, name: str, fields: Sequence[tuple[str, ValueType]],
     ) -> list[ir.Expr] | None:
         """The values given to a @struct or @event class, in field order."""
-        bound = self.bind(call, name, [n for n, _ in fields])
+        bound = self.bind(call, name, [n for n, _ in fields if (name, n) not in self.fe.defaults],
+                          [n for n, _ in fields if (name, n) in self.fe.defaults])
         if bound is None:
             return None
-        values = [self.expect(bound[n], t) for n, t in fields]
+        values = [self.expect(bound[n], t) if n in bound else self.fe.default_value(name, n) for n, t in fields]
         checked = [v for v in values if v is not None]
         return checked if len(checked) == len(values) else None
 
@@ -1473,12 +1628,15 @@ class BodyChecker:
             return piece.value
         if isinstance(piece, ast.FormattedValue):
             if piece.conversion != -1 or piece.format_spec is not None:
-                self.diag.error("SC0102", "format options are not supported", piece)
+                self.diag.error("SC0102", "format options are not supported", piece,
+                                hint="write `{value}`; clients can format the number")
                 return None
             piece = piece.value
         value = self.expr(piece)
         if value is None or isinstance(value, Literal):
             return str(value.value) if value is not None else None
+        if isinstance(value, ir.NoneConst):
+            return "None"
         shown = value.type.item if isinstance(value.type, OptionType) else value.type
         if isinstance(shown, (StructType, ListType, OptionType)) or (isinstance(shown, ArrayType) and shown.item != U8):
             self.diag.error("SC0305", f"cannot print {value.type}", piece, hint="print its parts one by one")
@@ -1493,9 +1651,53 @@ class BodyChecker:
             return None
         return self.fe.methods.get((account.account.name, func.attr))
 
+    def struct_method(self, func: ast.Attribute) -> FunctionInfo | None:
+        """The method in ``value.method``, for a value of a @struct class."""
+        if not any(name == func.attr for _, name in self.fe.struct_methods) or not _is_pure(func.value):
+            return None
+        value = self.quiet_value(func.value)
+        t = value.type if value is not None else None
+        t = t.item if isinstance(t, OptionType) else t
+        return self.fe.struct_methods.get((t.name, func.attr)) if isinstance(t, StructType) else None
+
+    def own_method(self, func: ast.Attribute) -> FunctionInfo | None:
+        """A method that the program defines, for an account or a value."""
+        return self.method_of(func) or self.struct_method(func)
+
+    def quiet_value(self, node: ast.expr) -> ir.Expr | None:
+        """``node`` as it will be, without reporting anything. For values
+        without calls, which can be looked at twice."""
+        typed = self.quiet(node)
+        return typed if not isinstance(typed, Literal) else None
+
+    def quiet(self, node: ast.expr) -> Typed | None:
+        if not _is_pure(node):
+            return None
+        errors, reads = len(self.diag.items), len(self.copy_reads)
+        kept = (set(self.value_reads), self.reads_bump, self.uses_self_account, self.uses_self_state)
+        typed = self.expr(node)
+        del self.diag.items[errors:]
+        del self.copy_reads[reads:]
+        self.value_reads, self.reads_bump, self.uses_self_account, self.uses_self_state = kept
+        return typed
+
+    def constant_number(self, node: ast.expr) -> int | None:
+        """The value of a number that is known when the program is compiled."""
+        typed = self.quiet(node)
+        return typed.value if isinstance(typed, (Literal, ir.IntConst)) else None
+
+    def changes_list(self, change: Change, node: ast.expr) -> bool:
+        """True if ``change`` adds or removes items of the list ``node``, or
+        puts another one there."""
+        items = self.quiet_value(node)
+        path = path_of(items) if items is not None else None
+        if path is None or not overlaps(change.place, path):
+            return False
+        return len(change.place) < len(path) or (len(change.place) == len(path))
+
     def called_function(self, call: ast.Call) -> FunctionInfo | None:
         if isinstance(call.func, ast.Attribute):
-            return self.method_of(call.func)
+            return self.own_method(call.func)
         if isinstance(call.func, ast.Name) and self.fe.visible(call.func.id):
             return self.fe.functions.get(call.func.id)
         return None
@@ -1515,11 +1717,19 @@ class BodyChecker:
             self.diag.error("SC0102", f"`{text}` is an instruction and cannot be called from the program", node,
                             hint="move the shared code into a function without a decorator")
         else:
-            known = [*self.fe.functions, *self.fe.module.imports, "print", "min", "max", "abs", "len", "bytes"]
+            known = [*self.fe.functions, *self.fe.module.imports, *_BUILTINS]
             self.diag.error("SC0102", f"calling `{text}` is not supported", node,
-                            hint=suggest(text, known)
-                            or "programs can call their own functions, what `suncoil` provides, and "
-                               "print, min, max, abs and len")
+                            hint=self.instead_of_call(node) or suggest(text, known)
+                            or f"programs can call their own functions, what `suncoil` provides, and {', '.join(_BUILTINS)}")
+
+    def instead_of_call(self, node: ast.Call) -> str | None:
+        """What to write instead of a function or method of Python."""
+        func = node.func
+        if isinstance(func, ast.Name):
+            return _INSTEAD_OF_CALL.get(func.id)
+        if isinstance(func, ast.Attribute) and any(name == func.attr for _, name in self.fe.struct_methods):
+            return f"assign `{ast.unparse(func.value)}` to a variable first"
+        return _INSTEAD_OF_CALL.get(f".{func.attr}") if isinstance(func, ast.Attribute) else None
 
     def user_call(self, call: ast.Call) -> ir.Call | None:
         """A call to a function or method of the program. None if there is no
@@ -1547,11 +1757,24 @@ class BodyChecker:
                 return None
             if function.uses_self_account:
                 self.use_self(receiver, info.uses_state)
-        bound = self.bind(call, text, [p.name for p in function.params])
+        names = [p.name for p in function.params]
+        given = {}
+        if function.owner is not None and isinstance(call.func, ast.Attribute):
+            names.remove("self")
+            given = {"self": call.func.value}
+        bound = self.bind(call, text, [n for n in names if (function.title, n) not in self.fe.defaults],
+                          [n for n in names if (function.title, n) in self.fe.defaults])
         if bound is None:
             return None
+        bound = {**given, **bound}
         args: list[ir.Expr | ir.AccountParam] = []
         for p in function.params:
+            if p.name not in bound:
+                default = self.fe.default_value(function.title, p.name)
+                if default is None:
+                    return None
+                args.append(default)
+                continue
             node = bound[p.name]
             arg = self.account_argument(p, node, text) if isinstance(p, ir.AccountParam) else self.expect(node, p.type)
             if arg is None:
@@ -2092,6 +2315,23 @@ class BodyChecker:
     def bool_expr(self, node: ast.expr) -> ir.Expr | None:
         return self.expect(node, BOOL)
 
+    def condition(self, node: ast.expr) -> ir.Expr | None:
+        """What decides an ``if``, ``while`` or ``not``. Here a list, text or
+        bytes means "is not empty", like in Python."""
+        span = Span.of(node)
+        if isinstance(node, ast.BoolOp):
+            values = [self.condition(v) for v in node.values]
+            checked = [v for v in values if v is not None]
+            if len(checked) != len(values):
+                return None
+            return ir.BoolOp("and" if isinstance(node.op, ast.And) else "or", checked, span)
+        typed = self.expr(node)
+        if typed is None:
+            return None
+        if not isinstance(typed, Literal) and isinstance(typed.type, (ListType, ArrayType, TextType)):
+            return ir.Compare(ir.CompareKind.GT, ir.Length(typed, span), ir.IntConst(0, U64, span), span)
+        return self.coerce(typed, BOOL, node)
+
     def value(self, node: ast.expr) -> ir.Expr | None:
         """An expression that is not a bare integer literal."""
         typed = self.expr(node)
@@ -2107,21 +2347,50 @@ class BodyChecker:
         plain = t.item if isinstance(t, OptionType) else t
         if isinstance(node, ast.IfExp):
             # The expected type flows into both branches: `x: u8 = 1 if c else 2`.
-            cond = self.bool_expr(node.test)
+            cond = self.condition(node.test)
             then, else_ = self.expect(node.body, t), self.expect(node.orelse, t)
             if cond is None or then is None or else_ is None:
                 return None
             return ir.IfExpr(cond, then, else_, t, span)
         if isinstance(node, ast.Constant) and node.value is None and isinstance(t, OptionType):
             return ir.NoneConst(t, span)
+        new = self.new_value(node, plain)
+        if new is not None:
+            return self.coerce(new, t, node) if not isinstance(new, bool) else None
         items = byte_items(node) if self.is_builtin("bytes") else None
         if isinstance(node, ast.List):
             items = node
         if items is not None and isinstance(plain, (ListType, ArrayType)):
-            new = self.list_new(items, plain)
-            return self.coerce(new, t, node) if new is not None else None
+            items_value = self.list_new(items, plain)
+            return self.coerce(items_value, t, node) if items_value is not None else None
         typed = self.expr(node)
         return self.coerce(typed, t, node) if typed is not None else None
+
+    def new_value(self, node: ast.expr, t: ValueType) -> ir.Expr | bool | None:
+        """Values whose form depends on the type that is needed. None if
+        ``node`` is something else, False after an error."""
+        match node:
+            case ast.Tuple() if isinstance(t, TupleType):
+                if len(node.elts) != len(t.fields):
+                    self.diag.error("SC0306", f"{len(node.elts)} values do not fit {t}", node)
+                    return False
+                values = [self.expect(item, field_type) for item, (_, field_type) in zip(node.elts, t.fields)]
+                checked = [v for v in values if v is not None]
+                return ir.StructNew(t, checked, Span.of(node)) if len(checked) == len(values) else False
+            case ast.ListComp() if isinstance(t, ArrayType):
+                self.diag.error("SC0305", f"a comprehension cannot give {t}", node,
+                                hint="its number of items is only known when it runs; use `Max(...)` instead of `Exactly(...)`")
+                return False
+            case ast.ListComp() if isinstance(t, ListType) and not t.is_bytes:
+                return self.idioms.comprehension(node, t) or False
+            case ast.Call() if isinstance(t, ListType) and self.idioms.is_call(node, "sorted"):
+                return self.idioms.sorted(node, t) or False
+            case ast.BinOp(op=ast.Mult()) if isinstance(t, (ListType, ArrayType)):
+                items = self.idioms.repeated(node)
+                return (self.list_new(items, t) or False) if items is not None else None
+            case ast.BinOp(op=ast.Add()) if isinstance(t, ListType):
+                return self.idioms.joined(node, t) or False
+        return None
 
     def list_new(self, node: ast.List, t: ListType | ArrayType) -> ir.Expr | None:
         limit = t.max if isinstance(t, ListType) else t.count
@@ -2229,7 +2498,9 @@ class BodyChecker:
                 self.diag.error("SC0307", "cannot infer the type of this list", node,
                                 hint="annotate the variable, e.g. `items: Annotated[list[u64], Max(10)] = [...]`")
                 return None
-        self.diag.error("SC0102", f"`{ast.unparse(node)}` is not supported", node)
+        code = "SC0307" if isinstance(node, ast.ListComp) else "SC0102"
+        self.diag.error(code, f"cannot infer the type of `{ast.unparse(node)}`" if code == "SC0307"
+                        else f"`{ast.unparse(node)}` is not supported", node, hint=_NO_VALUE.get(type(node)))
         return None
 
     def format(self, node: ast.JoinedStr) -> ir.Expr | None:
@@ -2302,6 +2573,10 @@ class BodyChecker:
     def undefined(self, node: ast.Name) -> None:
         if self.is_broken(node.id):
             return
+        if node.id in self.gone:
+            self.diag.error("SC0201", f"`{node.id}` {self.gone[node.id]}", node,
+                            hint=f"give it a type and a value before the `if` or the loop, e.g. `{node.id}: u64 = 0`")
+            return
         known = [*self.accounts, *self.args, *(n for scope in self.scopes for n in scope), *self.fe.module.names]
         hint = f"add `from suncoil import {node.id}`" if node.id in SUNCOIL_NAMES else suggest(node.id, known)
         self.diag.error("SC0201", f"`{node.id}` is not defined", node, hint=hint)
@@ -2326,6 +2601,10 @@ class BodyChecker:
         unwrapped = self.plain(value)
         assert not isinstance(unwrapped, Literal)
         t = unwrapped.type
+        if isinstance(t, EnumType) and node.attr == "value":
+            if isinstance(unwrapped, ir.EnumConst):
+                return ir.IntConst(t.variants.index(unwrapped.variant), U8, span)
+            return ir.EnumNumber(unwrapped, span)
         field_type = t.field(node.attr) if isinstance(t, StructType) else None
         if field_type is None:
             fields = [n for n, _ in t.fields] if isinstance(t, StructType) else []
@@ -2382,6 +2661,13 @@ class BodyChecker:
             return None
         unwrapped = self.plain(items)
         assert not isinstance(unwrapped, Literal)
+        if isinstance(unwrapped.type, TupleType):
+            number = self.constant_number(node.slice)
+            if number is None or not 0 <= number < len(unwrapped.type.fields):
+                self.diag.error("SC0306", f"the index in {unwrapped.type} must be a number in it", node.slice)
+                return None
+            name, item_type = unwrapped.type.fields[number]
+            return ir.StructField(unwrapped, name, item_type, Span.of(node))
         if not isinstance(unwrapped.type, (ListType, ArrayType)):
             self.diag.error("SC0303", f"{unwrapped.type} has no items", node)
             return None
@@ -2400,8 +2686,12 @@ class BodyChecker:
         """``items[start:stop]``: a copy, cut like in Python."""
         span = Span.of(node)
         if bounds.step is not None or is_mutable(t.item):
+            hint = "use a loop over the indexes"
+            if bounds.step is not None:
+                hint = "to turn a list around, use `items.reverse()` or `for item in reversed(items)`; " \
+                       "for other steps, `range(start, stop, step)`"
             self.diag.error("SC0102", "slices are only supported without a step, and not for items that can change", node,
-                            hint="use a loop over the indexes")
+                            hint=hint)
             return None
         found = [self.expr(bound) if bound is not None else None for bound in (bounds.lower, bounds.upper)]
         if any(bound is not None and value is None for bound, value in zip((bounds.lower, bounds.upper), found)):
@@ -2512,6 +2802,8 @@ class BodyChecker:
             wanted = self.plain(left)
             if not isinstance(wanted, Literal) and isinstance(wanted.type, IntType):
                 return self.expect(node, wanted.type)
+        if isinstance(node, ast.List) and not isinstance(left, Literal) and isinstance(left.type, (ListType, ArrayType)):
+            return self.expect(node, left.type)
         return self.expr(node)
 
     def arithmetic(
@@ -2525,6 +2817,11 @@ class BodyChecker:
         left, right = self.plain(left), self.plain(right)
         if op in _COUNT_OPS:
             return self.power_or_shift(op, left, right, right_node, node)
+        if op is ir.BinOpKind.ADD and not isinstance(left, Literal) and not isinstance(right, Literal):
+            if isinstance(left.type, TextType) and isinstance(right.type, TextType):
+                return self.joined_text([left, right], node)
+            if isinstance(left.type, (ListType, ArrayType)) and isinstance(right.type, (ListType, ArrayType)):
+                return self.idioms.concatenated(left, right, node)
         if isinstance(left, Literal) and isinstance(right, Literal):
             return self.fold(op, left.value, right.value, None, node)
         pair = self.unify(left, right, node, op.value, left_node or node, right_node)
@@ -2586,7 +2883,7 @@ class BodyChecker:
     def unary(self, node: ast.UnaryOp) -> Typed | None:
         span = Span.of(node)
         if isinstance(node.op, ast.Not):
-            b = self.bool_expr(node.operand)
+            b = self.condition(node.operand)
             return ir.Not(b, span) if b is not None else None
         operand = self.expr(node.operand)
         if operand is None:
@@ -2703,17 +3000,51 @@ class BodyChecker:
             items = self.value(right)
             if items is None:
                 return None
-            if not isinstance(items.type, (ListType, ArrayType)):
+            if not isinstance(items.type, (ListType, ArrayType, TextType)):
                 self.diag.error("SC0305", f"`in` needs a list, not {items.type}", right)
                 return None
+            is_text = isinstance(items.type, TextType)
+            if is_text or (isinstance(left, ast.Constant) and isinstance(left.value, bytes)):
+                part = self.content(left, items.type)
+                if part is None:
+                    return None
+                found = ir.ViewCall("contains", [items, part], BOOL, span)
+                return ir.Not(found, span) if negated else found
+            assert isinstance(items.type, (ListType, ArrayType))
             item = self.expect(left, items.type.item)
             if item is None:
                 return None
             found = ir.Contains(item, items, span)
         return ir.Not(found, span) if negated else found
 
+    def content(self, node: ast.expr, like: ValueType) -> ir.Expr | None:
+        """Text to look for in text, or bytes in bytes."""
+        value = self.value(node)
+        if value is None:
+            return None
+        plain = self.plain(value)
+        assert not isinstance(plain, Literal)
+        is_text, wants_text = isinstance(plain.type, TextType), isinstance(like, TextType)
+        is_bytes = isinstance(plain.type, (ListType, ArrayType)) and plain.type.is_bytes
+        if is_text == wants_text and (is_text or is_bytes):
+            return plain
+        self.diag.error("SC0305", f"expected {'text' if wants_text else 'bytes'}, found {plain.type}", node)
+        return None
+
+    def joined_text(self, parts: list[ir.Expr], node: ast.AST) -> ir.Expr | None:
+        """``first + second`` and ``str(value)``"""
+        pieces: list[str | ir.Expr] = []
+        for part in parts:
+            pieces += part.parts if isinstance(part, ir.Format) else [part.value if isinstance(part, ir.TextConst) else part]
+        size = sum(shown_size(part.type) for part in parts)
+        if size > MAX_FORMATTED:
+            self.diag.error("SC0404", f"this text can need {size} bytes; at most {MAX_FORMATTED} are supported", node,
+                            hint="`text += more` has no such limit")
+            return None
+        return ir.Format(pieces, TextType(size), Span.of(node))
+
     def if_expr(self, node: ast.IfExp) -> Typed | None:
-        cond = self.bool_expr(node.test)
+        cond = self.condition(node.test)
         a, b = self.expr(node.body), self.expr(node.orelse)
         if cond is None or a is None or b is None:
             return None
@@ -2753,8 +3084,23 @@ class BodyChecker:
                 return None
         builtin = node.func.id if isinstance(node.func, ast.Name) else ""
         if not self.fe.visible(builtin):
+            if builtin in ("sum", "any", "all") or (builtin in ("min", "max") and len(node.args) == 1):
+                return self.idioms.aggregate(builtin, node)
+            if builtin in ("min", "max") and len(node.args) > 2 and not node.keywords:
+                first = placed(ast.Call(node.func, node.args[:-1], []), node)
+                return self.int_call(builtin, placed(ast.Call(node.func, [first, node.args[-1]], []), node))
             if builtin in ("min", "max", "abs"):
                 return self.int_call(builtin, node)
+            if builtin == "sorted":
+                return self.idioms.sorted(node, None)
+            if builtin in ("pow", "str", "bool") and self.bind(node, builtin, _BUILTIN_PARAMS[builtin]) is None:
+                return None
+            if builtin == "pow":
+                return self.binop(placed(ast.BinOp(node.args[0], ast.Pow(), node.args[1]), node))
+            if builtin == "str":
+                return self.text_of(node.args[0], node)
+            if builtin == "bool":
+                return self.truth(node.args[0])
             if builtin == "len":
                 return self.length(node)
             if builtin == "bytes":
@@ -2771,16 +3117,27 @@ class BodyChecker:
             struct = self.fe.structs[builtin]
             values = self.field_values(node, builtin, struct.fields)
             return ir.StructNew(struct, values, Span.of(node)) if values is not None else None
+        elif builtin in self.fe.enums:
+            return self.enum_of_number(self.fe.enums[builtin], node)
         elif builtin in self.fe.events:
             self.diag.error("SC0409", "an event can only be used in emit(...)", node)
             return None
         if isinstance(node.func, ast.Attribute) and self.gives_instruction(node.func.value):
             return self.instruction_method(node, node.func)
-        if isinstance(node.func, ast.Attribute) and self.method_of(node.func) is None:
+        if isinstance(node.func, ast.Attribute) and self.own_method(node.func) is None:
             if node.func.attr == "pop":
                 return self.pop(node)
             if node.func.attr == "index":
                 return self.position(node, node.func)
+            if node.func.attr == "count":
+                found = self.position(node, node.func)
+                return ir.Count(found.item, found.items, found.span) if found is not None else None
+            if node.func.attr == "copy" and not node.args and not node.keywords:
+                return self.subscript(placed(ast.Subscript(node.func.value, ast.Slice(), ast.Load()), node))
+            if node.func.attr in _CONTENT_METHODS:
+                return self.content_method(node, node.func)
+            if node.func.attr == "to_bytes":
+                return self.to_bytes(node, node.func)
         if self.is_unknown_call(node):
             self.unknown_call(node)
             return None
@@ -2789,6 +3146,81 @@ class BodyChecker:
             self.diag.error("SC0409", f"`{ast.unparse(node.func)}` does not return a value", node)
             return None
         return c
+
+    def text_of(self, node: ast.expr, call: ast.Call) -> ir.Expr | None:
+        """``str(value)``"""
+        value = self.value(node)
+        if value is None:
+            return None
+        if not isinstance(value.type, (IntType, BoolType, AddressType, EnumType, TextType)):
+            self.diag.error("SC0305", f"str(...) does not work with {value.type}", node)
+            return None
+        return self.joined_text([value], call)
+
+    def truth(self, node: ast.expr) -> ir.Expr | None:
+        """``bool(value)``"""
+        value = self.quiet_value(node)
+        if value is not None and isinstance(value.type, IntType):
+            return self.bool_expr(placed(ast.Compare(node, [ast.NotEq()], [ast.Constant(0)]), node))
+        return self.condition(node)
+
+    def enum_of_number(self, enum: EnumType, node: ast.Call) -> ir.Expr | None:
+        """``Color(number)``: fails if there is no such variant."""
+        bound = self.bind(node, enum.name, ["value"])
+        typed = self.expr(bound["value"]) if bound is not None else None
+        if typed is None or bound is None:
+            return None
+        number = self.plain(typed)
+        if isinstance(number, (Literal, ir.IntConst)):
+            if not 0 <= number.value < len(enum.variants):
+                self.diag.error("SC0306", f"`{enum}` has no variant with the value {number.value}", node)
+                return None
+            return ir.EnumConst(enum.variants[number.value], enum, Span.of(node))
+        if not isinstance(number.type, IntType):
+            self.diag.error("SC0305", f"{enum}(...) takes an integer, not {number.type}", bound["value"])
+            return None
+        return ir.EnumOfNumber(number, enum, Span.of(node))
+
+    def content_method(self, node: ast.Call, func: ast.Attribute) -> ir.Expr | None:
+        """``text.startswith(...)``, ``text.encode()``, ``data.hex()`` ..."""
+        value = self.value(func.value)
+        bound = self.bind(node, func.attr, _CONTENT_METHODS[func.attr])
+        if value is None or bound is None:
+            return None
+        plain, span = self.plain(value), Span.of(node)
+        assert not isinstance(plain, Literal)
+        t = plain.type
+        if isinstance(t, TextType) and func.attr == "encode":
+            return ir.ViewCall("encode", [plain], ListType(U8, t.max, is_bytes=True), span, str(t.max))
+        if isinstance(t, (ListType, ArrayType)) and t.is_bytes and func.attr in ("decode", "hex"):
+            size = t.max if isinstance(t, ListType) else t.count
+            size *= 2 if func.attr == "hex" else 1
+            return ir.ViewCall(func.attr, [plain], TextType(size), span, str(size), can_fail=func.attr == "decode")
+        is_content = isinstance(t, TextType) or (isinstance(t, (ListType, ArrayType)) and t.is_bytes)
+        if not is_content or not bound:
+            self.diag.error("SC0303", f"{t} has no `{func.attr}`", func)
+            return None
+        part = self.content(next(iter(bound.values())), t)
+        return ir.ViewCall(func.attr, [plain, part], BOOL, span) if part is not None else None
+
+    def to_bytes(self, node: ast.Call, func: ast.Attribute) -> ir.Expr | None:
+        """``number.to_bytes(8, "little")``"""
+        number = self.value(func.value)
+        bound = self.bind(node, "to_bytes", ["length", "byteorder"])
+        if number is None or bound is None:
+            return None
+        size, order = self.constant_number(bound["length"]), bound["byteorder"]
+        if size is None or not 0 < size <= MAX_ZEROS or not isinstance(order, ast.Constant) \
+                or order.value not in ("little", "big"):
+            self.diag.error("SC0409", 'to_bytes takes a constant length, and "little" or "big"', node,
+                            hint='for example: amount.to_bytes(8, "little")')
+            return None
+        plain = self.plain(number)
+        assert not isinstance(plain, Literal)
+        if not isinstance(plain.type, IntType) or plain.type.signed:
+            self.diag.error("SC0305", f"to_bytes needs an unsigned integer, not {plain.type}", func.value)
+            return None
+        return ir.NumberBytes(plain, order.value == "big", ArrayType(U8, size, is_bytes=True), Span.of(node))
 
     def library_call(self, name: str, node: ast.Call) -> Typed | None:
         span = Span.of(node)
@@ -2847,6 +3279,8 @@ class BodyChecker:
         v = self.plain(typed)
         if isinstance(v, Literal):
             return self.coerce(v, t, node.args[0])
+        if isinstance(v.type, BoolType):  # True is 1
+            return ir.IfExpr(v, ir.IntConst(1, t, v.span), ir.IntConst(0, t, v.span), t, Span.of(node))
         if not isinstance(v.type, IntType):
             self.diag.error("SC0305", f"cannot convert {v.type} to {t}", node)
             return None
@@ -2934,6 +3368,8 @@ class BodyChecker:
         if not isinstance(items.type, (ListType, ArrayType)):
             self.diag.error("SC0305", f"{items.type} has no length", node)
             return None
+        if isinstance(items, ir.ConstantList) and isinstance(items.type, ArrayType):
+            return ir.IntConst(items.type.count, U64, Span.of(node))
         return ir.Length(items, Span.of(node))
 
     # ---- the running transaction ----
