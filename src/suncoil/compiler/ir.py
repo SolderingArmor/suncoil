@@ -167,11 +167,14 @@ class AccountParam:
 
 @dataclass
 class RestParam:
-    """``rest: list[AnyAccount]``: all accounts after the declared ones."""
+    """``rest: list[AnyAccount]``: all accounts after the declared ones. With
+    an ``account`` class, a loop holds the data of one of them at a time."""
 
     name: str
     writable: bool
     span: Span
+    kind: AccountKind = AccountKind.ANY
+    account: AccountDef | None = None
 
 
 @dataclass
@@ -287,6 +290,15 @@ class EnumConst:
 @dataclass
 class TextConst:
     value: str
+    type: TextType
+    span: Span
+
+
+@dataclass
+class Format:
+    """``f"text {value}"``"""
+
+    parts: list[str | Expr]
     type: TextType
     span: Span
 
@@ -414,11 +426,22 @@ class Contains:
 
 @dataclass
 class Pop:
-    """``items.pop()``: removes and returns the last item."""
+    """``items.pop()`` and ``items.pop(index)``: removes and returns an item."""
 
     items: Expr
     type: ValueType
     span: Span
+    index: Expr | None = None  # None: the last one
+
+
+@dataclass
+class Position:
+    """``items.index(item)``"""
+
+    item: Expr
+    items: Expr
+    span: Span
+    type: IntType = U64
 
 
 @dataclass
@@ -567,7 +590,8 @@ class Call:
 
 @dataclass
 class IntCall:
-    """``min``, ``max``, ``abs`` or ``wrapping_add/sub/mul`` of integers."""
+    """``min``, ``max``, ``abs``, ``isqrt``, ``mul_div``, ``mul_div_up`` or
+    ``wrapping_add/sub/mul`` of integers."""
 
     name: str
     args: list[Expr]
@@ -666,9 +690,9 @@ class IfExpr:
 
 
 Expr = (
-    IntConst | BoolConst | AddressConst | EnumConst | TextConst | BytesConst | NoneConst
+    IntConst | BoolConst | AddressConst | EnumConst | TextConst | Format | BytesConst | NoneConst
     | Local | Arg | FieldRef | StructField | Index | StructNew | ListNew | Some | Unwrap | IsNone
-    | Length | Contains | Pop | KeyRef | AccountInfo | TokenField | ReadData | TransactionInfo | InstructionCalls
+    | Length | Contains | Pop | Position | KeyRef | AccountInfo | TokenField | ReadData | TransactionInfo | InstructionCalls
     | InstructionVerifies | RuntimeCall | ReturnedValue
     | Hash | FindAddress | Call | IntCall | BinOp | Neg | Invert | Compare | BoolOp | Not | Convert | IfExpr
 )
@@ -705,6 +729,17 @@ class Assign:
 @dataclass
 class Append:
     items: Expr  # a place
+    value: Expr
+    span: Span
+
+
+@dataclass
+class Insert:
+    """``items.insert(index, value)``: as in Python, at the end if ``index`` is
+    larger than the length."""
+
+    items: Expr  # a place
+    index: Expr
     value: Expr
     span: Span
 
@@ -776,6 +811,7 @@ class ForEach:
     type: ValueType
     body: list[Stmt]
     span: Span
+    index: str | None = None  # `for index, name in enumerate(items)`
 
 
 @dataclass
@@ -786,6 +822,7 @@ class ForAccounts:
     rest: RestParam
     body: list[Stmt]
     span: Span
+    index: str | None = None
 
 
 @dataclass
@@ -857,13 +894,13 @@ class CloseAccount:
 
 @dataclass
 class TokenCall:
-    """An SPL Token call. ``accounts`` are the two accounts in the token
-    program's order. ``mint`` makes a transfer a checked one."""
+    """An SPL Token call. ``accounts`` are its accounts before the authority,
+    in the token program's order. ``mint`` makes a transfer a checked one."""
 
-    name: str  # "transfer" | "mint" | "burn" | "close"
-    accounts: tuple[AccountParam, AccountParam]
+    name: str  # "transfer" | "mint" | "burn" | "close" | "freeze" | "thaw" | "approve" | "revoke"
+    accounts: tuple[AccountParam, ...]
     authority: Authority
-    amount: Expr | None  # None for "close"
+    amount: Expr | None
     mint: AccountParam | None
     span: Span
 
@@ -880,12 +917,25 @@ class CreateTokenAccount:
 
 
 @dataclass
+class SetAuthority:
+    """Changes who may mint tokens or freeze accounts. None: nobody, forever."""
+
+    kind: str  # "MINT_TOKENS" | "FREEZE_ACCOUNT"
+    mint: AccountParam
+    authority: Authority
+    new_authority: Expr
+    span: Span
+
+
+@dataclass
 class CreateMint:
     payer: AccountParam
     mint: Authority
     authority: Expr
     decimals: Expr
     span: Span
+    freeze_authority: Expr | None = None
+    metadata: list[Expr] | None = None  # name, symbol, uri: stored in a Token-2022 mint
 
 
 @dataclass
@@ -931,8 +981,8 @@ class Print:
 
 
 Stmt = (
-    Raise | Let | Assign | Append | Extend | Clear | Require | If | While | ForRange | ForEach | ForAccounts | LetAccount | Break | Continue
-    | Return | ExprStmt | TransferLamports | CloseAccount | TokenCall | CreateTokenAccount | CreateMint | Invoke
+    Raise | Let | Assign | Append | Insert | Extend | Clear | Require | If | While | ForRange | ForEach | ForAccounts | LetAccount | Break | Continue
+    | Return | ExprStmt | TransferLamports | CloseAccount | TokenCall | SetAuthority | CreateTokenAccount | CreateMint | Invoke
     | WriteData | ResizeData | Emit | Print
 )
 

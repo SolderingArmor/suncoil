@@ -1,9 +1,11 @@
 """Test program: tokens, with every kind of authority."""
 
+from typing import Annotated
+
 from suncoil import (
-    Address, AnyAccount, Init, Mint, Mut, Payer, Seed, Signer, TokenAccount, Wallet, account, burn_tokens,
-    close_token_account, create_mint, create_token_account, instruction, mint_tokens, require, transfer_tokens, u8,
-    u64,
+    Address, AnyAccount, Init, Max, Mint, Mut, Payer, Seed, Signer, TokenAccount, Wallet, account, address_of, burn_tokens,
+    approve_tokens, close_token_account, create_mint, create_token_account, freeze_tokens, instruction, mint_tokens, require,
+    revoke_tokens, set_freeze_authority, set_mint_authority, thaw_tokens, transfer_tokens, u8, u64,
 )
 
 
@@ -71,3 +73,48 @@ def issue(payer: Payer, coin: Mut[Mint], minter: Wallet, tokens: Mut[AnyAccount]
 def destroy(owner: Signer, coin: Mut[Mint], tokens: Mut[TokenAccount], amount: u64) -> u64:
     burn_tokens(tokens, coin, owner, amount)
     return coin.supply
+
+
+@instruction
+def new_nft(payer: Payer, pool: Pool, nft: Mut[Signer], tokens: Mut[AnyAccount], number: u64,
+            uri: Annotated[str, Max(60)]) -> None:
+    """The pool is a PDA, so nobody can mint a second one once it gives up."""
+    create_mint(payer, nft, address_of(pool), 0, freeze_authority=address_of(pool), name=f"Cat #{number}", symbol="CAT",
+                uri=uri)
+    create_token_account(payer, tokens, payer, nft)
+
+
+@instruction
+def finish_nft(owner: Signer, pool: Pool, nft: Mut[Mint], tokens: Mut[TokenAccount]) -> None:
+    require(nft.mint_authority == address_of(pool) and nft.freeze_authority == address_of(pool), "authorities")
+    mint_tokens(nft, tokens, pool, 1)
+    set_mint_authority(nft, pool, None)
+    require(nft.mint_authority is None, "nobody can mint")
+
+
+@instruction
+def lock(pool: Pool, nft: Mint, tokens: Mut[TokenAccount], locked: bool) -> None:
+    if locked:
+        freeze_tokens(tokens, nft, pool)
+    else:
+        thaw_tokens(tokens, nft, pool)
+    require(tokens.is_frozen == locked, "state")
+
+
+@instruction
+def give_up_freezing(pool: Pool, nft: Mut[Mint]) -> None:
+    set_freeze_authority(nft, pool, None)
+    require(nft.freeze_authority is None, "nobody can freeze")
+
+
+@instruction
+def allow(owner: Signer, tokens: Mut[TokenAccount], friend: Wallet, amount: u64) -> None:
+    require(tokens.delegate is None, "one at a time")
+    approve_tokens(tokens, friend, owner, amount)
+    require(tokens.delegate == friend.key and tokens.delegated_amount == amount, "delegate")
+
+
+@instruction
+def forbid(owner: Signer, tokens: Mut[TokenAccount]) -> None:
+    revoke_tokens(tokens, owner)
+    require(tokens.delegate is None and tokens.delegated_amount == 0, "delegate")

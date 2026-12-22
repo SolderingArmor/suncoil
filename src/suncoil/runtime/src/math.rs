@@ -169,3 +169,110 @@ macro_rules! bits {
     )*};
 }
 bits!(u8, u16, u32, u64, u128, i8, i16, i32, i64, i128);
+
+/// Unsigned integers with `mul_div`.
+pub trait MulDiv: Sized + Copy {
+    /// `self * factor // divisor` and the remainder. The product may be
+    /// larger than the type.
+    fn mul_div_rem(self, factor: Self, divisor: Self) -> Result<(Self, Self), ProgramError>;
+    /// The next larger number, unless `remainder` is 0.
+    fn round_up(self, remainder: Self) -> Result<Self, ProgramError>;
+}
+
+macro_rules! round_up {
+    () => {
+        #[inline(always)]
+        fn round_up(self, remainder: Self) -> Result<Self, ProgramError> {
+            if remainder == 0 { Ok(self) } else { self.checked_add(1).ok_or_else(overflow) }
+        }
+    };
+}
+
+macro_rules! mul_div {
+    ($($t:ty, $wide:ty);*) => {$(
+        impl MulDiv for $t {
+            round_up!();
+            #[inline(always)]
+            fn mul_div_rem(self, factor: $t, divisor: $t) -> Result<($t, $t), ProgramError> {
+                let product = self as $wide * factor as $wide;
+                let quotient = product.checked_div(divisor as $wide).ok_or_else(overflow)?;
+                let remainder = product - quotient * divisor as $wide;
+                Ok((<$t>::try_from(quotient).map_err(|_| overflow())?, remainder as $t))
+            }
+        }
+    )*};
+}
+mul_div!(u8, u32; u16, u32; u32, u64; u64, u128);
+
+impl MulDiv for u128 {
+    round_up!();
+    #[inline(never)]
+    fn mul_div_rem(self, factor: u128, divisor: u128) -> Result<(u128, u128), ProgramError> {
+        let (high, low) = full_product(self, factor);
+        if high == 0 {
+            let quotient = low.checked_div(divisor).ok_or_else(overflow)?;
+            return Ok((quotient, low - quotient * divisor));
+        }
+        if high >= divisor {
+            return Err(overflow()); // also if `divisor` is 0
+        }
+        Ok(divide_full(high, low, divisor))
+    }
+}
+
+const LOW_HALF: u128 = u64::MAX as u128;
+
+/// `a * b` as two halves, high and low.
+fn full_product(a: u128, b: u128) -> (u128, u128) {
+    let (a1, a0) = (a >> 64, a & LOW_HALF);
+    let (b1, b0) = (b >> 64, b & LOW_HALF);
+    let low = a0 * b0;
+    let middle = a1 * b0 + (low >> 64); // at most (2^64 - 1)^2 + 2^64 - 1
+    let other = a0 * b1 + (middle & LOW_HALF);
+    (a1 * b1 + (middle >> 64) + (other >> 64), other << 64 | low & LOW_HALF)
+}
+
+/// `(high * 2^128 + low)` divided by `divisor`, which is larger than `high`:
+/// long division with two digits of 64 bits (Knuth, algorithm D).
+fn divide_full(high: u128, low: u128, divisor: u128) -> (u128, u128) {
+    let shift = divisor.leading_zeros();
+    let divisor = divisor << shift;
+    // `high < divisor`, so no bits are lost.
+    let high = if shift == 0 { high } else { high << shift | low >> (128 - shift) };
+    let low = low << shift;
+    let (first, rest) = divide_digit(high, low >> 64, divisor);
+    let (second, rest) = divide_digit(rest, low & LOW_HALF, divisor);
+    (first << 64 | second, rest >> shift)
+}
+
+/// One digit of the quotient `(rest * 2^64 + digit) / divisor`, and the new
+/// rest. The highest bit of `divisor` is set, and `rest < divisor`.
+fn divide_digit(rest: u128, digit: u128, divisor: u128) -> (u128, u128) {
+    let (divisor_high, divisor_low) = (divisor >> 64, divisor & LOW_HALF);
+    let mut quotient = rest / divisor_high;
+    let mut remainder = rest % divisor_high;
+    // The first guess is at most 2 too large.
+    while quotient > LOW_HALF || quotient * divisor_low > (remainder << 64 | digit) {
+        quotient -= 1;
+        remainder += divisor_high;
+        if remainder > LOW_HALF {
+            break;
+        }
+    }
+    // Both products are larger than 2^128, but their difference is the rest.
+    let next = (rest << 64 | digit).wrapping_sub(quotient.wrapping_mul(divisor));
+    (quotient, next)
+}
+
+/// `a * b // divisor`
+#[inline(always)]
+pub fn mul_div<T: MulDiv>(a: T, b: T, divisor: T) -> Result<T, ProgramError> {
+    Ok(a.mul_div_rem(b, divisor)?.0)
+}
+
+/// `a * b / divisor`, rounded up.
+#[inline(always)]
+pub fn mul_div_up<T: MulDiv>(a: T, b: T, divisor: T) -> Result<T, ProgramError> {
+    let (quotient, remainder) = a.mul_div_rem(b, divisor)?;
+    quotient.round_up(remainder)
+}

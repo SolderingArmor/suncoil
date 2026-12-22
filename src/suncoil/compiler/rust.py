@@ -33,7 +33,9 @@ from pathlib import Path
 
 from .. import base58
 from . import ir
-from .rustbody import BodyWriter, Constants, SourceLines, data_type, function_name, load, program_view, store, view
+from .rustbody import (
+    KIND_CHECKS, BodyWriter, Constants, SourceLines, data_type, function_name, load, pda_check, program_view, store, view,
+)
 from .rustnames import byte_array, byte_string, crate_name, ident, rust_type, string
 from .types import AddressType, StructType
 
@@ -281,6 +283,9 @@ class _Generator:
         self.emit(f"fn ix_{ix.name}(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {{")
         self.arguments(ix)
         self.accounts(ix)
+        if ix.rest is not None and ix.rest.account is not None:
+            self.emit(f"let d_{ix.rest.name} = rt::hold::<types::{ident(ix.rest.account.name)}>()"
+                      f".at({string(f'accounts `{ix.rest.name}`')})?;", 1)
         loaded = [a for a in ix.accounts if a.account is not None]
         payer = next((a for a in ix.accounts if a.payer), None)
         inits = [a for a in loaded if a.init]
@@ -328,8 +333,7 @@ class _Generator:
         self.emit("}", 1)
 
     def pda_check(self, a: ir.AccountParam) -> str:
-        return (f"d_{a.name}.with_seeds(|seeds| rt::check_pda(&a_{a.name}, program_id, seeds, d_{a.name}.bump))"
-                f"{_at_account(a)};")
+        return f"{pda_check(a)}{_at_account(a)};"
 
     def arguments(self, ix: ir.Instruction) -> None:
         self.emit("let mut args = rt::Args::new(data);", 1)
@@ -357,7 +361,6 @@ class _Generator:
             self.emit(f"rt::check_distinct(&{view(x)}, &{view(y)}).at({place})?;", 1)
 
     def account_checks(self, a: ir.AccountParam) -> None:
-        kinds = ir.AccountKind
         self.emit(f"// {source_param(a)}", 1)
         account = f"&{view(a)}"
         checks: list[str] = []
@@ -367,14 +370,8 @@ class _Generator:
             checks.append(f"rt::check_signer({account})")
         if a.writable:
             checks.append(f"rt::check_writable({account})")
-        by_kind = {
-            kinds.WALLET: "rt::check_system_owned", kinds.PROGRAM: "rt::check_executable",
-            kinds.TOKEN_ACCOUNT: "rt::token::check_account", kinds.MINT: "rt::token::check_mint",
-            kinds.SYSTEM_PROGRAM: "rt::check_system_program", kinds.TOKEN_PROGRAM: "rt::token::check_program",
-            kinds.ASSOCIATED_TOKEN_PROGRAM: "rt::token::check_associated_program",
-        }
-        if a.kind in by_kind:
-            checks.append(f"{by_kind[a.kind]}({account})")
+        if a.kind in KIND_CHECKS:
+            checks.append(f"{KIND_CHECKS[a.kind]}({account})")
         if a.init and not a.may_exist:
             checks.append(f"rt::check_system_owned({account})")
         for check in checks:

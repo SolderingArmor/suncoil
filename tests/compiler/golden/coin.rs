@@ -91,7 +91,7 @@ fn ix_open_shop(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
         rt::require(arg_price > 0u64, 6000, "coin.py:21: the price must be positive")?;
         // create_mint(creator, coin, address_of(shop), 0)
         let authority = *a_shop.address();
-        rt::token::create_mint(&a_creator, &a_coin, authority, 0u8, &p_token_program, &[]).at("coin.py:22")?;
+        rt::token::create_mint(&a_creator, &a_coin, authority, 0u8, None, &p_token_program, &[]).at("coin.py:22")?;
         // shop.coin = coin.key
         d_shop.coin = *a_coin.address();
         // shop.price = price

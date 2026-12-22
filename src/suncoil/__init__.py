@@ -32,11 +32,12 @@ __all__ = [
     "address_of", "close_account", "data_size", "find_address", "is_signer", "is_writable", "lamports_of",
     "minimum_balance", "owner_of", "program_id", "read", "resize", "transfer_lamports", "write",
     # tokens
-    "burn_tokens", "close_token_account", "create_mint", "create_token_account", "mint_tokens", "transfer_tokens",
+    "approve_tokens", "burn_tokens", "close_token_account", "create_mint", "create_token_account", "freeze_tokens",
+    "mint_tokens", "revoke_tokens", "set_freeze_authority", "set_mint_authority", "thaw_tokens", "transfer_tokens",
     # calls to other programs
     "discriminator", "invoke", "raw", "readonly", "returned_value",
     # arithmetic and hashes
-    "keccak256", "sha256", "wrapping_add", "wrapping_mul", "wrapping_sub",
+    "keccak256", "mul_div", "mul_div_up", "sha256", "wrapping_add", "wrapping_mul", "wrapping_sub",
     # errors in plain Python
     "OnChainOnly", "RequireError",
 ]
@@ -178,6 +179,9 @@ class TokenAccount(AnyAccount):
     mint: Address
     owner: Address
     amount: u64
+    delegate: Address | None
+    delegated_amount: u64
+    is_frozen: bool
 
 
 class Mint(AnyAccount):
@@ -185,6 +189,8 @@ class Mint(AnyAccount):
 
     supply: u64
     decimals: u8
+    mint_authority: Address | None
+    freeze_authority: Address | None
 
 
 class TransactionInstruction:
@@ -384,13 +390,13 @@ def transfer_tokens(source: AnyAccount, target: AnyAccount, authority: object, a
     _on_chain_only()
 
 
-def mint_tokens(mint: Mint, target: AnyAccount, authority: object, amount: u64, *,
+def mint_tokens(mint: AnyAccount, target: AnyAccount, authority: object, amount: u64, *,
                 seeds: tuple[Seed, ...] = ()) -> None:
     """Create new tokens."""
     _on_chain_only()
 
 
-def burn_tokens(source: TokenAccount, mint: Mint, authority: object, amount: u64, *,
+def burn_tokens(source: TokenAccount, mint: AnyAccount, authority: object, amount: u64, *,
                 seeds: tuple[Seed, ...] = ()) -> None:
     """Destroy tokens."""
     _on_chain_only()
@@ -408,9 +414,50 @@ def close_token_account(account: TokenAccount, target: object, authority: object
 
 
 def create_mint(payer: Signer, mint: AnyAccount, authority: Address, decimals: u8, *,
+                freeze_authority: Address | None = None, name: str = "", symbol: str = "", uri: str = "",
                 seeds: tuple[Seed, ...] = ()) -> None:
     """Create a mint at the address of ``mint``: a signer (new keypair) or a
-    PDA given by its ``seeds``."""
+    PDA given by its ``seeds``. ``authority`` may create tokens,
+    ``freeze_authority`` may freeze accounts.
+
+    With a ``name`` it is a Token-2022 mint that wallets show with this name,
+    symbol and ``uri``, a link to a JSON file with the picture. ``authority``
+    may change them."""
+    _on_chain_only()
+
+
+def set_mint_authority(mint: AnyAccount, authority: object, new_authority: Address | None, *,
+                       seeds: tuple[Seed, ...] = ()) -> None:
+    """Change who may create tokens. With None, nobody ever can again."""
+    _on_chain_only()
+
+
+def set_freeze_authority(mint: AnyAccount, authority: object, new_authority: Address | None, *,
+                         seeds: tuple[Seed, ...] = ()) -> None:
+    """Change who may freeze token accounts. With None, nobody ever can again."""
+    _on_chain_only()
+
+
+def freeze_tokens(account: AnyAccount, mint: AnyAccount, authority: object, *, seeds: tuple[Seed, ...] = ()) -> None:
+    """Freeze a token account: nothing leaves or enters it. ``authority`` is
+    the mint's freeze authority."""
+    _on_chain_only()
+
+
+def thaw_tokens(account: AnyAccount, mint: AnyAccount, authority: object, *, seeds: tuple[Seed, ...] = ()) -> None:
+    """Undo ``freeze_tokens``."""
+    _on_chain_only()
+
+
+def approve_tokens(source: TokenAccount, delegate: object, authority: object, amount: u64, *,
+                   seeds: tuple[Seed, ...] = ()) -> None:
+    """Let ``delegate`` move up to ``amount`` tokens out of ``source``. An
+    account has one delegate at a time."""
+    _on_chain_only()
+
+
+def revoke_tokens(source: TokenAccount, authority: object, *, seeds: tuple[Seed, ...] = ()) -> None:
+    """Take back what ``approve_tokens`` allowed."""
     _on_chain_only()
 
 
@@ -450,6 +497,18 @@ def returned_value(program: Program, type: type[T]) -> T:
 
 
 # ---- Arithmetic and hashes ----
+
+
+def mul_div(a: int, b: int, divisor: int) -> int:
+    """``a * b // divisor`` for unsigned integers, where ``a * b`` may be
+    larger than the type. Only the result must fit."""
+    return a * b // divisor
+
+
+def mul_div_up(a: int, b: int, divisor: int) -> int:
+    """Like ``mul_div``, but rounded up. Round against the user: up for what
+    they pay, down for what they get."""
+    return -(-a * b // divisor)
 
 
 def wrapping_add(a: int, b: int) -> int:

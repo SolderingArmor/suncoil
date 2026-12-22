@@ -185,22 +185,25 @@ pub fn transfer(source: &AccountView, target: &AccountView, amount: u64, signers
 /// allocated and assigned instead of failing.
 #[inline(always)]
 pub fn create_account(payer: &AccountView, account: &AccountView, space: usize, owner: &Address) -> ProgramResult {
-    create(payer, account, account.lamports(), space, owner, &[])
+    create(payer, account, account.lamports(), space, space, owner, &[])
 }
 
 /// `prefunded` is the account's balance before the instruction body ran.
 /// Lamports the body sent to the account are a deposit: they do not count
-/// towards the rent.
+/// towards the rent. `rent_space` is the size that the rent is paid for: an
+/// account may grow later.
+#[allow(clippy::too_many_arguments)]
 #[inline(always)]
 pub(crate) fn create(
     payer: &AccountView,
     account: &AccountView,
     prefunded: u64,
     space: usize,
+    rent_space: usize,
     owner: &Address,
     signers: &[Signer],
 ) -> ProgramResult {
-    let rent = Rent::get()?.try_minimum_balance(space)?;
+    let rent = Rent::get()?.try_minimum_balance(rent_space)?;
     let space = (space as u64).to_le_bytes();
     if account.lamports() == 0 {
         let data = SystemData::new(CREATE_ACCOUNT).field(&rent.to_le_bytes()).field(&space).field(owner.as_ref());
@@ -242,7 +245,7 @@ pub fn create_pda<const N: usize>(
     seeds: &[&[u8]; N],
 ) -> Result<u8, ProgramError> {
     let bump = find_bump(account, program_id, seeds)?;
-    with_pda_signer(seeds, bump, |signers| create(payer, account, prefunded, space, program_id, signers))?;
+    with_pda_signer(seeds, bump, |signers| create(payer, account, prefunded, space, space, program_id, signers))?;
     Ok(bump)
 }
 

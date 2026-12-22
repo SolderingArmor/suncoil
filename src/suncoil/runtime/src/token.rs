@@ -48,7 +48,26 @@ const BURN: u8 = 8;
 const CLOSE_ACCOUNT: u8 = 9;
 const TRANSFER_CHECKED: u8 = 12;
 const INITIALIZE_MINT: u8 = 20;
+const APPROVE: u8 = 4;
+const REVOKE: u8 = 5;
+const SET_AUTHORITY: u8 = 6;
+const FREEZE_ACCOUNT_CALL: u8 = 10;
+const THAW_ACCOUNT: u8 = 11;
 const CREATE_IDEMPOTENT: u8 = 1;
+
+/// The kinds of authority a mint has.
+pub const MINT_TOKENS: u8 = 0;
+pub const FREEZE_ACCOUNT: u8 = 1;
+
+const STATE_FROZEN: u8 = 2;
+
+// Token-2022 mints that contain their name (spl-token-metadata-interface).
+const METADATA_POINTER: [u8; 2] = [39, 0]; // extension, initialize
+const MINT_WITH_POINTER_SIZE: usize = 234; // base, type, and the extension with two addresses
+const METADATA_BASE_SIZE: usize = 4 + 32 + 32 + 4; // type and length, two addresses, no more fields
+/// `metadata` starts with this, then come the three texts.
+pub const INITIALIZE_METADATA: [u8; 8] = [210, 225, 30, 162, 88, 184, 77, 141];
+const UPDATE_METADATA_AUTHORITY: [u8; 8] = [215, 228, 166, 228, 84, 100, 86, 123];
 
 #[inline(always)]
 fn is_token_program(address: &Address) -> bool {
@@ -111,6 +130,43 @@ pub fn account_owner(a: &AccountView) -> Result<Address, ProgramError> {
 #[inline(always)]
 pub fn account_amount(a: &AccountView) -> Result<u64, ProgramError> {
     read(a, 64)
+}
+
+/// The token program's own `Option<Address>`: a `u32` tag, then the address.
+#[inline(always)]
+fn optional_address(a: &AccountView, offset: usize) -> Result<Option<Address>, ProgramError> {
+    let is_set = read::<u32>(a, offset)? != 0;
+    if is_set { read(a, offset + 4).map(Some) } else { Ok(None) }
+}
+
+/// `TokenAccount.delegate`
+#[inline(always)]
+pub fn account_delegate(a: &AccountView) -> Result<Option<Address>, ProgramError> {
+    optional_address(a, 72)
+}
+
+/// `TokenAccount.delegated_amount`
+#[inline(always)]
+pub fn account_delegated_amount(a: &AccountView) -> Result<u64, ProgramError> {
+    read(a, 121)
+}
+
+/// `TokenAccount.is_frozen`
+#[inline(always)]
+pub fn account_is_frozen(a: &AccountView) -> Result<bool, ProgramError> {
+    Ok(read::<u8>(a, ACCOUNT_STATE)? == STATE_FROZEN)
+}
+
+/// `Mint.mint_authority`
+#[inline(always)]
+pub fn mint_mint_authority(a: &AccountView) -> Result<Option<Address>, ProgramError> {
+    optional_address(a, 0)
+}
+
+/// `Mint.freeze_authority`
+#[inline(always)]
+pub fn mint_freeze_authority(a: &AccountView) -> Result<Option<Address>, ProgramError> {
+    optional_address(a, 46)
 }
 
 /// `Mint.supply`
@@ -219,6 +275,83 @@ pub fn close(
     call(&[CLOSE_ACCOUNT], account, target, authority, signers)
 }
 
+/// `freeze_tokens(account, mint, authority)`
+#[inline(always)]
+pub fn freeze(account: &AccountView, mint: &AccountView, authority: &AccountView, signers: &[Signer]) -> ProgramResult {
+    call_reading(&[FREEZE_ACCOUNT_CALL], account, mint, authority, signers)
+}
+
+/// `thaw_tokens(account, mint, authority)`
+#[inline(always)]
+pub fn thaw(account: &AccountView, mint: &AccountView, authority: &AccountView, signers: &[Signer]) -> ProgramResult {
+    call_reading(&[THAW_ACCOUNT], account, mint, authority, signers)
+}
+
+/// `approve_tokens(source, delegate, authority, amount)`
+#[inline(always)]
+pub fn approve(
+    source: &AccountView,
+    delegate: &AccountView,
+    authority: &AccountView,
+    amount: u64,
+    signers: &[Signer],
+) -> ProgramResult {
+    call_reading(amount_data(APPROVE, amount).as_slice(), source, delegate, authority, signers)
+}
+
+/// Like `call`, where only `changed` changes.
+#[inline(always)]
+fn call_reading(
+    data: &[u8],
+    changed: &AccountView,
+    other: &AccountView,
+    authority: &AccountView,
+    signers: &[Signer],
+) -> ProgramResult {
+    let accounts = [
+        InstructionAccount::writable(changed.address()),
+        InstructionAccount::readonly(other.address()),
+        InstructionAccount::readonly_signer(authority.address()),
+    ];
+    let program = changed.owner();
+    let instruction = InstructionView { program_id: &program, accounts: &accounts, data };
+    invoke_signed(&instruction, &[changed, other, authority], signers)
+}
+
+/// `revoke_tokens(source, authority)`
+#[inline(always)]
+pub fn revoke(source: &AccountView, authority: &AccountView, signers: &[Signer]) -> ProgramResult {
+    call_one(&source.owner(), &[REVOKE], source, authority, signers)
+}
+
+/// `set_mint_authority(...)` and `set_freeze_authority(...)`
+#[inline(always)]
+pub fn set_authority(
+    mint: &AccountView,
+    authority: &AccountView,
+    kind: u8,
+    new_authority: Option<Address>,
+    signers: &[Signer],
+) -> ProgramResult {
+    let data = Buffer::<35>::new().value(SET_AUTHORITY).value(kind).value(new_authority);
+    call_one(&mint.owner(), data.as_slice(), mint, authority, signers)
+}
+
+/// A call that changes `account`, with the consent of `authority`.
+#[inline(always)]
+fn call_one(
+    program: &Address,
+    data: &[u8],
+    account: &AccountView,
+    authority: &AccountView,
+    signers: &[Signer],
+) -> ProgramResult {
+    let accounts =
+        [InstructionAccount::writable(account.address()), InstructionAccount::readonly_signer(authority.address())];
+    let instruction = InstructionView { program_id: program, accounts: &accounts, data };
+    invoke_signed(&instruction, &[account, authority], signers)
+}
+
 /// `create_token_account(payer, account, owner, mint)`: creates the
 /// associated token account of `owner` for `mint`, if it does not exist yet.
 #[inline(always)]
@@ -251,12 +384,62 @@ pub fn create_mint(
     mint: &AccountView,
     authority: Address,
     decimals: u8,
+    freeze_authority: Option<Address>,
     token_program: &AccountView,
     signers: &[Signer],
 ) -> ProgramResult {
-    create(payer, mint, mint.lamports(), MINT_SIZE, token_program.address(), signers)?;
-    let no_freeze_authority = false;
-    let data = Buffer::<35>::new().value(INITIALIZE_MINT).value(decimals).value(authority).value(no_freeze_authority);
+    create(payer, mint, mint.lamports(), MINT_SIZE, MINT_SIZE, token_program.address(), signers)?;
+    initialize_mint(mint, authority, decimals, freeze_authority, token_program)
+}
+
+/// `create_mint(..., name=..., symbol=..., uri=...)`: a Token-2022 mint that
+/// contains its metadata. The mint
+/// itself is the authority until everything is set up, because it signs.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+pub fn create_mint_with_metadata(
+    payer: &AccountView,
+    mint: &AccountView,
+    authority: Address,
+    decimals: u8,
+    freeze_authority: Option<Address>,
+    metadata: &[u8],
+    token_program: &AccountView,
+    signers: &[Signer],
+) -> ProgramResult {
+    let full_size = MINT_WITH_POINTER_SIZE + METADATA_BASE_SIZE + metadata.len() - INITIALIZE_METADATA.len();
+    let program = token_program.address();
+    create(payer, mint, mint.lamports(), MINT_WITH_POINTER_SIZE, full_size, program, signers)?;
+
+    let pointer = Buffer::<66>::new().value(METADATA_POINTER).value(authority).value(*mint.address());
+    let accounts = [InstructionAccount::writable(mint.address())];
+    let instruction = InstructionView { program_id: program, accounts: &accounts, data: pointer.as_slice() };
+    invoke_signed(&instruction, &[mint], &[])?;
+    initialize_mint(mint, *mint.address(), decimals, freeze_authority, token_program)?;
+
+    let accounts = [
+        InstructionAccount::writable(mint.address()),
+        InstructionAccount::readonly(mint.address()), // who may change it
+        InstructionAccount::readonly(mint.address()),
+        InstructionAccount::readonly_signer(mint.address()),
+    ];
+    let instruction = InstructionView { program_id: program, accounts: &accounts, data: metadata };
+    invoke_signed(&instruction, &[mint, mint, mint, mint], signers)?;
+
+    let hand_over = Buffer::<40>::new().value(UPDATE_METADATA_AUTHORITY).value(authority);
+    call_one(program, hand_over.as_slice(), mint, mint, signers)?;
+    set_authority(mint, mint, MINT_TOKENS, Some(authority), signers)
+}
+
+#[inline(always)]
+fn initialize_mint(
+    mint: &AccountView,
+    authority: Address,
+    decimals: u8,
+    freeze_authority: Option<Address>,
+    token_program: &AccountView,
+) -> ProgramResult {
+    let data = Buffer::<67>::new().value(INITIALIZE_MINT).value(decimals).value(authority).value(freeze_authority);
     let accounts = [InstructionAccount::writable(mint.address())];
     let instruction =
         InstructionView { program_id: token_program.address(), accounts: &accounts, data: data.as_slice() };

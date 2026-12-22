@@ -122,6 +122,8 @@ A mint of SPL Token or Token-2022.
 
 - `supply: u64`
 - `decimals: u8`
+- `mint_authority: Address | None`
+- `freeze_authority: Address | None`
 
 #### `Mut`
 
@@ -154,6 +156,9 @@ A token account of SPL Token or Token-2022.
 - `mint: Address`
 - `owner: Address`
 - `amount: u64`
+- `delegate: Address | None`
+- `delegated_amount: u64`
+- `is_frozen: bool`
 
 #### `Transaction`
 
@@ -343,10 +348,19 @@ Encode a value into an account's data.
 
 ### Tokens
 
+#### `approve_tokens`
+
+```text
+approve_tokens(source: TokenAccount, delegate: object, authority: object, amount: u64, *, seeds: tuple[Seed, ...]=()) -> None
+```
+
+Let `delegate` move up to `amount` tokens out of `source`. An
+account has one delegate at a time.
+
 #### `burn_tokens`
 
 ```text
-burn_tokens(source: TokenAccount, mint: Mint, authority: object, amount: u64, *, seeds: tuple[Seed, ...]=()) -> None
+burn_tokens(source: TokenAccount, mint: AnyAccount, authority: object, amount: u64, *, seeds: tuple[Seed, ...]=()) -> None
 ```
 
 Destroy tokens.
@@ -362,11 +376,16 @@ Delete an empty token account and send its lamports to `target`.
 #### `create_mint`
 
 ```text
-create_mint(payer: Signer, mint: AnyAccount, authority: Address, decimals: u8, *, seeds: tuple[Seed, ...]=()) -> None
+create_mint(payer: Signer, mint: AnyAccount, authority: Address, decimals: u8, *, freeze_authority: Address | None=None, name: str='', symbol: str='', uri: str='', seeds: tuple[Seed, ...]=()) -> None
 ```
 
 Create a mint at the address of `mint`: a signer (new keypair) or a
-PDA given by its `seeds`.
+PDA given by its `seeds`. `authority` may create tokens,
+`freeze_authority` may freeze accounts.
+
+With a `name` it is a Token-2022 mint that wallets show with this name,
+symbol and `uri`, a link to a JSON file with the picture. `authority`
+may change them.
 
 #### `create_token_account`
 
@@ -376,13 +395,54 @@ create_token_account(payer: Signer, account: AnyAccount, owner: object, mint: An
 
 Create the associated token account of `owner`, if it is missing.
 
+#### `freeze_tokens`
+
+```text
+freeze_tokens(account: AnyAccount, mint: AnyAccount, authority: object, *, seeds: tuple[Seed, ...]=()) -> None
+```
+
+Freeze a token account: nothing leaves or enters it. `authority` is
+the mint's freeze authority.
+
 #### `mint_tokens`
 
 ```text
-mint_tokens(mint: Mint, target: AnyAccount, authority: object, amount: u64, *, seeds: tuple[Seed, ...]=()) -> None
+mint_tokens(mint: AnyAccount, target: AnyAccount, authority: object, amount: u64, *, seeds: tuple[Seed, ...]=()) -> None
 ```
 
 Create new tokens.
+
+#### `revoke_tokens`
+
+```text
+revoke_tokens(source: TokenAccount, authority: object, *, seeds: tuple[Seed, ...]=()) -> None
+```
+
+Take back what `approve_tokens` allowed.
+
+#### `set_freeze_authority`
+
+```text
+set_freeze_authority(mint: AnyAccount, authority: object, new_authority: Address | None, *, seeds: tuple[Seed, ...]=()) -> None
+```
+
+Change who may freeze token accounts. With None, nobody ever can again.
+
+#### `set_mint_authority`
+
+```text
+set_mint_authority(mint: AnyAccount, authority: object, new_authority: Address | None, *, seeds: tuple[Seed, ...]=()) -> None
+```
+
+Change who may create tokens. With None, nobody ever can again.
+
+#### `thaw_tokens`
+
+```text
+thaw_tokens(account: AnyAccount, mint: AnyAccount, authority: object, *, seeds: tuple[Seed, ...]=()) -> None
+```
+
+Undo `freeze_tokens`.
 
 #### `transfer_tokens`
 
@@ -449,6 +509,24 @@ keccak256(*values: object) -> bytes
 ```
 
 The Keccak-256 of the values, as used by Ethereum.
+
+#### `mul_div`
+
+```text
+mul_div(a: int, b: int, divisor: int) -> int
+```
+
+`a * b // divisor` for unsigned integers, where `a * b` may be
+larger than the type. Only the result must fit.
+
+#### `mul_div_up`
+
+```text
+mul_div_up(a: int, b: int, divisor: int) -> int
+```
+
+Like `mul_div`, but rounded up. Round against the user: up for what
+they pay, down for what they get.
 
 #### `sha256`
 
@@ -853,6 +931,7 @@ Your own messages have codes from 6000. Codes below 5000 mean the same as in Anc
 | 5905 | the program did not return a value of this type | Use `returned_value` right after `invoke`. |
 | 5906 | the accounts of this instruction need too much memory | Use fewer or smaller accounts at once. |
 | 5907 | the text is too long | `Max(...)` counts bytes: `é` has two. |
+| 5908 | the list does not contain this value | Test `value in items` before `index(...)` and `remove(...)`. |
 | | arithmetic overflow, or division by zero | A number got too large or negative. Check first; use `u128` for products. |
 | | not enough lamports | Check `lamports_of(...)` first. |
 
@@ -896,3 +975,4 @@ Other programs have their own codes. Those of the token programs start at 0: 1 i
 | SC0419 | Functions cannot call themselves. Use a loop. |
 | SC0420 | A list gets a new value inside a loop over it. |
 | SC0421 | Two instructions or accounts could not be told apart. |
+| SC0422 | A variable is a copy of something that has changed since. In Python it would have changed too. |

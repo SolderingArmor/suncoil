@@ -2,7 +2,7 @@
 
 use crate::errors::{code, err};
 use crate::values::{Reader, Value, Writer};
-use pinocchio::error::ProgramError;
+use pinocchio::{error::ProgramError, ProgramResult};
 
 /// `Annotated[list[T], Max(N)]`. Slots after `length` stay `T::ZERO`.
 #[derive(Clone, Copy)]
@@ -55,6 +55,28 @@ impl<T: Value, const N: usize> List<T, N> {
         self.length -= 1;
         self.items[self.length as usize] = T::ZERO;
         Ok(value)
+    }
+
+    /// `items.pop(index)`: later items move one place forward.
+    #[inline(always)]
+    pub fn pop_at(&mut self, index: impl Index) -> Result<T, ProgramError> {
+        let index = index.within(self.length as usize);
+        let value = *self.as_slice().get(index).ok_or(err(code::INDEX_OUT_OF_RANGE))?;
+        self.as_mut_slice().copy_within(index + 1.., index);
+        self.length -= 1;
+        self.items[self.length as usize] = T::ZERO;
+        Ok(value)
+    }
+
+    /// `items.insert(index, value)`: as in Python, a large index is the end.
+    #[inline(always)]
+    pub fn insert(&mut self, index: impl Index, value: T) -> ProgramResult {
+        let end = self.length as usize;
+        self.append(value)?;
+        let index = index.within(end).min(end);
+        self.as_mut_slice().copy_within(index..end, index + 1);
+        self.items[index] = value;
+        Ok(())
     }
 
     #[inline(always)]
@@ -131,22 +153,52 @@ impl<const N: usize> Value for Text<N> {
     }
 }
 
+/// An index of an item: an integer, or `FromEnd`.
+pub trait Index {
+    /// The index in a list of `length` items. `usize::MAX`, which is never in
+    /// range, if there is none.
+    fn within(self, length: usize) -> usize;
+}
+
+/// `items[-1]` is `FromEnd(1)`.
+pub struct FromEnd(pub u64);
+
+impl Index for FromEnd {
+    #[inline(always)]
+    fn within(self, length: usize) -> usize {
+        (length as u64).checked_sub(self.0).map_or(usize::MAX, |index| index as usize)
+    }
+}
+
+macro_rules! index {
+    ($($t:ty),*) => {$(
+        impl Index for $t {
+            #[inline(always)]
+            fn within(self, _length: usize) -> usize {
+                usize::try_from(self).unwrap_or(usize::MAX)
+            }
+        }
+    )*};
+}
+index!(u8, u16, u32, u64, u128, usize);
+
+/// `items.index(item)`
 #[inline(always)]
-fn position<I: TryInto<usize>>(index: I) -> usize {
-    // A number that is not a valid position is also not in range.
-    index.try_into().unwrap_or(usize::MAX)
+pub fn position<T: PartialEq>(items: &[T], item: &T) -> Result<u64, ProgramError> {
+    items.iter().position(|other| other == item).map(|index| index as u64).ok_or(err(code::NOT_IN_LIST))
 }
 
 /// `items[index]`
 #[inline(always)]
-pub fn item<T, I: TryInto<usize>>(items: &[T], index: I) -> Result<&T, ProgramError> {
-    items.get(position(index)).ok_or(err(code::INDEX_OUT_OF_RANGE))
+pub fn item<T>(items: &[T], index: impl Index) -> Result<&T, ProgramError> {
+    items.get(index.within(items.len())).ok_or(err(code::INDEX_OUT_OF_RANGE))
 }
 
 /// `items[index] = ...`
 #[inline(always)]
-pub fn item_mut<T, I: TryInto<usize>>(items: &mut [T], index: I) -> Result<&mut T, ProgramError> {
-    items.get_mut(position(index)).ok_or(err(code::INDEX_OUT_OF_RANGE))
+pub fn item_mut<T>(items: &mut [T], index: impl Index) -> Result<&mut T, ProgramError> {
+    let index = index.within(items.len());
+    items.get_mut(index).ok_or(err(code::INDEX_OUT_OF_RANGE))
 }
 
 /// An optional value where a value is needed.

@@ -112,6 +112,7 @@ The type of a parameter says what is checked before your code runs.
 | `Program` | another program |
 | `AnyAccount` | any account; **you** have to check it |
 | `list[AnyAccount]` | all further accounts, as the last parameter |
+| `list[Mut[Vault]]` | the same, each one checked in a `for` loop; also with `Signer`, `Wallet`, `TokenAccount`, `Mint` |
 | `Annotated[Program, At(ADDRESS)]` | only the account at this address |
 
 The last one works with every type, also your own:
@@ -187,12 +188,18 @@ def bid(bidder: Signer, auction: Mut[Auction], amount: u64) -> None:
 - `//` and `%` work as in Python, also for negative numbers. There are no
   floating-point numbers: count in the smallest unit.
 - `wrapping_add`, `wrapping_sub` and `wrapping_mul` ignore overflow.
-- Text, bytes and lists grow with `+=`; lists also have `append`, `pop` and
-  `clear`.
+- `mul_div(a, b, divisor)` is `a * b // divisor` where the product may be too
+  large for the type; `mul_div_up` rounds up. `isqrt` comes from `math`.
+- Text, bytes and lists grow with `+=`. Lists have `append`, `insert`,
+  `extend`, `pop`, `remove`, `index` and `clear`, and `del items[0]`.
+  `items[-1]` is the last one.
+- `f"Cat #{number}"` is text, for `print` and as a value.
 - Storing a list or struct copies it, as the account keeps its own data. If
-  Python would see a difference, `suncoil check` reports it.
+  Python would see a difference, `suncoil check` reports it. For example,
+  after `best = book.bids[0]` and `book.bids[0].size -= 5`, Python also changes
+  `best.size`; here it is an error to read it.
 - `for bid in auction.bids` gives copies. To change an item, use its index:
-  `auction.bids[i].amount = 5`.
+  `for i, bid in enumerate(auction.bids)`, then `auction.bids[i].amount = 5`.
 
 ## SOL
 
@@ -249,12 +256,21 @@ def send(sender: Payer, receiver: AnyAccount, mint: Mint, source: Mut[TokenAccou
     transfer_tokens(source, target, sender, amount)
 ```
 
-There are also `create_mint`, `mint_tokens`, `burn_tokens` and
-`close_token_account`. The authority can be a signer, an account of your
+| | |
+|---|---|
+| `create_mint` | a new token; with `name=...`, wallets show its name and picture |
+| `mint_tokens`, `burn_tokens` | create and destroy tokens |
+| `set_mint_authority(mint, owner, None)` | nobody can ever create more |
+| `freeze_tokens`, `thaw_tokens` | stop an account from sending and receiving |
+| `approve_tokens`, `revoke_tokens` | let somebody else take tokens |
+| `close_token_account` | get the rent back |
+
+An NFT is a token with 0 decimals of which exactly one exists. The authority can be a signer, an account of your
 program (it signs by itself), or a PDA given by `seeds=(...)`.
 
-A `TokenAccount` has `.mint`, `.owner` and `.amount`; a `Mint` has `.supply`,
-`.decimals` and more. Check `.mint` and `.owner` with `require` whenever they
+A `TokenAccount` has `.mint`, `.owner`, `.amount`, `.delegate` and
+`.is_frozen`; a `Mint` has `.supply`, `.decimals`, `.mint_authority` and
+`.freeze_authority`. Check `.mint` and `.owner` with `require` whenever they
 matter. See [escrow.py](../examples/escrow.py) and [coin.py](../examples/coin.py).
 
 ## Other programs

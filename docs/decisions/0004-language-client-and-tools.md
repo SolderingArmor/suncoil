@@ -36,6 +36,14 @@ that cannot be written.
   was stored elsewhere, a list replaced inside a loop over it, keyword
   arguments with effects in another order), the compiler reports an error
   instead of choosing one.
+- **Copies that Python would keep in step are an error to read** after the
+  original changed (`best = book.bids[0]`, then `book.bids[0].size -= 5`). The
+  compiler follows this per field, through branches, loops and calls. The
+  alternative, references, would need rules like Rust's.
+- **`mul_div` instead of silent widening**: `a * b // c` that needs more than
+  128 bits is asked for by name, so its cost is visible.
+- **Lists of accounts hold one account at a time**: `for box in boxes` loads,
+  checks and saves each one, so the same account twice is not two copies.
 - **Optional values where a value is needed** are unwrapped with a check at
   run time; mypy asks for an explicit test.
 
@@ -45,10 +53,17 @@ that cannot be written.
   hand with offsets is where such programs go wrong. `verifies(...)` accepts
   only a signature check whose parts are all in that one instruction.
 
+### Tokens
+
+- **`create_mint(name=...)` uses Token-2022**, which keeps the name in the mint
+  itself. SPL Token would need another program and account for it.
+
 ### Safety
 
 - Account data is a copy on the heap, written back at the end. Accounts
   passed to a call are stored before it and loaded again after it.
+- Lamports that a program moved itself are made known to Solana with an empty
+  transfer before new accounts are created, so both work in one instruction.
 - **One account, one copy.** Two parameters must be different accounts if a
   change through one would be missed by the other, or if a payer's wallet
   would become a new account. An account of the program cannot be passed to a

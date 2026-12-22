@@ -7,6 +7,7 @@ from helpers import PROGRAMS, fails
 
 from suncoil.addresses import TOKEN_2022_PROGRAM, TOKEN_PROGRAM
 from suncoil.client import AccountInfo, Address, Keypair, LocalChain, Program, token_address
+from suncoil.client.tokens import transfer_tokens
 
 
 @pytest.fixture
@@ -74,3 +75,45 @@ def test_forged_token_accounts(chain: LocalChain, program: Program, alice: Keypa
     chain.set_account(fake, AccountInfo(real.lamports, real.owner, bytes(165)))
     with fails(3012, "not initialized"):
         program.put(owner=alice, source=mine, target=fake, amount=1)
+
+
+def test_nft(chain: LocalChain, program: Program, alice: Keypair) -> None:
+    program.open(owner=alice, mint=chain.create_mint(alice))
+    pool = program.Pool.address(owner=alice)
+    nft = Keypair()
+    tokens = token_address(alice, nft, TOKEN_2022_PROGRAM)
+    program.new_nft(payer=alice, pool=pool, nft=nft, tokens=tokens, number=2**64 - 1, uri="https://cats.example/7.json")
+    data = chain.account(nft)
+    assert data is not None and data.owner == TOKEN_2022_PROGRAM
+    assert b"Cat #18446744073709551615" in data.data and b"https://cats.example/7.json" in data.data
+
+    program.finish_nft(owner=alice, pool=pool, nft=nft, tokens=tokens)
+    info = chain.mint(nft)
+    assert (info.supply, info.decimals, info.mint_authority, info.freeze_authority) == (1, 0, None, pool)
+    with fails(6005, "authorities"):
+        program.finish_nft(owner=alice, pool=pool, nft=nft, tokens=tokens)
+
+    bob = chain.wallet()
+    program.lock(pool=pool, nft=nft, tokens=tokens, locked=True)
+    with fails(17):  # frozen
+        chain.transfer_tokens(nft, alice, bob, 1)
+    program.lock(pool=pool, nft=nft, tokens=tokens, locked=False)
+    chain.transfer_tokens(nft, alice, bob, 1)
+    assert chain.token_balance(nft, bob) == 1
+    program.give_up_freezing(pool=pool, nft=nft)
+    with fails(16):  # this mint cannot freeze
+        program.lock(pool=pool, nft=nft, tokens=tokens, locked=True)
+
+
+def test_delegate(chain: LocalChain, program: Program, alice: Keypair) -> None:
+    mint = chain.create_mint(alice)
+    tokens = chain.mint_tokens(mint, alice, alice, 100)
+    bob = chain.wallet()
+    theirs = chain.create_token_account(bob, bob, mint)
+    program.allow(owner=alice, tokens=tokens, friend=bob, amount=30)
+    chain.send(transfer_tokens(tokens, theirs, bob, 20))
+    with fails(1):  # more than allowed
+        chain.send(transfer_tokens(tokens, theirs, bob, 20))
+    program.forbid(owner=alice, tokens=tokens)
+    with fails(4):  # not the owner
+        chain.send(transfer_tokens(tokens, theirs, bob, 1))

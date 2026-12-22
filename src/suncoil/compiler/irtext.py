@@ -30,7 +30,9 @@ def format_program(p: ir.Program) -> str:
         out.append(f"\ninstruction {i.name}  # {i.discriminator.hex()}")
         out += [f"  account {_param(acc)}" for acc in i.accounts]
         if i.rest is not None:
-            out.append(f"  rest {i.rest.name}{' [writable]' if i.rest.writable else ''}")
+            what = i.rest.account.name if i.rest.account is not None else i.rest.kind.value
+            of = "" if i.rest.kind is ir.AccountKind.ANY else f": {what}"
+            out.append(f"  rest {i.rest.name}{of}{' [writable]' if i.rest.writable else ''}")
         out += [f"  arg {arg.name}: {arg.type}" for arg in i.args]
         if i.returns is not None:
             out.append(f"  returns {i.returns}")
@@ -104,9 +106,13 @@ def _loop(s: ir.While | ir.ForRange | ir.ForEach | ir.ForAccounts) -> str:
         case ir.ForRange():
             return f"for {s.name}: {s.type} in {_expr(s.start)}..{_expr(s.stop)}"
         case ir.ForEach():
-            return f"for {s.name}: {s.type} in {_expr(s.items)}"
+            return f"for {_index(s)}{s.name}: {s.type} in {_expr(s.items)}"
         case ir.ForAccounts():
-            return f"for account {s.account.name} in {s.rest.name}"
+            return f"for {_index(s)}account {s.account.name} in {s.rest.name}"
+
+
+def _index(s: ir.ForEach | ir.ForAccounts) -> str:
+    return f"{s.index}, " if s.index is not None else ""
 
 
 def _stmt(s: ir.Stmt) -> str:
@@ -129,6 +135,8 @@ def _stmt(s: ir.Stmt) -> str:
             return f"emit {s.event.name}({', '.join(_expr(v) for v in s.values)})"
         case ir.Print():
             return f"print({', '.join(repr(p) if isinstance(p, str) else _expr(p) for p in s.parts)})"
+        case ir.SetAuthority():
+            return _node(s, f"set_authority_{s.kind.lower()}", skip=("kind",))
         case ir.TokenCall():
             return _node(s, f"{s.name}_tokens", skip=("name",))
     return _node(s)

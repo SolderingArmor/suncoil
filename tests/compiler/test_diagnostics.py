@@ -16,9 +16,9 @@ from suncoil.compiler.rust import generate
 HEADER = ("from suncoil import *\n").replace("*", ", ".join([
     "Address", "AnyAccount", "At", "Exactly", "Init", "InitIfNeeded", "Max", "Mint", "Mut", "Payer", "Program", "Seed", "Signer",
     "TokenAccount", "Transaction", "Wallet", "account", "address_of", "close_account", "create_mint", "emit", "event", "i64",
-    "instruction", "invoke", "lamports_of", "raw", "read", "require", "rust", "sha256", "struct", "transfer_lamports",
+    "instruction", "invoke", "lamports_of", "mul_div", "raw", "read", "require", "rust", "sha256", "struct", "transfer_lamports",
     "transfer_tokens", "u8", "u64", "write"]))
-HEADER += "from enum import Enum\nfrom typing import Annotated\n"
+HEADER += "from enum import Enum\nfrom math import isqrt\nfrom typing import Annotated\n"
 ACCOUNT = """
 @account
 class Counter:
@@ -407,6 +407,34 @@ ORDER_CASES: list[tuple[str, str | None, str]] = [
     ("p = Pair(1, 1)\nps: Annotated[list[Pair], Max(2)] = [p]\nps.append(Pair(2, 2))", None, ""),
     ("p = Pair(1, 1)\nps: Annotated[list[Pair], Max(2)] = [p]\nps[0].a = 3", "SC0411", "`ps` is a copy"),
     ("ys = s.items()\nys.append(1)", "SC0411", "`ys` is a copy"),
+    # copies whose original changes: Python would see the change through both
+    ("p = s.pairs[0]\ns.pairs[0].a = 5\nprint(p.a)", "SC0422", "`p` is a copy of `s.pairs[0]`, which has changed"),
+    ("p = s.pairs[0]\ns.pairs[0].a = 5\nprint(p.b)", None, ""),  # another field
+    ("p = s.pairs[0]\na = p.a\ns.pairs[0].a = 5\nprint(a)", None, ""),
+    ("p = s.pairs[0]\ns.pairs[0] = Pair(5, 5)\nprint(p.a)", None, ""),  # a new object; `p` keeps the old one
+    ("p = s.pairs[0]\ns.pairs[1].a = 5\nprint(p.a)", None, ""),
+    ("p = s.pairs[0]\ns.pairs[s.n].a = 5\nprint(p.a)", "SC0422", "`p` is a copy"),
+    ("p = s.pairs[0]\ns.pairs[0].a = 5\np = s.pairs[0]\nprint(p.a)", None, ""),
+    ("p = s.pairs[0]\ns.pairs[0].a += p.a", None, ""),
+    ("p = s.pairs[0]\ns.pairs.insert(0, Pair(1, 1))\ns.pairs[1].a = 5\nprint(p.a)", "SC0422", "`p` is a copy"),
+    ("p = s.pairs[0]\ns.pairs.pop(0)\nprint(p.a)", None, ""),
+    ("xs = s.kept\ns.kept.append(1)\nprint(len(xs))", "SC0422", "`xs` is a copy of `s.kept`"),
+    ("xs = s.kept\ns.kept = [1]\nprint(len(xs))", None, ""),
+    ("p = s.pair\nq = p\ns.pair.a = 5\nprint(q.a)", "SC0422", "`q` is a copy"),
+    ("p = s.pair if s.n > 1 else s.pairs[0]\ns.pair.a = 5\nprint(p.a)", "SC0422", "`p` is a copy"),
+    ("p = s.pair\nif s.n > 1:\n    s.pair.a = 5\nprint(p.a)", "SC0422", "`p` is a copy"),
+    ("p = s.pair\nif s.n > 1:\n    s.pair.a = 5\nelse:\n    print(p.a)", None, ""),
+    ("p = s.pair\nif s.n > 1:\n    s.pair.a = 5\n    return\nprint(p.a)", None, ""),
+    ("p = s.pair\nfor i in range(3):\n    print(p.a)\n    s.pair.a = 5", "SC0422", "`p` is a copy"),
+    ("p = s.pair\nfor i in range(3):\n    print(p.a)\n    if i == 1:\n        s.pair.a = 5\n        break", None, ""),
+    ("p = s.pair\nfor i in range(3):\n    if i == 1:\n        s.pair.a = 5\n        continue\n    print(p.a)", "SC0422",
+     "`p` is a copy"),
+    ("p = s.pair\nfor i in range(3):\n    if i == 1:\n        s.pair.a = 5\n        break\nprint(p.a)", "SC0422",
+     "`p` is a copy"),
+    ("for i, p in enumerate(s.pairs):\n    s.pairs[i].a = 5\n    print(p.a)", "SC0422", "`p` is a copy"),
+    ("for i, p in enumerate(s.pairs):\n    print(p.a)\n    s.pairs[i].a = 5", None, ""),
+    ("ps: Annotated[list[Pair], Max(2)] = [s.pair]\ns.pair.a = 5\nprint(ps[0].a)", "SC0422", "`ps` is a copy"),
+    ("xs = s.items()\ns.kept.append(1)\nprint(len(xs))", "SC0422", "`xs` is a copy"),
     ("p = s.new_pair()\np.a = 5", None, ""),
     ("text: Annotated[bytes, Max(4)] = b'a'\nother = text\ntext += b'b'", None, ""),
     # a list that is replaced while a loop goes over it
@@ -476,6 +504,57 @@ def test_memory_of_optional_values() -> None:
     assert "bytes of memory" in d.message
 
 
+LIST_CASES = [
+    ("counter.items.insert(-1, 5)", "SC0305", "an index must be an unsigned integer"),
+    ("counter.items.insert(5)", "SC0409", "`insert` is missing `value`"),
+    ("counter.items.remove(counter.small)", "SC0305", "expected u64, found u8"),
+    ("counter.grid.insert(0, 1)", "SC0303", "has no `insert`"),
+    ("del counter.grid[0]", "SC0303", "has no `del`"),
+    ("del counter", "SC0102", "`del` removes one item of a list"),
+    ("x = counter.grid[-3]", "SC0306", "index -3 is out of range"),
+    ("x = counter.blob.index(1)", "SC0303", "has no `index`"),
+    ("for i, x in counter.items:\n    pass", "SC0102", "a `for` loop needs one variable"),
+    ("for x in enumerate(counter.items):\n    pass", "SC0102", "enumerate needs two variables"),
+    ("for x, x in enumerate(counter.items):\n    pass", "SC0203", "`x` is already defined"),
+    ("x = mul_div(amount, 5)", "SC0409", "`mul_div` is missing `divisor`"),
+    ("x = mul_div(1, 2, 3)", "SC0307", "cannot infer the integer type of `mul_div`"),
+    ("x = mul_div(amount, counter.small, 3)", "SC0305", "expected u64, found u8"),
+    ("x = isqrt(i64(5))", "SC0302", "`isqrt` needs unsigned integers"),
+    ("counter.title = f\"{amount:>5}\"", "SC0102", "format options are not supported"),
+    ("x = f\"{counter.items}\"", "SC0305", "cannot print"),
+]
+
+
+@pytest.mark.parametrize("body, code, fragment", LIST_CASES)
+def test_lists_and_arithmetic(body: str, code: str, fragment: str) -> None:
+    d = one(body_errors(body))
+    assert d.code == code
+    assert fragment in d.message
+
+
+ACCOUNT_LIST_CASES = [
+    ("x = many[0]", "SC0418", "can only be used in a `for` loop"),
+    ("for a in many:\n    for b in many:\n        pass", "SC0418", "runs inside another one"),
+    ("for a in many:\n    close_account(a, authority)", "SC0417", "outside loops"),
+    ("invoke(program, accounts=[*many], data=b'')", "SC0418", "can only pass on a `list[AnyAccount]`"),
+    ("for a in many:\n    a.missing = 1", "SC0303", "has no field `missing`"),
+]
+
+
+@pytest.mark.parametrize("body, code, fragment", ACCOUNT_LIST_CASES)
+def test_account_lists(body: str, code: str, fragment: str) -> None:
+    d = one(body_errors(body, "authority: Mut[Signer], program: Program, many: list[Mut[Counter]]"))
+    assert d.code == code
+    assert fragment in d.message
+
+
+def test_a_token_needs_a_name() -> None:
+    params = "payer: Payer, mint: Mut[Signer]"
+    d = one(body_errors('create_mint(payer, mint, payer.key, 0, symbol="X")', params))
+    assert d.code == "SC0409"
+    assert "also needs a name" in d.message
+
+
 # (body, code, message fragment) with the parameters `counter`, `transaction` and `amount`
 TRANSACTION_CASES = [
     ("x = transaction.instructions[0]\nx = transaction.instructions[1]", "SC0410", "`x` is an instruction"),
@@ -509,6 +588,23 @@ def test_transaction_can_only_be_read() -> None:
     assert d.hint == "write `transaction: Transaction`"
 
 
+def test_a_function_changes_what_it_also_gets_as_a_copy() -> None:
+    source = HEADER + STATE + """
+def fill(s: Mut[State], pair: Pair) -> u64:
+    s.pairs[0].a = 0
+    return pair.{field}
+
+@instruction
+def f(s: Mut[State]) -> None:
+    pair = s.pairs[0]
+    x = fill(s, pair)
+"""
+    d = one(errors(source.format(field="a")))
+    assert d.code == "SC0422"
+    assert "changes `s.pairs[0].a`, and also gets a copy of it as `pair`" in d.message
+    compile_source(source.format(field="b"))
+
+
 def test_every_code_is_tested() -> None:
     folder = Path(frontend.__file__).parent
     used = {code for path in folder.glob("*.py") for code in re.findall(r'"(SC0\d{3})"', path.read_text())}
@@ -539,8 +635,8 @@ def test_render() -> None:
     text = d.render("counter.py", src)
     assert text == (
         "error[SC0306]: 999 does not fit in u8 (0..=255)\n"
-        "  --> counter.py:18:21\n"
+        "  --> counter.py:19:21\n"
         "   |\n"
-        "18 |     counter.small = 999\n"
+        "19 |     counter.small = 999\n"
         "   |                     ^^^"
     )

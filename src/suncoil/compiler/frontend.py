@@ -17,10 +17,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..addresses import INSTRUCTIONS_SYSVAR
+from ..addresses import INSTRUCTIONS_SYSVAR, TOKEN_2022_PROGRAM
 from ..project import ProjectError
 from . import ir
-from .body import BodyChecker, PlacePath, describe, is_docstring, suggest
+from .body import BodyChecker, Change, PlacePath, describe, is_docstring, suggest
 from .diagnostics import CompileError, Diagnostic, Diagnostics, Span
 from .names import DECORATORS, STANDARD_NAMES, SUNCOIL_NAMES
 from .types import (
@@ -29,6 +29,8 @@ from .types import (
 )
 
 RESERVED_FIELDS = frozenset({"key"})
+_LISTED_ACCOUNTS = frozenset({"AnyAccount", "Mint", "Signer", "TokenAccount", "Wallet"})
+"""Types that ``list[...]`` can have, besides the program's own accounts."""
 FIRST_USER_ERROR = 6000
 MAX_VALUE_SIZE = 2000
 """Structs, events and arguments live on the stack, whose frames have 4096 bytes."""
@@ -99,6 +101,9 @@ class FunctionInfo:
     state: str = "new"  # "new" | "checking" | "done"
     calls_programs: bool = False
     withdraws: bool = False
+    needs_token_2022: bool = False
+    changes: set[Change] = field(default_factory=set)  # to its accounts
+    value_reads: set[tuple[str, PlacePath]] = field(default_factory=set)  # the parts of its values that it reads
     replaces: set[PlacePath] = field(default_factory=set)  # fields of its accounts that get a new value
     reads_bump: bool = False  # of its own account
 
@@ -711,7 +716,10 @@ class Frontend:
         function.programs = sorted(checker.programs, key=lambda kind: kind.value)
         info.calls_programs = checker.calls_programs
         info.withdraws = checker.withdraws
+        info.needs_token_2022 = checker.needs_token_2022
         info.replaces = checker.replaces
+        info.changes = checker.changes
+        info.value_reads = checker.value_reads
         info.reads_bump = checker.reads_bump
         function.returns_fresh = checker.returns_fresh
         info.state = "done"
@@ -753,7 +761,7 @@ class Frontend:
         inits = [p for p in accounts if p.init]
         if inits:
             self.check_payer(accounts, inits)
-        self.check_sizes(fn, accounts, args)
+        self.check_sizes(fn, accounts, args, rest)
         returns = self.return_type(fn)
         if returns is not None and returns.size > MAX_RETURN_SIZE:
             self.diag.error("SC0404", f"the value `{fn.name}` returns can need {returns.size} bytes; "
@@ -769,7 +777,9 @@ class Frontend:
                 if any(p.name == name for p in accounts):
                     self.diag.error("SC0203", f"the parameter `{name}` is added automatically", fn,
                                     hint="remove it from the parameters")
-                accounts.append(ir.AccountParam(name, kind, None, Span.of(fn), implicit=True))
+                is_2022 = kind is ir.AccountKind.TOKEN_PROGRAM and checker.needs_token_2022
+                accounts.append(ir.AccountParam(name, kind, None, Span.of(fn), implicit=True,
+                                                address=bytes(TOKEN_2022_PROGRAM) if is_2022 else None))
         creates_later = any(p.account is not None and p.account.pda for p in inits)
         settles = creates_later and checker.withdraws
         return ir.Instruction(fn.name, self.discriminator(fn), accounts, args, returns, body, Span.of(fn), rest,
@@ -784,8 +794,11 @@ class Frontend:
             self.diag.error("SC0407", "an instruction that creates accounts has exactly one `Payer`",
                             extra.span, hint=f"`{payers[0].name}` already pays; declare this one as `Signer`")
 
-    def check_sizes(self, fn: ast.FunctionDef, accounts: list[ir.AccountParam], args: list[ir.DataParam]) -> None:
-        held = sum(_held_size(p.account) for p in accounts if p.account is not None)
+    def check_sizes(self, fn: ast.FunctionDef, accounts: list[ir.AccountParam], args: list[ir.DataParam],
+                    rest: ir.RestParam | None) -> None:
+        classes = [p.account for p in accounts if p.account is not None]
+        classes += [rest.account] if rest is not None and rest.account is not None else []
+        held = sum(_held_size(c) for c in classes)
         if held > MAX_HELD_SIZE:
             self.diag.error("SC0404", f"the accounts of `{fn.name}` need {held} bytes of memory together; "
                                       f"at most {MAX_HELD_SIZE} are supported", fn,
@@ -816,9 +829,9 @@ class Frontend:
         if ann is None:
             self.diag.error("SC0301", f"parameter `{arg.arg}` needs a type annotation", arg)
             return None
-        if (isinstance(ann, ast.Subscript) and isinstance(ann.value, ast.Name) and ann.value.id == "list"
-                and self.resolve(_without_mut(self, ann.slice)) == "AnyAccount"):
-            return ir.RestParam(arg.arg, writable=isinstance(ann.slice, ast.Subscript), span=span)
+        rest = self.rest_param(arg.arg, ann, span)
+        if rest is not None:
+            return rest
 
         wrapper: str | None = None
         inner = ann
@@ -876,6 +889,19 @@ class Frontend:
             return None
         t = self.value_type(ann)
         return ir.DataParam(arg.arg, t, span) if t is not None else None
+
+    def rest_param(self, name: str, ann: ast.expr, span: Span) -> ir.RestParam | None:
+        """``list[...]`` of accounts: any number of them."""
+        if not (isinstance(ann, ast.Subscript) and isinstance(ann.value, ast.Name) and ann.value.id == "list"):
+            return None
+        item = _without_mut(self, ann.slice)
+        writable = item is not ann.slice
+        library_name = self.resolve(item)
+        if library_name in _LISTED_ACCOUNTS:
+            return ir.RestParam(name, writable, span, _LIBRARY_ACCOUNTS[library_name])
+        if isinstance(item, ast.Name) and item.id in self.accounts and self.visible(item.id):
+            return ir.RestParam(name, writable, span, ir.AccountKind.PROGRAM_ACCOUNT, self.accounts[item.id])
+        return None
 
     def fixed_address(self, node: ast.Subscript) -> tuple[ast.expr, bytes] | None:
         """``Annotated[Program, At(address)]``: only this address is accepted."""

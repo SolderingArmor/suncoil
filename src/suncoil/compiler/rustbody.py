@@ -26,6 +26,14 @@ _CHECKED = {
     ir.BinOpKind.FLOORDIV: "py_floordiv", ir.BinOpKind.MOD: "py_mod",
     ir.BinOpKind.POW: "py_pow", ir.BinOpKind.SHL: "py_shl",
 }
+_KINDS = ir.AccountKind
+KIND_CHECKS = {
+    _KINDS.WALLET: "rt::check_system_owned", _KINDS.PROGRAM: "rt::check_executable",
+    _KINDS.TOKEN_ACCOUNT: "rt::token::check_account", _KINDS.MINT: "rt::token::check_mint",
+    _KINDS.SYSTEM_PROGRAM: "rt::check_system_program", _KINDS.TOKEN_PROGRAM: "rt::token::check_program",
+    _KINDS.ASSOCIATED_TOKEN_PROGRAM: "rt::token::check_associated_program",
+}
+"""The runtime function that checks what an account is."""
 _INFO = {
     ir.Info.LAMPORTS: "{}.lamports()",
     ir.Info.SIZE: "({}.data_len() as u64)",
@@ -33,7 +41,6 @@ _INFO = {
     ir.Info.IS_SIGNER: "{}.is_signer()",
     ir.Info.IS_WRITABLE: "{}.is_writable()",
 }
-_TOKEN_CALLS = {"transfer": "transfer", "mint": "mint", "burn": "burn", "close": "close"}
 
 _SIMPLE = (ir.IntConst, ir.BoolConst, ir.Local, ir.Arg, ir.EnumConst)
 """Expressions without effects, failures or borrows."""
@@ -70,6 +77,7 @@ class BodyWriter:
         self.constants = constants
         self.loaded = loaded  # program accounts, whose data is held in `d_` variables
         self.is_instruction = is_instruction
+        self.held: list[ir.AccountParam | None] = []  # for each loop around: an account that its round holds
         self.out: list[str] = []
         self.indent = 1
 
@@ -90,13 +98,29 @@ class BodyWriter:
                 self.emit(f"// {line}")
             self.stmt(s)
 
-    def nested(self, head: str, stmts: list[ir.Stmt], first: Sequence[str] = ()) -> None:
+    def nested(self, head: str, stmts: list[ir.Stmt], first: Sequence[str] = (),
+               held: ir.AccountParam | None = None) -> None:
+        """A block. ``held`` is an account whose data only this round holds."""
+        is_loop = head.startswith(("for ", "while "))
         self.emit(head + " {")
         self.indent += 1
         for line in first:
             self.emit(line)
+        if is_loop:
+            self.held.append(held if held is not None and held.account is not None and held.writable else None)
         self.block(stmts)
+        if is_loop:
+            ends = bool(stmts) and isinstance(stmts[-1], (ir.Break, ir.Continue, ir.Return, ir.Raise))
+            if not ends:
+                self.store_held(self.held[-1:])
+            self.held.pop()
         self.indent -= 1
+
+    def store_held(self, accounts: Sequence[ir.AccountParam | None]) -> None:
+        """Write back accounts of loops that are left here."""
+        for account in accounts:
+            if account is not None:
+                self.emit(f"{store(account)}{at(account.span)};")
 
     def stmt(self, s: ir.Stmt) -> None:
         match s:
@@ -108,6 +132,11 @@ class BodyWriter:
                 items = self.settled(s.items)
                 value = self.simple(s.value, "value")
                 self.emit(f"{self.place(items, mutable=True)[0]}.append({value}){at(s.span)};")
+            case ir.Insert():
+                items = self.settled(s.items)
+                index = self.simple(s.index, "index")
+                value = self.simple(s.value, "value")
+                self.emit(f"{self.place(items, mutable=True)[0]}.insert({index}, {value}){at(s.span)};")
             case ir.Extend():
                 items = self.settled(s.items)
                 if isinstance(s.value, ir.Local):  # it may be the list that grows: `items += items`
@@ -136,15 +165,23 @@ class BodyWriter:
                 self.for_each(s)
             case ir.ForAccounts():
                 first = [f"let mut a_{s.account.name} = rest[index];", *self.rest_checks(s.account, s.span)]
-                self.nested("for index in 0..rest.len()", s.body, first)
+                if s.index is not None:
+                    first.insert(0, f"let mut l_{s.index} = index as u64;")
+                if s.account.account is not None:
+                    self.emit(f"let d_{s.account.name} = &mut *d_{s.rest.name};")
+                    first.append(f"{reload(s.account)}{at(s.span)};")
+                    first += [pda_check(s.account) + f"{at(s.span)};"] if s.account.account.pda else []
+                self.nested("for index in 0..rest.len()", s.body, first, s.account)
                 self.emit("}")
             case ir.LetAccount():
-                self.emit(f"let mut a_{s.account.name} = *rt::item(rest, {self.bare(s.index)}){at(s.span)};")
+                self.emit(f"let mut a_{s.account.name} = *rt::item(rest, {self.index(s.index)}){at(s.span)};")
                 for line in self.rest_checks(s.account, s.span):
                     self.emit(line)
             case ir.Break():
+                self.store_held(self.held[-1:])
                 self.emit("break;")
             case ir.Continue():
+                self.store_held(self.held[-1:])
                 self.emit("continue;")
             case ir.Return():
                 self.return_(s)
@@ -192,6 +229,11 @@ class BodyWriter:
 
     def return_(self, s: ir.Return) -> None:
         value = self.bare(s.value) if s.value is not None else None
+        if any(account is not None for account in self.held):
+            if value is not None:
+                self.emit(f"let result = {value};")
+                value = "result"
+            self.store_held(self.held)
         if self.is_instruction:
             # The instruction still has to store its accounts.
             self.emit(f"break 'body {value};" if value is not None else "break 'body;")
@@ -210,7 +252,9 @@ class BodyWriter:
             self.emit(f"let items = {self.bare(s.items)};")
             items = "items"
         self.emit("let mut position = 0usize;")
-        first = [f"let mut l_{s.name} = *item;", "position += 1;"]
+        first = [f"let mut l_{s.name} = *item;"]
+        first += [f"let mut l_{s.index} = position as u64;"] if s.index is not None else []
+        first.append("position += 1;")
         self.nested(f"while let Some(item) = {items}.as_slice().get(position)", s.body, first)
         self.emit("}")
 
@@ -244,7 +288,9 @@ class BodyWriter:
     def rest_checks(self, account: ir.AccountParam, span: Span) -> list[str]:
         """An account from the list is writable if declared so, and is not one
         whose data this instruction holds, if either can change."""
-        checks = [f"rt::check_writable(&a_{account.name}){at(span)};"] if account.writable else []
+        checks = [f"rt::check_signer(&a_{account.name}){at(span)};"] if account.signer else []
+        checks += [f"rt::check_writable(&a_{account.name}){at(span)};"] if account.writable else []
+        checks += [f"{KIND_CHECKS[account.kind]}(&a_{account.name}){at(span)};"] if account.kind in KIND_CHECKS else []
         checks += [f"rt::check_distinct(&a_{account.name}, &a_{p.name}){at(span)};"
                    for p in self.loaded if p.writable or account.writable]
         return checks
@@ -270,6 +316,12 @@ class BodyWriter:
                 self.emit(f"rt::with_pda_signer(&seeds, bump, |signers| {call('signers')}){at(span)};")
             case ir.AccountParam() if authority.account is not None:
                 data = f"d_{authority.name}"
+                if authority.init:  # a PDA can sign before it exists, if its seed fields are set
+                    self.emit(f"let bump = {data}.with_seeds(|seeds| rt::find_bump(&a_{authority.name}, program_id, seeds))"
+                              f"{at(span, f'account `{authority.name}`, whose seed fields must be set before')};")
+                    self.emit(f"{data}.with_seeds(|seeds| rt::with_pda_signer(seeds, bump, "
+                              f"|signers| {call('signers')})){at(span)};")
+                    return
                 self.emit(f"{data}.with_seeds(|seeds| rt::with_pda_signer(seeds, {data}.bump, "
                           f"|signers| {call('signers')})){at(span)};")
             case _:
@@ -313,14 +365,28 @@ class BodyWriter:
                 accounts = [view(a) for a in (s.payer, s.account, s.owner, s.mint)]
                 accounts += [program_view(ir.AccountKind.SYSTEM_PROGRAM), program_view(ir.AccountKind.TOKEN_PROGRAM)]
                 self.emit(f"rt::token::create_account({', '.join('&' + a for a in accounts)}){at(s.span)};")
+            case ir.SetAuthority():
+                new = self.simple(s.new_authority, "new_authority")
+                holder = s.authority.account if isinstance(s.authority, ir.PdaAuthority) else s.authority
+                assert isinstance(holder, ir.AccountParam)
+                self.signed(s.authority, s.span, lambda signers:
+                            f"rt::token::set_authority(&a_{s.mint.name}, &a_{holder.name}, rt::token::{s.kind}, "
+                            f"{new}, {signers})")
             case ir.CreateMint():
                 authority = self.simple(s.authority, "authority")
                 decimals = self.simple(s.decimals, "decimals")
                 mint = s.mint.account if isinstance(s.mint, ir.PdaAuthority) else s.mint
                 assert isinstance(mint, ir.AccountParam)
+                freeze = self.simple(s.freeze_authority, "freeze_authority") if s.freeze_authority is not None else "None"
+                function, texts = "create_mint", ""
+                if s.metadata is not None:
+                    size = 8 + sum(v.type.size for v in s.metadata)
+                    values = "".join(f".value({self.bare(v)})" for v in s.metadata)
+                    self.emit(f"let metadata = rt::Buffer::<{size}>::new().value(rt::token::INITIALIZE_METADATA){values};")
+                    function, texts = "create_mint_with_metadata", "metadata.as_slice(), "
                 self.signed(s.mint, s.span, lambda signers:
-                            f"rt::token::create_mint(&a_{s.payer.name}, &a_{mint.name}, {authority}, {decimals}, "
-                            f"&{program_view(ir.AccountKind.TOKEN_PROGRAM)}, {signers})")
+                            f"rt::token::{function}(&a_{s.payer.name}, &a_{mint.name}, {authority}, {decimals}, {freeze}, "
+                            f"{texts}&{program_view(ir.AccountKind.TOKEN_PROGRAM)}, {signers})")
             case ir.Invoke():
                 self.invoke(s)
             case ir.WriteData():
@@ -336,9 +402,8 @@ class BodyWriter:
         amount = self.simple(s.amount, "amount") if s.amount is not None else None
         authority = s.authority.account if isinstance(s.authority, ir.PdaAuthority) else s.authority
         assert isinstance(authority, ir.AccountParam)
-        first, second = (f"&a_{a.name}" for a in s.accounts)
-        function = _TOKEN_CALLS[s.name]
-        args = [first, second, f"&a_{authority.name}"]
+        function = s.name
+        args = [*(f"&{view(a)}" for a in s.accounts), f"&a_{authority.name}"]
         if s.mint is not None:
             function = "transfer_checked"
             args.insert(1, f"&a_{s.mint.name}")
@@ -392,10 +457,10 @@ class BodyWriter:
                 return f"{postfix(self.place(e.base, mutable)[0])}.{ident(e.name)}", False
             case ir.Index() if mutable:  # with settled indexes
                 base = postfix(self.place(e.base, mutable)[0])
-                return f"rt::item_mut({base}.as_mut_slice(), {self.bare(e.index)}){at(e.span)}", True
+                return f"rt::item_mut({base}.as_mut_slice(), {self.index(e.index)}){at(e.span)}", True
             case ir.Index() if is_place(e):
                 base = postfix(self.place(e.base)[0])
-                return f"rt::item({base}.as_slice(), {self.bare(e.index)}){at(e.span)}", True
+                return f"rt::item({base}.as_slice(), {self.index(e.index)}){at(e.span)}", True
             case ir.Index():
                 return self.computed_item(e), False
             case ir.Unwrap() if mutable:
@@ -409,12 +474,22 @@ class BodyWriter:
             pinned = self.pinned(e, lines)  # evaluate the indexes before borrowing the list
             return f"{{ {' '.join(lines)} let item = {self.expr(pinned)}; item }}"
         return (f"{{ let items = {self.bare(e.base)}; "
-                f"let item = *rt::item(items.as_slice(), {self.bare(e.index)}){at(e.span)}; item }}")
+                f"let item = *rt::item(items.as_slice(), {self.index(e.index)}){at(e.span)}; item }}")
+
+    def index(self, e: ir.Expr) -> str:
+        """An index; a negative constant counts from the end."""
+        if isinstance(e, ir.IntConst) and e.value < 0:
+            return f"rt::FromEnd({-e.value})"
+        return self.bare(e)
 
     def pop(self, e: ir.Pop) -> str:
         lines: list[str] = []
         items = postfix(self.place(self.pinned(e.items, lines), mutable=True)[0])
-        text = f"{items}.pop(){at(e.span)}"
+        index = self.index(e.index) if e.index is not None else ""
+        if e.index is not None and not isinstance(e.index, _SIMPLE):  # it may read the list
+            lines.append(f"let index = {index};")
+            index = "index"
+        text = f"{items}.pop(){at(e.span)}" if e.index is None else f"{items}.pop_at({index}){at(e.span)}"
         return f"{{ {' '.join([*lines, text])} }}" if lines else text
 
     def expr(self, e: ir.Expr) -> str:
@@ -430,6 +505,9 @@ class BodyWriter:
                 return f"{rust_type(e.type)}::{ident(e.variant)}"
             case ir.TextConst():
                 return f"rt::Text::<{e.type.max}>::of({string(e.value)})"
+            case ir.Format():
+                parts = "".join(f".text({string(p)})" if isinstance(p, str) else f".show({self.bare(p)})" for p in e.parts)
+                return f"rt::Line::new(){parts}.to_text::<{e.type.max}>(){at(e.span)}"
             case ir.BytesConst():
                 if isinstance(e.type, ListType):
                     return f"rt::List::<u8, {e.type.max}>::of({byte_string(e.value)})"
@@ -463,6 +541,10 @@ class BodyWriter:
                 return f"{items}.as_slice().contains(&{self.atom(e.item)})"
             case ir.Pop():
                 return self.pop(e)
+            case ir.Position():
+                item = self.bare(e.item)
+                items = postfix(self.place(e.items)[0])
+                return f"{{ let item = {item}; rt::position({items}.as_slice(), &item){at(e.span)} }}"
             case ir.KeyRef():
                 return f"*a_{e.account.name}.address()"
             case ir.AccountInfo():
@@ -499,6 +581,10 @@ class BodyWriter:
                 first, *others = e.args
                 if e.name == "abs":
                     return f"rt::abs({self.bare(first)}){at(e.span)}"
+                if e.name == "isqrt":
+                    return f"{self.atom(first)}.isqrt()"
+                if e.name in ("mul_div", "mul_div_up"):
+                    return f"rt::{e.name}({', '.join(self.bare(a) for a in e.args)}){at(e.span)}"
                 return f"{self.atom(first)}.{e.name}({self.bare(others[0])})"
             case ir.BinOp():
                 if e.op in _CHECKED:
@@ -613,6 +699,11 @@ def load(p: ir.AccountParam) -> str:
 
 def store(p: ir.AccountParam) -> str:
     return f"rt::store(&mut a_{p.name}, &{data_type(p)}::DISCRIMINATOR, d_{p.name})"
+
+
+def pda_check(p: ir.AccountParam) -> str:
+    """Checks that the account is at the address of its seeds."""
+    return f"d_{p.name}.with_seeds(|seeds| rt::check_pda(&a_{p.name}, program_id, seeds, d_{p.name}.bump))"
 
 
 def reload(p: ir.AccountParam) -> str:

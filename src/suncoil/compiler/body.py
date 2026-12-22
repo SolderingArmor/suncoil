@@ -14,9 +14,9 @@ from typing import TYPE_CHECKING
 from .. import base58
 from . import ir
 from .diagnostics import Span
-from .names import ACCOUNT_INFO, ACTIONS, ADDRESSES, FUNCTIONS, HASHES, SUNCOIL_NAMES, WRAPPING, Action
+from .names import ACCOUNT_INFO, ACTIONS, ADDRESSES, FULL_WIDTH, FUNCTIONS, HASHES, SUNCOIL_NAMES, WRAPPING, Action
 from .types import (
-    ADDRESS, BOOL, I64, INT_TYPES, U8, U64, ArrayType, IntType, ListType, OptionType, StructType, TextType, ValueType,
+    ADDRESS, BOOL, I64, INT_TYPES, U8, U64, AddressType, ArrayType, EnumType, IntType, ListType, OptionType, StructType, TextType, ValueType,
 )
 
 if TYPE_CHECKING:
@@ -26,6 +26,8 @@ MAX_CONSTANT_BITS = 1024
 """Constants may be larger than any type while they are calculated, but not without end."""
 MAX_BUFFER = 2048
 """Encoded data for calls, events and hashes is built on the stack."""
+MAX_FORMATTED = 256
+"""The size of a line in the runtime's `log` module, where f-strings are put together."""
 
 
 # ---- Helpers ---------------------------------------------------------------
@@ -98,8 +100,10 @@ _SYMBOLS: dict[type[ast.AST], str] = {
 
 # Fields of the library's account types, besides `.key`.
 _TOKEN_FIELDS: dict[ir.AccountKind, dict[str, ValueType]] = {
-    ir.AccountKind.TOKEN_ACCOUNT: {"mint": ADDRESS, "owner": ADDRESS, "amount": U64},
-    ir.AccountKind.MINT: {"supply": U64, "decimals": U8},
+    ir.AccountKind.TOKEN_ACCOUNT: {"mint": ADDRESS, "owner": ADDRESS, "amount": U64, "delegate": OptionType(ADDRESS),
+                                   "delegated_amount": U64, "is_frozen": BOOL},
+    ir.AccountKind.MINT: {"supply": U64, "decimals": U8, "mint_authority": OptionType(ADDRESS),
+                          "freeze_authority": OptionType(ADDRESS)},
 }
 
 _INFO_TYPES: dict[ir.Info, ValueType] = {
@@ -138,6 +142,11 @@ def describe(node: ast.AST) -> str:
     return names.get(type(node), f"`{type(node).__name__}`")
 
 
+_LIST_METHODS: dict[str, list[str]] = {
+    "append": ["value"], "clear": [], "extend": ["items"], "insert": ["index", "value"], "pop": [], "remove": ["value"],
+}
+"""The methods that change a list, with their parameters."""
+
 _INSTEAD = {
     ast.Try: "a failure undoes the whole transaction, so nothing can be caught; check first, with `if`",
     ast.Match: "use if/elif",
@@ -159,6 +168,16 @@ def always_returns(body: Sequence[ir.Stmt]) -> bool:
         if isinstance(s, (ir.Return, ir.Raise)):
             return True
         if isinstance(s, ir.If) and always_returns(s.then) and always_returns(s.else_):
+            return True
+    return False
+
+
+def always_leaves(body: Sequence[ir.Stmt]) -> bool:
+    """True if the statements after ``body`` in the same block never run after it."""
+    for s in body:
+        if isinstance(s, (ir.Return, ir.Raise, ir.Break, ir.Continue)):
+            return True
+        if isinstance(s, ir.If) and always_leaves(s.then) and always_leaves(s.else_):
             return True
     return False
 
@@ -189,6 +208,24 @@ def type_name(p: ir.AccountParam) -> str:
     return names.get(p.kind, p.kind.value)
 
 
+def shown_size(t: ValueType) -> int:
+    """The most characters that a value has when it is printed."""
+    match t:
+        case IntType():
+            return max(len(str(t.min)), len(str(t.max)))
+        case TextType():
+            return t.max
+        case EnumType():
+            return max(len(f"{t.name}.{variant}") for variant in t.variants)
+        case OptionType():
+            return max(shown_size(t.item), len("None"))
+        case ArrayType():
+            return 2 * t.count  # hexadecimal
+        case AddressType():
+            return 44
+    return len("False")
+
+
 def _is_pure(node: ast.expr) -> bool:
     """True if evaluating ``node`` twice is the same as evaluating it once."""
     return not any(isinstance(n, ast.Call) for n in ast.walk(node))
@@ -202,15 +239,53 @@ def byte_items(node: ast.expr) -> ast.List | None:
     return None
 
 
+PlacePath = tuple[str, ...]
+"""A variable or account field, then the fields and items inside it."""
+
+
+@dataclass(frozen=True)
+class Origin:
+    """A variable, or the part of it at ``part``, is a copy of ``place``. In
+    Python both would be the same object."""
+
+    part: PlacePath
+    place: PlacePath
+
+    def after_change(self, change: Change) -> PlacePath | None:
+        """The part of the variable that is out of date after ``change``."""
+        object_length = len(change.place) - (0 if change.in_list else 1)
+        if object_length < len(self.place) or not overlaps(change.place, self.place):
+            return None
+        is_field_known = len(self.place) > 1
+        return (*self.part, *change.place[len(self.place):]) if is_field_known else self.part
+
+    def after_shift(self, items: PlacePath) -> Origin:
+        """Items of the list at ``items`` have moved to other indexes."""
+        if len(self.place) <= len(items) or not overlaps(self.place, items):
+            return self
+        return Origin(self.part, (*self.place[:len(items)], "*", *self.place[len(items) + 1:]))
+
+
+@dataclass(frozen=True)
+class Change:
+    """``place`` gets a new value, or the list there changes (``in_list``).
+    ``shifts``: other items of the list may get new indexes."""
+
+    place: PlacePath
+    in_list: bool = False
+    shifts: bool = False
+
+
 @dataclass(frozen=True)
 class Flow:
     """What has happened to accounts on the way to a statement."""
 
     withdrawn: str | None = None  # an account whose lamports were moved directly
     closed: frozenset[str] = frozenset()
+    stale: frozenset[tuple[str, PlacePath]] = frozenset()  # (variable, part): copies whose original has changed
 
     def merge(self, other: Flow) -> Flow:
-        return Flow(self.withdrawn or other.withdrawn, self.closed | other.closed)
+        return Flow(self.withdrawn or other.withdrawn, self.closed | other.closed, self.stale | other.stale)
 
 
 @dataclass
@@ -220,10 +295,7 @@ class Variable:
     has_shared_parts: bool = False  # True: an item or field of it is such a copy
     changes: list[ast.expr] = field(default_factory=list)  # where its value is changed in place
     transaction: ir.AccountParam | None = None  # set: it is an instruction of the transaction, by its index
-
-
-PlacePath = tuple[str, ...]
-"""A variable or account field, then the fields and items inside it."""
+    origins: list[Origin] = field(default_factory=list)
 
 
 def path_of(place: ir.Expr) -> PlacePath | None:
@@ -238,11 +310,35 @@ def path_of(place: ir.Expr) -> PlacePath | None:
             return (*base, place.name) if base is not None else None
         case ir.Index():
             base = path_of(place.base)
-            item = str(place.index.value) if isinstance(place.index, ir.IntConst) else "*"
+            is_known = isinstance(place.index, ir.IntConst) and place.index.value >= 0
+            item = str(place.index.value) if is_known and isinstance(place.index, ir.IntConst) else "*"
             return (*base, item) if base is not None else None
         case ir.Unwrap():
             return path_of(place.value)
     return None
+
+
+def path_of_argument(place: ir.Expr) -> PlacePath:
+    """The part of a value parameter that ``place`` is."""
+    match place:
+        case ir.StructField():
+            return (*path_of_argument(place.base), place.name)
+        case ir.Index():
+            return (*path_of_argument(place.base), "*")
+        case ir.Unwrap():
+            return path_of_argument(place.value)
+    return ()
+
+
+def overlaps(a: PlacePath, b: PlacePath) -> bool:
+    """True if one of the places may be, or be inside, the other one."""
+    return all(x == y or "*" in (x, y) for x, y in zip(a, b))
+
+
+def describe_path(path: PlacePath) -> str:
+    """``market.asks[0]``"""
+    first, *parts = [part for part in path if part]
+    return first + "".join("[...]" if p == "*" else f"[{p}]" if p.isdigit() else f".{p}" for p in parts)
 
 
 def is_inside(inner: PlacePath, outer: PlacePath) -> bool:
@@ -280,9 +376,17 @@ class BodyChecker:
         self.programs: set[ir.AccountKind] = set()
         self.program_calls: list[ast.AST] = []
         self.withdraws = False
+        self.needs_token_2022 = False
         self.replaces: set[PlacePath] = set()  # account fields that get a new value
         self.reads_bump = False  # of `self`
         self.returns_fresh = True
+        self.is_in_rest = False  # inside a loop over `rest`
+        self.breaks: list[Flow] = []  # for each loop around this statement, where `break` leaves it
+        self.continues: list[Flow] = []
+        self.changes: set[Change] = set()  # to accounts
+        self.value_reads: set[tuple[str, PlacePath]] = set()  # the parts of its value parameters that it reads
+        self.copy_reads: list[tuple[str, PlacePath, ast.expr]] = []  # reads of variables that are copies
+        self.bases: set[ast.expr] = set()  # `a` in `a.b` and `a[i]`: only a part of it is read
         self.iterated: list[PlacePath] = []  # lists that loops around this statement go over
 
     @property
@@ -335,6 +439,8 @@ class BodyChecker:
                 if self.loop_depth == 0:
                     self.diag.error("SC0101", f"`{ast.unparse(s)}` outside a loop", s)
                     return None
+                exits = self.breaks if isinstance(s, ast.Break) else self.continues
+                exits[-1] = exits[-1].merge(self.flow)
                 return ir.Break(span) if isinstance(s, ast.Break) else ir.Continue(span)
             case ast.Assign():
                 if len(s.targets) != 1 or not isinstance(s.targets[0], (ast.Name, ast.Attribute, ast.Subscript)):
@@ -349,6 +455,8 @@ class BodyChecker:
                 return self.assign(s.target, s.value, t, span) if t is not None else None
             case ast.AugAssign():
                 return self.aug_assign(s)
+            case ast.Delete():
+                return self.delete(s)
         hint = _INSTEAD.get(type(s), "not supported in Suncoil programs")
         self.diag.error("SC0102", f"{describe(s)} is not supported", s, hint=hint)
         return None
@@ -376,10 +484,10 @@ class BodyChecker:
         after_then = self.flow
         self.flow = before
         else_ = self.block(s.orelse)
-        # A branch that returns does not reach the statements after the `if`.
-        if always_returns(else_):
+        # A branch that leaves does not reach the statements after the `if`.
+        if always_leaves(else_):
             self.flow = after_then
-        elif not always_returns(then):
+        elif not always_leaves(then):
             self.flow = after_then.merge(self.flow)
         return ir.If(cond, then, else_, Span.of(s)) if cond is not None else None
 
@@ -387,45 +495,74 @@ class BodyChecker:
 
     def while_(self, s: ast.While) -> ir.Stmt | None:
         self.no_loop_else(s)
-        before, calls_before = self.flow, len(self.program_calls)
+        before, calls_before, reads_before = self.flow, len(self.program_calls), len(self.copy_reads)
         cond = self.bool_expr(s.test)  # part of every round
-        body = self.loop_body(s.body, before=before, calls_before=calls_before)
+        body = self.loop_body(s.body, None, before, calls_before, reads_before)
         return ir.While(cond, body, Span.of(s)) if cond is not None else None
 
     def for_(self, s: ast.For) -> ir.Stmt | None:
         self.no_loop_else(s)
         span = Span.of(s)
-        if not isinstance(s.target, ast.Name):
+        items_node, target = s.iter, s.target
+        index: ast.Name | None = None
+        is_counted = isinstance(s.iter, ast.Call) and isinstance(s.iter.func, ast.Name) \
+            and s.iter.func.id == "enumerate" and not self.fe.visible("enumerate")
+        if is_counted and isinstance(s.iter, ast.Call):
+            names = target.elts if isinstance(target, ast.Tuple) else []
+            if len(names) != 2 or not isinstance(names[0], ast.Name) or len(s.iter.args) != 1 or s.iter.keywords:
+                self.diag.error("SC0102", "enumerate needs two variables and one list", s.target,
+                                hint="for example: for i, item in enumerate(items)")
+                return None
+            index, target, items_node = names[0], names[1], s.iter.args[0]
+        if not isinstance(target, ast.Name):
             self.diag.error("SC0102", "a `for` loop needs one variable", s.target,
-                            hint="for an index, loop over `range(len(items))`")
+                            hint="for an index: for i, item in enumerate(items)")
             return None
-        name = s.target.id
-        if not self.check_new_name(name, s.target):
+        name = target.id
+        if not self.check_new_name(name, target) or (index is not None and not self.check_new_name(index.id, index)):
             return None
-        if isinstance(s.iter, ast.Call) and isinstance(s.iter.func, ast.Name) and s.iter.func.id == "range":
+        if index is not None and index.id == name:
+            self.diag.error("SC0203", f"`{name}` is already defined", target)
+            return None
+        index_name = index.id if index is not None else None
+        counter = {index_name: Variable(U64)} if index_name is not None else {}
+        if index is None and isinstance(s.iter, ast.Call) and isinstance(s.iter.func, ast.Name) \
+                and s.iter.func.id == "range":
             return self.for_range(name, s.iter, s.body, span)
-        if self.rest is not None and isinstance(s.iter, ast.Name) and s.iter.id == self.rest.name:
-            account = self.rest_account(name, s.target)
+        if self.rest is not None and isinstance(items_node, ast.Name) and items_node.id == self.rest.name:
+            account = self.rest_account(name, target)
+            if account.account is not None and self.is_in_rest:
+                self.diag.error("SC0418", f"a loop over `{self.rest.name}` runs inside another one", items_node,
+                                hint="both loops could hold the same account; use one loop after the other")
+                return None
             self.accounts[name] = account
-            body = self.loop_body(s.body)
+            was_in_rest, self.is_in_rest = self.is_in_rest, True
+            body = self.loop_body(s.body, counter)
+            self.is_in_rest = was_in_rest
             del self.accounts[name]
-            return ir.ForAccounts(account, self.rest, body, span)
-        transaction = self.instructions_of(s.iter)
+            return ir.ForAccounts(account, self.rest, body, span, index_name)
+        transaction = self.instructions_of(items_node)
         if transaction is not None:
+            if index is not None:
+                self.diag.error("SC0102", "`enumerate` does not work with instructions", items_node,
+                                hint=f"for i in range(len({ast.unparse(items_node)}))")
+                return None
             count = ir.TransactionInfo("count", transaction, [], U64, span)
             body = self.loop_body(s.body, {name: Variable(U64, transaction=transaction)})
             return ir.ForRange(name, U64, ir.IntConst(0, U64, span), count, body, span)
-        items = self.value(s.iter)
+        items = self.value(items_node)
         if items is None:
             return None
         if not isinstance(items.type, (ListType, ArrayType)):
-            self.diag.error("SC0305", f"cannot loop over {items.type}", s.iter, hint="loop over a list or `range(...)`")
+            self.diag.error("SC0305", f"cannot loop over {items.type}", items_node, hint="loop over a list or `range(...)`")
             return None
         path = path_of(items)
         self.iterated += [path] if path is not None else []
-        body = self.loop_body(s.body, {name: Variable(items.type.item, fresh=False)})
+        origins = [Origin((), (*o.place, "*")) for o in self.origins(items) if not o.part]
+        item = Variable(items.type.item, fresh=False, origins=origins if is_mutable(items.type.item) else [])
+        body = self.loop_body(s.body, {name: item, **counter})
         self.iterated = self.iterated[:-1] if path is not None else self.iterated
-        return ir.ForEach(name, items, items.type.item, body, span)
+        return ir.ForEach(name, items, items.type.item, body, span, index_name)
 
     def for_range(self, name: str, call: ast.Call, stmts: list[ast.stmt], span: Span) -> ir.Stmt | None:
         """``for i in range(stop)`` or ``for i in range(start, stop)``."""
@@ -461,34 +598,46 @@ class BodyChecker:
 
     def loop_body(
         self, stmts: list[ast.stmt], variables: dict[str, Variable] | None = None,
-        before: Flow | None = None, calls_before: int | None = None,
+        before: Flow | None = None, calls_before: int | None = None, reads_before: int | None = None,
     ) -> list[ir.Stmt]:
-        """``before`` and ``calls_before`` describe the start of a round, if
-        that is not the body itself."""
+        """``before``, ``calls_before`` and ``reads_before`` describe the start
+        of a round, if that is not the body itself."""
+        reads_before = len(self.copy_reads) if reads_before is None else reads_before
+        names_outside = {name for scope in self.scopes for name in scope}
         before = before or self.flow
         calls_before = len(self.program_calls) if calls_before is None else calls_before
         outside = [v for scope in self.scopes for v in scope.values() if v.fresh]
         changes_before = [len(v.changes) for v in outside]
         self.scopes.append(dict(variables or {}))
+        for name in variables or {}:
+            self.forget_stale(name)
         self.loop_depth += 1
+        self.breaks.append(before)  # maybe there is no round at all
+        self.continues.append(Flow())
         body = self.block(stmts)
         self.loop_depth -= 1
+        after_loop = self.breaks.pop()
+        self.flow = self.continues.pop() if always_leaves(body) else self.flow.merge(self.continues.pop())
         self.scopes.pop()
         if before.withdrawn is None and self.flow.withdrawn is not None:
             # The next round would call a program after this round's withdrawal.
             for node in self.program_calls[calls_before:]:
                 self.check_order(node)
+        for name, part, node in self.copy_reads[reads_before:]:
+            if name in names_outside and (name, part) not in before.stale:
+                self.check_up_to_date(name, part, node)  # in the next round
         for variable, count in zip(outside, changes_before):
             if not variable.fresh:
                 # The next round would change what this round stored elsewhere.
                 for change in variable.changes[count:]:
                     self.changes_copy(change)
-        self.flow = before.merge(self.flow)
+        self.flow = after_loop.merge(self.flow)
         return body
 
     def rest_account(self, name: str, node: ast.AST) -> ir.AccountParam:
         assert self.rest is not None
-        return ir.AccountParam(name, ir.AccountKind.ANY, None, Span.of(node), writable=self.rest.writable)
+        return ir.AccountParam(name, self.rest.kind, self.rest.account, Span.of(node), writable=self.rest.writable,
+                               signer=self.rest.kind is ir.AccountKind.SIGNER)
 
     # ---- assignments ----
 
@@ -509,6 +658,7 @@ class BodyChecker:
                 return None
             self.store_part(place, v)
             self.check_replaced(path_of(place), target)
+            self.changed(place)
             return ir.Assign(place, v, span)
 
         name = target.id
@@ -529,6 +679,8 @@ class BodyChecker:
                 return None
             existing.fresh = existing.fresh and self.is_fresh(v)
             existing.has_shared_parts = existing.has_shared_parts or self.has_shared_parts(v)
+            existing.origins += self.origins(v)
+            self.forget_stale(name)
             self.share(v)
             self.check_replaced(("", name), target)
             return ir.Assign(ir.Local(name, existing.type, Span.of(target)), v, span)
@@ -539,6 +691,10 @@ class BodyChecker:
             if index is None:
                 return None
             account = self.rest_account(name, target)
+            if account.account is not None:
+                self.diag.error("SC0418", f"`{self.rest.name}` can only be used in a `for` loop", value,
+                                hint=f"for {name} in {self.rest.name}: ...  (or take `{name}` as a parameter of its own)")
+                return None
             self.accounts[name] = account
             return ir.LetAccount(account, self.rest, index, span)
         if ann is None and self.gives_instruction(value):
@@ -558,7 +714,8 @@ class BodyChecker:
             v = typed
         if v is None:
             return None
-        self.scopes[-1][name] = Variable(v.type, self.is_fresh(v), self.has_shared_parts(v))
+        self.scopes[-1][name] = Variable(v.type, self.is_fresh(v), self.has_shared_parts(v), origins=self.origins(v))
+        self.forget_stale(name)
         self.share(v)
         return ir.Let(name, v.type, v, span)
 
@@ -599,10 +756,88 @@ class BodyChecker:
         is_named = isinstance(value, ir.Local) and is_mutable(value.type)
         return is_named or not self.is_fresh(value) or self.has_shared_parts(value)
 
-    def store_part(self, place: ir.Expr, value: ir.Expr) -> None:
-        """``value`` becomes a part of ``place``."""
+    def origins(self, value: ir.Expr, part: PlacePath = ()) -> list[Origin]:
+        """What ``value`` is a copy of, as a whole or in parts. ``part`` is
+        where it is stored in its variable."""
+        if not is_mutable(value.type):
+            return []
+        match value:
+            case ir.Some():
+                return self.origins(value.value, part)
+            case ir.IfExpr():
+                return [*self.origins(value.then, part), *self.origins(value.else_, part)]
+            case ir.StructNew():
+                names = [name for name, _ in value.type.fields]
+                return [o for name, v in zip(names, value.values) for o in self.origins(v, (*part, name))]
+            case ir.ListNew():
+                return [o for i, v in enumerate(value.items) for o in self.origins(v, (*part, str(i)))]
+            case ir.Call() if not value.function.returns_fresh:
+                accounts = [value.receiver, *(a for a in value.args if isinstance(a, ir.AccountParam))]
+                return [Origin(part, (a.name,)) for a in accounts if a is not None and a.account is not None]
+        path = path_of(value)
+        if path is None:
+            return []
+        found = [Origin(part, path)]
+        variable = self.lookup(path[1]) if path[0] == "" else None
+        for origin in variable.origins if variable is not None else []:
+            inner = path[2:]
+            if overlaps(origin.part, inner):
+                found.append(Origin((*part, *origin.part[len(inner):]), (*origin.place, *inner[len(origin.part):])))
+        return found
+
+    def changed(self, place: ir.Expr, in_list: bool = False, shifts: bool = False) -> None:
+        """``place`` gets a new value, or its list changes."""
+        path = path_of(place)
+        if path is not None:
+            self.apply_change(Change(path, in_list, shifts))
+
+    def apply_change(self, change: Change) -> None:
+        """Copies of what changes are out of date."""
+        if change.place[0] != "":
+            self.changes.add(change)
+        stale: set[tuple[str, PlacePath]] = set()
+        for scope in self.scopes:
+            for name, variable in scope.items():
+                parts = [origin.after_change(change) for origin in variable.origins]
+                stale.update((name, part) for part in parts if part is not None)
+                if change.shifts:
+                    variable.origins = [origin.after_shift(change.place) for origin in variable.origins]
+        self.flow = self.flow.merge(Flow(stale=frozenset(stale)))
+
+    def forget_stale(self, name: str) -> None:
+        """The variable ``name`` has a new value."""
+        self.flow = replace(self.flow, stale=frozenset(s for s in self.flow.stale if s[0] != name))
+
+    def check_read(self, value: ir.Expr, node: ast.expr) -> None:
+        """``value``, a place, is read as it is."""
+        root = ir.root(value)
+        path = path_of(value)
+        if isinstance(root, ir.Arg):
+            parts = path_of_argument(value)
+            self.value_reads.add((root.param.name, parts))
+        variable = self.lookup(root.name) if isinstance(root, ir.Local) else None
+        if path is None or variable is None or not variable.origins or not isinstance(root, ir.Local):
+            return
+        self.copy_reads.append((root.name, path[2:], node))
+        self.check_up_to_date(root.name, path[2:], node)
+
+    def check_up_to_date(self, name: str, part: PlacePath, node: ast.expr) -> None:
+        """Python would see the change of the original through the variable."""
+        if not any(name == stale and overlaps(part, changed) for stale, changed in self.flow.stale):
+            return
+        variable = self.lookup(name)
+        assert variable is not None
+        original = describe_path(variable.origins[-1].place)
+        self.diag.error("SC0422", f"`{name}` is a copy of `{original}`, which has changed since", node,
+                        hint=f"read `{original}` again, or keep the number you need in a variable before the change")
+
+    def store_part(self, place: ir.Expr, value: ir.Expr, as_item: bool = False) -> None:
+        """``value`` becomes ``place``, or an item of the list there."""
         root = ir.root(place)
         variable = self.lookup(root.name) if isinstance(root, ir.Local) else None
+        path = path_of(place)
+        if variable is not None and path is not None:
+            variable.origins += self.origins(value, (*path[2:], "*") if as_item else path[2:])
         if variable is not None and self.is_shared_part(value):
             variable.has_shared_parts = True
         self.share(value)
@@ -686,14 +921,16 @@ class BodyChecker:
             if added is None or not self.check_mutable(current, s.target):
                 return None
             if isinstance(current.type, ListType) and is_mutable(current.type.item) and self.is_shared_part(added):
-                self.store_part(current, added)
+                self.store_part(current, added, as_item=True)
             if isinstance(current.type, ListType) and current.type.is_bytes:
                 self.check_replaced(path_of(current), s.target)  # `+=` makes a new `bytes`
+            self.changed(current, in_list=is_mutable(current.type))
             return ir.Extend(current, added, Span.of(s))
         if not isinstance(current.type, IntType):
             self.diag.error("SC0302", f"`{_symbol(s.op)}=` needs an integer, not {current.type}", s.target)
             return None
         new = self.arithmetic(op, current, s.value, s)
+        self.changed(current)
         return ir.Assign(current, new, Span.of(s), augmented=True) if new is not None else None
 
     def extension(self, t: ListType | TextType, node: ast.expr) -> ir.Expr | None:
@@ -716,6 +953,7 @@ class BodyChecker:
 
     def place(self, target: ast.expr) -> ir.Place | None:
         """A field or item that can be changed."""
+        self.bases.add(target)  # written, not read
         value = self.value(target)
         if value is None:
             return None
@@ -785,7 +1023,7 @@ class BodyChecker:
             return self.action(name, call)
         if isinstance(call.func, ast.Name) and call.func.id == "print" and not self.fe.visible("print"):
             return self.print_(call)
-        if isinstance(call.func, ast.Attribute) and call.func.attr in ("append", "clear", "pop"):
+        if isinstance(call.func, ast.Attribute) and call.func.attr in _LIST_METHODS:
             changed = self.list_change(call.func, call)
             if changed is not None or self.diag:
                 return changed
@@ -797,46 +1035,123 @@ class BodyChecker:
         return None
 
     def list_change(self, func: ast.Attribute, call: ast.Call) -> ir.Stmt | None:
-        """``items.append(x)``, ``items.clear()``, ``items.pop()``"""
+        """``items.append(x)`` and the other methods that change a list."""
         if self.method_of(func) is not None:
             return None
+        if func.attr == "remove":
+            return self.remove(func, call)
         if func.attr == "pop":
             popped = self.pop(call)
             return ir.ExprStmt(popped, Span.of(call)) if popped is not None else None
         items = self.list_place(func)
         if items is None:
             return None
-        bound = self.bind(call, func.attr, ["value"] if func.attr == "append" else [])
+        bound = self.bind(call, func.attr, _LIST_METHODS[func.attr])
         if bound is None:
             return None
-        if func.attr == "clear":
-            return ir.Clear(items, Span.of(call))
         assert isinstance(items.type, ListType)
+        if func.attr == "clear":
+            self.changed(items, in_list=True)
+            return ir.Clear(items, Span.of(call))
+        if func.attr == "extend":
+            added = self.extension(items.type, bound["items"])
+            if added is None:
+                return None
+            if is_mutable(items.type.item) and self.is_shared_part(added):
+                self.store_part(items, added, as_item=True)
+            self.changed(items, in_list=True)
+            return ir.Extend(items, added, Span.of(call))
+        index = self.index_value(bound["index"], can_be_last=False) if func.attr == "insert" else None
         value = self.expect(bound["value"], items.type.item)
-        if value is None:
+        if value is None or (index is None and func.attr == "insert"):
             return None
-        self.store_part(items, value)
-        return ir.Append(items, value, Span.of(call))
+        self.store_part(items, value, as_item=True)
+        self.changed(items, in_list=True, shifts=index is not None)
+        if index is None:
+            return ir.Append(items, value, Span.of(call))
+        self.check_items_replaced(items, call)
+        return ir.Insert(items, index, value, Span.of(call))
+
+    def remove(self, func: ast.Attribute, call: ast.Call) -> ir.Stmt | None:
+        """``items.remove(value)``: ``items.pop(items.index(value))``"""
+        items = self.list_place(func)
+        found = self.position(call, func) if items is not None else None
+        if items is None or found is None:
+            return None
+        assert isinstance(items.type, ListType)
+        self.changed(items, in_list=True, shifts=True)
+        self.check_items_replaced(items, call)
+        return ir.ExprStmt(ir.Pop(items, items.type.item, Span.of(call), found), Span.of(call))
+
+    def delete(self, s: ast.Delete) -> ir.Stmt | None:
+        """``del items[index]``"""
+        target = s.targets[0]
+        if len(s.targets) != 1 or not isinstance(target, ast.Subscript):
+            self.diag.error("SC0102", "`del` removes one item of a list", s,
+                            hint="for example `del items[0]`; variables end with their block, and `close_account` "
+                                 "deletes accounts")
+            return None
+        items = self.growing_list(target.value, "del")
+        index = self.index_value(target.slice)
+        if items is None or index is None:
+            return None
+        popped = self.pop_at(items, index, s)
+        return ir.ExprStmt(popped, Span.of(s))
+
+    def pop_at(self, items: ir.Expr, index: ir.Expr | None, node: ast.AST) -> ir.Pop:
+        assert isinstance(items.type, ListType)
+        self.changed(items, in_list=True, shifts=index is not None)
+        if index is not None:
+            self.check_items_replaced(items, node)
+        return ir.Pop(items, items.type.item, Span.of(node), index)
+
+    def check_items_replaced(self, items: ir.Expr, node: ast.AST) -> None:
+        """Items of the list move, so a loop over a list inside one would go
+        on in another list."""
+        path = path_of(items)
+        assert isinstance(items.type, ListType)
+        if path is not None and is_mutable(items.type.item):
+            self.check_replaced((*path, "*"), node)
+
+    def position(self, call: ast.Call, func: ast.Attribute) -> ir.Expr | None:
+        """``items.index(value)``"""
+        items = self.value(func.value)
+        bound = self.bind(call, func.attr, ["value"])
+        if items is None or bound is None:
+            return None
+        if not isinstance(items.type, (ListType, ArrayType)) or items.type.is_bytes:
+            self.diag.error("SC0303", f"{items.type} has no `{func.attr}`", func)
+            return None
+        value = self.expect(bound["value"], items.type.item)
+        return ir.Position(value, items, Span.of(call)) if value is not None else None
 
     def list_place(self, func: ast.Attribute) -> ir.Expr | None:
-        items = self.value(func.value)
+        return self.growing_list(func.value, func.attr)
+
+    def growing_list(self, node: ast.expr, what: str) -> ir.Expr | None:
+        """A list with a ``Max`` size that may be changed here."""
+        self.bases.add(node)
+        items = self.value(node)
         if items is None:
             return None
         if not isinstance(items.type, ListType) or items.type.is_bytes:
             hint = "add bytes with `data += bytes([value])`; remove all with `data = b\"\"`" if isinstance(
                 items.type, ListType) else None
-            self.diag.error("SC0303", f"{items.type} has no `{func.attr}`", func,
+            self.diag.error("SC0303", f"{items.type} has no `{what}`", node,
                             hint=hint or "only lists with a `Max(...)` size can grow and shrink")
             return None
-        return items if self.check_mutable(items, func.value) else None
+        return items if self.check_mutable(items, node) else None
 
     def pop(self, call: ast.Call) -> ir.Pop | None:
         assert isinstance(call.func, ast.Attribute)
         items = self.list_place(call.func)
-        if items is None or self.bind(call, "pop", []) is None:
+        bound = self.bind(call, "pop", [], ["index"])
+        if items is None or bound is None:
             return None
-        assert isinstance(items.type, ListType)
-        return ir.Pop(items, items.type.item, Span.of(call))
+        index = self.index_value(bound["index"]) if "index" in bound else None
+        if index is None and "index" in bound:
+            return None
+        return self.pop_at(items, index, call)
 
     def bind(
         self, call: ast.Call, what: str, params: Sequence[str], optional: Sequence[str] = (),
@@ -1060,6 +1375,7 @@ class BodyChecker:
         self.take_over_effects(info, receiver, args, call)
         if info.calls_programs:
             self.calls_program(call, *function.programs)
+        self.needs_token_2022 = self.needs_token_2022 or info.needs_token_2022
         if info.withdraws:
             self.withdraws = True
             self.flow = self.flow.merge(Flow(withdrawn=text))
@@ -1078,6 +1394,25 @@ class BodyChecker:
         for account, *rest in info.replaces:
             if account in accounts:
                 self.check_replaced((accounts[account], *rest), call)
+        changes = [replace(c, place=(accounts[c.place[0]], *c.place[1:])) for c in info.changes if c.place[0] in accounts]
+        for p, a in zip(info.function.params, args):
+            if not isinstance(a, ir.AccountParam):
+                self.check_argument_kept(p.name, self.origins(a), changes, info, call)
+        for change in changes:
+            self.apply_change(change)
+
+    def check_argument_kept(
+        self, name: str, origins: list[Origin], changes: list[Change], info: FunctionInfo, call: ast.Call,
+    ) -> None:
+        """A function must not change what it also gets as a copy and reads."""
+        for origin in origins:
+            for change in changes:
+                part = origin.after_change(change)
+                if part is not None and any(name == n and overlaps(part, read) for n, read in info.value_reads):
+                    self.diag.error("SC0422", f"`{ast.unparse(call.func)}` changes `{describe_path(change.place)}`, "
+                                              f"and also gets a copy of it as `{name}`", call,
+                                    hint=f"pass what it needs of `{name}` as numbers, or the index of the item")
+                    return
 
     def read_bump(self, account: ir.AccountParam, node: ast.AST) -> None:
         if account.is_self:
@@ -1166,6 +1501,8 @@ class BodyChecker:
             "close_account": self.close_account,
             "create_token_account": self.create_token_account,
             "create_mint": self.create_mint,
+            "set_mint_authority": self.set_authority,
+            "set_freeze_authority": self.set_authority,
             "invoke": self.invoke,
             "write": self.write,
             "resize": self.resize,
@@ -1216,10 +1553,10 @@ class BodyChecker:
             return ir.PdaAuthority(account, seeds) if seeds is not None else None
         if account.kind is ir.AccountKind.SIGNER:
             return account
-        if account.account is not None and account.account.pda and not account.init:
+        if account.account is not None and account.account.pda:
             return account
         self.diag.error("SC0418", f"`{account.name}` cannot authorize {action}", node,
-                        hint="it must be a signer, an account of this program that has `seeds()` and already exists, "
+                        hint="it must be a signer, an account of this program that has `seeds()`, "
                              "or a PDA with `seeds=(...)`")
         return None
 
@@ -1323,7 +1660,7 @@ class BodyChecker:
         return ir.CloseAccount(account, target, Span.of(call))
 
     def token_call(self, name: str, bound: dict[str, ast.expr], call: ast.Call) -> ir.Stmt | None:
-        """transfer_tokens, mint_tokens, burn_tokens, close_token_account"""
+        """The calls whose accounts are token accounts and mints."""
         kinds = ir.AccountKind
         amount: ir.Expr | None = None
         if "amount" in bound:
@@ -1338,7 +1675,11 @@ class BodyChecker:
             if role in ("authority", "amount", "seeds"):
                 continue
             if role == "mint":
-                allowed, wanted, writable = [kinds.MINT], "a Mint", name != "transfer_tokens"
+                # It can be created by create_mint in this instruction.
+                allowed, wanted = [kinds.MINT, kinds.ANY, kinds.SIGNER], "a Mint"
+                writable = name in ("mint_tokens", "burn_tokens")
+            elif role == "delegate":
+                allowed, wanted, writable = list(kinds), "an account", False
             elif role == "target" and name == "close_token_account":
                 allowed = [kinds.SIGNER, kinds.WALLET, kinds.PROGRAM_ACCOUNT, kinds.ANY]
                 wanted = "a signer, wallet or account"
@@ -1356,11 +1697,10 @@ class BodyChecker:
         if authority is None:
             return None
         self.calls_program(call, kinds.TOKEN_PROGRAM)
-        short = {"transfer_tokens": "transfer", "mint_tokens": "mint", "burn_tokens": "burn"}.get(name, "close")
+        short = name.split("_")[0]
         order = [p for p in ACTIONS[name].params if p in bound and p not in ("authority", "amount")]
         by_role = dict(zip([r for r in bound if r in order], accounts))
-        first, second = (by_role[role] for role in order)
-        return ir.TokenCall(short, (first, second), authority, amount, mint, Span.of(call))
+        return ir.TokenCall(short, tuple(by_role[role] for role in order), authority, amount, mint, Span.of(call))
 
     def create_token_account(self, name: str, bound: dict[str, ast.expr], call: ast.Call) -> ir.Stmt | None:
         kinds = ir.AccountKind
@@ -1375,16 +1715,54 @@ class BodyChecker:
         self.calls_program(call, kinds.SYSTEM_PROGRAM, kinds.TOKEN_PROGRAM, kinds.ASSOCIATED_TOKEN_PROGRAM)
         return ir.CreateTokenAccount(payer, account, owner, mint, Span.of(call))
 
+    def set_authority(self, name: str, bound: dict[str, ast.expr], call: ast.Call) -> ir.Stmt | None:
+        """set_mint_authority and set_freeze_authority"""
+        mint = self.account_of(name, "mint", bound["mint"], [ir.AccountKind.MINT, ir.AccountKind.ANY, ir.AccountKind.SIGNER],
+                               "a Mint")
+        authority = self.authority(name, "authority", bound)
+        new_authority = self.expect(bound["new_authority"], OptionType(ADDRESS))
+        if mint is None or authority is None or new_authority is None:
+            return None
+        self.calls_program(call, ir.AccountKind.TOKEN_PROGRAM)
+        kind = "MINT_TOKENS" if name == "set_mint_authority" else "FREEZE_ACCOUNT"
+        return ir.SetAuthority(kind, mint, authority, new_authority, Span.of(call))
+
+    def metadata(self, bound: dict[str, ast.expr], call: ast.Call) -> list[ir.Expr] | None:
+        """The name, symbol and link of a new token."""
+        if "name" not in bound:
+            self.diag.error("SC0409", "a token with a symbol or uri also needs a name", call,
+                            hint='for example: name="Sun Coin", symbol="SUN", uri="https://..."')
+            return None
+        values: list[ir.Expr] = []
+        for key in ("name", "symbol", "uri"):
+            value = self.value(bound[key]) if key in bound else ir.TextConst("", TextType(0), Span.of(call))
+            if value is None:
+                return None
+            if not isinstance(value.type, TextType):
+                self.diag.error("SC0305", f"`{key}` must be text, not {value.type}", bound[key])
+                return None
+            values.append(value)
+        return values if self.check_buffer(values, call) else None
+
     def create_mint(self, name: str, bound: dict[str, ast.expr], call: ast.Call) -> ir.Stmt | None:
         kinds = ir.AccountKind
         payer = self.account_of(name, "payer", bound["payer"], [kinds.SIGNER], "a Payer")
         mint = self.authority(name, "mint", bound, writable=True)
         authority = self.expect(bound["authority"], ADDRESS)
         decimals = self.expect(bound["decimals"], U8)
-        if payer is None or mint is None or authority is None or decimals is None:
+        freeze_authority = self.expect(bound["freeze_authority"], OptionType(ADDRESS)) if "freeze_authority" in bound \
+            else None
+        if payer is None or mint is None or authority is None or decimals is None \
+                or (freeze_authority is None and "freeze_authority" in bound):
             return None
+        metadata: list[ir.Expr] | None = None
+        if any(key in bound for key in ("name", "symbol", "uri")):
+            metadata = self.metadata(bound, call)
+            if metadata is None:
+                return None
+            self.needs_token_2022 = True
         self.calls_program(call, kinds.SYSTEM_PROGRAM, kinds.TOKEN_PROGRAM)
-        return ir.CreateMint(payer, mint, authority, decimals, Span.of(call))
+        return ir.CreateMint(payer, mint, authority, decimals, Span.of(call), freeze_authority, metadata)
 
     def invoke(self, name: str, bound: dict[str, ast.expr], call: ast.Call) -> ir.Stmt | None:
         """``invoke(program, accounts=[...], data=(...), authority=..., seeds=(...))``"""
@@ -1407,6 +1785,9 @@ class BodyChecker:
             if isinstance(node, ast.Starred) and self.rest is not None and isinstance(node.value, ast.Name) \
                     and node.value.id == self.rest.name and i == len(nodes.elts) - 1:
                 rest = self.rest
+                if rest.account is not None:
+                    self.diag.error("SC0418", f"`*{rest.name}` can only pass on a `list[AnyAccount]`", node)
+                    return None
                 continue
             passed = self.passed_account(node, signer)
             if passed is None:
@@ -1544,6 +1925,8 @@ class BodyChecker:
                 self.diag.error("SC0306", f"this text has {typed.type.max} bytes; {t} is expected", node)
                 return None
             return ir.TextConst(typed.value, t, typed.span)
+        if isinstance(typed, ir.Format) and isinstance(t, TextType):
+            return replace(typed, type=t)  # the length is checked when it is known
         if isinstance(typed, ir.BytesConst) and isinstance(t, ListType) and t.item == U8 and len(typed.value) <= t.max:
             return ir.BytesConst(typed.value, t, typed.span)
         hint = f"convert explicitly: {t}({ast.unparse(node)})" if (
@@ -1562,12 +1945,14 @@ class BodyChecker:
         match node:
             case ast.Constant():
                 return self.constant(node)
-            case ast.Name():
-                return self.name(node)
-            case ast.Attribute():
-                return self.attribute(node)
-            case ast.Subscript():
-                return self.subscript(node)
+            case ast.Name() | ast.Attribute() | ast.Subscript():
+                if not isinstance(node, ast.Name):
+                    self.bases.add(node.value)
+                value = self.name(node) if isinstance(node, ast.Name) else self.attribute(node) \
+                    if isinstance(node, ast.Attribute) else self.subscript(node)
+                if value is not None and not isinstance(value, Literal) and node not in self.bases:
+                    self.check_read(value, node)
+                return value
             case ast.BinOp():
                 return self.binop(node)
             case ast.UnaryOp():
@@ -1584,12 +1969,27 @@ class BodyChecker:
                 return self.if_expr(node)
             case ast.Call():
                 return self.call(node)
+            case ast.JoinedStr():
+                return self.format(node)
             case ast.List():
                 self.diag.error("SC0307", "cannot infer the type of this list", node,
                                 hint="annotate the variable, e.g. `items: Annotated[list[u64], Max(10)] = [...]`")
                 return None
         self.diag.error("SC0102", f"`{ast.unparse(node)}` is not supported", node)
         return None
+
+    def format(self, node: ast.JoinedStr) -> ir.Expr | None:
+        """``f"Cat #{number}"`` as a value. Its size is that of the longest
+        text it can give."""
+        parts = [self.print_part(piece) for piece in node.values]
+        checked = [part for part in parts if part is not None]
+        if len(checked) != len(parts):
+            return None
+        size = sum(len(part.encode()) if isinstance(part, str) else shown_size(part.type) for part in checked)
+        if size > MAX_FORMATTED:
+            self.diag.error("SC0404", f"this text can need {size} bytes; at most {MAX_FORMATTED} are supported", node)
+            return None
+        return ir.Format(checked, TextType(size), Span.of(node))
 
     def constant(self, node: ast.Constant) -> Typed | None:
         span = Span.of(node)
@@ -1727,12 +2127,13 @@ class BodyChecker:
         if index is None:
             return None
         if isinstance(index, ir.IntConst) and isinstance(unwrapped.type, ArrayType) \
-                and index.value >= unwrapped.type.count:
+                and not -unwrapped.type.count <= index.value < unwrapped.type.count:
             self.diag.error("SC0306", f"index {index.value} is out of range for {unwrapped.type}", node.slice)
             return None
         return ir.Index(unwrapped, index, unwrapped.type.item, Span.of(node))
 
-    def index_value(self, node: ast.expr) -> ir.Expr | None:
+    def index_value(self, node: ast.expr, can_be_last: bool = True) -> ir.Expr | None:
+        """An index. A constant one can be negative and count from the end."""
         if isinstance(node, ast.Slice):
             self.diag.error("SC0102", "slices are not supported", node, hint="use a loop over the indexes")
             return None
@@ -1741,9 +2142,11 @@ class BodyChecker:
             return None
         if isinstance(index, Literal) and index.value >= 0:
             return self.coerce(index, U64, node)
+        if isinstance(index, Literal) and can_be_last:
+            return self.coerce(index, I64, node)
         if isinstance(index, Literal) or not isinstance(index.type, IntType) or index.type.signed:
             self.diag.error("SC0305", "an index must be an unsigned integer", node,
-                            hint="for the last item use `items[len(items) - 1]`")
+                            hint="`items[-1]` is the last item; convert a signed variable, e.g. `u64(i)`")
             return None
         return index
 
@@ -2015,8 +2418,11 @@ class BodyChecker:
             return None
         if isinstance(node.func, ast.Attribute) and self.gives_instruction(node.func.value):
             return self.instruction_method(node, node.func)
-        if isinstance(node.func, ast.Attribute) and node.func.attr == "pop" and self.method_of(node.func) is None:
-            return self.pop(node)
+        if isinstance(node.func, ast.Attribute) and self.method_of(node.func) is None:
+            if node.func.attr == "pop":
+                return self.pop(node)
+            if node.func.attr == "index":
+                return self.position(node, node.func)
         if self.is_unknown_call(node):
             self.unknown_call(node)
             return None
@@ -2034,6 +2440,8 @@ class BodyChecker:
             return self.address(node)
         if name in WRAPPING:
             return self.int_call(name, node)
+        if name in FULL_WIDTH or name == "isqrt":
+            return self.unsigned_call(name, node)
         if name in _RUNTIME_CALLS:
             params, result = _RUNTIME_CALLS[name]
             bound = self.bind(node, name, ["size"] if params else [])
@@ -2271,6 +2679,28 @@ class BodyChecker:
         call = ir.InstructionCalls(found[0], found[1], target.id, names, checked, Span.of(node))
         self.fe.instruction_calls.append((call, node))
         return call
+
+    def unsigned_call(self, name: str, node: ast.Call) -> ir.Expr | None:
+        """``mul_div(a, b, divisor)``, ``mul_div_up(...)`` and ``isqrt(value)``"""
+        params = ["value"] if name == "isqrt" else ["a", "b", "divisor"]
+        bound = self.bind(node, name, params)
+        if bound is None:
+            return None
+        typed = [self.expr(value) for value in bound.values()]
+        values = [self.plain(v) for v in typed if v is not None]
+        if len(values) != len(params):
+            return None
+        known = next((v for v in values if not isinstance(v, Literal)), None)
+        if known is None:
+            self.diag.error("SC0307", f"cannot infer the integer type of `{name}`", node,
+                            hint=f"give one of its values a type, e.g. `u64({ast.unparse(bound[params[0]])})`")
+            return None
+        if not isinstance(known.type, IntType) or known.type.signed:
+            self.diag.error("SC0302", f"`{name}` needs unsigned integers, not {known.type}", node)
+            return None
+        args = [self.coerce(v, known.type, n) for v, n in zip(values, bound.values())]
+        checked = [a for a in args if a is not None]
+        return ir.IntCall(name, checked, known.type, Span.of(node)) if len(checked) == len(args) else None
 
     def int_call(self, name: str, node: ast.Call) -> Typed | None:
         """min, max, abs and wrapping_add/sub/mul"""

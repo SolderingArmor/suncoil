@@ -53,6 +53,7 @@ RUNTIME_ERRORS = {
     5905: ("the program did not return a value of this type", "Use `returned_value` right after `invoke`."),
     5906: ("the accounts of this instruction need too much memory", "Use fewer or smaller accounts at once."),
     5907: ("the text is too long", "`Max(...)` counts bytes: `é` has two."),
+    5908: ("the list does not contain this value", "Test `value in items` before `index(...)` and `remove(...)`."),
 }
 
 COMPILE_ERRORS = {
@@ -90,6 +91,7 @@ COMPILE_ERRORS = {
     "SC0419": "Functions cannot call themselves. Use a loop.",
     "SC0420": "A list gets a new value inside a loop over it.",
     "SC0421": "Two instructions or accounts could not be told apart.",
+    "SC0422": "A variable is a copy of something that has changed since. In Python it would have changed too.",
 }
 
 

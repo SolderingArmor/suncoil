@@ -1,7 +1,8 @@
 //! Program logs: `print`, failure messages and events.
 
 use crate::collections::Text;
-use pinocchio::address::Address;
+use crate::values::Value;
+use pinocchio::{address::Address, error::ProgramError};
 
 const CAPACITY: usize = 256;
 
@@ -40,6 +41,14 @@ impl Line {
 
     pub fn as_bytes(&self) -> &[u8] {
         &self.buffer[..self.length]
+    }
+
+    /// The value of an f-string. The compiler checks that it fits a line.
+    #[inline(always)]
+    pub fn to_text<const N: usize>(&self) -> Result<Text<N>, ProgramError> {
+        let mut text = Text::ZERO;
+        text.extend(self.as_bytes())?;
+        Ok(text)
     }
 
     #[inline(never)]
