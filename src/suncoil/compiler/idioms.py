@@ -115,7 +115,7 @@ def _is_name(node: ast.expr) -> bool:
 
 def is_simple(node: ast.expr) -> bool:
     """True if evaluating ``node`` twice is the same as once."""
-    return not any(isinstance(n, (ast.Call, ast.GeneratorExp, ast.ListComp)) for n in ast.walk(node))
+    return not any(isinstance(n, (ast.Call, ast.GeneratorExp, ast.ListComp, ast.NamedExpr)) for n in ast.walk(node))
 
 
 class Idioms:
@@ -158,6 +158,8 @@ class Idioms:
                 yield from self.for_loop(s)
             case ast.Match():
                 yield from self.match(s)
+            case ast.With():
+                yield from self.checker.closures.with_statement(s)
             case _:
                 yield s
 
@@ -174,10 +176,7 @@ class Idioms:
     def unpack(self, target: ast.Tuple | ast.List, value: ast.expr, s: ast.stmt) -> Iterator[ast.stmt]:
         """``a, b = value``. Python computes all values before it assigns."""
         targets = target.elts
-        if any(isinstance(t, ast.Starred) for t in targets):
-            self.diag.error("SC0102", "`*name` is not supported here", target, hint="use a slice, e.g. `rest = items[1:]`")
-            self.give_up(targets)
-            return
+        star = next((i for i, t in enumerate(targets) if isinstance(t, ast.Starred)), None)
         if self.is_call(value, "divmod") and isinstance(value, ast.Call) and len(value.args) == 2 and not value.keywords:
             names: list[ast.expr] = []
             for arg in value.args:
@@ -189,7 +188,7 @@ class Idioms:
                 names.append(_load(name))
             quotient, rest = ast.BinOp(names[0], ast.FloorDiv(), names[1]), ast.BinOp(names[0], ast.Mod(), names[1])
             value = placed(ast.Tuple([quotient, rest], ast.Load()), value)
-        if isinstance(value, (ast.Tuple, ast.List)):
+        if isinstance(value, (ast.Tuple, ast.List)) and star is None:
             yield from self.unpack_values(targets, value.elts, s)
             return
         if isinstance(value, ast.Name) and self.checker.lookup(value.id) is not None:
@@ -202,17 +201,72 @@ class Idioms:
             self.give_up(targets)
             return
         t = variable.type
+        if star is not None:
+            yield from self.unpack_star(targets, star, name, t, value, s)
+            return
         parts: list[ast.expr]
         if isinstance(t, TupleType):
             parts = [ast.Attribute(_load(name), field, ast.Load()) for field, _ in t.fields]
         elif isinstance(t, ArrayType):
             parts = [ast.Subscript(_load(name), ast.Constant(i), ast.Load()) for i in range(min(t.count, 256))]
+        elif isinstance(t, ListType):
+            yield self.check_count(name, t, len(targets), ir.CompareKind.EQ, value)
+            parts = [ast.Subscript(_load(name), ast.Constant(i), ast.Load()) for i in range(len(targets))]
         else:
             self.diag.error("SC0305", f"cannot unpack {t} into {len(targets)} names", s,
-                            hint="only tuples and lists with an `Exactly(...)` size have a known number of items")
+                            hint="tuples and lists can be unpacked")
             self.give_up(targets)
             return
         yield from self.assign_all(targets, [placed(part, value) for part in parts], s)
+
+    def check_count(self, name: str, t: ValueType, count: int, kind: ir.CompareKind, node: ast.AST) -> ast.stmt:
+        """Fails if a list has not as many items as there are names."""
+        span = Span.of(node)
+        text = f"this list needs {'exactly' if kind is ir.CompareKind.EQ else 'at least'} {count} items"
+        condition = ir.Compare(kind, ir.Length(ir.Local(name, t, span), span), ir.IntConst(count, U64, span), span)
+        return placed(Step(lambda: ir.Require(condition, self.checker.fe.error_for(text), span)), node)
+
+    def unpack_star(
+        self, targets: Sequence[ast.expr], star: int, name: str, t: ValueType, value: ast.expr, s: ast.stmt,
+    ) -> Iterator[ast.stmt]:
+        """``first, *others, last = items``"""
+        starred = targets[star]
+        after = len(targets) - star - 1
+        assert isinstance(starred, ast.Starred)
+        size = len(t.fields) if isinstance(t, TupleType) else t.count if isinstance(t, ArrayType) else None
+        if size is None and not isinstance(t, ListType):
+            self.diag.error("SC0305", f"cannot unpack {t} into {len(targets)} names", s, hint="tuples and lists can be unpacked")
+            self.give_up(targets)
+            return
+        if size is not None and size < len(targets):
+            text = f"{size} values for {len(targets) - 1} names" if size < len(targets) - 1 else "nothing is left for `*`"
+            self.diag.error("SC0306", text, s)
+            self.give_up(targets)
+            return
+        if isinstance(t, ListType):
+            yield self.check_count(name, t, len(targets) - 1, ir.CompareKind.GE, value)
+        for i, target in enumerate(targets):
+            place = i if i < star else i - len(targets)
+            if i != star:
+                item = ast.Subscript(_load(name), self.number(place), ast.Load())
+                yield from self.statements(placed(ast.Assign([target], item), s))
+            elif isinstance(t, TupleType):
+                fields = t.fields[star:len(t.fields) - after]
+                if len({kind for _, kind in fields}) != 1:
+                    self.diag.error("SC0305", f"the values for `*{ast.unparse(starred.value)}` have different types", starred)
+                    self.give_up(targets)
+                    return
+                values: list[ast.expr] = [ast.Attribute(_load(name), field, ast.Load()) for field, _ in fields]
+                store = placed(ast.List(values, ast.Load()), s)
+                kind, goal = ListType(fields[0][1], len(fields)), starred.value
+                yield placed(Step(lambda: self.checker.first_or_new_value(goal, store, kind, Span.of(s))), s)
+            else:
+                rest = ast.Slice(self.number(star), self.number(-after) if after else None, None)
+                yield from self.statements(placed(ast.Assign([starred.value], ast.Subscript(_load(name), rest, ast.Load())), s))
+
+    @staticmethod
+    def number(value: int) -> ast.expr:
+        return ast.Constant(value) if value >= 0 else ast.UnaryOp(ast.USub(), ast.Constant(-value))
 
     def unpack_values(self, targets: Sequence[ast.expr], values: Sequence[ast.expr], s: ast.stmt) -> Iterator[ast.stmt]:
         """``a, b = x, y``"""
@@ -473,8 +527,9 @@ class Idioms:
 
     def aggregate(self, name: str, node: ast.Call) -> ir.Expr | None:
         """``sum``, ``min``, ``max``, ``any`` and ``all`` of many values"""
-        default = next((k.value for k in node.keywords if k.arg == "default" and name in ("min", "max")), None)
-        if len(node.args) != 1 or len(node.keywords) != (default is not None):
+        allowed = {k.arg: k.value for k in node.keywords if name in ("min", "max") and k.arg in ("default", "key")}
+        default, key = allowed.get("default"), allowed.get("key")
+        if len(node.args) != 1 or len(node.keywords) != len(allowed):
             self.diag.error("SC0409", f"{name}(...) takes one list, or `... for item in items`", node,
                             hint=f"for example: {name}(item.amount for item in items)" if name in ("sum", "min", "max")
                             else f"for example: {name}(item.amount > 0 for item in items)")
@@ -482,6 +537,8 @@ class Idioms:
         source = node.args[0]
         if name in ("any", "all"):
             return self.any_or_all(name, source, node)
+        if key is not None:
+            return self.best(name, source, key, default, node)
         return self.sum(source, node) if name == "sum" else self.smallest(name, source, default, node)
 
     def sum(self, source: ast.expr, node: ast.Call) -> ir.Expr | None:
@@ -560,6 +617,169 @@ class Idioms:
         start = ir.Let(best, OptionType(t), ir.NoneConst(OptionType(t), span), span)
         return ir.Compute([start, *steps], value, t, span)
 
+    def best(
+        self, name: str, source: ast.expr, key: ast.expr, default: ast.expr | None, node: ast.Call,
+    ) -> ir.Expr | None:
+        """``max(items, key=lambda item: item.votes)``: finds the index of the
+        item, so that the result is the item of the list."""
+        span, checker = Span.of(node), self.checker
+        steps: list[ir.Stmt] = []
+        items = source
+        if not is_simple(source):
+            kept = self.temporary("items")
+            made = ast.ListComp(source.elt, source.generators) if isinstance(source, ast.GeneratorExp) else source
+            step = checker.assign(placed(_store(kept), source), placed(made, source), None, span)
+            if step is None:
+                return None
+            steps.append(step)
+            items = placed(_load(kept), source)
+        best_key, best_index, index = self.temporary("best"), self.temporary("place"), self.temporary("index")
+        found: list[ValueType] = []
+
+        def compare(item: ast.expr) -> ir.Stmt | None:
+            value = checker.closures.apply(key, [item], node)
+            typed = checker.coerce(value, U64 if value.value >= 0 else I64, item) if isinstance(value, Literal) else value
+            if typed is None:
+                return None
+            plain = checker.plain(typed)
+            assert not isinstance(plain, Literal)
+            t = plain.type
+            if not has_order(t):
+                self.diag.error("SC0305", f"the key must be a number, text or an address, not {t}", key)
+                return None
+            found.append(t)
+            target, new = ir.Local(best_key, OptionType(t), span), ir.Local(f"{best_key}_new", t, span)
+            kind = ir.CompareKind.LT if name == "min" else ir.CompareKind.GT
+            better = ir.Compare(kind, new, ir.Unwrap(target, t, span), span)
+            place = ir.Local(best_index, OptionType(U64), span)
+            keep = ir.If(ir.BoolOp("or", [ir.IsNone(target, span), better], span), [
+                ir.Assign(target, ir.Some(new, OptionType(t), span), span),
+                ir.Assign(place, ir.Some(ir.Local(index, U64, span), OptionType(U64), span), span)], [], span)
+            return ir.If(ir.BoolConst(True, span), [ir.Let(f"{best_key}_new", t, plain, span), keep], [], span)
+
+        before = len(checker.object_changes)
+        loop = self.with_indexes(items, index, compare, node)
+        if loop is None or not found or not self.is_unchanged(items, before, key):
+            return None
+        steps += [self.none(best_key, found[0], span), self.none(best_index, U64, span), *loop]
+        return self.item_at(items, steps, best_index, default, node)
+
+    @staticmethod
+    def none(name: str, t: ValueType, span: Span) -> ir.Stmt:
+        return ir.Let(name, OptionType(t), ir.NoneConst(OptionType(t), span), span)
+
+    def with_indexes(
+        self, items: ast.expr, index: str, step: Callable[[ast.expr], ir.Stmt | None], node: ast.AST,
+    ) -> list[ir.Stmt] | None:
+        """Runs ``step`` for each item, with its index in a variable."""
+        checker, item = self.checker, self.temporary("item")
+        body = Step(lambda: step(placed(_load(item), items)))
+        target = ast.Tuple([_store(index), _store(item)], ast.Store())
+        errors, statement = len(self.diag.items), checker.statement
+        found = checker.block([placed(ast.For(target, _call("enumerate", items), [body], []), node)])
+        checker.statement = statement
+        return found if len(self.diag.items) == errors else None
+
+    def item_at(
+        self, items: ast.expr, steps: list[ir.Stmt], place: str, default: ast.expr | None, node: ast.AST,
+    ) -> ir.Expr | None:
+        """The item whose index is in the variable ``place``, if there is one."""
+        span, checker = Span.of(node), self.checker
+        found = checker.value(items)
+        if found is None:
+            return None
+        base = checker.plain(found)
+        assert not isinstance(base, Literal) and isinstance(base.type, (ListType, ArrayType))
+        t = base.type.item
+        known = ir.Local(place, OptionType(U64), span)
+        if default is None:
+            result: ir.Expr = ir.Index(base, ir.NotEmpty(known, U64, span), t, span)
+        else:
+            kind = OptionType(t) if isinstance(default, ast.Constant) and default.value is None and not isinstance(t, OptionType) \
+                else t
+            other = checker.expect(default, kind)
+            if other is None:
+                return None
+            item: ir.Expr = ir.Index(base, ir.Unwrap(known, U64, span), t, span)
+            item = ir.Some(item, kind, span) if isinstance(kind, OptionType) and kind != t else item
+            result = ir.IfExpr(ir.IsNone(known, span), other, item, kind, span)
+        return ir.Compute(steps, result, result.type, span)
+
+    def next(self, node: ast.Call) -> ir.Expr | None:
+        """``next(item for item in items if condition)``, or a default."""
+        source = node.args[0] if node.args else None
+        if not isinstance(source, ast.GeneratorExp) or len(node.args) > 2 or node.keywords or len(source.generators) != 1:
+            self.diag.error("SC0409", "next(...) takes `... for item in items if ...`, and what to use if there is none", node,
+                            hint="for example: next((p for p in polls if p.id == id), None)")
+            return None
+        default = node.args[1] if len(node.args) == 2 else None
+        if default is not None and not is_simple(default):
+            self.diag.error("SC0409", "the default must be a simple value", default, hint="assign it to a variable first")
+            return None
+        generator = source.generators[0]
+        is_item = isinstance(source.elt, ast.Name) and isinstance(generator.target, ast.Name) \
+            and source.elt.id == generator.target.id
+        items = self.checker.quiet_value(generator.iter)
+        if is_item and items is not None and isinstance(items.type, (ListType, ArrayType)):
+            return self.first_item(source, default, node)
+        return self.first_value(source, default, node)
+
+    def leave_loop(self) -> ir.Stmt:
+        breaks = self.checker.breaks
+        breaks[-1] = breaks[-1].merge(self.checker.flow)
+        return ir.Break(Span(1, 0, 1, 1))
+
+    def first_item(self, source: ast.GeneratorExp, default: ast.expr | None, node: ast.Call) -> ir.Expr | None:
+        """The result is the item of the list, as in Python."""
+        span, checker = Span.of(node), self.checker
+        generator = self.with_own_names(source).generators[0]
+        index, place = self.temporary("index"), self.temporary("place")
+
+        def keep() -> ir.Stmt | None:
+            found = ir.Some(ir.Local(index, U64, span), OptionType(U64), span)
+            leave = self.leave_loop()
+            return ir.If(ir.BoolConst(True, span), [ir.Assign(ir.Local(place, OptionType(U64), span), found, span), leave], [], span)
+
+        body: ast.stmt = Step(keep)
+        for condition in reversed(generator.ifs):
+            body = ast.If(condition, [body], [])
+        target = ast.Tuple([_store(index), generator.target], ast.Store())
+        errors, statement, before = len(self.diag.items), checker.statement, len(checker.object_changes)
+        loop = checker.block([placed(ast.For(target, _call("enumerate", generator.iter), [body], []), node)])
+        checker.statement = statement
+        if len(self.diag.items) != errors or not self.is_unchanged(generator.iter, before, node):
+            return None
+        return self.item_at(generator.iter, [self.none(place, U64, span), *loop], place, default, node)
+
+    def first_value(self, source: ast.GeneratorExp, default: ast.expr | None, node: ast.Call) -> ir.Expr | None:
+        span, name = Span.of(node), self.temporary("first")
+        types: list[ValueType] = []
+
+        def keep(item: ast.expr) -> ir.Stmt | None:
+            typed = self.checker.expr(item)
+            value = self.checker.expect(item, U64) if isinstance(typed, Literal) else typed
+            if value is None or not self.is_new(value, item):
+                return None
+            types.append(value.type)
+            target = ir.Local(name, OptionType(value.type), span)
+            store = ir.Assign(target, ir.Some(value, OptionType(value.type), span), span)
+            return ir.If(ir.BoolConst(True, span), [store, self.leave_loop()], [], span)
+
+        loop = self.looped(source, keep)
+        if loop is None or not types:
+            return None
+        t = types[0]
+        steps = [self.none(name, t, span), *loop]
+        known = ir.Local(name, OptionType(t), span)
+        if default is None:
+            return ir.Compute(steps, ir.NotEmpty(known, t, span), t, span)
+        if isinstance(default, ast.Constant) and default.value is None and not isinstance(t, OptionType):
+            return ir.Compute(steps, known, known.type, span)
+        other = self.checker.expect(default, t)
+        if other is None:
+            return None
+        return ir.Compute(steps, ir.IfExpr(ir.IsNone(known, span), other, ir.Unwrap(known, t, span), t, span), t, span)
+
     def any_or_all(self, name: str, source: ast.expr, node: ast.Call) -> ir.Expr | None:
         """Stops at the first item that decides."""
         span, result, is_any = Span.of(node), self.temporary(name), name == "any"
@@ -610,6 +830,12 @@ class Idioms:
         """How many items a comprehension can give, if its source says so."""
         if len(node.generators) != 1:
             return None
+        steps = node.generators[0].iter
+        if self.is_call(steps, "range") and isinstance(steps, ast.Call) and 0 < len(steps.args) <= 3 and not steps.keywords:
+            numbers = [self.checker.constant_number(arg) for arg in steps.args]
+            known = [number for number in numbers if number is not None]
+            is_known = len(known) == len(numbers) and (len(known) < 3 or known[2] != 0)
+            return max(len(range(*known)), 1) if is_known else None
         source = self.checker.quiet_value(node.generators[0].iter)
         if source is None or not isinstance(source.type, (ListType, ArrayType)):
             return None
@@ -700,11 +926,60 @@ class Idioms:
             return None
         return placed(ast.List(items.elts * times, ast.Load()), node)
 
+    def listed(self, node: ast.Call) -> ast.expr | None:
+        """``list(items)`` as ``[item for item in items]``"""
+        if len(node.args) != 1 or node.keywords:
+            self.diag.error("SC0409", "list(...) takes one list, range or `... for item in items`", node,
+                            hint="an empty list is `[]`, with a type: `items: Annotated[list[u64], Max(10)] = []`")
+            return None
+        source = node.args[0]
+        if isinstance(source, (ast.GeneratorExp, ast.ListComp)):
+            return placed(ast.ListComp(source.elt, source.generators), node)
+        name = self.temporary("item")
+        return placed(ast.ListComp(_load(name), [ast.comprehension(_store(name), source, [], 0)]), node)
+
+    def is_unchanged(self, items: ast.expr, before: int, node: ast.AST) -> bool:
+        """False, with an error, if a function that got the items one by one
+        has added or removed some."""
+        changes = [change for change, _ in self.checker.object_changes[before:]]
+        if not any(self.checker.changes_list(change, items) for change in changes):
+            return True
+        self.diag.error("SC0420", f"`{ast.unparse(items)}` changes while its items are compared", node,
+                        hint="use a function that only reads")
+        return False
+
+    def keys(self, items: ast.expr, t: ListType | ArrayType, key: ast.expr, node: ast.AST) -> ir.Compute | None:
+        """A list with the ``key`` of each item. Python also computes all of
+        them before it sorts."""
+        span, name = Span.of(node), self.temporary("keys")
+        room = t.max if isinstance(t, ListType) else t.count
+        found: list[ListType] = []
+
+        def append(item: ast.expr) -> ir.Stmt | None:
+            typed = self.checker.closures.apply(key, [item], item)
+            value = self.checker.coerce(typed, U64 if typed.value >= 0 else I64, item) if isinstance(typed, Literal) else typed
+            if value is None:
+                return None
+            if not has_order(value.type):
+                self.diag.error("SC0305", f"the key must be a number, text or an address, not {value.type}", key,
+                                hint="to sort by two values, sort by the second one first, then by the first one")
+                return None
+            found.append(ListType(value.type, room))
+            return ir.Append(ir.Local(name, found[0], span), value, span)
+
+        before = len(self.checker.object_changes)
+        steps = self.looped(items, append)
+        if steps is None or not found or not self.is_unchanged(items, before, key):
+            return None
+        start = ir.Let(name, found[0], ir.ListNew(found[0], [], span), span)
+        return ir.Compute([start, *steps], ir.Local(name, found[0], span), found[0], span)
+
     def sorted(self, node: ast.Call, t: ListType | None) -> ir.Expr | None:
         """``sorted(items)``"""
-        descending = self.descending(node, 1)
-        if descending is None:
+        order = self.sort_order(node, 1)
+        if order is None:
             return None
+        descending, key = order
         source = node.args[0]
         value: ir.Expr | None
         limit = self.most_items(source) if isinstance(source, (ast.GeneratorExp, ast.ListComp)) else None
@@ -715,13 +990,23 @@ class Idioms:
         if value is None:
             return None
         found = value.type
-        if not isinstance(found, (ListType, ArrayType)) or not self.can_sort(found, node):
+        if not isinstance(found, (ListType, ArrayType)) or (key is None and not self.can_sort(found, node)):
             if not isinstance(found, (ListType, ArrayType)):
                 self.diag.error("SC0305", f"sorted(...) needs a list, not {found}", source)
             return None
         span, name = Span.of(node), self.temporary("sorted")
         target = ir.Local(name, found, span)
-        return ir.Compute([ir.Let(name, found, value, span), ir.Sort(target, descending, span)], target, found, span)
+        if key is None:
+            return ir.Compute([ir.Let(name, found, value, span), ir.Sort(target, descending, span)], target, found, span)
+        if is_mutable(found.item) and not self.is_new(value, source):
+            return None
+        variable = self.checker.new_variable(name, value)
+        keys = self.keys(placed(_load(name), source), found, key, node)
+        self.checker.scopes[-1].pop(name)
+        if keys is None:
+            return None
+        steps = [variable, *keys.stmts, ir.Sort(target, descending, span, keys.result)]
+        return ir.Compute(steps, target, found, span)
 
     def can_sort(self, t: ListType | ArrayType, node: ast.AST) -> bool:
         if has_order(t.item) and not t.is_bytes:
@@ -730,16 +1015,17 @@ class Idioms:
                         hint="lists of numbers, addresses and text can; keep a list of structs in order with `insert`")
         return False
 
-    def descending(self, call: ast.Call, arguments: int) -> bool | None:
-        """``reverse=True`` of ``sorted`` and ``sort``. None after an error."""
-        keyword = call.keywords[0] if len(call.keywords) == 1 else None
-        value = keyword.value.value if keyword is not None and isinstance(keyword.value, ast.Constant) else None
-        is_known = not call.keywords or (keyword is not None and keyword.arg == "reverse" and isinstance(value, bool))
-        if len(call.args) != arguments or not is_known:
-            self.diag.error("SC0409", f"`{ast.unparse(call.func)}` takes only `reverse=True`", call,
-                            hint="`key=...` is not supported")
+    def sort_order(self, call: ast.Call, arguments: int) -> tuple[bool, ast.expr | None] | None:
+        """``reverse=True`` and ``key=...`` of ``sorted`` and ``sort``. None
+        after an error."""
+        given = {keyword.arg: keyword.value for keyword in call.keywords}
+        reverse = given.get("reverse", ast.Constant(False))
+        value = reverse.value if isinstance(reverse, ast.Constant) else None
+        if len(call.args) != arguments or not given.keys() <= {"reverse", "key"} or not isinstance(value, bool):
+            self.diag.error("SC0409", f"`{ast.unparse(call.func)}` takes only `key=...` and `reverse=True`", call,
+                            hint="for example: `key=lambda item: item.price`")
             return None
-        return bool(value)
+        return value, given.get("key")
 
     def display(self, node: ast.List | ast.Tuple) -> ir.Expr | None:
         """``(a, b, c)`` where a loop goes over it: the first item that is no

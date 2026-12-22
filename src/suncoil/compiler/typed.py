@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from . import ir
 from .diagnostics import Span
 from .types import (
-    U8, AddressType, ArrayType, IntType, ListType, OptionType, StructType, TextType, ValueType,
+    U8, AddressType, ArrayType, IntType, ListType, OptionType, StructType, TextType, TupleType, ValueType,
 )
 
 
@@ -29,6 +29,8 @@ def is_mutable(t: ValueType) -> bool:
             return not t.is_bytes
         case OptionType():
             return is_mutable(t.item)
+        case TupleType():
+            return any(is_mutable(item) for _, item in t.fields)
     return isinstance(t, StructType)
 
 

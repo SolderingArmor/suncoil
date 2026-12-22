@@ -13,6 +13,9 @@ from suncoil.compiler.frontend import compile_source
 from suncoil.client import Keypair, LocalChain, TransactionFailed
 
 DEFINITIONS = '''
+import math
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from enum import Enum, auto
 from typing import Self
 
@@ -122,6 +125,65 @@ def number_of(color: Color) -> i64:
             return 10
         case Color.GREEN | Color.BLUE:
             return 20
+
+def most(first: u64, *others: u64) -> u64:
+    """The largest of its arguments."""
+    best = first
+    for other in others:
+        best = max(best, other)
+    return best
+
+def weigh(*items: u64, base: u64 = 1, limit: u64) -> u64:
+    return min(sum(items) + base + u64(len(items)), limit)
+
+def scaled(value: u64, /, by: u64 = 3, *, plus: u64 = 0) -> u64:
+    return value * by + plus
+
+def largest_first(pair: Pair) -> i64:
+    return -pair.b
+
+def ends(pair: tuple[u64, u64]) -> u64:
+    return pair[0] * 10 + pair[-1]
+
+@contextmanager
+def counted(state: Mut[State], by: u64 = 1) -> Iterator[u64]:
+    """Counts up before, and down after."""
+    before = state.count
+    state.count += by
+    yield before
+    state.count -= 1
+    state.small = 9
+
+@contextmanager
+def doubled(state: Mut[State]) -> Iterator[None]:
+    yield
+    state.count *= 2
+
+@contextmanager
+def shadowed(state: Mut[State]) -> Iterator[u64]:
+    before = state.count
+    def plus(before: u64) -> u64:
+        n = before + 1
+        return n
+    n = plus(before * 2) + before
+    yield n
+    state.count += plus(n) + before
+
+@struct
+class Bag:
+    size: u64
+
+    def plus(self, *more: u64, times: u64 = 1) -> u64:
+        return (self.size + sum(more)) * times
+
+@contextmanager
+def unchanged(state: Mut[State]) -> Iterator[None]:
+    before = state.count
+    try:
+        yield
+    finally:
+        if state.count != before:
+            raise TooLarge
 '''
 
 ALL_CASES = {
@@ -245,6 +307,117 @@ ALL_CASES = {
     "constants of accounts": "return i64(State.LIMIT + state.LIMIT * State.STEPS) + i64(State.limited(x)) + i64(state.STEPS)",
     "own exceptions": "if z > 100:\n    raise TooLarge\nif z > 50:\n    raise MuchTooLarge(\"far\")\nif z > 8:\n    raise TooLarge()\n"
                       "return 1",
+    # lambdas
+    "lambda": "double = lambda n: n * 2\nreturn i64(double(x % 100)) + double(y % 7) + i64(double(3))",
+    "lambda uses what is around it": "k = x % 10\nadd = lambda n: n + k\na = add(1)\nk = 100\nreturn i64(a * 1000 + add(1))",
+    "lambda with defaults": "f = lambda a, b=5: a * b\nreturn i64(f(u64(z))) + i64(f(u64(z), 2)) + i64(f(b=3, a=1))",
+    "lambda with a type": "f: Callable[[u64, u64], u64] = lambda a, b: a // b\nreturn i64(f(100, u64(z)))",
+    "lambda evaluates arguments once": "f = lambda n: n + n + n\nr = f(state.bump(1))\nreturn i64(r)",
+    "lambda evaluates arguments always": "f = lambda n: u64(5)\nr = f(state.bump(3))\nreturn i64(r)",
+    "lambda evaluates arguments in order": "f = lambda a, b: b * 1000 + a\nreturn i64(f(state.bump(3), state.count))",
+    "lambda calls a lambda": "f = lambda n: n + 1\ng = lambda n: f(n) * f(n + 1)\nreturn i64(g(u64(z)))",
+    "lambda with a comprehension": "f = lambda k: sum(n for n in state.numbers if n > k)\nreturn i64(f(5)) + i64(f(u16(z)))",
+    "lambda changes an account": "state.count = 1\nf = lambda n: state.bump(n)\nf(4)\nf(z)\nreturn i64(state.count)",
+    "lambda reads what its argument changes": "f = lambda n: n + state.count\nreturn i64(f(state.bump(1)))",
+    "lambda with a name of its own": "f = lambda k: sum(k for k in state.numbers) + k\nk: u64 = 3\nreturn i64(f(u16(5))) + i64(f(u16(z)))",
+    "lambda in a loop": "t: u64 = 0\nfor i in range(3):\n    f = lambda n: n * i\n    t += f(state.bump(1))\nreturn i64(t)",
+    "lambda takes an account": "f = lambda s, by: s.bump(by) + s.count\nreturn i64(f(state, z))",
+    "lambda fails in its argument": "f = lambda n: z\nreturn i64(f(state.count // u64(z)))",
+    # nested functions
+    "nested function": "def twice(n: u64) -> u64:\n    return n * 2\nreturn i64(twice(u64(z))) + i64(twice(4))",
+    "nested function sees changes": "k: u64 = 1\ndef add(n: u64) -> u64:\n    return n + k\na = add(5)\nk = 100\n"
+                                    "return i64(a * 1000 + add(5))",
+    "nested function changes an account": "def up(by: u64) -> None:\n    state.count += by\nup(3)\nup(u64(z))\nreturn i64(state.count)",
+    "nested functions call each other": "k = u64(z)\ndef a(n: u64) -> u64:\n    return n + k\ndef b(n: u64) -> u64:\n"
+                                        "    return a(n) * a(1)\nreturn i64(b(7))",
+    "nested in nested": "def outer(n: u64) -> u64:\n    m = n + 1\n    def inner(q: u64) -> u64:\n        return q * m + x % 5\n"
+                        "    return inner(2) + inner(m)\nreturn i64(outer(u64(z)))",
+    "nested function with a default and args": "def f(*n: u64, plus: u64 = 2) -> u64:\n    return sum(n) + plus\n"
+                                              "return i64(f(1, 2) + f(u64(z), plus=1) + f())",
+    # *args
+    "args": "return i64(most(u64(z), 9, 40)) + i64(most(3)) + i64(most(1, u64(z)))",
+    "args from a list": "items: Annotated[list[u64], Max(4)] = [u64(z), 50]\nitems.append(7)\n"
+                        "return i64(most(2, *items)) + i64(weigh(*items, limit=9999))",
+    "args and keywords": "return i64(weigh(1, 2, limit=100, base=u64(z))) + i64(weigh(limit=9)) + i64(scaled(4, plus=1) + scaled(1, 2))",
+    "args of methods": "return i64(state.raised(1, 2, u64(z))) * 100 + i64(state.raised()) + i64(Bag(u64(z)).plus(1, 2, times=2))",
+    "args are a list": "def f(*n: u64) -> u64:\n    m = [v + 1 for v in n if v > 2]\n    return sum(m) * 100 + u64(len(n)) + (n[-1] if len(n) > 1 else 0)\n"
+                       "return i64(f(u64(z), 4, 5)) + i64(f())",
+    # tuples
+    "tuple variable": "pair = (u64(z), x % 9)\na, b = pair\nreturn i64(a * 10 + b + pair[0] + pair[-1]) + i64(len(pair))",
+    "tuple with a type": "pair: tuple[u8, i64] = (z, 5)\nreturn i64(pair[0]) + pair[1]",
+    "tuple parameter": "return i64(ends((u64(z), 4)))",
+    "tuple from a function": "result = split(x)\nreturn i64(result[0] % 1000) + i64(result[1])",
+    "compare tuples": "a = (u64(z), y > 0)\nb = (u64(5), True)\nreturn i64(a == b) + 2 * i64(a != b)",
+    "list of tuples": "pairs: Annotated[list[tuple[u64, u8]], Max(3)] = [(1, 2)]\npairs.append((u64(z), 7))\nt: u64 = 0\n"
+                      "for a, b in pairs:\n    t = t * 100 + a + u64(b)\nreturn i64(t)",
+    "loop over a tuple": "t = (u64(z), u64(4), u64(5))\ns: u64 = 0\nfor n in t:\n    s = s * 10 + n\nreturn i64(s) + i64(u64(4) in t)",
+    "new value for a tuple": "t = (u64(1), z)\nt = (u64(z), 3)\nreturn i64(t[0]) + i64(t[1])",
+    "tuple keeps its value": "a = x % 7\nt = (a, z)\na += 1\nreturn i64(t[0] * 10 + a)",
+    # :=
+    "walrus": "if (n := x % 10) > 4:\n    return i64(n)\nreturn i64(n) + 100",
+    "walrus in and": "if z > 3 and (n := x % 10) > 4:\n    return i64(n)\nreturn -1",
+    "walrus in while": "t: u64 = 0\nwhile (n := state.bump(1)) < 5:\n    t += n\nreturn i64(t * 1000 + n)",
+    "walrus evaluates once": "a = (b := state.bump(2)) + b\nreturn i64(a + b)",
+    "walrus changes a variable": "n: u64 = 5\na = n + (n := u64(z)) + n\nreturn i64(a * 10 + n)",
+    "walrus in a comprehension condition": "items = [n for n in state.numbers if n > 6]\nif (k := len(items)) > 2:\n    return i64(k)\n"
+                                           "return -i64(k)",
+    "walrus in a chain": "k: i64 = -1\nif i64(z) < 100 < y < (m := i64(state.bump(1))) + 1000:\n    k = 1\nreturn k",
+    "in computed choices": "return i64(state.count in (state.bump(1), state.bump(z), u64(7) // u64(z)))",
+    # with
+    "with": "with counted(state) as before:\n    state.count *= 2\n    state.small = 1\nreturn i64(before) * 10000 + i64(state.count)",
+    "with and return": "with counted(state, by=u64(z)):\n    if z > 5:\n        return i64(state.count)\n    state.count += 7\nreturn -1",
+    "with in a loop": "for i in range(4):\n    with counted(state, by=3) as before:\n        if before % 2 == 0:\n            continue\n"
+                      "        if i == 2:\n            break\n        state.count += 1\nreturn i64(state.count)",
+    "loop in with": "with counted(state, 10):\n    for i in range(5):\n        if i == u64(z):\n            break\n"
+                    "        state.count += 1\nreturn i64(state.count)",
+    "with that fails": "with unchanged(state):\n    state.count += u64(z) // 100\nreturn 1",
+    "two with": "with counted(state) as a, counted(state, 5) as b:\n    state.count += 1\nreturn i64(a * 1000 + b)",
+    "with leaves in order": "for i in range(3):\n    with counted(state) as a, doubled(state):\n        with counted(state, 7):\n"
+                            "            if i == 1:\n                break\n            if z == 7:\n                return i64(state.count)\n"
+                            "return i64(state.count)",
+    "with keeps names apart": "before: u64 = 3\nwith shadowed(state) as inner:\n    state.count += inner + before\nreturn i64(state.count) + i64(before)",
+    "return in both branches of with": "with counted(state):\n    if z > 5:\n        return 1\n    else:\n        return i64(state.count)",
+    # slices
+    "step slice": "n = state.numbers[::2]\nreturn i64(n[0]) * 1000 + i64(sum(n)) + i64(len(n))",
+    "reversed slice": "n = state.numbers[::-1]\nm = state.numbers[2:0:-1]\nstate.numbers = n\nreturn i64(len(m)) + i64(m[-1])",
+    "negative bounds": "state.numbers.append(1)\na = state.numbers[-2:]\nb = state.numbers[:-1]\nc = state.numbers[-9:2]\n"
+                       "return i64(sum(a)) * 1000 + i64(sum(b)) + i64(len(c)) + i64(len(state.numbers[-1:-3]))",
+    "signed bounds": "i = y % 5 - 2\na = state.numbers[i:]\nb = state.numbers[:i]\nc = state.numbers[i::2]\nd = state.numbers[:i:-1]\n"
+                     "return i64(len(a)) * 1000 + i64(len(b)) * 100 + i64(len(c)) * 10 + i64(len(d))",
+    "slices of a constant list": "a = TABLE[1::2]\nb = TABLE[::-1]\nreturn i64(a[1]) * 10 + i64(b[0]) + i64(len(b)) + i64(TABLE[-2:][0])",
+    "slice of structs": "p = deepcopy(state.pairs[1:])\np[0].b = 50\nreturn p[0].b * 100 + state.pairs[1].b",
+    "slice assignment": "state.numbers[1:2] = [u16(z), 5, 6]\nreturn i64(len(state.numbers))",
+    "slice assignment shrinks": "state.numbers[0:2] = [9]\nstate.numbers[5:9] = [4]\nreturn i64(state.numbers[-1])",
+    "slice assignment with any bounds": "i = u64(z) % 5\nj = y % 4\nstate.numbers[i:j] = [8]\nreturn i64(len(state.numbers))",
+    "slice assignment grows": "state.numbers[1:1] = [u16(n) for n in range(z % 3)]\nreturn i64(len(state.numbers))",
+    "slice assignment of itself": "state.numbers[1:] = state.numbers\nreturn i64(len(state.numbers))",
+    "slice of an exact list": "n: Annotated[list[u16], Exactly(4)] = [1, 2, 3, 4]\nn[1:3] = [u16(z), 9]\nreturn i64(sum(n)) * 10 + i64(n[2])",
+    "delete a slice": "del state.numbers[1:]\nstate.numbers.append(3)\ndel state.numbers[:u64(z) % 3]\nreturn i64(len(state.numbers))",
+    # star
+    "star": "first, *rest = state.numbers\nreturn i64(first) * 100 + i64(sum(rest)) + i64(len(rest))",
+    "star in the middle": "state.numbers = [u16(n) for n in range(z % 6)]\na, *b, c = state.numbers\nreturn i64(a) * 100 + i64(len(b)) * 10 + i64(c)",
+    "star first": "*a, b = TABLE\nreturn i64(len(a)) + i64(b)",
+    "star of a tuple": "a, *b = (u64(z), u64(5), u64(6))\nreturn i64(a + sum(b))",
+    "unpack a list": "state.numbers = [u16(n) for n in range(z % 6)]\na, b = state.numbers\nreturn i64(a) * 10 + i64(b)",
+    # key=
+    "sort by key": "state.pairs = [Pair(1, 5), Pair(z, 6), Pair(3, y % 10), Pair(4, 5)]\nstate.pairs.sort(key=lambda p: p.b)\nreturn i64(state.pairs[0].a)",
+    "sort by key in reverse": "state.pairs = [Pair(1, 5), Pair(z, 6), Pair(3, y % 10), Pair(4, 5)]\n"
+                              "state.pairs.sort(key=lambda p: p.b, reverse=True)\nreturn i64(state.pairs[0].a)",
+    "sorted by function": "p = sorted(deepcopy(state.pairs), key=largest_first)\nreturn i64(p[0].a) * 10 + i64(p[1].a)",
+    "sorted numbers by key": "n = sorted(state.numbers, key=lambda v: v % 5)\nreturn i64(n[0]) * 10000 + i64(n[1]) * 100 + i64(n[2])",
+    "max by key": "p = max(state.pairs, key=lambda p: p.b)\nq = min(state.pairs, key=lambda p: p.a)\nreturn i64(p.a) * 1000 + q.b",
+    "max by key is the item": "p = max(state.pairs, key=lambda p: p.a)\nreturn i64(p.a) * 10 + p.b",
+    "min by key of nothing": "state.pairs.clear()\nreturn min(state.pairs, key=lambda p: p.b).b",
+    "max by key with a default": "best = max((n for n in state.numbers if n < 9), key=lambda n: n % 5, default=1)\nreturn i64(best)",
+    # next, list, extend
+    "next": "n = next(n for n in state.numbers if n > 7)\nreturn i64(n)",
+    "next with a default": "return i64(next((n * 2 for n in state.numbers if n > 7), 5))",
+    "next or None": "p = next((p for p in state.pairs if p.a == 5), None)\nif p is None:\n    return -1\nreturn p.b",
+    "list of a range": "n = list(range(4))\nm = list(state.numbers)\nm.append(1)\nreturn i64(sum(n)) + i64(len(m)) * 100 + i64(len(state.numbers))",
+    "extend with a comprehension": "state.numbers.clear()\nstate.numbers.extend(u16(n) for n in range(z % 7))\n"
+                                   "state.signed += [i32(n) for n in range(2)]\nreturn i64(sum(state.numbers))",
+    # modules
+    "import a module": "return i64(math.isqrt(x)) % 1000",
 }
 ARGUMENTS = [(0, 0, 0), (1, -1, 1), (7, 5, 2), (300, -321, 5), (2**64 - 1, 2**63 - 1, 7), (12, -7, 9), (40, 99, 200), (5, 5, 255)]
 
@@ -290,5 +463,5 @@ def test_like_python(chain: LocalChain, path: Path, name: str) -> None:
             assert dict(program.State.at(state)) == plain(model.state)
             model.separate()
         results.add(found)
-    is_failing = name in ("list + too long", "min of nothing")
+    is_failing = name in ("list + too long", "min of nothing", "min by key of nothing")
     assert (results == {None}) == is_failing, results

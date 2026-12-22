@@ -197,7 +197,8 @@ def _expr(e: ir.Expr) -> str:
         case ir.ConstantList():
             return e.name
         case ir.Slice():
-            return f"{_expr(e.value)}[{_expr(e.start)}:{_expr(e.stop) if e.stop is not None else ''}]"
+            start, stop = (_expr(bound) if bound is not None else "" for bound in (e.start, e.stop))
+            return f"{_expr(e.value)}[{start}:{stop}{f':{e.step}' if e.step != 1 else ''}]"
         case ir.FromBytes():
             return f"{e.type}.from_bytes({_expr(e.data)}, {'big' if e.is_big else 'little'})"
         case ir.Compute():

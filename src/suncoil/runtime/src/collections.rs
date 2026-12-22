@@ -12,6 +12,47 @@ pub fn slice<T: Value, const N: usize>(items: &[T], start: u64, stop: u64) -> Li
     List::of(&items[start..stop])
 }
 
+/// A bound of a slice as an `i64`. Larger ones are behind the end anyway.
+#[inline(always)]
+pub fn bound<T: Value + PartialOrd + TryInto<i64>>(value: T) -> i64 {
+    let is_negative = value < T::ZERO;
+    value.try_into().unwrap_or(if is_negative { i64::MIN } else { i64::MAX })
+}
+
+/// The first index and the number of items of `items[start:stop:step]`.
+fn cut(length: usize, start: Option<i64>, stop: Option<i64>, step: i64) -> (i64, usize) {
+    let length = length as i64;
+    let (first, last) = if step > 0 { (0, length) } else { (-1, length - 1) };
+    let place = |bound: i64| if bound < 0 { bound.saturating_add(length) } else { bound }.clamp(first, last);
+    let start = start.map_or(if step > 0 { first } else { last }, place);
+    let stop = stop.map_or(if step > 0 { last } else { first }, place);
+    let distance = if step > 0 { stop - start } else { start - stop };
+    let step = step.unsigned_abs();
+    (start, if distance > 0 { (distance as u64 - 1) / step + 1 } else { 0 } as usize)
+}
+
+/// `items[start:stop:step]`, with negative bounds that count from the end.
+pub fn slice_by<T: Value, const N: usize>(items: &[T], start: Option<i64>, stop: Option<i64>, step: i64) -> List<T, N> {
+    let (start, count) = cut(items.len(), start, stop, step);
+    let mut part = List::ZERO;
+    let count = count.min(N); // the compiler made it large enough
+    for i in 0..count {
+        part.items[i] = items[(start + i as i64 * step) as usize];
+    }
+    part.length = count as u32;
+    part
+}
+
+/// The same with bounds and a length that the compiler knows.
+#[inline(always)]
+pub fn slice_exactly_by<T: Value, const N: usize>(items: &[T], start: i64, step: i64) -> [T; N] {
+    let mut part = [T::ZERO; N];
+    for (i, slot) in part.iter_mut().enumerate() {
+        *slot = items[(start + i as i64 * step) as usize];
+    }
+    part
+}
+
 /// The same where the compiler knows the bounds and the size of `items`.
 #[inline(always)]
 pub fn slice_exactly<T: Value, const N: usize>(items: &[T], start: u64) -> [T; N] {
@@ -109,6 +150,17 @@ fn sift<T: PartialOrd + Copy>(heap: &mut [T], mut parent: usize, is_descending: 
         }
         heap.swap(child, parent);
         parent = child;
+    }
+}
+
+/// `items.sort(key=...)`: `keys` has the key of each item. Items with equal
+/// keys keep their order.
+pub fn sort_by_keys<T: Copy, K: PartialOrd + Copy>(items: &mut [T], keys: &mut [K], is_descending: bool) {
+    for i in 1..items.len().min(keys.len()) {
+        let key = keys[i];
+        let place = keys[..i].partition_point(|other| if is_descending { *other >= key } else { *other <= key });
+        keys[place..=i].rotate_right(1);
+        items[place..=i].rotate_right(1);
     }
 }
 
@@ -225,6 +277,25 @@ impl<T: Value, const N: usize> List<T, N> {
         let index = index.within(end).min(end);
         self.as_mut_slice().copy_within(index..end, index + 1);
         self.items[index] = value;
+        Ok(())
+    }
+
+    /// `items[start:stop] = values`: the list grows or shrinks.
+    pub fn replace(&mut self, start: Option<i64>, stop: Option<i64>, values: &[T]) -> ProgramResult {
+        let old_length = self.length as usize;
+        let (start, count) = cut(old_length, start, stop, 1);
+        let (start, stop) = (start as usize, start as usize + count);
+        let end = start + values.len();
+        let length = old_length - count + values.len();
+        if length > N {
+            return Err(err(code::LIST_IS_FULL));
+        }
+        self.items.copy_within(stop..old_length, end);
+        self.items[start..end].copy_from_slice(values);
+        if length < old_length {
+            self.items[length..old_length].fill(T::ZERO);
+        }
+        self.length = length as u32;
         Ok(())
     }
 

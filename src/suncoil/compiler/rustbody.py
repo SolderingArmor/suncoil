@@ -149,8 +149,14 @@ class BodyWriter:
                 else:
                     value = self.simple(s.value, "value")
                 self.emit(f"{self.place(items, mutable=True)[0]}.extend({value}.as_slice()){at(s.span)};")
+            case ir.Replace():
+                self.replace(s)
             case ir.Clear():
                 self.emit(f"{self.place(self.settled(s.items), mutable=True)[0]}.clear();")
+            case ir.Sort(keys=ir.Local() as keys):
+                items = self.settled(s.items)
+                self.emit(f"rt::sort_by_keys({self.place(items, mutable=True)[0]}.as_mut_slice(), "
+                          f"l_{keys.name}.as_mut_slice(), {_bool(s.is_descending)});")
             case ir.Sort():
                 items = self.settled(s.items)
                 self.emit(f"rt::sort({self.place(items, mutable=True)[0]}.as_mut_slice(), {_bool(s.is_descending)});")
@@ -197,7 +203,8 @@ class BodyWriter:
             case ir.Return():
                 self.return_(s)
             case ir.ExprStmt():
-                self.emit(f"{self.bare(s.value)};")
+                unused = "" if isinstance(s.value, (ir.Call, ir.Pop)) else "let _ = "
+                self.emit(f"{unused}{self.bare(s.value)};")
             case ir.Emit():
                 start = f"rt::Buffer::<{8 + sum(v.type.size for v in s.values)}>::new()"
                 values = "".join(f".value({self.bare(v)})" for v in s.values)
@@ -524,10 +531,33 @@ class BodyWriter:
             return f"rt::FromEnd({-e.value})"
         return self.bare(e)
 
+    def replace(self, s: ir.Replace) -> None:
+        """Python computes the values, the list and then the bounds."""
+        if s.value is not None:
+            self.emit(f"let value = {self.bare(s.value)};")
+        items = self.settled(s.items)
+        value = "value.as_slice()" if s.value is not None else "&[]"
+        if isinstance(s.items.type, ArrayType):
+            assert isinstance(s.start, ir.IntConst) and isinstance(s.stop, ir.IntConst)
+            self.emit(f"{self.place(items, mutable=True)[0]}[{s.start.value}..{s.stop.value}].copy_from_slice({value});")
+            return
+        self.emit(f"let start = {self.bound(s.start)};")
+        self.emit(f"let stop = {self.bound(s.stop)};")
+        self.emit(f"{self.place(items, mutable=True)[0]}.replace(start, stop, {value}){at(s.span)};")
+
+    def bound(self, e: ir.Expr | None) -> str:
+        """A bound of a slice that may count from the end."""
+        if e is None:
+            return "None"
+        return f"Some({e.value})" if isinstance(e, ir.IntConst) and -2**63 <= e.value < 2**63 else f"Some(rt::bound({self.bare(e)}))"
+
     def slice(self, e: ir.Slice) -> str:
         item = rust_type(e.type.item)
         if isinstance(e.type, ArrayType):
             items = f"{postfix(self.place(e.value)[0])}.as_slice()"
+            assert isinstance(e.start, ir.IntConst)
+            if e.step != 1:
+                return f"rt::slice_exactly_by::<{item}, {e.type.count}>({items}, {e.start.value}, {e.step})"
             return f"rt::slice_exactly::<{item}, {e.type.count}>({items}, {self.bare(e.start)})"
         # Python's order is: list, start, stop. A stored list is borrowed at the
         # end, because the bounds may read or change its account.
@@ -537,6 +567,9 @@ class BodyWriter:
         else:
             lines.append(f"let items = {self.bare(e.value)};")
             items = "items"
+        if not e.is_plain or e.start is None:
+            lines += [f"let start = {self.bound(e.start)};", f"let stop = {self.bound(e.stop)};"]
+            return f"{{ {' '.join(lines)} rt::slice_by::<{item}, {e.type.max}>({items}.as_slice(), start, stop, {e.step}) }}"
         lines.append(f"let start = {self.bare(e.start)};")
         lines.append(f"let stop = {self.bare(e.stop) if e.stop is not None else 'u64::MAX'};")
         return f"{{ {' '.join(lines)} rt::slice::<{item}, {e.type.max}>({items}.as_slice(), start, stop) }}"
@@ -613,6 +646,8 @@ class BodyWriter:
                 return self.expr(e.value)
             case ir.Compute():
                 return self.compute(e)
+            case ir.Zero():
+                return f"<{rust_type(e.type)} as rt::Value>::ZERO"
             case ir.NotEmpty():
                 return f"rt::not_empty({self.bare(e.value)}){at(e.span)}"
             case ir.ViewCall():
@@ -799,13 +834,15 @@ class BodyWriter:
 
 
 def function_name(f: ir.Function) -> str:
-    if f.self_ is not None and f.self_.account is not None:
-        # The count tells where the class ends: `A.b_c` and `A_b.c` differ.
-        owner = f.self_.account.name
-        return f"m{owner.count('_') or ''}_{owner}_{f.name}"
-    if f.owner is not None:
-        return f"m{f.owner.count('_') or ''}_{f.owner}_{f.name}"
-    return f"f_{f.name}"
+    """The name in Rust. No two functions have the same."""
+    if f.outer:
+        return f"n{f.number}_{f.name}"
+    version = f"v{f.number}" if f.number else ""  # of a function with `*args`
+    owner = f.self_.account.name if f.self_ is not None and f.self_.account is not None else f.owner
+    if owner is None:
+        return f"{version}f_{f.name}"
+    # The count tells where the class ends: `A.b_c` and `A_b.c` differ.
+    return f"{version}m{owner.count('_') or ''}_{owner}_{f.name}"
 
 
 def list_name(name: str) -> str:

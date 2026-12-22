@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import ast
 import builtins
+import math
 import random
 from collections.abc import Callable, Iterable
+from contextlib import contextmanager
 from copy import deepcopy
 from enum import Enum, auto
 from typing import Any
@@ -70,6 +72,10 @@ class State:
     def bump(self, by: u8) -> u64:
         self.count += u64(by)
         return self.count
+
+    def raised(self, *by: u64) -> u64:
+        self.count += sum(by)
+        return self.count + u64(len(by))
 
     def first(self) -> Pair:
         return self.pairs[0]
@@ -666,11 +672,12 @@ class Model:
 
     def __init__(self, source: str) -> None:
         tree = ast.fix_missing_locations(_Translate().visit(ast.parse(source)))
-        tree.body = [node for node in tree.body if not isinstance(node, ast.ImportFrom)]
+        tree.body = [node for node in tree.body if not isinstance(node, (ast.Import, ast.ImportFrom))]
         self.names: dict[str, Any] = {
             **INTEGERS, "fit": fit, "like": _like, "deepcopy": deepcopy, "struct": _struct, "account": _struct, "instruction": lambda function: function,
             "mul_div": _mul_div, "mul_div_up": _mul_div_up, "len": lambda value: INTEGERS["u64"](builtins.len(value)),
-            "range": _numbers, "Enum": Enum, "auto": auto,
+            "range": _numbers, "Enum": Enum, "auto": auto, "math": math, "Callable": Callable, "contextmanager": contextmanager,
+            "list": lambda items: [*items],
             "enumerate": lambda items, start=0: (
                 (INTEGERS["u64"](i), item) for i, item in builtins.enumerate(items, start)),
         }
@@ -684,7 +691,7 @@ class Model:
         try:
             result = self.names[name](self.state, INTEGERS["u64"](x), INTEGERS["i64"](y), INTEGERS["u8"](z))
             return int(fit(INTEGERS["i64"], result))
-        except (Stopped, IndexError, ZeroDivisionError, OverflowError, ValueError, self.names.get("TooLarge", ValueError)):
+        except (Stopped, StopIteration, IndexError, ZeroDivisionError, OverflowError, ValueError, self.names.get("TooLarge", ValueError)):
             self.state = self.restore(before)
             return None
 

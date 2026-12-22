@@ -26,6 +26,7 @@ from .body import BodyChecker, Change, PlacePath, describe, is_docstring, sugges
 from .classes import (
     class_method, inherited, is_constant, is_inherited, makes_objects, member_name, with_full_names,
 )
+from .closures import LocalFunction, without_star
 from .diagnostics import CompileError, Diagnostic, Diagnostics, Span
 from .idioms import placed
 from .names import DECORATORS, STANDARD_NAMES, SUNCOIL_NAMES
@@ -117,6 +118,12 @@ class FunctionInfo:
     uses_state: bool = False  # its account must exist on the chain already
     is_property: bool = False
     is_static: bool = False  # a method without `self`
+    keyword_only: frozenset[str] = frozenset()
+    source: tuple[ast.FunctionDef, ir.AccountDef | StructType | EnumType | None] | None = None  # what ``signature`` got
+    variadic: str = ""  # the name of `*args`; then only its versions are functions of the program
+    versions: dict[int, FunctionInfo] = field(default_factory=dict)  # by the room of `*args`
+    captured: tuple[str, ...] = ()  # what a nested function uses from around it
+    functions: dict[str, LocalFunction] = field(default_factory=dict)  # nested functions that it can call
 
 
 @dataclass
@@ -164,6 +171,9 @@ class Frontend:
         self.instruction_calls: list[tuple[ir.InstructionCalls, ast.Call]] = []
         self.errors: dict[str, ir.ErrorDef] = {}
         self.native: dict[str, str] = {}
+        self.context_managers: dict[str, ast.FunctionDef] = {}
+        self.local_functions: list[FunctionInfo] = []  # those inside of others
+        self.nested_count = 0
         self.own_class = ""  # what `Self` means in a signature
 
     # ---- the whole program ----
@@ -211,9 +221,12 @@ class Frontend:
         for module in self.modules.values():
             for fn in module.functions:
                 with self.inside(module):
-                    if self.function_kind(fn) == "instruction":
+                    kind = self.function_kind(fn)
+                    if kind == "instruction":
                         self.instruction_names.add(fn.name)
                         instructions.append((fn, module))
+                    elif kind == "context manager":
+                        self.context_managers[fn.name] = fn
                     else:
                         self.functions[fn.name] = self.signature(fn, None)
         for acct, method, module in methods:
@@ -223,14 +236,15 @@ class Frontend:
                 self.struct_methods[acct.name, method.name] = info
             else:
                 self.methods[acct.name, method.name] = info
-                acct.methods.append(info.function)
+                if not info.variadic:
+                    acct.methods.append(info.function)
         for owner, method, module in self.pending_methods:
             with self.inside(module):
                 self.struct_methods[owner, method.name] = self.signature(method, self.structs.get(owner) or self.enums[owner])
         for owner, name in self.defaults:
             self.default_value(owner, name)
         for info in [*self.functions.values(), *self.methods.values(), *self.struct_methods.values()]:
-            self.check_function(info)
+            self.check_all(info)
 
         checked: list[ir.Instruction] = []
         for fn, module in instructions:
@@ -251,7 +265,9 @@ class Frontend:
             enums=list(self.enums.values()),
             structs=list(self.structs.values()),
             events=list(self.events.values()),
-            functions=[info.function for info in [*self.functions.values(), *self.struct_methods.values()]],
+            functions=[version.function for info in
+                       [*self.functions.values(), *self.struct_methods.values(), *self.local_functions]
+                       for version in (info.versions.values() if info.variadic else [info])],
             tuples=list(self.tuples.values()),
             sources=self.sources,
             native=self.native,
@@ -299,17 +315,25 @@ class Frontend:
             col = (e.offset or 1) - 1
             self.diag.error("SC0100", f"invalid Python syntax: {e.msg}", Span(line, col, line, col + 1, file))
             return
+        tree = with_plain_names(tree, self.module_names(tree))
         for node in ast.walk(tree):
             node.suncoil_file = file  # type: ignore[attr-defined]  # read by Span.of
         if not self.check_tree(tree):
             return
         module = Module(file)
+        qualified = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name) and "." in node.id}
+        module.imports = {name: name.rpartition(".")[2] for name in qualified}
         with self.inside(module):
             for i, stmt in enumerate(tree.body):
                 if not (i == 0 and is_docstring(stmt)):
                     self.top_level(stmt, module)
             self.definitions(module)
         self.modules[file] = module
+
+    def module_names(self, tree: ast.Module) -> dict[str, str]:
+        """What ``import math`` and ``import suncoil as sc`` define."""
+        aliases = [alias for stmt in tree.body if isinstance(stmt, ast.Import) for alias in stmt.names]
+        return {alias.asname or alias.name: alias.name for alias in aliases if alias.name in STANDARD_NAMES}
 
     def check_tree(self, tree: ast.Module) -> bool:
         """Rejects code that no later step can work with."""
@@ -330,11 +354,11 @@ class Frontend:
         if isinstance(stmt, ast.ImportFrom):
             self.import_from(stmt)
         elif isinstance(stmt, ast.Import):
-            hints = {"math": "from math import isqrt", "copy": "from copy import deepcopy", "enum": "from enum import Enum",
-                     "typing": "from typing import Annotated"}
-            example = hints.get(stmt.names[0].name, "from suncoil import account, instruction, u64")
-            self.diag.error("SC0202", "use `from suncoil import ...`" if stmt.names[0].name not in hints
-                            else f"use `{example}`", stmt, hint=f"for example: {example}")
+            for alias in stmt.names:
+                if alias.name not in STANDARD_NAMES:
+                    self.diag.error("SC0202", f"cannot import `{alias.name}`", alias,
+                                    hint=f"programs can import {', '.join(sorted(STANDARD_NAMES))}, and with "
+                                         "`from file import name` their own files")
         elif isinstance(stmt, ast.ClassDef):
             module.classes.append(stmt)
         elif isinstance(stmt, ast.FunctionDef):
@@ -552,6 +576,8 @@ class Frontend:
         name = self.resolve(decorator.func if isinstance(decorator, ast.Call) else decorator)
         if len(fn.decorator_list) == 1 and name == "instruction":
             return "instruction"
+        if len(fn.decorator_list) == 1 and name == "contextmanager":
+            return "context manager"
         if len(fn.decorator_list) == 1 and name == "rust" and isinstance(decorator, ast.Call):
             return "function"
         self.decorator_error(fn)
@@ -688,7 +714,7 @@ class Frontend:
                 seen.add(name)
                 module = self.module_of(stmt)
                 with self.inside(module):
-                    t = self.value_type(stmt.annotation)
+                    t = self.stored_type(self.value_type(stmt.annotation), stmt.annotation)
                 if t is not None:
                     fields.append((name, t, stmt))
                     if stmt.value is not None:
@@ -889,6 +915,8 @@ class Frontend:
                 return OptionType(item) if item is not None else None
         if isinstance(node, ast.Subscript) and self.resolve(node.value) == "Annotated":
             return self.annotated_type(node)
+        if isinstance(node, ast.Subscript) and self.is_tuple(node):
+            return self.tuple_of(node)
         if self.resolve(node) == "Self" and self.own_class:
             return self.value_type(placed(ast.Name(self.own_class, ast.Load()), node))
         if isinstance(node, ast.Name):
@@ -927,6 +955,14 @@ class Frontend:
         self.diag.error("SC0301", f"`{ast.unparse(node)}` is not a supported value type", node,
                         hint="supported: u8…u128, i8…i128, bool, Address, Enum and @struct classes, `T | None`, "
                              "and str, bytes and list with a size, e.g. `Annotated[str, Max(32)]`")
+        return None
+
+    def stored_type(self, t: ValueType | None, node: ast.expr | ast.arg) -> ValueType | None:
+        """``t``, or None with an error if clients could not name its parts."""
+        if t is None or not _has_tuple(t):
+            return t
+        self.diag.error("SC0301", "a tuple cannot be stored, or passed to an instruction", node,
+                        hint="define a @struct class, so that clients see the names of the values")
         return None
 
     def is_account_type(self, node: ast.expr) -> bool:
@@ -1004,8 +1040,16 @@ class Frontend:
         accounts come from instructions, with ``Init``."""
         return is_inherited(fn) and self.method_kind(fn) == "classmethod" and makes_objects(fn)
 
-    def signature(self, fn: ast.FunctionDef, owner: ir.AccountDef | StructType | EnumType | None) -> FunctionInfo:
-        """A helper function or method; its body is checked later."""
+    def signature(
+        self, fn: ast.FunctionDef, owner: ir.AccountDef | StructType | EnumType | None, room: int | None = None,
+        outer: str = "",
+    ) -> FunctionInfo:
+        """A helper function or method; its body is checked later. ``room``:
+        how many values its ``*args`` can have, in one of its versions.
+        ``outer``: the function around it."""
+        source, vararg = (fn, owner), fn.args.vararg
+        if vararg is not None:
+            fn = without_star(fn)
         self_: ir.AccountParam | None = None
         kind = self.method_kind(fn) if owner is not None else "function"
         is_static = kind in ("staticmethod", "classmethod")
@@ -1036,21 +1080,60 @@ class Frontend:
             params.append(ir.DataParam("self", owner, Span.of(fn)))
         elif isinstance(owner, ir.AccountDef) and not is_static:
             self_ = ir.AccountParam("self", ir.AccountKind.PROGRAM_ACCOUNT, owner, Span.of(fn), is_self=True)
+        keyword_only = frozenset(arg.arg for arg in fn.args.kwonlyargs)
+        if vararg is not None and room is not None:
+            t = self.value_type(vararg.annotation) if vararg.annotation is not None else None
+            if vararg.annotation is None:
+                self.diag.error("SC0301", f"parameter `{vararg.arg}` needs a type annotation", vararg)
+            rest = [ir.DataParam(vararg.arg, ListType(t, room), Span.of(vararg), is_fixed=True)] if t is not None else []
         for arg in arguments:
+            if vararg is not None and room is not None and arg.arg in keyword_only:
+                params, rest = [*params, *rest], []
             p = self.param(arg)
             if isinstance(p, ir.RestParam) or (isinstance(p, ir.AccountParam) and p.init):
                 self.diag.error("SC0405", "only instructions can take new accounts or a list of accounts", arg)
             elif p is not None:
                 params.append(p)
+        if vararg is not None and room is not None:
+            params += rest
         returns = self.function_return_type(fn)
         function = ir.Function(fn.name, params, returns, [], Span.of(fn), self_,
                                owner=owner.name if owner is not None and self_ is None else None)
+        function.number = room or 0
+        if outer:
+            self.nested_count += 1
+            function.outer, function.number = outer, self.nested_count
         self.parameter_defaults(function, fn)
         info = FunctionInfo(function, fn, self.module, is_property=kind == "property", is_static=is_static)
+        info.keyword_only, info.source = keyword_only, source
+        info.variadic = vararg.arg if vararg is not None else ""
         if owner is None and fn.decorator_list:
             self.native_function(info, fn.decorator_list[0])
         self.own_class = ""
         return info
+
+    def version(self, info: FunctionInfo, room: int) -> FunctionInfo:
+        """The function with ``*args`` for up to ``room`` of them."""
+        room = max(room, 1)
+        if room not in info.versions:
+            assert info.source is not None
+            fn, owner = info.source
+            with self.inside(info.module):
+                new = self.signature(fn, owner, room, info.function.outer)
+            new.captured, new.functions = info.captured, info.functions
+            new.function.params += [p for p in info.function.params if p.name in info.captured]
+            info.versions[room] = new
+            if isinstance(owner, ir.AccountDef) and not info.is_static:
+                owner.methods.append(new.function)
+        return info.versions[room]
+
+    def check_all(self, info: FunctionInfo) -> None:
+        """Check a function, or its versions, also if nobody calls it."""
+        if not info.variadic:
+            self.check_function(info)
+            return
+        for version in list(info.versions.values()) or [self.version(info, 1)]:
+            self.check_function(version)
 
     def native_function(self, info: FunctionInfo, decorator: ast.expr) -> None:
         """``@rust("file.rs")``: the function of the same name in a Rust file."""
@@ -1082,7 +1165,8 @@ class Frontend:
             values = [p for p in function.params if isinstance(p, ir.DataParam)]
             if function.self_ is not None:
                 accounts.append(function.self_)
-            checker = BodyChecker(self, accounts, values, returns=function.returns)
+            checker = BodyChecker(self, accounts, values, returns=function.returns, title=function.title)
+            checker.know_functions(info.functions)
             checker.broken = _missing_parameters(info.node, [*accounts, *values])
             checker.has_broken_return_type = function.returns is None and not _returns_nothing(info.node)
             function.body = checker.whole_body(info.node)
@@ -1109,11 +1193,14 @@ class Frontend:
         info.state = "done"
 
     def parameter_defaults(self, function: ir.Function, fn: ast.FunctionDef) -> None:
-        with_default = fn.args.args[len(fn.args.args) - len(fn.args.defaults):]
-        for arg, node in zip(with_default, fn.args.defaults):
+        positional = [*fn.args.posonlyargs, *fn.args.args]
+        with_default = positional[len(positional) - len(fn.args.defaults):]
+        pairs = [*zip(with_default, fn.args.defaults)]
+        pairs += [(arg, node) for arg, node in zip(fn.args.kwonlyargs, fn.args.kw_defaults) if node is not None]
+        for arg, node in pairs:
             param = next((p for p in function.params if p.name == arg.arg), None)
             if isinstance(param, ir.DataParam):
-                self.defaults[function.title, arg.arg] = Default(node, param.type, self.module)
+                self.defaults[function.key, arg.arg] = Default(node, param.type, self.module)
             elif param is not None:
                 self.diag.error("SC0405", "an account cannot have a default value", node)
 
@@ -1137,13 +1224,24 @@ class Frontend:
     def function_return_type(self, fn: ast.FunctionDef) -> ValueType | None:
         """Functions can also return ``tuple[A, B]``."""
         node = fn.returns
-        if not (isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id == "tuple"
-                and isinstance(node.slice, ast.Tuple) and len(node.slice.elts) > 1):
-            return self.return_type(fn)
-        items = [self.value_type(item) for item in node.slice.elts]
-        types = tuple(t for t in items if t is not None)
-        if len(types) != len(items):
+        return self.value_type(node) if node is not None and self.is_tuple(node) else self.return_type(fn)
+
+    @staticmethod
+    def is_tuple(node: ast.expr) -> bool:
+        return isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id == "tuple"
+
+    def tuple_of(self, node: ast.Subscript) -> ValueType | None:
+        """The type ``tuple[A, B]``"""
+        parts = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
+        if any(isinstance(part, ast.Constant) and part.value is Ellipsis for part in parts):
+            self.diag.error("SC0301", "the size of a tuple must be known", node,
+                            hint="write the type of each value, or use a list: `Annotated[list[u64], Max(10)]`")
             return None
+        items = [self.value_type(part) for part in parts]
+        types = tuple(t for t in items if t is not None)
+        return self.tuple_type(types) if len(types) == len(items) else None
+
+    def tuple_type(self, types: tuple[ValueType, ...]) -> TupleType:
         if types not in self.tuples:
             number = len(self.tuples) + 1
             while f"Tuple_{number}" in self.structs or any(f"Tuple_{number}" in m.names for m in self.modules.values()):
@@ -1162,18 +1260,19 @@ class Frontend:
             self.diag.error("SC0301", "an instruction cannot return a tuple", fn.returns,
                             hint="define a @struct class, so that clients see the names of the values")
             return None
-        return self.value_type(fn.returns)
+        return self.stored_type(self.value_type(fn.returns), fn.returns)
 
     def plain_arguments(self, fn: ast.FunctionDef, has_defaults: bool = False) -> list[ast.arg]:
+        """Its parameters. ``has_defaults``: it is no instruction."""
         a = fn.args
-        extra = [*a.posonlyargs, *a.kwonlyargs, *([a.vararg] if a.vararg else []), *([a.kwarg] if a.kwarg else [])]
+        extra = [*([a.vararg] if a.vararg else []), *([a.kwarg] if a.kwarg else [])]
         for arg in extra:
             self.diag.error("SC0405", "only plain parameters are supported", arg,
                             hint="write each parameter with its type; for many values, take a list")
-        for d in a.defaults if not has_defaults else []:
+        for d in [*a.defaults, *(d for d in a.kw_defaults if d is not None)] if not has_defaults else []:
             self.diag.error("SC0405", "parameters of an instruction cannot have default values", d,
                             hint="clients always send all arguments; take `T | None` for one that may be missing")
-        return a.args
+        return [*a.posonlyargs, *a.args, *a.kwonlyargs]
 
     # ---- instructions ----
 
@@ -1186,7 +1285,8 @@ class Frontend:
             if isinstance(p, ir.AccountParam):
                 accounts.append(p)
             elif isinstance(p, ir.DataParam):
-                args.append(p)
+                if self.stored_type(p.type, arg) is not None:
+                    args.append(p)
             elif isinstance(p, ir.RestParam):
                 if rest is not None:
                     self.diag.error("SC0405", "an instruction can take only one list of accounts", arg)
@@ -1200,7 +1300,7 @@ class Frontend:
             self.diag.error("SC0404", f"the value `{fn.name}` returns can need {returns.size} bytes; "
                                       f"at most {MAX_RETURN_SIZE} are supported", fn.returns or fn,
                             hint="use an @event or an account for more data")
-        checker = BodyChecker(self, accounts, args, returns=returns, rest=rest, is_instruction=True)
+        checker = BodyChecker(self, accounts, args, returns=returns, rest=rest, is_instruction=True, title=fn.name)
         checker.broken = _missing_parameters(fn, [*accounts, *args, *([rest] if rest is not None else [])])
         checker.has_broken_return_type = returns is None and not _returns_nothing(fn)
         body = checker.whole_body(fn)
@@ -1401,7 +1501,8 @@ def _missing_parameters(
     node: ast.FunctionDef, found: Sequence[ir.AccountParam | ir.DataParam | ir.RestParam],
 ) -> set[str]:
     """Parameters whose declaration has an error."""
-    names = {arg.arg for arg in node.args.args} - {"self"}
+    a = node.args
+    names = {arg.arg for arg in [*a.posonlyargs, *a.args, *a.kwonlyargs]} - {"self"}
     return names - {parameter.name for parameter in found}
 
 
@@ -1409,6 +1510,34 @@ def _without_mut(frontend: Frontend, node: ast.expr) -> ast.expr:
     if isinstance(node, ast.Subscript) and frontend.resolve(node.value) == "Mut":
         return node.slice
     return node
+
+
+def _has_tuple(t: ValueType) -> bool:
+    if isinstance(t, (ListType, ArrayType, OptionType)):
+        return _has_tuple(t.item)
+    return isinstance(t, TupleType) or (isinstance(t, StructType) and any(_has_tuple(f) for _, f in t.fields))
+
+
+class _PlainNames(ast.NodeTransformer):
+    """``math.isqrt`` as one name, which ``Module.imports`` knows."""
+
+    def __init__(self, modules: dict[str, str]) -> None:
+        self.modules = modules
+
+    def visit_Attribute(self, node: ast.Attribute) -> ast.expr:
+        written = ast.unparse(node.value) if isinstance(node.value, (ast.Name, ast.Attribute)) else ""
+        known = STANDARD_NAMES.get(self.modules.get(written, ""), frozenset())
+        if node.attr in known:
+            return ast.copy_location(ast.Name(f"{written}.{node.attr}", node.ctx), node)
+        self.generic_visit(node)
+        return node
+
+
+def with_plain_names(tree: ast.Module, modules: dict[str, str]) -> ast.Module:
+    """The program as if it had imported each name of ``modules``."""
+    if modules:
+        _PlainNames(modules).visit(tree)
+    return tree
 
 
 def _contains(t: ValueType, wanted: StructType) -> bool:

@@ -8,10 +8,11 @@ import difflib
 import hashlib
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
 from .. import base58
 from . import ir
+from .closures import Closures, LocalFunction, ReturnValue
 from .diagnostics import Span
 from .idioms import Idioms, Step, placed
 from .names import ACCOUNT_INFO, ACTIONS, ADDRESSES, FULL_WIDTH, FUNCTIONS, HASHES, SUNCOIL_NAMES, WRAPPING, Action
@@ -28,6 +29,7 @@ MAX_CONSTANT_BITS = 1024
 """Constants may be larger than any type while they are calculated, but not without end."""
 MAX_BUFFER = 2048
 """Encoded data for calls, events and hashes is built on the stack."""
+MAX_STEP = 2**31
 MAX_FORMATTED = 256
 """The size of a line in the runtime's `log` module, where f-strings are put together."""
 
@@ -142,24 +144,21 @@ _LIST_METHODS: dict[str, list[str]] = {
 
 _INSTEAD = {
     ast.Try: "a failure undoes the whole transaction, so nothing can be caught; check first, with `if`",
-    ast.With: "there is nothing to clean up after a transaction",
-    ast.FunctionDef: "define functions at module level",
+    ast.Nonlocal: "a nested function sees the variables around it, but cannot give them new values; return the value",
+    ast.Global: "a program has no variables between instructions; keep data in accounts",
     ast.Import: "import at the top of the file",
     ast.ImportFrom: "import at the top of the file",
 }
 
 
 _NO_VALUE: dict[type[ast.expr], str] = {
-    ast.Tuple: "functions can return tuples, and `a, b = ...` takes them apart; for anything else, "
-               "define a @struct class",
     ast.ListComp: "annotate the variable, e.g. `items: Annotated[list[u64], Max(10)] = [...]`",
     ast.GeneratorExp: "this only works inside of sum, min, max, any, all and sorted",
     ast.Dict: "use a list of a @struct class with a key, or one account for each key, with `seeds()`",
     ast.DictComp: "use a list of a @struct class with a key, or one account for each key, with `seeds()`",
     ast.Set: "use a list, and `if item not in items` before `append`",
     ast.SetComp: "use a list, and `if item not in items` before `append`",
-    ast.Lambda: "write a function",
-    ast.NamedExpr: "assign the variable in a statement before",
+    ast.Lambda: "assign it to a variable of a function, or use it as `key=...`; or write a function",
     ast.Starred: "write the items one by one",
 }
 """What to write instead of an expression."""
@@ -225,9 +224,15 @@ def shown_size(t: ValueType) -> int:
     return len("False")
 
 
+def _never_fails(node: ast.expr) -> bool:
+    """True for constants, names and attributes."""
+    allowed = (ast.Constant, ast.Name, ast.Attribute, ast.UnaryOp, ast.USub, ast.expr_context)
+    return all(isinstance(n, allowed) for n in ast.walk(node))
+
+
 def _is_pure(node: ast.expr) -> bool:
     """True if evaluating ``node`` twice is the same as evaluating it once."""
-    return not any(isinstance(n, ast.Call) for n in ast.walk(node))
+    return not any(isinstance(n, (ast.Call, ast.NamedExpr)) for n in ast.walk(node))
 
 
 def byte_items(node: ast.expr) -> ast.List | None:
@@ -240,7 +245,9 @@ def byte_items(node: ast.expr) -> ast.List | None:
 
 MAX_ZEROS = 1024  # of `bytes(n)`
 
-_BUILTINS = ("print", "len", "min", "max", "abs", "sum", "any", "all", "sorted", "pow", "divmod", "str", "bool", "bytes")
+_BUILTINS = (
+    "print", "len", "min", "max", "abs", "sum", "any", "all", "sorted", "pow", "divmod", "str", "bool", "bytes", "list", "next",
+)
 """Functions of Python that programs can call, besides those in loops."""
 _BUILTIN_PARAMS = {"pow": ["base", "exp"], "str": ["value"], "bool": ["value"]}
 _CONTENT_METHODS: dict[str, list[str]] = {
@@ -252,8 +259,7 @@ _INSTEAD_OF_CALL = {
     "float": "use integers, e.g. amounts in the smallest unit",
     "round": "use integers, e.g. amounts in the smallest unit",
     "isinstance": "the type of every value is known; use an Enum or `is None` to tell cases apart",
-    "list": "`items[:]` copies a list, and `[f(x) for x in items]` makes a new one",
-    "tuple": "use a list with `Exactly(...)`",
+    "tuple": "write the values in parentheses, or use a list",
     "dict": "use a list of a @struct class with a key, or one account for each key, with `seeds()`",
     "set": "use a list, and `if item not in items` before `append`",
     "map": "use a comprehension: `[f(x) for x in items]`",
@@ -263,7 +269,6 @@ _INSTEAD_OF_CALL = {
     "range": "range works in `for i in range(...)`",
     "reversed": "reversed works in `for item in reversed(...)`; `items.reverse()` turns a list around",
     "divmod": "write `quotient, rest = divmod(a, b)`",
-    "next": "use a `for` loop with `break`",
     "iter": "use a `for` loop",
     "input": "take the value as an argument of the instruction",
     "open": "programs have no files; keep data in accounts",
@@ -276,6 +281,7 @@ _INSTEAD_OF_CALL = {
 }
 """What to write instead of functions and methods of Python."""
 
+CheckedType = TypeVar("CheckedType")
 PlacePath = ir.PlacePath
 Link = tuple[PlacePath, PlacePath]
 """Two places, at least one in an account, that are the same object in Python."""
@@ -336,6 +342,7 @@ class Variable:
     has_shared_parts: bool = False  # True: an item or field of it is such a copy
     changes: list[ast.expr] = field(default_factory=list)  # where its value is changed in place
     transaction: ir.AccountParam | None = None  # set: it is an instruction of the transaction, by its index
+    function: LocalFunction | None = None  # set: it is a function, not a value
     origins: list[Origin] = field(default_factory=list)
 
 
@@ -437,6 +444,7 @@ class BodyChecker:
         returns: ValueType | None = None,
         rest: ir.RestParam | None = None,
         is_instruction: bool = False,
+        title: str = "",
     ) -> None:
         self.fe = fe
         self.diag = fe.diag
@@ -445,6 +453,8 @@ class BodyChecker:
         self.returns = returns
         self.rest = rest
         self.is_instruction = is_instruction
+        self.title = title
+        self.placeholder = BOOL  # the type of variables that have no value
         self.has_broken_return_type = False
         self.scopes: list[dict[str, Variable]] = []
         self.loop_depth = 0
@@ -472,14 +482,22 @@ class BodyChecker:
         self.copy_reads: list[tuple[str, PlacePath, ast.expr]] = []  # reads of variables that are copies
         self.bases: set[ast.expr] = set()  # `a` in `a.b` and `a[i]`: only a part of it is read
         self.idioms = Idioms(self)
+        self.closures = Closures(self)
+        self.declared: list[ir.Let] = []  # variables of `:=` in this statement
+        self.on_true: list[str] = []  # those that exist only where the condition is true
         self.last_scope: dict[str, Variable] = {}  # of the block that was checked last
         self.other_branch: dict[str, Variable] = {}  # variables of the `if` branch, while `else` is checked
         self.gone: dict[str, str] = {}  # variables whose block has ended, and why they do not exist after it
+        self.copied: set[ast.expr] = set()  # what `deepcopy` copies
         self.iterated: list[PlacePath] = []  # lists that loops around this statement go over
 
     @property
     def calls_programs(self) -> bool:
         return bool(self.program_calls)
+
+    def know_functions(self, functions: dict[str, LocalFunction]) -> None:
+        """Functions around this one that it can call."""
+        self.scopes.append({name: Variable(self.placeholder, function=f) for name, f in functions.items()})
 
     def whole_body(self, fn: ast.FunctionDef) -> list[ir.Stmt]:
         body = self.block(fn.body, docstring_ok=True)
@@ -498,9 +516,13 @@ class BodyChecker:
             if docstring_ok and i == 0 and is_docstring(s):
                 continue
             for simpler in self.idioms.statements(s):
+                outer, self.declared = self.declared, []
                 r = self.stmt(simpler)
+                out += self.declared
+                self.declared = outer
                 if r is not None:
                     out.append(r)
+        self.closures.check_unused(self.scopes[-1])
         self.last_scope = self.scopes.pop()
         self.gone |= {name: "may not exist here, because not every path assigns it" for name in self.last_scope}
         self.accounts = accounts
@@ -512,6 +534,12 @@ class BodyChecker:
         match s:
             case Step():
                 return s.run()
+            case ReturnValue() if s.value is not None:
+                target = placed(ast.Name(s.name, ast.Store()), s)
+                return self.first_or_new_value(target, s.value, self.returns, span)
+            case ast.FunctionDef():
+                self.closures.define(s)
+                return None
             case ast.Pass():
                 return None
             case ast.Return():
@@ -539,8 +567,14 @@ class BodyChecker:
                 if len(s.targets) != 1 or not isinstance(s.targets[0], (ast.Name, ast.Attribute, ast.Subscript)):
                     self.diag.error("SC0101", "only single assignments like `x = ...` are supported", s)
                     return None
+                if isinstance(s.value, ast.Lambda) and isinstance(s.targets[0], ast.Name):
+                    self.define_lambda(s.targets[0], s.value, None)
+                    return None
                 return self.first_or_new_value(s.targets[0], s.value, None, span)
             case ast.AnnAssign():
+                if isinstance(s.value, ast.Lambda) and isinstance(s.target, ast.Name):
+                    self.define_lambda(s.target, s.value, s.annotation)
+                    return None
                 if not isinstance(s.target, ast.Name) or s.value is None:
                     self.diag.error("SC0101", "annotated assignments need a variable and a value, e.g. `x: u64 = 0`", s)
                     return None
@@ -556,6 +590,18 @@ class BodyChecker:
         hint = _INSTEAD.get(type(s), "not supported in Suncoil programs")
         self.diag.error("SC0102", f"{describe(s)} is not supported", s, hint=hint)
         return None
+
+    def define_lambda(self, target: ast.Name, node: ast.Lambda, annotation: ast.expr | None) -> None:
+        """``double = lambda x: x * 2``"""
+        existing = self.lookup(target.id)
+        if existing is not None and existing.function is not None:
+            self.diag.error("SC0410", f"`{target.id}` is a function and cannot get a new value", target, hint="use another name")
+            return
+        function = self.closures.define_lambda(node, annotation)
+        if function is None or not self.check_new_name(target.id, target):
+            self.broken.add(target.id)
+            return
+        self.scopes[-1][target.id] = Variable(self.placeholder, function=function)
 
     def return_(self, s: ast.Return) -> ir.Stmt | None:
         if self.has_broken_return_type and s.value is not None:
@@ -578,10 +624,11 @@ class BodyChecker:
         return ir.Return(value, Span.of(s))
 
     def if_(self, s: ast.If) -> ir.Stmt | None:
-        cond = self.condition(s.test)
+        cond = self.deciding_condition(s.test)
         before = self.flow
         then = self.block(s.body)
         after_then, then_scope = self.flow, self.last_scope
+        self.forget_conditional()
         self.flow = before
         outer_branch, self.other_branch = self.other_branch, {**self.other_branch, **then_scope}
         else_ = self.block(s.orelse)
@@ -605,7 +652,8 @@ class BodyChecker:
             if len(found) == len(branches) and not is_same:
                 types = " and ".join(str(v.type) for v in found)
                 self.gone[name] = f"has a different type in each branch: {types}"
-            if not is_same or any(v.transaction is not None for v in found) or is_temporary(name):
+            is_value = all(v.transaction is None and v.function is None for v in found)
+            if not is_same or not is_value or is_temporary(name):
                 continue
             self.scopes[-1][name] = Variable(
                 found[0].type, all(v.fresh for v in found), any(v.has_shared_parts for v in found),
@@ -623,8 +671,9 @@ class BodyChecker:
 
     def while_(self, s: ast.While) -> ir.Stmt | None:
         before, calls_before, reads_before = self.flow, len(self.program_calls), len(self.copy_reads)
-        cond = self.condition(s.test)  # part of every round
+        cond = self.deciding_condition(s.test)  # part of every round
         body = self.loop_body(s.body, None, before, calls_before, reads_before)
+        self.forget_conditional()
         return ir.While(cond, body, Span.of(s)) if cond is not None else None
 
     def for_(self, s: ast.For) -> ir.Stmt | None:
@@ -710,7 +759,25 @@ class BodyChecker:
         if isinstance(node, ast.Name) and node.id in self.fe.enums and self.fe.visible(node.id):
             enum, span = self.fe.enums[node.id], Span.of(node)
             return ir.ListNew(ArrayType(enum, len(enum.variants)), [ir.EnumConst(v, enum, span) for v in enum.variants], span)
-        return self.value(node)
+        value = self.value(node)
+        if value is None or not isinstance(value.type, TupleType):
+            return value
+        parts = self.tuple_parts(value)
+        if parts is None:
+            self.diag.error("SC0305", f"cannot loop over {value.type}, whose values have different types", node)
+            return None
+        return ir.ListNew(ArrayType(parts[0].type, len(parts)), parts, Span.of(node))
+
+    @staticmethod
+    def tuple_parts(value: ir.Expr) -> list[ir.Expr] | None:
+        """The values of a tuple in a variable, if they have one type."""
+        assert isinstance(value.type, TupleType)
+        types = {t for _, t in value.type.fields}
+        if isinstance(value, ir.StructNew) and len(types) == 1:
+            return value.values
+        if len(types) != 1 or not isinstance(value, (ir.Local, ir.Arg, ir.StructField)):
+            return None
+        return [ir.StructField(value, name, t, value.span) for name, t in value.type.fields]
 
     def for_range(
         self, name: str, call: ast.Call, stmts: list[ast.stmt], span: Span, is_reversed: bool = False,
@@ -830,7 +897,45 @@ class BodyChecker:
             self.broken.add(target.id)
         return assignment
 
+    def assign_slice(self, target: ast.Subscript, value: ast.expr | None, span: Span) -> ir.Stmt | None:
+        """``items[1:3] = value``. ``value`` None: ``del items[1:3]``."""
+        bounds = target.slice
+        assert isinstance(bounds, ast.Slice)
+        self.bases.add(target.value)
+        items = self.value(target.value)
+        if items is None:
+            return None
+        t = items.type
+        if not isinstance(t, (ListType, ArrayType)) or t.is_bytes or bounds.step is not None:
+            self.diag.error("SC0411", f"`{ast.unparse(target)}` cannot be assigned", target,
+                            hint="write the items one by one" if bounds.step is not None else
+                            "put the parts together: `data = data[:2] + new_data`")
+            return None
+        found = self.slice_bounds(bounds)
+        added = self.extension(ListType(t.item, t.max if isinstance(t, ListType) else t.count), value) if value is not None else None
+        if found is None or (value is not None and added is None) or not self.check_mutable(items, target.value):
+            return None
+        start, stop = found
+        if isinstance(t, ArrayType):
+            size = added.type.count if added is not None and isinstance(added.type, ArrayType) else None
+            constants = [b.value if isinstance(b, ir.IntConst) else None for b in found]
+            first, last, _ = slice(*constants).indices(t.count)
+            if any(b is not None and not isinstance(b, ir.IntConst) for b in found) or size != max(last - first, 0):
+                self.diag.error("SC0306", f"{t} always keeps its size, so the new part must have the same size", target,
+                                hint="use constant bounds, and as many values")
+                return None
+            start, stop = ir.IntConst(first, U64, span), ir.IntConst(max(first, last), U64, span)
+        if added is not None:
+            self.store_items(items, added)
+        self.changed(items, in_list=True, shifts=True)
+        path = path_of(items)
+        if path is not None and is_mutable(t.item):
+            self.check_replaced((*path, "*"), target)
+        return ir.Replace(items, start, stop, added, span)
+
     def assign(self, target: ast.expr, value: ast.expr, ann: ValueType | None, span: Span) -> ir.Stmt | None:
+        if isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Slice):
+            return self.assign_slice(target, value, span)
         if not isinstance(target, ast.Name):
             place = self.place(target)
             if place is None:
@@ -854,6 +959,9 @@ class BodyChecker:
         if existing is not None and existing.transaction is not None:
             self.diag.error("SC0410", f"`{name}` is an instruction and cannot get a new value", target,
                             hint="use another name")
+            return None
+        if existing is not None and existing.function is not None:
+            self.diag.error("SC0410", f"`{name}` is a function and cannot get a new value", target, hint="use another name")
             return None
         if existing is not None:
             if ann is not None:
@@ -909,6 +1017,11 @@ class BodyChecker:
         self.share(v)
         return ir.Let(name, v.type, v, span)
 
+    def new_variable(self, name: str, value: ir.Expr) -> ir.Stmt:
+        """A temporary variable with this value."""
+        self.scopes[-1][name] = Variable(value.type, self.is_fresh(value), self.has_shared_parts(value), origins=self.origins(value))
+        return ir.Let(name, value.type, value, value.span)
+
     def filter(self, items: ir.Place, target: ast.expr, value: ast.expr, span: Span) -> ir.Stmt | None:
         """``items = [item for item in items if condition]``. The items may be
         shared, because the old list is gone afterwards. For other variables
@@ -933,6 +1046,8 @@ class BodyChecker:
         if not is_mutable(value.type):
             return True
         match value:
+            case ir.Compute():
+                return self.is_made_here(value) or self.is_fresh(value.result)
             case ir.Some():
                 return self.is_fresh(value.value)
             case ir.IfExpr():
@@ -948,9 +1063,17 @@ class BodyChecker:
                 return variable is not None and variable.fresh and not variable.has_shared_parts
         return isinstance(value, _FRESH)
 
+    def is_made_here(self, value: ir.Compute) -> bool:
+        """True if the result is a variable of these statements alone, not
+        something that existed before."""
+        root = ir.root(value.result)
+        return isinstance(root, ir.Local) and is_temporary(root.name) and self.lookup(root.name) is None
+
     def has_shared_parts(self, value: ir.Expr) -> bool:
         """True if a part of ``value`` is not fresh, or is a variable."""
         match value:
+            case ir.Compute():
+                return not self.is_made_here(value) and self.has_shared_parts(value.result)
             case ir.Some():
                 return self.has_shared_parts(value.value)
             case ir.IfExpr():
@@ -974,6 +1097,8 @@ class BodyChecker:
         if not is_mutable(value.type):
             return []
         match value:
+            case ir.Compute():
+                return self.origins(value.result, part) if not self.is_made_here(value) else []
             case ir.Some():
                 return self.origins(value.value, part)
             case ir.IfExpr():
@@ -1127,7 +1252,7 @@ class BodyChecker:
 
     def store_items(self, items: ir.Expr, added: ir.Expr) -> None:
         """``items.extend(added)``"""
-        assert isinstance(items.type, ListType)
+        assert isinstance(items.type, (ListType, ArrayType))
         if not is_mutable(items.type.item):
             return
         if isinstance(added, ir.ListNew):
@@ -1153,6 +1278,9 @@ class BodyChecker:
                 variable = self.lookup(value.name)
                 assert variable is not None
                 variable.fresh = False
+            case ir.Compute():
+                if not self.is_made_here(value):
+                    self.share(value.result)
             case ir.Some():
                 self.share(value.value)
             case ir.IfExpr():
@@ -1240,7 +1368,7 @@ class BodyChecker:
             self.report_errors(s.value)
             return None
         if op is ir.BinOpKind.ADD and isinstance(current.type, (ListType, TextType)):
-            added = self.extension(current.type, s.value)
+            added = self.extension(current.type, s.value, current)
             if added is None or not self.check_mutable(current, s.target):
                 return None
             if isinstance(current.type, ListType):
@@ -1256,8 +1384,16 @@ class BodyChecker:
         self.changed(current)
         return ir.Assign(current, new, Span.of(s), augmented=True) if new is not None else None
 
-    def extension(self, t: ListType | TextType, node: ast.expr) -> ir.Expr | None:
+    def extension(self, t: ListType | TextType, node: ast.expr, items: ir.Expr | None = None) -> ir.Expr | None:
         """The value of ``items += value``: more items of the same type."""
+        if isinstance(node, (ast.ListComp, ast.GeneratorExp)) and isinstance(t, ListType) and not t.is_bytes:
+            path = path_of(items) if items is not None else None
+            if isinstance(node, ast.GeneratorExp) and path is not None \
+                    and any(self.changes_list(Change(path), g.iter) for g in node.generators):
+                self.diag.error("SC0420", "this list grows while it is read, which never ends", node,
+                                hint="write `[...]` around it, so that Python makes the new items first")
+                return None
+            return self.idioms.comprehension(node, ListType(t.item, t.max))
         if isinstance(node, ast.List) and isinstance(t, ListType):
             return self.list_new(node, ArrayType(t.item, len(node.elts)))
         typed = self.value(node)
@@ -1291,6 +1427,10 @@ class BodyChecker:
                             hint="use `list[u8]` instead of `bytes` to change single items")
             return None
         container = value.base if isinstance(value, (ir.StructField, ir.Index)) else value
+        if isinstance(container.type, TupleType) and container is not value:
+            self.diag.error("SC0411", "a tuple cannot be changed", target,
+                            hint="make a new one, or use a @struct class")
+            return None
         return value if self.check_mutable(value, target, container) else None
 
     def check_mutable(self, place: ir.Expr, node: ast.expr, changed: ir.Expr | None = None) -> bool:
@@ -1342,6 +1482,10 @@ class BodyChecker:
                             hint="did you mean to assign it to a variable?")
             return None
         name = self.fe.resolve(call.func)
+        local = self.closures.lambda_of(call.func)
+        if local is not None:
+            typed = self.closures.call_lambda(local, call)
+            return ir.ExprStmt(typed, Span.of(call)) if typed is not None and not isinstance(typed, Literal) else None
         if name == "require":
             return self.require(call)
         if name == "emit":
@@ -1383,7 +1527,7 @@ class BodyChecker:
             self.changed(items, in_list=True)
             return ir.Clear(items, Span.of(call))
         if func.attr == "extend":
-            added = self.extension(items.type, bound["items"])
+            added = self.extension(items.type, bound["items"], items)
             if added is None:
                 return None
             self.store_items(items, added)
@@ -1409,17 +1553,24 @@ class BodyChecker:
         if not isinstance(items.type, (ListType, ArrayType)) or items.type.is_bytes:
             self.diag.error("SC0303", f"{items.type} has no `{func.attr}`", func)
             return None
-        is_descending = self.idioms.descending(call, 0) if func.attr == "sort" else False
+        order = self.idioms.sort_order(call, 0) if func.attr == "sort" else (False, None)
         if func.attr == "reverse" and self.bind(call, "reverse", []) is None:
             return None
-        if is_descending is None or (func.attr == "sort" and not self.idioms.can_sort(items.type, call)):
+        if order is None or (func.attr == "sort" and order[1] is None and not self.idioms.can_sort(items.type, call)):
             return None
         if not self.check_mutable(items, func.value):
+            return None
+        is_descending, key = order
+        keys = self.idioms.keys(func.value, items.type, key, call) if key is not None else None
+        if key is not None and keys is None:
             return None
         self.changed(items, in_list=True, shifts=True)
         path = path_of(items)
         if path is not None and is_mutable(items.type.item):
             self.check_replaced((*path, "*"), call)
+        if keys is not None:
+            sort = ir.Sort(items, is_descending, Span.of(call), keys.result)
+            return ir.If(ir.BoolConst(True, sort.span), [*keys.stmts, sort], [], sort.span)  # a block of its own
         return ir.Sort(items, is_descending, Span.of(call)) if func.attr == "sort" else ir.Reverse(items, Span.of(call))
 
     def remove(self, func: ast.Attribute, call: ast.Call) -> ir.Stmt | None:
@@ -1441,6 +1592,8 @@ class BodyChecker:
                             hint="for example `del items[0]`; variables end with their block, and `close_account` "
                                  "deletes accounts")
             return None
+        if isinstance(target.slice, ast.Slice):
+            return self.assign_slice(target, None, Span.of(s))
         items = self.growing_list(target.value, "del")
         index = self.index_value(target.slice)
         if items is None or index is None:
@@ -1505,13 +1658,16 @@ class BodyChecker:
 
     def bind(
         self, call: ast.Call, what: str, params: Sequence[str], optional: Sequence[str] = (),
+        keyword_only: frozenset[str] = frozenset(),
     ) -> dict[str, ast.expr] | None:
         """Match positional and keyword arguments to parameter names."""
         names = [*params, *optional]
-        given: dict[str, ast.expr] = dict(zip(names, call.args))
+        positional = [name for name in names if name not in keyword_only]
+        given: dict[str, ast.expr] = dict(zip(positional, call.args))
         problem = None
-        if len(call.args) > len(names):
-            count = "one argument" if len(names) == 1 else f"{len(names) or 'no'} arguments"
+        if len(call.args) > len(positional):
+            count = "one argument" if len(positional) == 1 else f"{len(positional) or 'no'} arguments"
+            count += " without a name" if keyword_only else ""
             problem = f"takes {count}, {len(call.args)} given"
         for k in call.keywords:
             if k.arg is None or k.arg not in names:
@@ -1541,9 +1697,28 @@ class BodyChecker:
                              "or assign them to variables first")
         return False
 
+    def is_fixed_value(self, node: ast.expr) -> bool:
+        """True for a value that is the same whenever it is computed."""
+        names = [n for n in ast.walk(node) if isinstance(n, ast.Name)]
+        is_local = any(self.lookup(n.id) is not None or n.id in self.args or n.id in self.accounts for n in names)
+        return _is_pure(node) and not is_local
+
     def may_change(self, node: ast.expr) -> bool:
         """True if evaluating ``node`` may change an account or a list."""
         for call in ast.walk(node):
+            if isinstance(call, ast.NamedExpr):
+                return True
+            if isinstance(call, ast.keyword) and call.arg == "key" and not isinstance(call.value, ast.Lambda):
+                called = placed(ast.Call(call.value, [], []), node)
+                if self.may_change(called):
+                    return True
+            local = self.closures.lambda_of(call.func) if isinstance(call, ast.Call) else None
+            if local is not None and isinstance(local.node, ast.Lambda) and local.node not in self.closures.active:
+                self.closures.active.append(local.node)
+                found = self.may_change(local.node.body)
+                self.closures.active.pop()
+                if found:
+                    return True
             if not isinstance(call, ast.Call):
                 continue
             info = self.called_function(call)
@@ -1741,11 +1916,34 @@ class BodyChecker:
         return len(change.place) < len(path) or (len(change.place) == len(path))
 
     def called_function(self, call: ast.Call) -> FunctionInfo | None:
+        info: FunctionInfo | None = None
         if isinstance(call.func, ast.Attribute):
-            return self.own_method(call.func)
-        if isinstance(call.func, ast.Name) and self.fe.visible(call.func.id):
-            return self.fe.functions.get(call.func.id)
-        return None
+            info = self.own_method(call.func)
+        elif isinstance(call.func, ast.Name):
+            variable = self.lookup(call.func.id)
+            if variable is not None and variable.function is not None:
+                is_lambda = isinstance(variable.function.node, ast.Lambda)
+                info = self.closures.info_of(variable.function, call) if not is_lambda else None
+            elif self.fe.visible(call.func.id):
+                info = self.fe.functions.get(call.func.id)
+        if info is None or not info.variadic:
+            return info
+        return self.fe.version(info, self.room_for(info, call))
+
+    def room_for(self, info: FunctionInfo, call: ast.Call) -> int:
+        """How many values a call can give to ``*args``."""
+        rest = call.args[self.positional_count(info):]
+        if len(rest) == 1 and isinstance(rest[0], ast.Starred):
+            t = self.type_of(rest[0].value)
+            return t.max if isinstance(t, ListType) else t.count if isinstance(t, ArrayType) else 1
+        return len(rest)
+
+    @staticmethod
+    def positional_count(info: FunctionInfo) -> int:
+        """How many parameters are before ``*args``, without ``self``."""
+        args = info.node.args
+        has_self = not info.is_static and info.source is not None and info.source[1] is not None
+        return len(args.posonlyargs) + len(args.args) - has_self
 
     def is_builtin(self, name: str) -> bool:
         """True unless the program gives the name another meaning."""
@@ -1756,12 +1954,17 @@ class BodyChecker:
 
     def unknown_call(self, node: ast.Call) -> None:
         text = ast.unparse(node.func)
+        if self.diag and isinstance(node.func, ast.Name) and self.lookup(node.func.id) is not None:
+            return  # a nested function, whose error is reported
         if text in FUNCTIONS:
             self.diag.error("SC0201", f"`{text}` is not imported", node, hint=f"add `from suncoil import {text}`")
         elif text in self.fe.instruction_names:
             self.diag.error("SC0102", f"`{text}` is an instruction and cannot be called from the program", node,
                             hint="move the shared code into a function without a decorator")
         else:
+            if text in self.gone:
+                self.diag.error("SC0201", f"`{text}` {self.gone[text]}", node)
+                return
             known = [*self.fe.functions, *self.fe.module.imports, *_BUILTINS]
             self.diag.error("SC0102", f"calling `{text}` is not supported", node,
                             hint=self.instead_of_call(node) or suggest(text, known)
@@ -1817,20 +2020,31 @@ class BodyChecker:
                 return None
             if function.uses_self_account:
                 self.use_self(receiver, info.uses_state)
-        names = [p.name for p in function.params]
-        given = {}
+        names = [p.name for p in function.params if p.name not in info.captured]
+        given: dict[str, ast.expr] = {name: placed(ast.Name(name, ast.Load()), call) for name in info.captured}
+        whole = call
+        if info.variadic:
+            count = self.positional_count(info)
+            rest = call.args[count:]
+            names.remove(info.variadic)
+            is_list = len(rest) == 1 and isinstance(rest[0], ast.Starred)
+            values = rest[0].value if is_list and isinstance(rest[0], ast.Starred) else ast.List(rest, ast.Load())
+            if is_list and not isinstance(values, (ast.Call, ast.List)):
+                values = ast.Subscript(values, ast.Slice(), ast.Load())  # a tuple of its own
+            given[info.variadic] = placed(values, call)
+            call = placed(ast.Call(call.func, call.args[:count], call.keywords), call)
         if function.owner is not None and not info.is_static and isinstance(call.func, ast.Attribute):
             names.remove("self")
-            given = {"self": call.func.value}
-        bound = self.bind(call, text, [n for n in names if (function.title, n) not in self.fe.defaults],
-                          [n for n in names if (function.title, n) in self.fe.defaults])
+            given["self"] = call.func.value
+        bound = self.bind(call, text, [n for n in names if (function.key, n) not in self.fe.defaults],
+                          [n for n in names if (function.key, n) in self.fe.defaults], info.keyword_only)
         if bound is None:
             return None
-        bound = {**given, **bound}
+        bound, call = {**given, **bound}, whole
         args: list[ir.Expr | ir.AccountParam] = []
         for p in function.params:
             if p.name not in bound:
-                default = self.fe.default_value(function.title, p.name)
+                default = self.fe.default_value(function.key, p.name)
                 if default is None:
                     return None
                 args.append(default)
@@ -2373,19 +2587,72 @@ class BodyChecker:
 
     # ---- expressions -------------------------------------------------------
 
+    def deciding_condition(self, node: ast.expr) -> ir.Expr | None:
+        """The condition of an ``if`` or ``while``. What ``:=`` assigns in
+        ``a and (b := f())`` exists in the body: ``forget_conditional`` ends
+        that."""
+        self.on_true = []
+        return self.condition(node, is_deciding=True)
+
+    def forget_conditional(self) -> None:
+        self.forget(self.on_true)
+        self.on_true = []
+
+    def forget(self, names: Iterable[str]) -> None:
+        """Variables that may have no value from here on."""
+        for name in names:
+            self.scopes[-1].pop(name, None)
+            self.gone[name] = "may not exist here, because `:=` does not always run"
+
+    def in_order(self, nodes: list[ast.expr], check: Callable[[ast.expr], ir.Expr | None],
+                 is_deciding: bool = False) -> list[ir.Expr] | None:
+        """The parts of ``and`` and ``or``. Only the first one always runs."""
+        first = check(nodes[0])
+        before = set(self.scopes[-1]) if self.scopes else set()
+        found = [first, *(check(node) for node in nodes[1:])]
+        new = [name for name in (self.scopes[-1] if self.scopes else ()) if name not in before and not is_temporary(name)]
+        if is_deciding:
+            self.on_true += new
+        elif new:
+            self.forget(new)
+        checked = [value for value in found if value is not None]
+        return checked if len(checked) == len(found) else None
+
+    def named(self, node: ast.NamedExpr) -> ir.Expr | None:
+        """``(name := value)``: the variable is declared before the statement."""
+        assert isinstance(node.target, ast.Name)
+        step = self.first_or_new_value(node.target, node.value, None, Span.of(node))
+        if isinstance(step, ir.Let):
+            self.declared.append(ir.Let(step.name, step.type, ir.Zero(step.type, step.span), step.span))
+            step = ir.Assign(ir.Local(step.name, step.type, step.span), step.value, step.span)
+        if not isinstance(step, ir.Assign):
+            if step is not None:
+                self.diag.error("SC0102", "`:=` works with values", node)
+            return None
+        return ir.Compute([step], step.target, step.target.type, Span.of(node))
+
+    def tuple_new(self, node: ast.Tuple) -> ir.Expr | None:
+        """``(a, b)``: each value needs a type of its own."""
+        if not node.elts:
+            self.diag.error("SC0102", "an empty tuple has no use here", node)
+            return None
+        values = [self.value(item) for item in node.elts]
+        checked = [value for value in values if value is not None]
+        if len(checked) != len(values):
+            return None
+        return ir.StructNew(self.fe.tuple_type(tuple(value.type for value in checked)), checked, Span.of(node))
+
     def bool_expr(self, node: ast.expr) -> ir.Expr | None:
         return self.expect(node, BOOL)
 
-    def condition(self, node: ast.expr) -> ir.Expr | None:
+    def condition(self, node: ast.expr, is_deciding: bool = False) -> ir.Expr | None:
         """What decides an ``if``, ``while`` or ``not``. Here a list, text or
         bytes means "is not empty", like in Python."""
         span = Span.of(node)
         if isinstance(node, ast.BoolOp):
-            values = [self.condition(v) for v in node.values]
-            checked = [v for v in values if v is not None]
-            if len(checked) != len(values):
-                return None
-            return ir.BoolOp("and" if isinstance(node.op, ast.And) else "or", checked, span)
+            is_deciding = is_deciding and isinstance(node.op, ast.And)
+            values = self.in_order(node.values, lambda v: self.condition(v, is_deciding), is_deciding)
+            return ir.BoolOp("and" if isinstance(node.op, ast.And) else "or", values, span) if values is not None else None
         typed = self.expr(node)
         if typed is None:
             return None
@@ -2409,7 +2676,8 @@ class BodyChecker:
         if isinstance(node, ast.IfExp):
             # The expected type flows into both branches: `x: u8 = 1 if c else 2`.
             cond = self.condition(node.test)
-            then, else_ = self.expect(node.body, t), self.expect(node.orelse, t)
+            then = self.maybe_skipped(lambda: self.expect(node.body, t))
+            else_ = self.maybe_skipped(lambda: self.expect(node.orelse, t))
             if cond is None or then is None or else_ is None:
                 return None
             return ir.IfExpr(cond, then, else_, t, span)
@@ -2427,9 +2695,20 @@ class BodyChecker:
         typed = self.expr(node)
         return self.coerce(typed, t, node) if typed is not None else None
 
+    def maybe_skipped(self, check: Callable[[], CheckedType]) -> CheckedType:
+        """``check()``, for a part of an expression that may not run."""
+        before = set(self.scopes[-1]) if self.scopes else set()
+        checked = check()
+        if self.scopes:
+            self.forget([name for name in self.scopes[-1] if name not in before and not is_temporary(name)])
+        return checked
+
     def new_value(self, node: ast.expr, t: ValueType) -> ir.Expr | bool | None:
         """Values whose form depends on the type that is needed. None if
         ``node`` is something else, False after an error."""
+        if self.idioms.is_call(node, "list") and isinstance(node, ast.Call):
+            items_of = self.idioms.listed(node)
+            return False if items_of is None else self.expect(items_of, t) or False
         match node:
             case ast.Tuple() if isinstance(t, TupleType):
                 if len(node.elts) != len(t.fields):
@@ -2547,11 +2826,12 @@ class BodyChecker:
             case ast.Compare():
                 return self.compare(node)
             case ast.BoolOp():
-                values = [self.bool_expr(v) for v in node.values]
-                checked = [v for v in values if v is not None]
-                if len(checked) != len(values):
-                    return None
-                return ir.BoolOp("and" if isinstance(node.op, ast.And) else "or", checked, span)
+                values = self.in_order(node.values, self.bool_expr)
+                return ir.BoolOp("and" if isinstance(node.op, ast.And) else "or", values, span) if values is not None else None
+            case ast.NamedExpr():
+                return self.named(node)
+            case ast.Tuple():
+                return self.tuple_new(node)
             case ast.IfExp():
                 return self.if_expr(node)
             case ast.Call():
@@ -2609,6 +2889,9 @@ class BodyChecker:
         if variable is not None and variable.transaction is not None:
             self.diag.error("SC0412", f"`{node.id}` is an instruction, not a value", node,
                             hint=f"use `{node.id}.program`, `{node.id}.accounts` or `{node.id}.calls(...)`")
+            return None
+        if variable is not None and variable.function is not None:
+            self.diag.error("SC0412", f"`{node.id}` is a function, not a value", node, hint=f"call it: `{node.id}(...)`")
             return None
         if variable is not None:
             return ir.Local(node.id, variable.type, span)
@@ -2749,8 +3032,10 @@ class BodyChecker:
         unwrapped = self.plain(items)
         assert not isinstance(unwrapped, Literal)
         if isinstance(unwrapped.type, TupleType):
-            number = self.constant_number(node.slice)
-            if number is None or not 0 <= number < len(unwrapped.type.fields):
+            number = self.constant_number(node.slice) if not isinstance(node.slice, ast.Slice) else None
+            size = len(unwrapped.type.fields)
+            number = number + size if number is not None and number < 0 else number
+            if number is None or not 0 <= number < size:
                 self.diag.error("SC0306", f"the index in {unwrapped.type} must be a number in it", node.slice)
                 return None
             name, item_type = unwrapped.type.fields[number]
@@ -2770,37 +3055,53 @@ class BodyChecker:
         return ir.Index(unwrapped, index, unwrapped.type.item, Span.of(node))
 
     def slice(self, items: ir.Expr, t: ListType | ArrayType, bounds: ast.Slice, node: ast.Subscript) -> ir.Expr | None:
-        """``items[start:stop]``: a copy, cut like in Python."""
+        """``items[start:stop:step]``: a copy, cut like in Python."""
         span = Span.of(node)
-        if bounds.step is not None or is_mutable(t.item):
-            hint = "use a loop over the indexes"
-            if bounds.step is not None:
-                hint = "to turn a list around, use `items.reverse()` or `for item in reversed(items)`; " \
-                       "for other steps, `range(start, stop, step)`"
-            self.diag.error("SC0102", "slices are only supported without a step, and not for items that can change", node,
-                            hint=hint)
+        step = self.constant_number(bounds.step) if bounds.step is not None else 1
+        if step is None or step == 0 or abs(step) > MAX_STEP:
+            self.diag.error("SC0102", "the step of a slice must be a constant, and not 0", node,
+                            hint="use a loop over `range(start, stop, step)`")
             return None
-        found = [self.expr(bound) if bound is not None else None for bound in (bounds.lower, bounds.upper)]
-        if any(bound is not None and value is None for bound, value in zip((bounds.lower, bounds.upper), found)):
+        if is_mutable(t.item) and node not in self.copied:
+            self.diag.error("SC0102", f"this slice would share its items with `{ast.unparse(node.value)}`", node,
+                            hint=f"copy them: `deepcopy({ast.unparse(node)})`; or use a loop over the indexes")
             return None
-        constants = [v.value if isinstance(v, (Literal, ir.IntConst)) else None for v in found]
-        is_constant = all(v is None or c is not None for v, c in zip(found, constants))
+        found = self.slice_bounds(bounds)
+        if found is None:
+            return None
+        start, stop = found
+        constants = [bound.value if isinstance(bound, ir.IntConst) else None for bound in found]
+        cut = slice(constants[0], constants[1], step)
+        is_constant = all(bound is None or isinstance(bound, ir.IntConst) for bound in found)
         if is_constant and isinstance(t, ArrayType):
-            start, stop, _ = slice(*constants).indices(t.count)
-            exact = ArrayType(t.item, max(stop - start, 0), t.is_bytes)
+            indexes = range(t.count)[cut]
+            exact = ArrayType(t.item, len(indexes), t.is_bytes)
             if exact.count == 0:
                 self.diag.error("SC0306", f"this slice of {t} is always empty", node)
                 return None
-            return ir.Slice(items, ir.IntConst(start, U64, span), None, exact, span)
-        checked = [self.index_value(bound, can_be_last=False) if bound is not None else None
-                   for bound in (bounds.lower, bounds.upper)]
-        if any(bound is not None and value is None for bound, value in zip((bounds.lower, bounds.upper), checked)):
-            return None
+            return ir.Slice(items, ir.IntConst(indexes[0], U64, span), None, exact, span, step)
         largest = t.max if isinstance(t, ListType) else t.count
-        if is_constant:
-            first, last, _ = slice(*constants).indices(largest)
-            largest = max(last - first, 1)
-        return ir.Slice(items, checked[0] or ir.IntConst(0, U64, span), checked[1], ListType(t.item, largest, t.is_bytes), span)
+        room = (largest + abs(step) - 1) // abs(step)
+        is_from_start = all(constant is None or constant >= 0 for constant in constants)
+        if is_constant and is_from_start and step > 0:
+            room = max(len(range(largest)[cut]), 1)
+        first = start if start is not None or step != 1 else ir.IntConst(0, U64, span)
+        return ir.Slice(items, first, stop, ListType(t.item, room, t.is_bytes), span, step)
+
+    def slice_bounds(self, bounds: ast.Slice) -> tuple[ir.Expr | None, ir.Expr | None] | None:
+        """``start`` and ``stop``. Negative ones count from the end."""
+        found: list[ir.Expr | None] = []
+        for node in (bounds.lower, bounds.upper):
+            typed = self.expr(node) if node is not None and not (isinstance(node, ast.Constant) and node.value is None) else None
+            if isinstance(typed, Literal):
+                typed = self.coerce(typed, U64 if typed.value >= 0 else I64, bounds)
+            if typed is not None and not isinstance(typed.type, IntType):
+                self.diag.error("SC0305", f"a bound of a slice must be an integer, not {typed.type}", node or bounds)
+                return None
+            if typed is None and node is not None and not isinstance(node, ast.Constant):
+                return None
+            found.append(typed)
+        return found[0], found[1]
 
     def from_bytes(self, t: IntType, node: ast.Call) -> ir.Expr | None:
         """``u64.from_bytes(data, "little")``"""
@@ -3037,15 +3338,10 @@ class BodyChecker:
                 self.diag.error("SC0302", "a comparison of more than three values cannot contain a call in the middle",
                                 middle, hint="assign it to a variable first")
                 return None
-        pairs: list[ir.Expr] = []
-        for left, op, right in zip(operands, node.ops, operands[1:]):
-            pair = ast.copy_location(ast.Compare(left, [op], [right]), node)
-            pair.suncoil_file = Span.of(node).file  # type: ignore[attr-defined]
-            checked = self.compare(pair)
-            if checked is None or isinstance(checked, Literal):
-                return None
-            pairs.append(checked)
-        return ir.BoolOp("and", pairs, Span.of(node))
+        pairs: list[ast.expr] = [placed(ast.Compare(left, [op], [right]), node)
+                                 for left, op, right in zip(operands, node.ops, operands[1:])]
+        checked = self.in_order(pairs, self.value)
+        return ir.BoolOp("and", checked, Span.of(node)) if checked is not None else None
 
     def compare_none(self, left: ast.expr, right: ast.expr, negated: bool, node: ast.Compare) -> ir.Expr | None:
         if not (isinstance(right, ast.Constant) and right.value is None):
@@ -3071,6 +3367,9 @@ class BodyChecker:
 
     def contains(self, left: ast.expr, right: ast.expr, negated: bool, node: ast.Compare) -> ir.Expr | None:
         span = Span.of(node)
+        if isinstance(right, (ast.Tuple, ast.List)) and right.elts and not all(_never_fails(choice) for choice in right.elts):
+            # Python computes all choices, so one that fails must fail here, too.
+            return self.contains_computed(left, right, negated, node)
         if isinstance(right, (ast.Tuple, ast.List)):
             # `x in (A, B)` is `x == A or x == B`.
             if not _is_pure(left) or not right.elts:
@@ -3089,6 +3388,9 @@ class BodyChecker:
             items = self.value(right)
             if items is None:
                 return None
+            if isinstance(items.type, TupleType) and self.tuple_parts(items) is not None:
+                parts = self.tuple_parts(items) or []
+                items = ir.ListNew(ArrayType(parts[0].type, len(parts)), parts, items.span)
             if not isinstance(items.type, (ListType, ArrayType, TextType)):
                 self.diag.error("SC0305", f"`in` needs a list, not {items.type}", right)
                 return None
@@ -3105,6 +3407,22 @@ class BodyChecker:
                 return None
             found = ir.Contains(item, items, span)
         return ir.Not(found, span) if negated else found
+
+    def contains_computed(
+        self, left: ast.expr, right: ast.Tuple | ast.List, negated: bool, node: ast.Compare,
+    ) -> ir.Expr | None:
+        """``x in (first(), second())``"""
+        item = self.value(left)
+        plain = self.plain(item) if item is not None else None
+        if plain is None or isinstance(plain, Literal):
+            return None
+        choices = [self.expect(choice, plain.type) for choice in right.elts]
+        checked = [choice for choice in choices if choice is not None]
+        if len(checked) != len(choices):
+            return None
+        items = ir.ListNew(ArrayType(plain.type, len(checked)), checked, Span.of(right))
+        found = ir.Contains(plain, items, Span.of(node))
+        return ir.Not(found, found.span) if negated else found
 
     def content(self, node: ast.expr, like: ValueType) -> ir.Expr | None:
         """Text to look for in text, or bytes in bytes."""
@@ -3134,7 +3452,8 @@ class BodyChecker:
 
     def if_expr(self, node: ast.IfExp) -> Typed | None:
         cond = self.condition(node.test)
-        a, b = self.expr(node.body), self.expr(node.orelse)
+        a = self.maybe_skipped(lambda: self.expr(node.body))
+        b = self.maybe_skipped(lambda: self.expr(node.orelse))
         if cond is None or a is None or b is None:
             return None
         if tests_none(node.test, node.body, ast.IsNot):
@@ -3160,6 +3479,9 @@ class BodyChecker:
 
     def call(self, node: ast.Call) -> Typed | None:
         name = self.fe.resolve(node.func)
+        local = self.closures.lambda_of(node.func)
+        if local is not None:
+            return self.closures.call_lambda(local, node)
         if name is not None:
             return self.library_call(name, node)
         if isinstance(node.func, ast.Attribute) and node.func.attr == "from_bytes" \
@@ -3182,6 +3504,11 @@ class BodyChecker:
                 return self.int_call(builtin, node)
             if builtin == "sorted":
                 return self.idioms.sorted(node, None)
+            if builtin == "next":
+                return self.idioms.next(node)
+            if builtin == "list":
+                items_of = self.idioms.listed(node)
+                return self.expr(items_of) if items_of is not None else None
             if builtin in ("pow", "str", "bool") and self.bind(node, builtin, _BUILTIN_PARAMS[builtin]) is None:
                 return None
             if builtin == "pow":
@@ -3321,6 +3648,7 @@ class BodyChecker:
             return self.int_call(name, node)
         if name == "deepcopy":
             bound = self.bind(node, name, ["x"])
+            self.copied |= {bound["x"]} if bound is not None else set()
             copied = self.value(bound["x"]) if bound is not None else None
             return ir.Copied(copied, copied.type, span) if copied is not None else None
         if name in FULL_WIDTH or name == "isqrt":
@@ -3454,6 +3782,8 @@ class BodyChecker:
             self.diag.error("SC0305", "len(...) of text is not supported", node,
                             hint="Python counts characters and Solana counts bytes; compare with \"\" to test for empty text")
             return None
+        if isinstance(items.type, TupleType):
+            return ir.IntConst(len(items.type.fields), U64, Span.of(node))
         if not isinstance(items.type, (ListType, ArrayType)):
             self.diag.error("SC0305", f"{items.type} has no length", node)
             return None

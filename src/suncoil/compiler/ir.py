@@ -181,11 +181,13 @@ class RestParam:
 @dataclass
 class DataParam:
     """An argument of an instruction (Borsh-decoded from instruction data) or
-    of a function, or a field of an event."""
+    of a function, or a field of an event. ``is_fixed``: it is ``*args``,
+    a tuple in Python."""
 
     name: str
     type: ValueType
     span: Span
+    is_fixed: bool = False
 
 
 @dataclass
@@ -249,12 +251,21 @@ class Function:
     uses_self_account: bool = False  # it also gets the account of ``self``, not only its data
     returned: list[Origin] = field(default_factory=list)  # where, by the names of its parameters
     owner: str | None = None  # the @struct class of a method; `self` is then its first parameter
+    outer: str = ""  # the function around it
+    number: int = 0  # tells apart functions inside of others, and versions of one with `*args`
 
     @property
     def title(self) -> str:
         """Its name in the program: ``function``, or ``Class.method``."""
         owner = self.self_.account.name if self.self_ is not None and self.self_.account is not None else self.owner
+        if self.outer:
+            return f"{self.outer}.{self.name}"
         return f"{owner}.{self.name}" if owner is not None else self.name
+
+    @property
+    def key(self) -> str:
+        """Like the title, but no two functions have the same."""
+        return f"{self.title}#{self.number}" if self.number else self.title
 
     @property
     def has_effect(self) -> bool:
@@ -419,13 +430,21 @@ class ConstantList:
 
 @dataclass
 class Slice:
-    """``items[start:stop]``. An ``ArrayType`` is cut at constant places."""
+    """``items[start:stop:step]``. An ``ArrayType`` is cut at constant places."""
 
     value: Expr
-    start: Expr
+    start: Expr | None
     stop: Expr | None
     type: ListType | ArrayType
     span: Span
+    step: int = 1
+
+    @property
+    def is_plain(self) -> bool:
+        """True without a step, from an unsigned start to an unsigned stop."""
+        bounds = [bound for bound in (self.start, self.stop) if bound is not None]
+        is_unsigned = all(isinstance(b.type, IntType) and not b.type.signed for b in bounds)
+        return self.step == 1 and self.start is not None and is_unsigned
 
 
 @dataclass
@@ -776,6 +795,14 @@ class Compute:
 
 
 @dataclass
+class Zero:
+    """What a variable has before ``:=`` gives it a value."""
+
+    type: ValueType
+    span: Span
+
+
+@dataclass
 class NotEmpty:
     """``max(...)``: fails if there was no item, so ``value`` is None."""
 
@@ -830,7 +857,7 @@ Expr = (
     | Local | Arg | FieldRef | StructField | Index | StructNew | ListNew | ConstantList | Slice | FromBytes | Copied | Some | Unwrap | IsNone
     | Length | Contains | Pop | Position | Count | KeyRef | AccountInfo | TokenField | ReadData | TransactionInfo | InstructionCalls
     | InstructionVerifies | RuntimeCall | ReturnedValue
-    | Compute | NotEmpty | ViewCall | EnumNumber | EnumOfNumber | NumberBytes | Hash | FindAddress | Call | IntCall | BinOp | Neg | Invert | Compare | BoolOp | Not | Convert | IfExpr
+    | Compute | Zero | NotEmpty | ViewCall | EnumNumber | EnumOfNumber | NumberBytes | Hash | FindAddress | Call | IntCall | BinOp | Neg | Invert | Compare | BoolOp | Not | Convert | IfExpr
 )
 
 Place = FieldRef | StructField | Index | Local
@@ -887,6 +914,18 @@ class Extend:
 
     items: Expr  # a place
     value: Expr
+    span: Span
+
+
+@dataclass
+class Replace:
+    """``items[start:stop] = value``. ``value`` None: ``del items[start:stop]``.
+    An ``ArrayType`` keeps its size."""
+
+    items: Expr  # a place
+    start: Expr | None
+    stop: Expr | None
+    value: Expr | None
     span: Span
 
 
@@ -996,7 +1035,7 @@ class Return:
 class ExprStmt:
     """A call or ``pop()`` whose value, if any, is not used."""
 
-    value: Call | Pop
+    value: Expr
     span: Span
 
 
@@ -1124,11 +1163,12 @@ class Print:
 
 @dataclass
 class Sort:
-    """``items.sort()``"""
+    """``items.sort()``. ``keys`` is a variable with the key of each item."""
 
     items: Expr
     is_descending: bool
     span: Span
+    keys: Expr | None = None
 
 
 @dataclass
@@ -1142,7 +1182,7 @@ class Reverse:
 Stmt = (
     Raise | Let | Assign | Append | Insert | Extend | Clear | Require | If | While | ForRange | ForEach | ForAccounts | LetAccount | Break | Continue
     | Return | ExprStmt | TransferLamports | CloseAccount | TokenCall | SetAuthority | CreateTokenAccount | CreateMint | Invoke
-    | WriteData | ResizeData | Emit | Print | Sort | Reverse
+    | WriteData | ResizeData | Emit | Print | Sort | Reverse | Replace
 )
 
 
