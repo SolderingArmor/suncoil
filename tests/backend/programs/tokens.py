@@ -118,3 +118,22 @@ def allow(owner: Signer, tokens: Mut[TokenAccount], friend: Wallet, amount: u64)
 def forbid(owner: Signer, tokens: Mut[TokenAccount]) -> None:
     revoke_tokens(tokens, owner)
     require(tokens.delegate is None and tokens.delegated_amount == 0, "delegate")
+
+
+@instruction
+def award_badge(payer: Payer, pool: Pool, badge: Mut[Signer], tokens: Mut[AnyAccount]) -> None:
+    """Creates and freezes a token account in one instruction."""
+    create_mint(payer, badge, address_of(pool), 0, freeze_authority=address_of(pool))
+    create_token_account(payer, tokens, payer, badge)
+    mint_tokens(badge, tokens, pool, 1)
+    freeze_tokens(tokens, badge, pool)
+
+
+@instruction
+def mint_any(pool: Pool, coin: Mut[AnyAccount], tokens: Mut[AnyAccount]) -> None:
+    mint_tokens(coin, tokens, pool, 1)
+
+
+@instruction
+def freeze_any(pool: Pool, coin: AnyAccount, tokens: Mut[AnyAccount]) -> None:
+    freeze_tokens(tokens, coin, pool)

@@ -193,5 +193,5 @@ fn m_Schedule_released(program_id: &Address, d_self: &mut types::Schedule) -> Re
     // duration = u128(self.ends_at - self.starts_at)
     let mut l_duration: u128 = rt::convert::<_, u128>(d_self.ends_at.py_sub(d_self.starts_at).at("vesting.py:29")?).at("vesting.py:29")?;
     // return u64(u128(self.total) * passed // duration)
-    return Ok(rt::convert::<_, u64>(rt::convert::<_, u128>(d_self.total).at("vesting.py:31")?.py_mul(l_passed).at("vesting.py:31")?.py_floordiv(l_duration).at("vesting.py:31")?).at("vesting.py:31")?);
+    return Ok(rt::convert::<_, u64>(rt::convert::<_, u128>(d_self.total).at("vesting.py:31")?.py_mul(l_passed).at("vesting.py:31")?.py_floordiv(rt::divisor(l_duration)).at("vesting.py:31")?).at("vesting.py:31")?);
 }

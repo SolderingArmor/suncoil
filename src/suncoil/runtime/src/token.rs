@@ -79,6 +79,16 @@ pub fn check_2022_program(a: &AccountView) -> ProgramResult {
     ensure(a.address() == &PROGRAM_2022_ID, code::INVALID_PROGRAM_ID)
 }
 
+/// The program that a token account or mint belongs to, which gets the call.
+/// An `AnyAccount` could belong to a program of an attacker, and that must not
+/// be called with the signature of an authority.
+#[inline(always)]
+fn program_of(a: &AccountView) -> Result<Address, ProgramError> {
+    let owner = a.owner();
+    ensure(is_token_program(&owner), code::ACCOUNT_OWNED_BY_WRONG_PROGRAM)?;
+    Ok(owner)
+}
+
 /// SPL Token or Token-2022.
 #[inline(always)]
 pub fn check_program(a: &AccountView) -> ProgramResult {
@@ -200,7 +210,7 @@ fn call(
         InstructionAccount::writable(second.address()),
         InstructionAccount::readonly_signer(authority.address()),
     ];
-    let program = first.owner();
+    let program = program_of(first)?;
     let instruction = InstructionView { program_id: &program, accounts: &accounts, data };
     invoke_signed(&instruction, &[first, second, authority], signers)
 }
@@ -240,7 +250,7 @@ pub fn transfer_checked(
         InstructionAccount::writable(target.address()),
         InstructionAccount::readonly_signer(authority.address()),
     ];
-    let program = source.owner();
+    let program = program_of(source)?;
     let instruction = InstructionView { program_id: &program, accounts: &accounts, data: data.as_slice() };
     invoke_signed(&instruction, &[source, mint, target, authority], signers)
 }
@@ -318,7 +328,7 @@ fn call_reading(
         InstructionAccount::readonly(other.address()),
         InstructionAccount::readonly_signer(authority.address()),
     ];
-    let program = changed.owner();
+    let program = program_of(changed)?;
     let instruction = InstructionView { program_id: &program, accounts: &accounts, data };
     invoke_signed(&instruction, &[changed, other, authority], signers)
 }
@@ -326,7 +336,7 @@ fn call_reading(
 /// `revoke_tokens(source, authority)`
 #[inline(always)]
 pub fn revoke(source: &AccountView, authority: &AccountView, signers: &[Signer]) -> ProgramResult {
-    call_one(&source.owner(), &[REVOKE], source, authority, signers)
+    call_one(&program_of(source)?, &[REVOKE], source, authority, signers)
 }
 
 /// `set_mint_authority(...)` and `set_freeze_authority(...)`
@@ -339,7 +349,7 @@ pub fn set_authority(
     signers: &[Signer],
 ) -> ProgramResult {
     let data = Buffer::<35>::new().value(SET_AUTHORITY).value(kind).value(new_authority);
-    call_one(&mint.owner(), data.as_slice(), mint, authority, signers)
+    call_one(&program_of(mint)?, data.as_slice(), mint, authority, signers)
 }
 
 /// A call that changes `account`, with the consent of `authority`.

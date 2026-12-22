@@ -170,6 +170,36 @@ instruction forbid  # 6ac546e081fda95e
   revoke_tokens(accounts=[tokens], authority=owner)
   require (IsNone(value=tokens.delegate) and (tokens.delegated_amount == 0u64)) else error 6010
 
+instruction award_badge  # a3ff65768c05b363
+  account payer: signer [signer, writable, payer]
+  account pool: Pool []
+  account badge: signer [signer, writable]
+  account tokens: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  CreateMint(payer=payer, mint=badge, authority=pool.key, decimals=0u8, freeze_authority=Some(value=pool.key))
+  CreateTokenAccount(payer=payer, account=tokens, owner=payer, mint=badge)
+  mint_tokens(accounts=[badge, tokens], authority=pool, amount=1u64)
+  freeze_tokens(accounts=[tokens, badge], authority=pool)
+
+instruction mint_any  # 8ed86e8357b4505a
+  account pool: Pool []
+  account coin: any [writable]
+  account tokens: any [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  mint_tokens(accounts=[coin, tokens], authority=pool, amount=1u64)
+
+instruction freeze_any  # 532b37357256c134
+  account pool: Pool []
+  account coin: any []
+  account tokens: any [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  freeze_tokens(accounts=[tokens, coin], authority=pool)
+
 errors
   6000: 'wrong pool'
   6001: 'balance not updated'

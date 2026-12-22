@@ -92,6 +92,14 @@ impl<T: PartialEq, const N: usize> PartialEq for List<T, N> {
     }
 }
 
+/// UTF-8 has the order of the characters.
+impl<const N: usize> PartialOrd for Text<N> {
+    #[inline(always)]
+    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
+        self.0.partial_cmp(&other.0)
+    }
+}
+
 /// Like in Python: the first item that differs decides, then the length.
 impl<T: PartialOrd, const N: usize> PartialOrd for List<T, N> {
     #[inline(always)]

@@ -528,6 +528,8 @@ class BodyWriter:
                 if isinstance(e.type, ListType):
                     return f"rt::List::<{rust_type(e.type.item)}, {e.type.max}>::of(&[{items}])"
                 return f"[{items}]"
+            case ir.Copied():
+                return self.expr(e.value)
             case ir.Some():
                 return f"Some({self.bare(e.value)})"
             case ir.Unwrap():
@@ -587,14 +589,17 @@ class BodyWriter:
                 if e.name == "isqrt":
                     return f"{self.atom(first)}.isqrt()"
                 if e.name in ("mul_div", "mul_div_up"):
-                    return f"rt::{e.name}({', '.join(self.bare(a) for a in e.args)}){at(e.span)}"
+                    factors = ", ".join(self.bare(a) for a in e.args[:2])
+                    return f"rt::{e.name}({factors}, {self.divisor(e.args[2])}){at(e.span)}"
                 return f"{self.atom(first)}.{e.name}({self.bare(others[0])})"
             case ir.BinOp():
                 if e.op in _CHECKED:
-                    return f"{self.atom(e.left)}.{_CHECKED[e.op]}({self.bare(e.right)}){at(e.span)}"
+                    is_division = e.op in (ir.BinOpKind.FLOORDIV, ir.BinOpKind.MOD)
+                    right = self.divisor(e.right) if is_division else self.bare(e.right)
+                    return f"{self.atom(e.left)}.{_CHECKED[e.op]}({right}){at(e.span)}"
                 if e.op is ir.BinOpKind.SHR:
                     return f"{self.atom(e.left)}.py_shr({self.bare(e.right)})"
-                return f"({self.expr(e.left)} {e.op.value} {self.expr(e.right)})"
+                return f"({self.operand(self.expr(e.left))} {e.op.value} {self.operand(self.expr(e.right))})"
             case ir.Neg():
                 return f"{self.atom(e.operand)}.py_neg(){at(e.span)}"
             case ir.Invert():
@@ -613,6 +618,11 @@ class BodyWriter:
                 return f"rt::convert::<_, {e.type.name}>({self.bare(e.operand)}){at(e.span)}"
             case ir.IfExpr():
                 return f"(if {self.bare(e.cond)} {{ {self.bare(e.then)} }} else {{ {self.bare(e.else_)} }})"
+
+    def divisor(self, e: ir.Expr) -> str:
+        """A number to divide by. ``rt::divisor`` keeps the division behind
+        the check for zero; a constant needs none."""
+        return self.bare(e) if isinstance(e, ir.IntConst) else f"rt::divisor({self.bare(e)})"
 
     def runtime_call(self, e: ir.RuntimeCall) -> str:
         if e.name == "program_id":

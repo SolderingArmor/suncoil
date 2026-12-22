@@ -18,7 +18,7 @@ HEADER = ("from suncoil import *\n").replace("*", ", ".join([
     "TokenAccount", "Transaction", "Wallet", "account", "address_of", "close_account", "create_mint", "emit", "event", "i64",
     "instruction", "invoke", "lamports_of", "mul_div", "raw", "read", "require", "rust", "sha256", "struct", "transfer_lamports",
     "transfer_tokens", "u8", "u64", "write"]))
-HEADER += "from enum import Enum\nfrom math import isqrt\nfrom typing import Annotated\n"
+HEADER += "from copy import deepcopy\nfrom enum import Enum\nfrom math import isqrt\nfrom typing import Annotated\n"
 ACCOUNT = """
 @account
 class Counter:
@@ -443,6 +443,24 @@ ORDER_CASES: list[tuple[str, str | None, str]] = [
     ("for i, p in enumerate(s.pairs):\n    print(p.a)\n    s.pairs[i].a = 5", None, ""),
     ("ps: Annotated[list[Pair], Max(2)] = [s.pair]\ns.pair.a = 5\nprint(ps[0].a)", "SC0422", "`ps` is a copy"),
     ("xs = s.items()\ns.kept.append(1)\nprint(len(xs))", "SC0422", "`xs` is a copy"),
+    # two fields that are the same object in Python
+    ("s.pair = s.pairs[0]\ns.pair.a = 5", "SC0411", "`s.pair` and `s.pairs[0]` are the same object"),
+    ("s.pair = s.pairs[0]\ns.pairs[0].a = 5", "SC0411", "are the same object"),
+    ("s.pair = s.pairs[0]\ns.pairs[1].a = 5", None, ""),
+    ("s.pair = s.pairs[0]\ns.n = 5\ns.pair = Pair(1, 2)\ns.pair.a = 5", None, ""),
+    ("s.pair = deepcopy(s.pairs[0])\ns.pair.a = 5", None, ""),
+    ("p = deepcopy(s.pair)\np.a = 5\ns.pair.b = p.a", None, ""),
+    ("p = Pair(1, 1)\ns.pair = p\ns.pairs.append(p)\ns.pair.a = 5", "SC0411", "are the same object"),
+    ("p = Pair(1, 1)\ns.pair = p\ns.pair.a = 5\nprint(p.a)", "SC0422", "`p` is a copy of `s.pair`"),
+    ("s.pairs.append(s.pair)\ns.pair.a = 5", "SC0411", "are the same object"),
+    ("s.pairs.extend(s.pairs)\ns.pairs[0].a = 5", "SC0411", "are the same object"),
+    ("s.pairs += [s.pair]\ns.pair.a = 5", "SC0411", "are the same object"),
+    ("if s.n > 1:\n    s.pair = s.pairs[0]\ns.pair.a = 5", "SC0411", "are the same object"),
+    ("for i in range(3):\n    s.pair.a = 5\n    s.pair = s.pairs[0]", "SC0411", "are the same object"),
+    ("s.pair = s.pairs[0]\ns.pairs.insert(0, Pair(1, 1))\ns.pairs[1].a = 5", "SC0411", "are the same object"),
+    ("s.pair = s.pairs.pop(0)\ns.pair.a = 5", None, ""),
+    ("s.pairs[s.n] = s.pairs[-1]\ns.pairs[0].a = 5", "SC0411", "are the same object"),
+    ("s.pairs[s.n] = s.pairs.pop()\ns.pairs[0].a = 5", None, ""),
     ("p = s.new_pair()\np.a = 5", None, ""),
     ("text: Annotated[bytes, Max(4)] = b'a'\nother = text\ntext += b'b'", None, ""),
     # a list that is replaced while a loop goes over it
@@ -557,6 +575,24 @@ def test_a_broken_parameter_is_one_error() -> None:
     assert d.hint is not None and "list[Mut[Wallet]]" in d.hint
 
 
+def test_a_missing_decorator_is_one_error() -> None:
+    source = HEADER + """
+class Point:
+    x: u64
+
+@account
+class Map:
+    start: Point
+    points: Annotated[list[Point], Max(4)]
+
+@instruction
+def move(map: Mut[Map], x: u64) -> None:
+    map.start.x = x
+    map.points[0].x = x
+"""
+    assert one(errors(source)).code == "SC0402"
+
+
 ACCOUNT_LIST_CASES = [
     ("x = many[0]", "SC0418", "can only be used in a `for` loop"),
     ("for a in many:\n    for b in many:\n        pass", "SC0418", "runs inside another one"),
@@ -630,6 +666,27 @@ def f(s: Mut[State]) -> None:
     compile_source(source.format(field="b"))
 
 
+@pytest.mark.parametrize("body", [
+    "s.keep(s.pairs[0])\n    s.pair.a = 5",
+    "s.pair = s.best()\n    s.pair.a = 5",
+    "s.keep(s.best())\n    s.pairs[0].a = 5",
+    "s.pairs.append(s.pair)\n    s.reset_pair()",
+    "p = Pair(1, 1)\n    s.keep(p)\n    p.a = 5",
+])
+def test_the_same_object_through_methods(body: str) -> None:
+    methods = """
+    def keep(self, pair: Pair) -> None:
+        self.pair = pair
+    def best(self) -> Pair:
+        return self.pairs[0]
+    def reset_pair(self) -> None:
+        self.pair.a = 0
+"""
+    source = HEADER + STATE.replace("    def next(self)", methods.strip("\n") + "\n    def next(self)", 1)
+    d = one(errors(source + f"@instruction\ndef f(s: Mut[State]) -> None:\n    {body}\n"))
+    assert d.code == "SC0411"
+
+
 def test_every_code_is_tested() -> None:
     folder = Path(frontend.__file__).parent
     used = {code for path in folder.glob("*.py") for code in re.findall(r'"(SC0\d{3})"', path.read_text())}
@@ -660,8 +717,8 @@ def test_render() -> None:
     text = d.render("counter.py", src)
     assert text == (
         "error[SC0306]: 999 does not fit in u8 (0..=255)\n"
-        "  --> counter.py:19:21\n"
+        "  --> counter.py:20:21\n"
         "   |\n"
-        "19 |     counter.small = 999\n"
+        "20 |     counter.small = 999\n"
         "   |                     ^^^"
     )

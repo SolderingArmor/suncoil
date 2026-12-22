@@ -39,13 +39,24 @@ class TokenAccountInfo:
     mint: Address
     owner: Address
     amount: int
+    delegate: Address | None = None  # who may also move tokens
+    delegated_amount: int = 0
+    is_frozen: bool = False
 
     @classmethod
     def decode(cls, data: bytes) -> TokenAccountInfo:
         """Read the data of a token account."""
         if len(data) < TOKEN_ACCOUNT_SIZE:
             raise ValueError("this is not a token account")
-        return cls(Address(data[:32]), Address(data[32:64]), int.from_bytes(data[64:72], "little"))
+        has_delegate = data[72] == 1
+        return cls(
+            mint=Address(data[:32]),
+            owner=Address(data[32:64]),
+            amount=int.from_bytes(data[64:72], "little"),
+            delegate=Address(data[76:108]) if has_delegate else None,
+            delegated_amount=int.from_bytes(data[121:129], "little"),
+            is_frozen=data[108] == 2,
+        )
 
 
 def token_address(owner: AddressLike, mint: AddressLike, token_program: AddressLike = TOKEN_PROGRAM) -> Address:

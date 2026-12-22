@@ -163,7 +163,7 @@ fn ix_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
         // after_fee = u128(amount) * (1000 - FEE)
         let mut l_after_fee: u128 = rt::convert::<_, u128>(arg_amount).at("swap.py:51")?.py_mul(997u128).at("swap.py:51")?;
         // received = u64(u128(vault_out.amount) * after_fee // (u128(vault_in.amount) * 1000 + after_fee))
-        let mut l_received: u64 = rt::convert::<_, u64>(rt::convert::<_, u128>(rt::token::account_amount(&a_vault_out).at("swap.py:52")?).at("swap.py:52")?.py_mul(l_after_fee).at("swap.py:52")?.py_floordiv(rt::convert::<_, u128>(rt::token::account_amount(&a_vault_in).at("swap.py:52")?).at("swap.py:52")?.py_mul(1000u128).at("swap.py:52")?.py_add(l_after_fee).at("swap.py:52")?).at("swap.py:52")?).at("swap.py:52")?;
+        let mut l_received: u64 = rt::convert::<_, u64>(rt::convert::<_, u128>(rt::token::account_amount(&a_vault_out).at("swap.py:52")?).at("swap.py:52")?.py_mul(l_after_fee).at("swap.py:52")?.py_floordiv(rt::divisor(rt::convert::<_, u128>(rt::token::account_amount(&a_vault_in).at("swap.py:52")?).at("swap.py:52")?.py_mul(1000u128).at("swap.py:52")?.py_add(l_after_fee).at("swap.py:52")?)).at("swap.py:52")?).at("swap.py:52")?;
         // require(received > 0 and received >= at_least, "the price has changed")
         rt::require((l_received > 0u64) && (l_received >= arg_at_least), 6002, "swap.py:53: the price has changed")?;
         // transfer_tokens(source, vault_in, trader, amount)

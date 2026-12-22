@@ -72,4 +72,5 @@ STANDARD_NAMES: dict[str, frozenset[str]] = {
     "typing": frozenset({"Annotated"}),
     "enum": frozenset({"Enum"}),
     "math": frozenset({"isqrt"}),
+    "copy": frozenset({"deepcopy"}),
 }

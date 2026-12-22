@@ -13,9 +13,13 @@ you need. New here? Start with the [tutorial](TUTORIAL.md).
 - [Keep a secret until later](#keep-a-secret-until-later)
 - [Only holders of a token](#only-holders-of-a-token)
 - [Create a token](#create-a-token)
+- [An NFT](#an-nft)
+- [A badge that cannot be sold](#a-badge-that-cannot-be-sold)
 - [Tokens held by a program](#tokens-held-by-a-program)
+- [Prices and rounding](#prices-and-rounding)
 - [Errors](#errors)
 - [Any number of accounts](#any-number-of-accounts)
+- [Change many accounts](#change-many-accounts)
 - [Call another Anchor or Suncoil program](#call-another-anchor-or-suncoil-program)
 - [Read data of another program](#read-data-of-another-program)
 - [Accept a signed message](#accept-a-signed-message)
@@ -312,6 +316,71 @@ def reward(owner: Payer, bakery: Bakery, cookie: Mut[Mint], guest: AnyAccount, t
     mint_tokens(cookie, tokens, bakery, 1_000_000)  # one cookie, with 6 decimals
 ```
 
+## An NFT
+
+A token without decimals, of which exactly one exists. Wallets show the name,
+and the picture that the JSON file at `uri` names.
+
+```python
+from typing import Annotated
+
+from suncoil import (
+    AnyAccount, Max, Mut, Payer, Signer, create_mint, create_token_account, instruction, mint_tokens,
+    set_mint_authority,
+)
+
+
+@instruction
+def create_nft(owner: Payer, nft: Mut[Signer], tokens: Mut[AnyAccount], name: Annotated[str, Max(32)],
+               uri: Annotated[str, Max(200)]) -> None:
+    """``nft`` is a new keypair."""
+    create_mint(owner, nft, owner.key, 0, name=name, symbol="NFT", uri=uri)
+    create_token_account(owner, tokens, owner, nft)
+    mint_tokens(nft, tokens, owner, 1)
+    set_mint_authority(nft, owner, None)  # nobody can create a second one
+```
+
+See also [nft_collection.py](../examples/nft_collection.py),
+[nft_market.py](../examples/nft_market.py) and
+[nft_auction.py](../examples/nft_auction.py).
+
+## A badge that cannot be sold
+
+The program can freeze tokens, and does so at once. The badge stays in the
+wallet that got it.
+
+```python
+from suncoil import (
+    Address, AnyAccount, Init, Mut, Payer, Seed, Signer, Wallet, account, address_of, create_mint,
+    create_token_account, freeze_tokens, instruction, mint_tokens, require, set_mint_authority,
+)
+
+
+@account
+class School:
+    teacher: Address
+
+    def seeds(self) -> tuple[Seed, ...]:
+        return ("school", self.teacher)
+
+
+@instruction
+def open_school(teacher: Payer, school: Init[School]) -> None:
+    school.teacher = teacher.key
+
+
+@instruction
+def award(teacher: Payer, school: School, student: Wallet, badge: Mut[Signer], tokens: Mut[AnyAccount]) -> None:
+    """``badge`` is a new keypair."""
+    require(school.teacher == teacher.key, "only the teacher")
+    create_mint(teacher, badge, address_of(school), 0, freeze_authority=address_of(school), name="Passed", symbol="PASS",
+                uri="https://example.com/passed.json")
+    create_token_account(teacher, tokens, student, badge)
+    mint_tokens(badge, tokens, school, 1)
+    set_mint_authority(badge, school, None)
+    freeze_tokens(tokens, badge, school)
+```
+
 ## Tokens held by a program
 
 A token account can belong to an account of your program. The program then
@@ -344,6 +413,34 @@ def withdraw(owner: Signer, safe: Safe, tokens: Mut[TokenAccount], target: Mut[T
     require(safe.owner == owner.key, "not your safe")
     require(tokens.owner == address_of(safe), "wrong account")
     transfer_tokens(tokens, target, safe, amount)
+```
+
+## Prices and rounding
+
+Round against whoever calls: up what they pay, down what they get. Otherwise
+somebody repeats a tiny trade until your vault is empty. `mul_div` keeps the
+product exact, even if it is too large for the type.
+
+```python
+from suncoil import Init, Payer, account, instruction, mul_div, mul_div_up, u64
+
+ONE: u64 = 1_000_000_000  # prices have nine decimals
+
+
+@account
+class Shop:
+    price: u64  # lamports for one token, times ONE
+
+    def to_pay(self, tokens: u64) -> u64:
+        return mul_div_up(tokens, self.price, ONE)
+
+    def to_get_back(self, tokens: u64) -> u64:
+        return mul_div(tokens, self.price, ONE)
+
+
+@instruction
+def open_shop(owner: Payer, shop: Init[Shop], price: u64) -> None:
+    shop.price = price
 ```
 
 ## Errors
@@ -398,6 +495,39 @@ def pay_all(payer: Mut[Signer], amount: u64, people: list[Mut[AnyAccount]]) -> N
 
 In the client: `program.pay_all(payer=alice, amount=5, people=[bob, carol])`.
 A transaction has room for about 30 accounts; with a `LookupTable`, for more.
+
+## Change many accounts
+
+With a type, each account of the list is checked and saved by the loop.
+
+```python
+from suncoil import Address, Init, Mut, Payer, Seed, Signer, account, instruction, require, u64
+
+
+@account
+class Score:
+    judge: Address
+    player: Address
+    points: u64
+
+    def seeds(self) -> tuple[Seed, ...]:
+        return ("score", self.judge, self.player)
+
+
+@instruction
+def join(judge: Payer, score: Init[Score], player: Address) -> None:
+    score.judge = judge.key
+    score.player = player
+
+
+@instruction
+def add_points(judge: Signer, scores: list[Mut[Score]], points: u64) -> None:
+    for score in scores:
+        require(score.judge == judge.key, "not your player")
+        score.points += points
+```
+
+A test passes them as a list: `program.add_points(judge=judge, scores=[first, second], points=5)`.
 
 ## Call another Anchor or Suncoil program
 

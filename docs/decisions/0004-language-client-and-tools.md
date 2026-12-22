@@ -40,6 +40,21 @@ that cannot be written.
   original changed (`best = book.bids[0]`, then `book.bids[0].size -= 5`). The
   compiler follows this per field, through branches, loops and calls. The
   alternative, references, would need rules like Rust's.
+- **The same for two fields**: after `pool.last = pool.orders[0]`, changing one
+  of them is an error, as Python would change both. `deepcopy` makes it clear
+  that there are two.
+- **Random programs are compared with Python** (`tests/backend/differential.py`):
+  the same text runs compiled and in CPython, with range-checked integers. The
+  compiler must reject a program, or both must give the same results.
+- **A divisor that is not a constant is read through `rt::divisor`**, because
+  the code generator for BPF moves divisions in front of their check for zero.
+  This costs two instructions.
+- **Token calls check the program they call**: the owner of the token account or
+  mint must be a token program, also for an `AnyAccount`. Otherwise a program of
+  an attacker could be called with the signature of a PDA.
+- **Token instructions get both token programs**, because one instruction can
+  use tokens of both. `token_program` can be replaced by the caller;
+  `token_2022_program` is fixed.
 - **`mul_div` instead of silent widening**: `a * b // c` that needs more than
   128 bits is asked for by name, so its cost is visible.
 - **Lists of accounts hold one account at a time**: `for box in boxes` loads,

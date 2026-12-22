@@ -408,5 +408,5 @@ fn m_Listing_price(program_id: &Address, d_self: &mut types::Listing) -> Result<
     // passed = u64(now() - self.starts_at)
     let mut l_passed: u64 = rt::convert::<_, u64>(rt::now().at("nft_market.py:45")?.py_sub(d_self.starts_at).at("nft_market.py:45")?).at("nft_market.py:45")?;
     // return self.first_price - mul_div(self.first_price - self.last_price, passed, u64(self.ends_at - self.starts_at))
-    return Ok(d_self.first_price.py_sub(rt::mul_div(d_self.first_price.py_sub(d_self.last_price).at("nft_market.py:46")?, l_passed, rt::convert::<_, u64>(d_self.ends_at.py_sub(d_self.starts_at).at("nft_market.py:46")?).at("nft_market.py:46")?).at("nft_market.py:46")?).at("nft_market.py:46")?);
+    return Ok(d_self.first_price.py_sub(rt::mul_div(d_self.first_price.py_sub(d_self.last_price).at("nft_market.py:46")?, l_passed, rt::divisor(rt::convert::<_, u64>(d_self.ends_at.py_sub(d_self.starts_at).at("nft_market.py:46")?).at("nft_market.py:46")?)).at("nft_market.py:46")?).at("nft_market.py:46")?);
 }

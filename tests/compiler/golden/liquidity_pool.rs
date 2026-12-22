@@ -208,11 +208,11 @@ fn ix_add(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
             d_pool.shares = l_total;
         } else {
             // shares = min(mul_div(most_a, pool.shares, vault_a.amount), mul_div(most_b, pool.shares, vault_b.amount))
-            l_shares = rt::mul_div(arg_most_a, d_pool.shares, rt::token::account_amount(&a_vault_a).at("liquidity_pool.py:65")?).at("liquidity_pool.py:65")?.min(rt::mul_div(arg_most_b, d_pool.shares, rt::token::account_amount(&a_vault_b).at("liquidity_pool.py:65")?).at("liquidity_pool.py:65")?);
+            l_shares = rt::mul_div(arg_most_a, d_pool.shares, rt::divisor(rt::token::account_amount(&a_vault_a).at("liquidity_pool.py:65")?)).at("liquidity_pool.py:65")?.min(rt::mul_div(arg_most_b, d_pool.shares, rt::divisor(rt::token::account_amount(&a_vault_b).at("liquidity_pool.py:65")?)).at("liquidity_pool.py:65")?);
             // amount_a = mul_div_up(shares, vault_a.amount, pool.shares)
-            l_amount_a = rt::mul_div_up(l_shares, rt::token::account_amount(&a_vault_a).at("liquidity_pool.py:66")?, d_pool.shares).at("liquidity_pool.py:66")?;
+            l_amount_a = rt::mul_div_up(l_shares, rt::token::account_amount(&a_vault_a).at("liquidity_pool.py:66")?, rt::divisor(d_pool.shares)).at("liquidity_pool.py:66")?;
             // amount_b = mul_div_up(shares, vault_b.amount, pool.shares)
-            l_amount_b = rt::mul_div_up(l_shares, rt::token::account_amount(&a_vault_b).at("liquidity_pool.py:67")?, d_pool.shares).at("liquidity_pool.py:67")?;
+            l_amount_b = rt::mul_div_up(l_shares, rt::token::account_amount(&a_vault_b).at("liquidity_pool.py:67")?, rt::divisor(d_pool.shares)).at("liquidity_pool.py:67")?;
             // pool.shares += shares
             d_pool.shares = d_pool.shares.py_add(l_shares).at("liquidity_pool.py:68")?;
         }
@@ -277,9 +277,9 @@ fn ix_remove(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         // check_accounts(pool, vault_a.key, vault_b.key, share_mint.key)
         { let value_1 = *a_vault_a.address(); let value_2 = *a_vault_b.address(); let value_3 = *a_share_mint.address(); f_check_accounts(program_id, a_pool, &mut *d_pool, value_1, value_2, value_3)? };
         // amount_a = mul_div(shares, vault_a.amount, pool.shares)
-        let mut l_amount_a: u64 = rt::mul_div(arg_shares, rt::token::account_amount(&a_vault_a).at("liquidity_pool.py:84")?, d_pool.shares).at("liquidity_pool.py:84")?;
+        let mut l_amount_a: u64 = rt::mul_div(arg_shares, rt::token::account_amount(&a_vault_a).at("liquidity_pool.py:84")?, rt::divisor(d_pool.shares)).at("liquidity_pool.py:84")?;
         // amount_b = mul_div(shares, vault_b.amount, pool.shares)
-        let mut l_amount_b: u64 = rt::mul_div(arg_shares, rt::token::account_amount(&a_vault_b).at("liquidity_pool.py:85")?, d_pool.shares).at("liquidity_pool.py:85")?;
+        let mut l_amount_b: u64 = rt::mul_div(arg_shares, rt::token::account_amount(&a_vault_b).at("liquidity_pool.py:85")?, rt::divisor(d_pool.shares)).at("liquidity_pool.py:85")?;
         // require(amount_a >= least_a and amount_b >= least_b, "the pool has changed")
         rt::require((l_amount_a >= arg_least_a) && (l_amount_b >= arg_least_b), 6006, "liquidity_pool.py:86: the pool has changed")?;
         // pool.shares -= shares
@@ -340,7 +340,7 @@ fn ix_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
         // after_fee = u128(amount) * u128(10_000 - pool.fee)
         let mut l_after_fee: u128 = rt::convert::<_, u128>(arg_amount).at("liquidity_pool.py:103")?.py_mul(rt::convert::<_, u128>(10000u16.py_sub(d_pool.fee).at("liquidity_pool.py:103")?).at("liquidity_pool.py:103")?).at("liquidity_pool.py:103")?;
         // received = u64(mul_div(u128(vault_out.amount), after_fee, u128(vault_in.amount) * 10_000 + after_fee))
-        let mut l_received: u64 = rt::convert::<_, u64>(rt::mul_div(rt::convert::<_, u128>(rt::token::account_amount(&a_vault_out).at("liquidity_pool.py:104")?).at("liquidity_pool.py:104")?, l_after_fee, rt::convert::<_, u128>(rt::token::account_amount(&a_vault_in).at("liquidity_pool.py:104")?).at("liquidity_pool.py:104")?.py_mul(10000u128).at("liquidity_pool.py:104")?.py_add(l_after_fee).at("liquidity_pool.py:104")?).at("liquidity_pool.py:104")?).at("liquidity_pool.py:104")?;
+        let mut l_received: u64 = rt::convert::<_, u64>(rt::mul_div(rt::convert::<_, u128>(rt::token::account_amount(&a_vault_out).at("liquidity_pool.py:104")?).at("liquidity_pool.py:104")?, l_after_fee, rt::divisor(rt::convert::<_, u128>(rt::token::account_amount(&a_vault_in).at("liquidity_pool.py:104")?).at("liquidity_pool.py:104")?.py_mul(10000u128).at("liquidity_pool.py:104")?.py_add(l_after_fee).at("liquidity_pool.py:104")?)).at("liquidity_pool.py:104")?).at("liquidity_pool.py:104")?;
         // require(received > 0 and received >= at_least, "the price has changed")
         rt::require((l_received > 0u64) && (l_received >= arg_at_least), 6007, "liquidity_pool.py:105: the price has changed")?;
         // transfer_tokens(source, vault_in, user, amount)

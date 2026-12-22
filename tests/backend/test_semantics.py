@@ -141,3 +141,18 @@ def test_invalid_bools(env: Semantics) -> None:
     tamper(env.chain, env.results.address, lambda data: data[:flag] + b"\x02" + data[flag + 1:], target=fake)
     with fails(3003):
         env.program.early_return(results=fake, x=1)
+
+
+def test_division_stays_behind_its_condition(chain: LocalChain) -> None:
+    """The code generator would move it in front of the loop (``rt::divisor``)."""
+    program = chain.load(PROGRAMS / "unused_division.py")
+    user = chain.wallet()
+    unused, used = Keypair(), Keypair()
+    program.create(user=user, state=unused, flag=False)
+    program.create(user=user, state=used, flag=True)
+
+    program.scale(state=unused, x=0)
+    assert program.State.at(unused).text == "1-False" * 4
+    with fails(None, "division by zero"):
+        program.scale(state=used, x=0)
+    program.scale(state=used, x=3)

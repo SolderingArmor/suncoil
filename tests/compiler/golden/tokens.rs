@@ -100,6 +100,15 @@ pub fn process_instruction(program_id: &Address, accounts: &mut [AccountView], d
     if let Some(args) = data.strip_prefix(&[106, 197, 70, 224, 129, 253, 169, 94]) {
         return ix_forbid(program_id, accounts, args);
     }
+    if let Some(args) = data.strip_prefix(&[163, 255, 101, 118, 140, 5, 179, 99]) {
+        return ix_award_badge(program_id, accounts, args);
+    }
+    if let Some(args) = data.strip_prefix(&[142, 216, 110, 131, 87, 180, 80, 90]) {
+        return ix_mint_any(program_id, accounts, args);
+    }
+    if let Some(args) = data.strip_prefix(&[83, 43, 55, 53, 114, 86, 193, 52]) {
+        return ix_freeze_any(program_id, accounts, args);
+    }
     Err(rt::fail(rt::err(rt::code::INSTRUCTION_FALLBACK_NOT_FOUND), "unknown instruction"))
 }
 
@@ -634,6 +643,111 @@ fn ix_forbid(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         rt::token::revoke(&a_tokens, &a_owner, &[]).at("tokens.py:119")?;
         // require(tokens.delegate is None and tokens.delegated_amount == 0, "delegate")
         rt::require(rt::token::account_delegate(&a_tokens).at("tokens.py:120")?.is_none() && (rt::token::account_delegated_amount(&a_tokens).at("tokens.py:120")? == 0u64), 6010, "tokens.py:120: delegate")?;
+    }
+    Ok(())
+}
+
+// ---- def award_badge(payer: Payer, pool: Pool, badge: Mut[Signer], tokens: Mut[AnyAccount]) -> None: ----
+
+#[inline(never)]
+fn ix_award_badge(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
+    let mut args = rt::Args::new(data);
+    args.finish().at("arguments of `award_badge`")?;
+    let [a_payer, a_pool, a_badge, a_tokens, p_system_program, p_token_program, p_token_2022_program, p_associated_token_program, ..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`award_badge` needs 8 accounts: payer, pool, badge, tokens, system_program, token_program, token_2022_program, associated_token_program"));
+    };
+    let (mut a_payer, mut a_pool, mut a_badge, mut a_tokens, mut p_system_program, mut p_token_program, mut p_token_2022_program, mut p_associated_token_program,) = (*a_payer, *a_pool, *a_badge, *a_tokens, *p_system_program, *p_token_program, *p_token_2022_program, *p_associated_token_program,);
+    // payer: Payer
+    rt::check_signer(&a_payer).at("account `payer`")?;
+    rt::check_writable(&a_payer).at("account `payer`")?;
+    // pool: Pool
+    let d_pool = rt::load::<types::Pool>(&a_pool, program_id, &types::Pool::DISCRIMINATOR).at("account `pool`")?;
+    d_pool.with_seeds(|seeds| rt::check_pda(&a_pool, program_id, seeds, d_pool.bump)).at("account `pool`")?;
+    // badge: Mut[Signer]
+    rt::check_signer(&a_badge).at("account `badge`")?;
+    rt::check_writable(&a_badge).at("account `badge`")?;
+    // tokens: Mut[AnyAccount]
+    rt::check_writable(&a_tokens).at("account `tokens`")?;
+    // system_program: added by the compiler
+    rt::check_system_program(&p_system_program).at("account `system_program`")?;
+    // token_program: added by the compiler
+    rt::token::check_program(&p_token_program).at("account `token_program`")?;
+    // token_2022_program: added by the compiler
+    rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
+    // associated_token_program: added by the compiler
+    rt::token::check_associated_program(&p_associated_token_program).at("account `associated_token_program`")?;
+    rt::check_distinct(&a_payer, &a_pool).at("accounts `payer` and `pool`")?;
+    rt::check_distinct(&a_pool, &a_badge).at("accounts `pool` and `badge`")?;
+    rt::check_distinct(&a_pool, &a_tokens).at("accounts `pool` and `tokens`")?;
+    'body: {
+        // create_mint(payer, badge, address_of(pool), 0, freeze_authority=address_of(pool))
+        let authority = *a_pool.address();
+        let freeze_authority = Some(*a_pool.address());
+        rt::token::create_mint(&a_payer, &a_badge, authority, 0u8, freeze_authority, &p_token_program, &[]).at("tokens.py:126")?;
+        // create_token_account(payer, tokens, payer, badge)
+        rt::token::create_account(&a_payer, &a_tokens, &a_payer, &a_badge, &p_system_program, &p_token_program, &p_token_2022_program).at("tokens.py:127")?;
+        // mint_tokens(badge, tokens, pool, 1)
+        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::mint(&a_badge, &a_tokens, &a_pool, 1u64, signers))).at("tokens.py:128")?;
+        // freeze_tokens(tokens, badge, pool)
+        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::freeze(&a_tokens, &a_badge, &a_pool, signers))).at("tokens.py:129")?;
+    }
+    Ok(())
+}
+
+// ---- def mint_any(pool: Pool, coin: Mut[AnyAccount], tokens: Mut[AnyAccount]) -> None: ----
+
+#[inline(never)]
+fn ix_mint_any(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
+    let mut args = rt::Args::new(data);
+    args.finish().at("arguments of `mint_any`")?;
+    let [a_pool, a_coin, a_tokens, p_token_program, p_token_2022_program, ..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`mint_any` needs 5 accounts: pool, coin, tokens, token_program, token_2022_program"));
+    };
+    let (mut a_pool, mut a_coin, mut a_tokens, mut p_token_program, mut p_token_2022_program,) = (*a_pool, *a_coin, *a_tokens, *p_token_program, *p_token_2022_program,);
+    // pool: Pool
+    let d_pool = rt::load::<types::Pool>(&a_pool, program_id, &types::Pool::DISCRIMINATOR).at("account `pool`")?;
+    d_pool.with_seeds(|seeds| rt::check_pda(&a_pool, program_id, seeds, d_pool.bump)).at("account `pool`")?;
+    // coin: Mut[AnyAccount]
+    rt::check_writable(&a_coin).at("account `coin`")?;
+    // tokens: Mut[AnyAccount]
+    rt::check_writable(&a_tokens).at("account `tokens`")?;
+    // token_program: added by the compiler
+    rt::token::check_program(&p_token_program).at("account `token_program`")?;
+    // token_2022_program: added by the compiler
+    rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
+    rt::check_distinct(&a_pool, &a_coin).at("accounts `pool` and `coin`")?;
+    rt::check_distinct(&a_pool, &a_tokens).at("accounts `pool` and `tokens`")?;
+    'body: {
+        // mint_tokens(coin, tokens, pool, 1)
+        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::mint(&a_coin, &a_tokens, &a_pool, 1u64, signers))).at("tokens.py:134")?;
+    }
+    Ok(())
+}
+
+// ---- def freeze_any(pool: Pool, coin: AnyAccount, tokens: Mut[AnyAccount]) -> None: ----
+
+#[inline(never)]
+fn ix_freeze_any(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
+    let mut args = rt::Args::new(data);
+    args.finish().at("arguments of `freeze_any`")?;
+    let [a_pool, a_coin, a_tokens, p_token_program, p_token_2022_program, ..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`freeze_any` needs 5 accounts: pool, coin, tokens, token_program, token_2022_program"));
+    };
+    let (mut a_pool, mut a_coin, mut a_tokens, mut p_token_program, mut p_token_2022_program,) = (*a_pool, *a_coin, *a_tokens, *p_token_program, *p_token_2022_program,);
+    // pool: Pool
+    let d_pool = rt::load::<types::Pool>(&a_pool, program_id, &types::Pool::DISCRIMINATOR).at("account `pool`")?;
+    d_pool.with_seeds(|seeds| rt::check_pda(&a_pool, program_id, seeds, d_pool.bump)).at("account `pool`")?;
+    // coin: AnyAccount
+    // tokens: Mut[AnyAccount]
+    rt::check_writable(&a_tokens).at("account `tokens`")?;
+    // token_program: added by the compiler
+    rt::token::check_program(&p_token_program).at("account `token_program`")?;
+    // token_2022_program: added by the compiler
+    rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
+    rt::check_distinct(&a_pool, &a_tokens).at("accounts `pool` and `tokens`")?;
+    'body: {
+        // freeze_tokens(tokens, coin, pool)
+        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::freeze(&a_tokens, &a_coin, &a_pool, signers))).at("tokens.py:139")?;
     }
     Ok(())
 }

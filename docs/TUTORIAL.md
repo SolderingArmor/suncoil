@@ -401,7 +401,7 @@ writes a TypeScript client.
 
 - The [cookbook](COOKBOOK.md): short solutions for common tasks.
 - The [examples](../examples/README.md): complete programs with tests, from
-  a counter to a token swap.
+  a counter to exchanges, NFT markets and a token launcher.
 - The [guide](GUIDE.md): everything the language can do.
 - The [reference](REFERENCE.md): every function, and every error with its
   cause.

@@ -40,6 +40,9 @@ Read before working:
   All code in README, `docs/GUIDE.md`, `docs/TUTORIAL.md` and
   `docs/COOKBOOK.md` is tested. `docs/REFERENCE.md` is generated from
   docstrings and `tests/reference.py`, which also explains every error code.
+- `SUNCOIL_FUZZ=100-105 uv run pytest tests/backend/test_differential.py`
+  compares more random programs with CPython. Run it after changes to
+  `body.py`, `rustbody.py` or the runtime crate.
 - Runtime crate: `src/suncoil/runtime/` (`suncoil-rt`), copied into every
   generated crate. Test it with `cargo test` there. Dependency changes
   update its `Cargo.lock`, which pins every generated build.

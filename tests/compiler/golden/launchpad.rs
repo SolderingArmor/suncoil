@@ -429,12 +429,12 @@ fn ix_graduate(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
 
 fn m_Curve_cost(program_id: &Address, d_self: &mut types::Curve, arg_coins: u64) -> Result<u64, rt::ProgramError> {
     // return mul_div_up(VIRTUAL_SOL + self.sol, coins, VIRTUAL_COINS - self.sold - coins)
-    return Ok(rt::mul_div_up(30000000000u64.py_add(d_self.sol).at("launchpad.py:44")?, arg_coins, 1073000000000000u64.py_sub(d_self.sold).at("launchpad.py:44")?.py_sub(arg_coins).at("launchpad.py:44")?).at("launchpad.py:44")?);
+    return Ok(rt::mul_div_up(30000000000u64.py_add(d_self.sol).at("launchpad.py:44")?, arg_coins, rt::divisor(1073000000000000u64.py_sub(d_self.sold).at("launchpad.py:44")?.py_sub(arg_coins).at("launchpad.py:44")?)).at("launchpad.py:44")?);
 }
 
 // ---- def proceeds(self, coins: u64) -> u64: ----
 
 fn m_Curve_proceeds(program_id: &Address, d_self: &mut types::Curve, arg_coins: u64) -> Result<u64, rt::ProgramError> {
     // return mul_div(VIRTUAL_SOL + self.sol, coins, VIRTUAL_COINS - self.sold + coins)
-    return Ok(rt::mul_div(30000000000u64.py_add(d_self.sol).at("launchpad.py:48")?, arg_coins, 1073000000000000u64.py_sub(d_self.sold).at("launchpad.py:48")?.py_add(arg_coins).at("launchpad.py:48")?).at("launchpad.py:48")?);
+    return Ok(rt::mul_div(30000000000u64.py_add(d_self.sol).at("launchpad.py:48")?, arg_coins, rt::divisor(1073000000000000u64.py_sub(d_self.sold).at("launchpad.py:48")?.py_add(arg_coins).at("launchpad.py:48")?)).at("launchpad.py:48")?);
 }

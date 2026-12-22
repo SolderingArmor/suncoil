@@ -19,6 +19,18 @@ pub trait Int: Sized + Copy {
     fn py_mod(self, o: Self) -> Result<Self, ProgramError>;
 }
 
+/// `value`, as the divisor of the division that follows.
+///
+/// The code generator for BPF moves a division whose operands stay the same
+/// out of a loop, even in front of the check for zero or an `if` around it:
+/// for BPF, dividing by zero is harmless, but Solana aborts the program. It
+/// cannot move this read, nor what depends on it.
+#[inline(always)]
+pub fn divisor<T: Int>(value: T) -> T {
+    // SAFETY: `value` is a valid, aligned local variable.
+    unsafe { core::ptr::read_volatile(&value) }
+}
+
 macro_rules! common_ops {
     ($t:ty) => {
         #[inline(always)]

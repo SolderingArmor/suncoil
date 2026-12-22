@@ -198,6 +198,10 @@ def bid(bidder: Signer, auction: Mut[Auction], amount: u64) -> None:
   Python would see a difference, `suncoil check` reports it. For example,
   after `best = book.bids[0]` and `book.bids[0].size -= 5`, Python also changes
   `best.size`; here it is an error to read it.
+- If you want two separate values, say so: with `from copy import deepcopy`,
+  `book.last = deepcopy(book.bids[0])`.
+- Addresses, text and bytes can be compared with `<`, for example to pass the
+  two tokens of a pool in one fixed order.
 - `for bid in auction.bids` gives copies. To change an item, use its index:
   `for i, bid in enumerate(auction.bids)`, then `auction.bids[i].amount = 5`.
 

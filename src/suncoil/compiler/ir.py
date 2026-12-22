@@ -217,6 +217,20 @@ class Instruction:
     settles: bool = False  # moves lamports directly, and creates accounts after that
 
 
+PlacePath = tuple[str, ...]
+"""A variable or account field, then the fields and items inside it. A
+variable starts with an empty name, a value parameter with ``@``."""
+
+
+@dataclass(frozen=True)
+class Origin:
+    """A variable, or the part of it at ``part``, is a copy of ``place``. In
+    Python both would be the same object."""
+
+    part: PlacePath
+    place: PlacePath
+
+
 @dataclass
 class Function:
     """A helper function, or a method of an ``@account`` class (then ``self_``
@@ -232,6 +246,7 @@ class Function:
     native: str | None = None
     programs: list[AccountKind] = field(default_factory=list)  # programs it calls, passed by the caller
     returns_fresh: bool = True  # False: it returns a value that is also stored elsewhere
+    returned: list[Origin] = field(default_factory=list)  # where, by the names of its parameters
 
     @property
     def has_effect(self) -> bool:
@@ -380,6 +395,16 @@ class StructNew:
 class ListNew:
     type: ListType | ArrayType
     items: list[Expr]
+    span: Span
+
+
+@dataclass
+class Copied:
+    """``deepcopy(value)``: a new value. For the compiled program every value
+    is one; this only says that Python also has two objects."""
+
+    value: Expr
+    type: ValueType
     span: Span
 
 
@@ -692,7 +717,7 @@ class IfExpr:
 
 Expr = (
     IntConst | BoolConst | AddressConst | EnumConst | TextConst | Format | BytesConst | NoneConst
-    | Local | Arg | FieldRef | StructField | Index | StructNew | ListNew | Some | Unwrap | IsNone
+    | Local | Arg | FieldRef | StructField | Index | StructNew | ListNew | Copied | Some | Unwrap | IsNone
     | Length | Contains | Pop | Position | KeyRef | AccountInfo | TokenField | ReadData | TransactionInfo | InstructionCalls
     | InstructionVerifies | RuntimeCall | ReturnedValue
     | Hash | FindAddress | Call | IntCall | BinOp | Neg | Invert | Compare | BoolOp | Not | Convert | IfExpr

@@ -80,7 +80,8 @@ COMPILE_ERRORS = {
     "SC0408": "The type of an account parameter is not possible.",
     "SC0409": "A function is called with the wrong arguments.",
     "SC0410": "Parameters and loop variables cannot get a new value.",
-    "SC0411": "The value cannot be changed. For accounts, use `Mut[...]`.",
+    "SC0411": "The value cannot be changed, or Python would change a second place with it. For accounts, use "
+              "`Mut[...]`; for a separate copy, use `deepcopy`.",
     "SC0412": "Accounts are not values: they cannot be stored or compared. Use their address.",
     "SC0413": "This cannot be a seed of an address.",
     "SC0414": "Seed fields never change after the account was created, because its address depends on them.",

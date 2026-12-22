@@ -104,6 +104,7 @@ class FunctionInfo:
     withdraws: bool = False
     changes: set[Change] = field(default_factory=set)  # to its accounts
     value_reads: set[tuple[str, PlacePath]] = field(default_factory=set)  # the parts of its values that it reads
+    links: set[tuple[PlacePath, PlacePath]] = field(default_factory=set)  # places that get the same object
     replaces: set[PlacePath] = field(default_factory=set)  # fields of its accounts that get a new value
     reads_bump: bool = False  # of its own account
 
@@ -118,6 +119,8 @@ class Frontend:
         self.module = Module("")
         self.enums: dict[str, EnumType] = {}
         self.structs: dict[str, StructType] = {}
+        self.broken_types: set[str] = set()  # classes without a decorator
+        self.broken_fields: set[tuple[str, str]] = set()  # class and name of those without a valid type
         self.pending_structs: dict[str, tuple[ast.ClassDef, Module]] = {}
         self.constants: dict[str, ir.Expr] = {}
         self.accounts: dict[str, ir.AccountDef] = {}
@@ -380,6 +383,7 @@ class Frontend:
                                 cls.bases[0] if cls.bases else cls)
             return names[0]
         if not names:
+            self.broken_types.add(cls.name)
             self.diag.error("SC0402", f"class `{cls.name}` has no Suncoil decorator", cls,
                             hint="use @account for data stored in an account, @struct for a group of values, "
                                  "or @event for something the program logs")
@@ -477,6 +481,8 @@ class Frontend:
                 t = self.value_type(stmt.annotation)
                 if t is not None:
                     fields.append((name, t, stmt))
+                else:
+                    self.broken_fields.add((cls.name, name))
         size = sum(t.size for _, t, _ in fields)
         if size > limit:
             self.diag.error("SC0404", f"`{cls.name}` needs {size} bytes; at most {limit} are supported", cls,
@@ -535,6 +541,8 @@ class Frontend:
         span = Span.of(e)
         if isinstance(e, ast.Attribute) and isinstance(e.value, ast.Name) and e.value.id == "self":
             f = fields.get(e.attr)
+            if f is None and (cls, e.attr) in self.broken_fields:
+                return None
             if f is None:
                 names = ", ".join(fields) or "none"
                 self.diag.error("SC0303", f"`{cls}` has no field `{e.attr}`", e, hint=f"fields: {names}")
@@ -602,6 +610,8 @@ class Frontend:
             if node.id in ("float", "complex"):
                 self.diag.error("SC0303", "floating-point numbers are not supported", node,
                                 hint="use integers, e.g. amounts in the smallest unit")
+                return None
+            if node.id in self.broken_types:
                 return None
             if node.id in ("str", "bytes", "list"):
                 example = {"str": "Annotated[str, Max(32)]", "bytes": "Annotated[bytes, Max(64)]",
@@ -732,7 +742,9 @@ class Frontend:
         info.changes = checker.changes
         info.value_reads = checker.value_reads
         info.reads_bump = checker.reads_bump
+        info.links = checker.all_links
         function.returns_fresh = checker.returns_fresh
+        function.returned = checker.returned
         info.state = "done"
 
     def return_type(self, fn: ast.FunctionDef) -> ValueType | None:

@@ -484,7 +484,7 @@ fn ix_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
                 // paid = u64(needed)
                 let mut l_paid: u64 = rt::convert::<_, u64>(l_needed).at("concentrated_pool.py:282")?;
                 // fee = min(mul_div_up(paid, u64(pool.fee), u64(1_000_000 - pool.fee)), left - paid)
-                l_fee = rt::mul_div_up(l_paid, rt::convert::<_, u64>(d_pool.fee).at("concentrated_pool.py:283")?, rt::convert::<_, u64>(1000000u32.py_sub(d_pool.fee).at("concentrated_pool.py:283")?).at("concentrated_pool.py:283")?).at("concentrated_pool.py:283")?.min(l_left.py_sub(l_paid).at("concentrated_pool.py:283")?);
+                l_fee = rt::mul_div_up(l_paid, rt::convert::<_, u64>(d_pool.fee).at("concentrated_pool.py:283")?, rt::divisor(rt::convert::<_, u64>(1000000u32.py_sub(d_pool.fee).at("concentrated_pool.py:283")?).at("concentrated_pool.py:283")?)).at("concentrated_pool.py:283")?.min(l_left.py_sub(l_paid).at("concentrated_pool.py:283")?);
                 // left -= paid + fee
                 l_left = l_left.py_sub(l_paid.py_add(l_fee).at("concentrated_pool.py:284")?).at("concentrated_pool.py:284")?;
                 // pool.root_price = end
@@ -497,12 +497,12 @@ fn ix_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
                 // if is_up:
                 if l_is_up {
                     // pool.root_price = start + mul_div(u128(after_fee), ONE, u128(liquidity))
-                    d_pool.root_price = l_start.py_add(rt::mul_div(rt::convert::<_, u128>(l_after_fee).at("concentrated_pool.py:290")?, 18446744073709551616u128, rt::convert::<_, u128>(l_liquidity).at("concentrated_pool.py:290")?).at("concentrated_pool.py:290")?).at("concentrated_pool.py:290")?;
+                    d_pool.root_price = l_start.py_add(rt::mul_div(rt::convert::<_, u128>(l_after_fee).at("concentrated_pool.py:290")?, 18446744073709551616u128, rt::divisor(rt::convert::<_, u128>(l_liquidity).at("concentrated_pool.py:290")?)).at("concentrated_pool.py:290")?).at("concentrated_pool.py:290")?;
                 } else {
                     // virtual = u128(liquidity) * ONE
                     let mut l_virtual: u128 = rt::convert::<_, u128>(l_liquidity).at("concentrated_pool.py:292")?.py_mul(18446744073709551616u128).at("concentrated_pool.py:292")?;
                     // pool.root_price = max(mul_div_up(virtual, 1, virtual // start + u128(after_fee)), end)
-                    d_pool.root_price = rt::mul_div_up(l_virtual, 1u128, l_virtual.py_floordiv(l_start).at("concentrated_pool.py:293")?.py_add(rt::convert::<_, u128>(l_after_fee).at("concentrated_pool.py:293")?).at("concentrated_pool.py:293")?).at("concentrated_pool.py:293")?.max(l_end);
+                    d_pool.root_price = rt::mul_div_up(l_virtual, 1u128, rt::divisor(l_virtual.py_floordiv(rt::divisor(l_start)).at("concentrated_pool.py:293")?.py_add(rt::convert::<_, u128>(l_after_fee).at("concentrated_pool.py:293")?).at("concentrated_pool.py:293")?)).at("concentrated_pool.py:293")?.max(l_end);
                 }
             }
             // reached = pool.root_price
@@ -514,7 +514,7 @@ fn ix_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
             // if liquidity > 0:
             if l_liquidity > 0u64 {
                 // growth = mul_div(u128(fee), ONE, u128(liquidity))
-                let mut l_growth: u128 = rt::mul_div(rt::convert::<_, u128>(l_fee).at("concentrated_pool.py:298")?, 18446744073709551616u128, rt::convert::<_, u128>(l_liquidity).at("concentrated_pool.py:298")?).at("concentrated_pool.py:298")?;
+                let mut l_growth: u128 = rt::mul_div(rt::convert::<_, u128>(l_fee).at("concentrated_pool.py:298")?, 18446744073709551616u128, rt::divisor(rt::convert::<_, u128>(l_liquidity).at("concentrated_pool.py:298")?)).at("concentrated_pool.py:298")?;
                 // if is_up:
                 if l_is_up {
                     // pool.fees_b = wrapping_add(pool.fees_b, growth)
@@ -674,7 +674,7 @@ fn f_root_price_of(program_id: &Address, arg_index: i32) -> Result<u128, rt::Pro
         }
     }
     // return price if index >= 0 else HIGHEST // price
-    return Ok(if arg_index >= 0i32 { l_price } else { 340282366920938463463374607431768211455u128.py_floordiv(l_price).at("concentrated_pool.py:143")? });
+    return Ok(if arg_index >= 0i32 { l_price } else { 340282366920938463463374607431768211455u128.py_floordiv(rt::divisor(l_price)).at("concentrated_pool.py:143")? });
 }
 
 // ---- def amount_a(liquidity: u64, low: u128, high: u128, is_paid_in: bool) -> u128: ----
@@ -683,10 +683,10 @@ fn f_amount_a(program_id: &Address, arg_liquidity: u64, arg_low: u128, arg_high:
     // if is_paid_in:
     if arg_is_paid_in {
         // return mul_div_up(mul_div_up(u128(liquidity) * ONE, high - low, high), 1, low)
-        return Ok(rt::mul_div_up(rt::mul_div_up(rt::convert::<_, u128>(arg_liquidity).at("concentrated_pool.py:151")?.py_mul(18446744073709551616u128).at("concentrated_pool.py:151")?, arg_high.py_sub(arg_low).at("concentrated_pool.py:151")?, arg_high).at("concentrated_pool.py:151")?, 1u128, arg_low).at("concentrated_pool.py:151")?);
+        return Ok(rt::mul_div_up(rt::mul_div_up(rt::convert::<_, u128>(arg_liquidity).at("concentrated_pool.py:151")?.py_mul(18446744073709551616u128).at("concentrated_pool.py:151")?, arg_high.py_sub(arg_low).at("concentrated_pool.py:151")?, rt::divisor(arg_high)).at("concentrated_pool.py:151")?, 1u128, rt::divisor(arg_low)).at("concentrated_pool.py:151")?);
     }
     // return mul_div(u128(liquidity) * ONE, high - low, high) // low
-    return Ok(rt::mul_div(rt::convert::<_, u128>(arg_liquidity).at("concentrated_pool.py:152")?.py_mul(18446744073709551616u128).at("concentrated_pool.py:152")?, arg_high.py_sub(arg_low).at("concentrated_pool.py:152")?, arg_high).at("concentrated_pool.py:152")?.py_floordiv(arg_low).at("concentrated_pool.py:152")?);
+    return Ok(rt::mul_div(rt::convert::<_, u128>(arg_liquidity).at("concentrated_pool.py:152")?.py_mul(18446744073709551616u128).at("concentrated_pool.py:152")?, arg_high.py_sub(arg_low).at("concentrated_pool.py:152")?, rt::divisor(arg_high)).at("concentrated_pool.py:152")?.py_floordiv(rt::divisor(arg_low)).at("concentrated_pool.py:152")?);
 }
 
 // ---- def amount_b(liquidity: u64, low: u128, high: u128, is_paid_in: bool) -> u128: ----

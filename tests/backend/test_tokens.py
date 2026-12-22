@@ -111,9 +111,31 @@ def test_delegate(chain: LocalChain, program: Program, alice: Keypair) -> None:
     bob = chain.wallet()
     theirs = chain.create_token_account(bob, bob, mint)
     program.allow(owner=alice, tokens=tokens, friend=bob, amount=30)
+    allowed = chain.token_account(tokens)
+    assert (allowed.delegate, allowed.delegated_amount, allowed.is_frozen) == (bob.address, 30, False)
     chain.send(transfer_tokens(tokens, theirs, bob, 20))
     with fails(1):  # more than allowed
         chain.send(transfer_tokens(tokens, theirs, bob, 20))
     program.forbid(owner=alice, tokens=tokens)
     with fails(4):  # not the owner
         chain.send(transfer_tokens(tokens, theirs, bob, 1))
+
+
+def test_badge_is_frozen_at_once(chain: LocalChain, program: Program, alice: Keypair) -> None:
+    program.open(owner=alice, mint=chain.create_mint(alice))
+    pool, badge = program.Pool.address(owner=alice), Keypair()
+    tokens = token_address(alice, badge)
+    program.award_badge(payer=alice, pool=pool, badge=badge, tokens=tokens)
+    account = chain.token_account(tokens)
+    assert account.amount == 1 and account.is_frozen
+
+
+@pytest.mark.parametrize("name", ["mint_any", "freeze_any"])
+def test_the_pool_signs_only_for_token_programs(chain: LocalChain, program: Program, alice: Keypair, name: str) -> None:
+    """The owner of an `AnyAccount` gets the call. A program of an attacker
+    could use the signature of the pool for something else."""
+    program.open(owner=alice, mint=chain.create_mint(alice))
+    pool, forged = program.Pool.address(owner=alice), Keypair().address
+    chain.set_account(forged, AccountInfo(lamports=10**9, data=bytes(200), owner=program.address))
+    with fails(3007):
+        getattr(program, name)(pool=pool, coin=forged, tokens=forged)

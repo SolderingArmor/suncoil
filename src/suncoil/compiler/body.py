@@ -122,7 +122,7 @@ _RUNTIME_CALLS: dict[str, tuple[tuple[ValueType, ...], ValueType]] = {
     "minimum_balance": ((U64,), U64),
 }
 
-_FRESH = (ir.StructNew, ir.ListNew, ir.Call, ir.NoneConst, ir.BytesConst, ir.ReadData, ir.ReturnedValue, ir.Hash)
+_FRESH = (ir.Copied, ir.StructNew, ir.ListNew, ir.Call, ir.NoneConst, ir.BytesConst, ir.ReadData, ir.ReturnedValue, ir.Hash)
 """Expressions that give a new value, not a view of an existing one."""
 
 
@@ -239,31 +239,32 @@ def byte_items(node: ast.expr) -> ast.List | None:
     return None
 
 
-PlacePath = tuple[str, ...]
-"""A variable or account field, then the fields and items inside it."""
+PlacePath = ir.PlacePath
+Link = tuple[PlacePath, PlacePath]
+"""Two places, at least one in an account, that are the same object in Python."""
 
 
 @dataclass(frozen=True)
-class Origin:
-    """A variable, or the part of it at ``part``, is a copy of ``place``. In
-    Python both would be the same object."""
-
-    part: PlacePath
-    place: PlacePath
+class Origin(ir.Origin):
+    """What a change means for the copy."""
 
     def after_change(self, change: Change) -> PlacePath | None:
         """The part of the variable that is out of date after ``change``."""
         object_length = len(change.place) - (0 if change.in_list else 1)
         if object_length < len(self.place) or not overlaps(change.place, self.place):
             return None
-        is_field_known = len(self.place) > 1
-        return (*self.part, *change.place[len(self.place):]) if is_field_known else self.part
+        return (*self.part, *change.place[len(self.place):])
 
     def after_shift(self, items: PlacePath) -> Origin:
         """Items of the list at ``items`` have moved to other indexes."""
-        if len(self.place) <= len(items) or not overlaps(self.place, items):
-            return self
-        return Origin(self.part, (*self.place[:len(items)], "*", *self.place[len(items) + 1:]))
+        return Origin(self.part, shifted(self.place, items))
+
+
+def shifted(place: PlacePath, items: PlacePath) -> PlacePath:
+    """``place`` after items of the list at ``items`` have moved."""
+    if len(place) <= len(items) or not overlaps(place, items):
+        return place
+    return (*place[:len(items)], "*", *place[len(items) + 1:])
 
 
 @dataclass(frozen=True)
@@ -284,8 +285,11 @@ class Flow:
     closed: frozenset[str] = frozenset()
     stale: frozenset[tuple[str, PlacePath]] = frozenset()  # (variable, part): copies whose original has changed
 
+    links: frozenset[Link] = frozenset()
+
     def merge(self, other: Flow) -> Flow:
-        return Flow(self.withdrawn or other.withdrawn, self.closed | other.closed, self.stale | other.stale)
+        return Flow(self.withdrawn or other.withdrawn, self.closed | other.closed, self.stale | other.stale,
+                    self.links | other.links)
 
 
 @dataclass
@@ -337,7 +341,7 @@ def overlaps(a: PlacePath, b: PlacePath) -> bool:
 
 def describe_path(path: PlacePath) -> str:
     """``market.asks[0]``"""
-    first, *parts = [part for part in path if part]
+    first, *parts = [part.removeprefix("@") for part in path if part]
     return first + "".join("[...]" if p == "*" else f"[{p}]" if p.isdigit() else f".{p}" for p in parts)
 
 
@@ -355,9 +359,18 @@ def condition_hint(value_type: ValueType, text: str) -> str | None:
         return f"write `{text} is not None`; instead of `{text} or other`: `{text} if {text} is not None else other`"
     if isinstance(value_type, IntType):
         return f"write `{text} != 0`"
-    if isinstance(value_type, (TextType, ListType)):
+    if isinstance(value_type, TextType):
+        return f'write `{text} != ""`'
+    if isinstance(value_type, ListType):
         return f"write `len({text}) > 0`"
     return None
+
+
+def tests_none(test: ast.expr, value: ast.expr, operator: type[ast.cmpop]) -> bool:
+    """True for ``value is None``, or ``value is not None``."""
+    if not isinstance(test, ast.Compare) or len(test.ops) != 1 or not isinstance(test.ops[0], operator):
+        return False
+    return _is_pure(value) and ast.dump(test.left) == ast.dump(value)
 
 
 def is_choice_of_numbers(node: ast.expr) -> bool:
@@ -415,6 +428,11 @@ class BodyChecker:
         self.breaks: list[Flow] = []  # for each loop around this statement, where `break` leaves it
         self.continues: list[Flow] = []
         self.changes: set[Change] = set()  # to accounts
+        self.all_links: set[Link] = set()  # that were there at some time, without variables
+        self.returned: list[ir.Origin] = []
+        self.statement: ast.stmt | None = None
+        self.object_changes: list[tuple[Change, ast.stmt | None]] = []
+        self.shared_changes: set[ast.stmt | None] = set()  # those that are reported
         self.value_reads: set[tuple[str, PlacePath]] = set()  # the parts of its value parameters that it reads
         self.copy_reads: list[tuple[str, PlacePath, ast.expr]] = []  # reads of variables that are copies
         self.bases: set[ast.expr] = set()  # `a` in `a.b` and `a[i]`: only a part of it is read
@@ -448,6 +466,7 @@ class BodyChecker:
         return out
 
     def stmt(self, s: ast.stmt) -> ir.Stmt | None:
+        self.statement = s
         span = Span.of(s)
         match s:
             case ast.Pass():
@@ -509,6 +528,7 @@ class BodyChecker:
         if value is None:
             return None
         self.returns_fresh = self.returns_fresh and self.is_fresh(value)
+        self.returned += [origin for origin in self.origins(value) if origin.place[0] != ""]
         return ir.Return(value, Span.of(s))
 
     def if_(self, s: ast.If) -> ir.Stmt | None:
@@ -640,6 +660,7 @@ class BodyChecker:
         names_outside = {name for scope in self.scopes for name in scope}
         before = before or self.flow
         calls_before = len(self.program_calls) if calls_before is None else calls_before
+        object_changes_before = len(self.object_changes)
         outside = [v for scope in self.scopes for v in scope.values() if v.fresh]
         changes_before = [len(v.changes) for v in outside]
         self.scopes.append(dict(variables or {}))
@@ -660,6 +681,8 @@ class BodyChecker:
         for name, part, node in self.copy_reads[reads_before:]:
             if name in names_outside and (name, part) not in before.stale:
                 self.check_up_to_date(name, part, node)  # in the next round
+        for object_change, statement in self.object_changes[object_changes_before:]:
+            self.check_links(object_change, statement, self.flow.links - before.links)  # in the next round
         for variable, count in zip(outside, changes_before):
             if not variable.fresh:
                 # The next round would change what this round stored elsewhere.
@@ -702,7 +725,7 @@ class BodyChecker:
         if not isinstance(target, ast.Name):
             place = self.place(target)
             if place is None:
-                self.expr(value)  # still report errors on the right-hand side
+                self.report_errors(value)
                 return None
             v = self.expect(value, place.type)
             if v is None:
@@ -822,19 +845,72 @@ class BodyChecker:
                 return [o for name, v in zip(names, value.values) for o in self.origins(v, (*part, name))]
             case ir.ListNew():
                 return [o for i, v in enumerate(value.items) for o in self.origins(v, (*part, str(i)))]
-            case ir.Call() if not value.function.returns_fresh:
-                accounts = [value.receiver, *(a for a in value.args if isinstance(a, ir.AccountParam))]
-                return [Origin(part, (a.name,)) for a in accounts if a is not None and a.account is not None]
+            case ir.Call():
+                found = [o for origin in value.function.returned for o in self.at_caller(origin, value)]
+                return [Origin((*part, *o.part), o.place) for o in found]
+            case ir.Pop():
+                # The item is gone from the list, but may be stored elsewhere.
+                popped_from = path_of(value.items)
+                return self.same_objects((*popped_from, "*"), part) if popped_from is not None else []
         path = path_of(value)
+        root = ir.root(value)
+        if isinstance(root, ir.Arg):
+            path = (f"@{root.param.name}", *path_of_argument(value))
         if path is None:
             return []
-        found = [Origin(part, path)]
+        return [Origin(part, path), *self.same_objects(path, part)]
+
+    def same_objects(self, path: PlacePath, part: PlacePath = ()) -> list[Origin]:
+        """Other places with the object that is at ``path``, or parts of it."""
         variable = self.lookup(path[1]) if path[0] == "" else None
-        for origin in variable.origins if variable is not None else []:
-            inner = path[2:]
-            if overlaps(origin.part, inner):
-                found.append(Origin((*part, *origin.part[len(inner):]), (*origin.place, *inner[len(origin.part):])))
+        known = [((*path[:2], *o.part), o.place) for o in variable.origins] if variable is not None else []
+        known += [link for a, b in self.flow.links for link in ((a, b), (b, a))]
+        found = []
+        for place, other in known:
+            if overlaps(place, path):
+                found.append(Origin((*part, *place[len(path):]), (*other, *path[len(place):])))
         return found
+
+    def at_caller(self, origin: ir.Origin, call: ir.Call) -> list[Origin]:
+        """A place in a function, by the names that its caller uses."""
+        name, *inner = origin.place
+        if call.receiver is not None and name == "self":
+            return [Origin(origin.part, (call.receiver.name, *inner))]
+        for param, argument in zip(call.function.params, call.args):
+            if isinstance(argument, ir.AccountParam):
+                if param.name == name:
+                    return [Origin(origin.part, (argument.name, *inner))]
+            elif f"@{param.name}" == name:
+                return [Origin((*origin.part, *o.part[len(inner):]), (*o.place, *inner[len(o.part):]))
+                        for o in self.origins(argument) if overlaps(o.part, tuple(inner))]
+        return []
+
+    def link(self, a: PlacePath, b: PlacePath) -> None:
+        """Python has one object at both places from now on."""
+        if a == b and "*" not in a:
+            return
+        for place, other in ((a, b), (b, a)):
+            variable = self.lookup(place[1]) if place[0] == "" else None
+            if variable is not None:
+                variable.origins.append(Origin(place[2:], other))
+                variable.fresh = False
+                return
+        self.flow = replace(self.flow, links=self.flow.links | {(a, b)})
+        self.all_links.add((a, b))
+
+    def check_links(self, change: Change, statement: ast.stmt | None, links: frozenset[Link]) -> None:
+        """The compiled program changes only one of two places that Python
+        sees as the same object."""
+        for a, b in links:
+            for place, other in ((a, b), (b, a)):
+                if Origin(other, place).after_change(change) is None or statement in self.shared_changes:
+                    continue
+                self.shared_changes.add(statement)
+                assert statement is not None
+                self.diag.error(
+                    "SC0411", f"`{describe_path(place)}` and `{describe_path(other)}` are the same object in Python, "
+                              "but this changes only one of them", statement,
+                    hint="store a copy: `from copy import deepcopy`, then e.g. `account.a = deepcopy(account.b)`")
 
     def changed(self, place: ir.Expr, in_list: bool = False, shifts: bool = False) -> None:
         """``place`` gets a new value, or its list changes."""
@@ -854,6 +930,11 @@ class BodyChecker:
                 if change.shifts:
                     variable.origins = [origin.after_shift(change.place) for origin in variable.origins]
         self.flow = self.flow.merge(Flow(stale=frozenset(stale)))
+        self.object_changes.append((change, self.statement))
+        self.check_links(change, self.statement, self.flow.links)
+        if change.shifts:
+            links = {(shifted(a, change.place), shifted(b, change.place)) for a, b in self.flow.links}
+            self.flow = replace(self.flow, links=frozenset(links))
 
     def forget_stale(self, name: str) -> None:
         """The variable ``name`` has a new value."""
@@ -889,9 +970,38 @@ class BodyChecker:
         path = path_of(place)
         if variable is not None and path is not None:
             variable.origins += self.origins(value, (*path[2:], "*") if as_item else path[2:])
+        elif path is not None:
+            self.store_in_account((*path, "*") if as_item else path, self.origins(value))
         if variable is not None and self.is_shared_part(value):
             variable.has_shared_parts = True
         self.share(value)
+
+    def store_in_account(self, path: PlacePath, origins: Sequence[Origin]) -> None:
+        if "*" not in path:
+            kept = {link for link in self.flow.links if not any(place[:len(path)] == path for place in link)}
+            self.flow = replace(self.flow, links=frozenset(kept))
+        for origin in origins:
+            self.link((*path, *origin.part), origin.place)
+
+    def store_items(self, items: ir.Expr, added: ir.Expr) -> None:
+        """``items.extend(added)``"""
+        assert isinstance(items.type, ListType)
+        if not is_mutable(items.type.item):
+            return
+        if isinstance(added, ir.ListNew):
+            for item in added.items:
+                self.store_part(items, item, as_item=True)
+            return
+        path, root = path_of(items), ir.root(items)
+        origins = [Origin((), (*o.place, "*")) for o in self.origins(added) if not o.part]
+        origins += [Origin(o.part[1:], o.place) for o in self.origins(added) if o.part]
+        variable = self.lookup(root.name) if isinstance(root, ir.Local) else None
+        if variable is not None and path is not None:
+            variable.origins += [Origin((*path[2:], "*", *o.part), o.place) for o in origins]
+            variable.has_shared_parts = True
+        elif path is not None:
+            self.store_in_account((*path, "*"), origins)
+        self.share(added)
 
     def share(self, value: ir.Expr) -> None:
         """Another place gets ``value``. Python would see later changes of a
@@ -946,6 +1056,17 @@ class BodyChecker:
             return False
         return True
 
+    def report_errors(self, node: ast.expr) -> None:
+        """Look for errors in a value whose target is wrong. What only lacks
+        a type because of that is no error."""
+        if isinstance(node, ast.List):
+            for item in node.elts:
+                self.report_errors(item)
+        elif is_choice_of_numbers(node) and isinstance(node, ast.IfExp):
+            self.bool_expr(node.test)
+        else:
+            self.expr(node)
+
     def aug_assign(self, s: ast.AugAssign) -> ir.Stmt | None:
         op = _BINOPS.get(type(s.op))
         if op is None:
@@ -965,14 +1086,14 @@ class BodyChecker:
         else:
             current = self.place(s.target)
         if current is None:
-            self.expr(s.value)  # still report errors on the right-hand side
+            self.report_errors(s.value)
             return None
         if op is ir.BinOpKind.ADD and isinstance(current.type, (ListType, TextType)):
             added = self.extension(current.type, s.value)
             if added is None or not self.check_mutable(current, s.target):
                 return None
-            if isinstance(current.type, ListType) and is_mutable(current.type.item) and self.is_shared_part(added):
-                self.store_part(current, added, as_item=True)
+            if isinstance(current.type, ListType):
+                self.store_items(current, added)
             if isinstance(current.type, ListType) and current.type.is_bytes:
                 self.check_replaced(path_of(current), s.target)  # `+=` makes a new `bytes`
             self.changed(current, in_list=is_mutable(current.type))
@@ -1108,8 +1229,7 @@ class BodyChecker:
             added = self.extension(items.type, bound["items"])
             if added is None:
                 return None
-            if is_mutable(items.type.item) and self.is_shared_part(added):
-                self.store_part(items, added, as_item=True)
+            self.store_items(items, added)
             self.changed(items, in_list=True)
             return ir.Extend(items, added, Span.of(call))
         index = self.index_value(bound["index"], can_be_last=False) if func.attr == "insert" else None
@@ -1450,6 +1570,12 @@ class BodyChecker:
                 self.check_argument_kept(p.name, self.origins(a), changes, info, call)
         for change in changes:
             self.apply_change(change)
+        called = ir.Call(info.function, receiver, args, Span.of(call))
+        for first, second in info.links:
+            for one in self.at_caller(Origin((), first), called):
+                for other in self.at_caller(Origin((), second), called):
+                    # At most one of them is only a part of the object.
+                    self.link((*one.place, *other.part), (*other.place, *one.part))
 
     def check_argument_kept(
         self, name: str, origins: list[Origin], changes: list[Change], info: FunctionInfo, call: ast.Call,
@@ -1727,6 +1853,8 @@ class BodyChecker:
         for role in bound:
             node = bound[role]
             allowed, wanted, writable = [kinds.TOKEN_ACCOUNT], "a TokenAccount", True
+            if role == "account" and name in ("freeze_tokens", "thaw_tokens"):
+                allowed = [kinds.TOKEN_ACCOUNT, kinds.ANY]  # it can be new, too
             if role in ("authority", "amount", "seeds"):
                 continue
             if role == "mint":
@@ -2154,6 +2282,8 @@ class BodyChecker:
             self.read_bump(p, node)
         if fld is not None:
             return ir.FieldRef(p, fld, span)
+        if (p.account.name, node.attr) in self.fe.broken_fields:
+            return None  # its type is reported already
         names = [f.name for f in p.account.fields]
         hint = suggest(node.attr, names) or f"fields: {', '.join(names) or 'none'}"
         if node.attr == "key":
@@ -2451,6 +2581,16 @@ class BodyChecker:
         a, b = self.expr(node.body), self.expr(node.orelse)
         if cond is None or a is None or b is None:
             return None
+        if tests_none(node.test, node.body, ast.IsNot):
+            a = self.plain(a)
+        if tests_none(node.test, node.orelse, ast.Is):
+            b = self.plain(b)
+        if not isinstance(a, Literal) and not isinstance(b, Literal) and a.type != b.type:
+            # One side may be None, so the result may be, too.
+            if isinstance(a.type, OptionType) and a.type.item == b.type:
+                b = ir.Some(b, a.type, b.span)
+            elif isinstance(b.type, OptionType) and b.type.item == a.type:
+                a = ir.Some(a, b.type, a.span)
         if isinstance(a, Literal) and isinstance(b, Literal):
             self.diag.error("SC0307", "cannot infer the integer type of this expression", node,
                             hint="annotate the variable it is assigned to, e.g. `x: u64 = ...`")
@@ -2510,6 +2650,10 @@ class BodyChecker:
             return self.address(node)
         if name in WRAPPING:
             return self.int_call(name, node)
+        if name == "deepcopy":
+            bound = self.bind(node, name, ["x"])
+            copied = self.value(bound["x"]) if bound is not None else None
+            return ir.Copied(copied, copied.type, span) if copied is not None else None
         if name in FULL_WIDTH or name == "isqrt":
             return self.unsigned_call(name, node)
         if name in _RUNTIME_CALLS:
