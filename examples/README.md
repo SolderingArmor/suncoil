@@ -16,6 +16,7 @@ have not been audited.
 | [airdrop](airdrop.py) | tokens for a million people | hashes, Merkle proofs, loops |
 | [swap](swap.py) | a token exchange (`x * y = k`) | prices, slippage, choosing accounts safely |
 | [multisig](multisig.py) | acts when enough owners agree | lists of accounts, calling any program |
+| [flash_loan](flash_loan.py) | loans that last one transaction | `Transaction`: looking at other instructions |
 
 From easy to hard, roughly in this order.
 Short snippets for single tasks are in the [cookbook](../docs/COOKBOOK.md).

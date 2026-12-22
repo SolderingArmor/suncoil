@@ -1,0 +1,46 @@
+program flash_loan
+
+account Pool  # 49 bytes, PDA
+  seeds (b'pool', self.owner)
+  [0..8] discriminator
+  [8..40] owner: Address
+  [40..48] owed: u64
+  [48..49] bump: u8  # implicit
+
+instruction create  # 181ec828051c0777
+  account owner: signer [signer, writable, payer]
+  account pool: Pool [writable, init]
+  account system_program: system_program [implicit]
+  pool.owner = owner.key
+
+instruction borrow  # e4fd83cacf745912
+  account borrower: signer [signer, writable]
+  account pool: Pool [writable]
+  account transaction: transaction [at Sysvar1nstructions1111111111111111111111111]
+  arg amount: u64
+  let last: u64 = transaction.from_end(1u64):u64
+  require transaction.calls(last, repay, pool=pool.key) else error 6000
+  require (pool.owed == 0u64) else error 6001
+  pool.owed = ((arg.amount + (arg.amount // 1000u64):u64):u64 + 1u64):u64
+  TransferLamports(source=pool, target=borrower, amount=arg.amount)
+
+instruction repay  # ea674352d0eadba6
+  account borrower: signer [signer, writable]
+  account pool: Pool [writable]
+  account system_program: system_program [implicit]
+  TransferLamports(source=borrower, target=pool, amount=pool.owed)
+  pool.owed = 0u64
+
+instruction withdraw  # b712469c946da122
+  account owner: signer [signer, writable]
+  account pool: Pool [writable]
+  arg amount: u64
+  require (pool.owner == owner.key) else error 6002
+  require (pool.owed == 0u64) else error 6003
+  TransferLamports(source=pool, target=owner, amount=arg.amount)
+
+errors
+  6000: 'the last instruction must repay this pool'
+  6001: 'repay the first loan first'
+  6002: 'not your pool'
+  6003: 'not during a loan'

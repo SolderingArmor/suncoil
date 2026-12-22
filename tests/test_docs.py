@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 import reference
 
-from suncoil.client import LocalChain
+from suncoil.client import LocalChain, TransactionFailed, sol, transfer
 from suncoil.compiler.build import find_cargo_build_sbf
 from suncoil.compiler.frontend import compile_source
 
@@ -74,6 +74,29 @@ def test_tutorial(step: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ch
     (run,) = [value for name, value in names.items() if name.startswith("test_")]
     assert callable(run)
     run(chain)
+
+
+@pytest.mark.skipif(find_cargo_build_sbf() is None, reason="cargo-build-sbf not installed")
+def test_signed_voucher(tmp_path: Path, chain: LocalChain) -> None:
+    """The recipe for signed messages, also with stolen and used vouchers."""
+    blocks = [b for name, b in BLOCKS if name == COOKBOOK.name]
+    (tmp_path / "shop.py").write_text(next(b for b in blocks if "class Used" in b))
+    send = next(b for b in blocks if "message = " in b)
+    program = chain.load(tmp_path / "shop.py")
+    owner, alice, thief = chain.wallet(), chain.wallet(), chain.wallet()
+    program.open_shop(owner=owner)
+    shop = program.Shop.address(owner=owner)
+    chain.send(transfer(owner, shop, sol(5)))
+    values = {"chain": chain, "program": program, "owner": owner, "shop": shop, "amount": sol(1)}
+
+    exec(send, {**values, "user": alice, "voucher": 1})
+    assert chain.balance(shop) >= sol(4)
+    before = chain.balance(shop)
+    with pytest.raises(TransactionFailed):  # used
+        exec(send, {**values, "user": alice, "voucher": 1})
+    with pytest.raises(TransactionFailed, match="the owner did not sign this"):
+        exec(send, {**values, "user": thief, "voucher": 2, "owner": thief})
+    assert chain.balance(shop) == before
 
 
 def test_reference_is_up_to_date() -> None:

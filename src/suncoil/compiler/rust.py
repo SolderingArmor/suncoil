@@ -294,6 +294,8 @@ class _Generator:
         self.emit(f"{returned}'body: {{", 1)
         self.out += BodyWriter(self.source, self.constants, loaded, is_instruction=True).body(ix.body, 2)
         self.emit("};" if returned else "}", 1)
+        if ix.settles and payer is not None:
+            self.emit(f'rt::settle(&a_{payer.name}, accounts).at("creating accounts")?;', 1)
         for a in inits:
             if payer is not None and a.account is not None and a.account.pda:
                 self.create_pda(a, payer)
@@ -395,7 +397,8 @@ class _Generator:
 def source_param(a: ir.AccountParam) -> str:
     """The parameter as the program declares it."""
     names = {ir.AccountKind.SIGNER: "Signer", ir.AccountKind.WALLET: "Wallet", ir.AccountKind.TOKEN_ACCOUNT: "TokenAccount",
-             ir.AccountKind.MINT: "Mint", ir.AccountKind.PROGRAM: "Program", ir.AccountKind.ANY: "AnyAccount"}
+             ir.AccountKind.MINT: "Mint", ir.AccountKind.PROGRAM: "Program", ir.AccountKind.ANY: "AnyAccount",
+             ir.AccountKind.TRANSACTION: "Transaction"}
     if a.implicit:
         return f"{a.name}: added by the compiler"
     what = a.account.name if a.account is not None else ("Payer" if a.payer else names[a.kind])

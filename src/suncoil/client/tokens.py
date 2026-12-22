@@ -67,7 +67,7 @@ def create_token_account(payer: AddressLike, owner: AddressLike, mint: AddressLi
     account = token_address(owner, mint, token_program)
     accounts = [AccountMeta(to_address(payer), True, True), _writable(account), *(
         AccountMeta(to_address(a)) for a in (owner, mint, SYSTEM_PROGRAM, token_program))]
-    return Instruction(ASSOCIATED_TOKEN_PROGRAM, accounts, b"\1")
+    return Instruction(ASSOCIATED_TOKEN_PROGRAM, accounts, b"\1").with_keypairs([payer])
 
 
 def mint_tokens(mint: AddressLike, target: AddressLike, authority: AddressLike, amount: int,
@@ -85,7 +85,8 @@ def transfer_tokens(source: AddressLike, target: AddressLike, authority: Address
 def _call(program: AddressLike, tag: int, first: AddressLike, second: AddressLike, authority: AddressLike,
           amount: int) -> Instruction:
     accounts = [_writable(first), _writable(second), AccountMeta(to_address(authority), signer=True)]
-    return Instruction(to_address(program), accounts, bytes([tag]) + amount.to_bytes(8, "little"))
+    data = bytes([tag]) + amount.to_bytes(8, "little")
+    return Instruction(to_address(program), accounts, data).with_keypairs([authority])
 
 
 def _writable(account: AddressLike) -> AccountMeta:

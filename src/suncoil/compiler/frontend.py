@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..addresses import INSTRUCTIONS_SYSVAR
 from ..project import ProjectError
 from . import ir
 from .body import BodyChecker, PlacePath, describe, is_docstring, suggest
@@ -52,6 +53,7 @@ _LIBRARY_ACCOUNTS = {
     "TokenAccount": ir.AccountKind.TOKEN_ACCOUNT,
     "Mint": ir.AccountKind.MINT,
     "Program": ir.AccountKind.PROGRAM,
+    "Transaction": ir.AccountKind.TRANSACTION,
     "AnyAccount": ir.AccountKind.ANY,
 }
 
@@ -118,6 +120,7 @@ class Frontend:
         self.functions: dict[str, FunctionInfo] = {}
         self.methods: dict[tuple[str, str], FunctionInfo] = {}
         self.instruction_names: set[str] = set()
+        self.instruction_calls: list[tuple[ir.InstructionCalls, ast.Call]] = []
         self.errors: dict[str, ir.ErrorDef] = {}
         self.native: dict[str, str] = {}
 
@@ -181,6 +184,7 @@ class Frontend:
             with self.inside(module):
                 checked.append(self.instruction(fn))
         self.check_discriminators(checked)
+        self.complete_instruction_calls(checked)
         if not checked and not self.diag:
             self.diag.error("SC0401", "the program has no instructions", Span(1, 0, 1, 1, self.path.name),
                             hint="add a function decorated with @instruction")
@@ -206,6 +210,20 @@ class Frontend:
             for b in instructions[i + 1:]:
                 if a.discriminator.startswith(b.discriminator) or b.discriminator.startswith(a.discriminator):
                     self.diag.error("SC0421", f"`{b.name}` and `{a.name}` have overlapping discriminators", b.span)
+
+    def complete_instruction_calls(self, instructions: list[ir.Instruction]) -> None:
+        """Find what ``instruction.calls(function, name=address)`` looks for."""
+        by_name = {i.name: i for i in instructions}
+        for call, node in self.instruction_calls:
+            called = by_name[call.function]
+            call.discriminator = called.discriminator
+            names = [a.name for a in called.accounts if not a.implicit]
+            for name, keyword in zip(call.names, node.keywords):
+                if name in names:
+                    call.positions.append(names.index(name))
+                    continue
+                self.diag.error("SC0409", f"`{call.function}` has no account `{name}`", keyword.value,
+                                hint=suggest(name, names) or f"accounts: {', '.join(names) or 'none'}")
 
     @contextmanager
     def inside(self, module: Module) -> Iterator[None]:
@@ -752,8 +770,10 @@ class Frontend:
                     self.diag.error("SC0203", f"the parameter `{name}` is added automatically", fn,
                                     hint="remove it from the parameters")
                 accounts.append(ir.AccountParam(name, kind, None, Span.of(fn), implicit=True))
+        creates_later = any(p.account is not None and p.account.pda for p in inits)
+        settles = creates_later and checker.withdraws
         return ir.Instruction(fn.name, self.discriminator(fn), accounts, args, returns, body, Span.of(fn), rest,
-                              ast.get_docstring(fn) or "")
+                              ast.get_docstring(fn) or "", settles)
 
     def check_payer(self, accounts: list[ir.AccountParam], inits: list[ir.AccountParam]) -> None:
         payers = [p for p in accounts if p.payer]
@@ -824,6 +844,12 @@ class Frontend:
             if wrapper == "Mut" and is_payer:
                 self.diag.error("SC0408", "`Mut[Payer]` is not supported", ann, hint="a `Payer` is always writable")
                 return None
+            if kind is ir.AccountKind.TRANSACTION:
+                if wrapper is not None or address is not None:
+                    self.diag.error("SC0408", "`Transaction` can only be read, and has one address", ann,
+                                    hint=f"write `{arg.arg}: Transaction`")
+                    return None
+                address = bytes(INSTRUCTIONS_SYSVAR)
             return ir.AccountParam(arg.arg, kind, None, span, signer=kind is ir.AccountKind.SIGNER,
                                    writable=is_payer or wrapper == "Mut", payer=is_payer, address=address)
 

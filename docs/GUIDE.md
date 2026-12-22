@@ -301,6 +301,35 @@ def square_root(value: u64) -> u64: ...
 
 `math.rs` then has `pub fn square_root(value: u64) -> Result<u64, ProgramError>`.
 
+## The running transaction
+
+A `Transaction` parameter shows the instructions that run before and after
+yours. Clients pass this account on their own.
+
+```python
+from suncoil import Signer, Transaction, instruction, program_id, require
+
+
+@instruction
+def play(player: Signer, transaction: Transaction) -> None:
+    current = transaction.instructions[transaction.current_index]
+    require(current.program == program_id(), "call this directly, not from another program")
+    require(len(transaction.instructions) == 1, "nothing else in this transaction")
+```
+
+- `transaction.instructions[i]`, also `[-1]`; `len(...)` and `for` work too.
+  `transaction.current_index` is the place of the running one.
+- `last.calls(repay, pool=address_of(pool))`: it runs `repay` of this program,
+  with this account as `pool`. The [flash loan](../examples/flash_loan.py)
+  needs nothing else.
+- `check.verifies(signer, *message)`: Solana checked a signature under these
+  values. See [the cookbook](COOKBOOK.md#accept-a-signed-message).
+- `.program`, `.accounts[i]`, `read(instruction, offset, type)` and
+  `data_size(instruction)` give the rest.
+
+These are the instructions a transaction lists. Calls that programs make
+inside them are not visible.
+
 ## Events and logs
 
 ```python
@@ -411,7 +440,8 @@ receipt = bank.open(owner=alice)
 
 `cluster.load("idl.json")` works with any Anchor program. To put several
 instructions in one transaction:
-`cluster.send(bank.open.instruction(...), bank.add.instruction(...), signers=[alice])`.
+`cluster.send(bank.open.instruction(...), bank.add.instruction(...))`. The
+keypairs you pass as accounts sign it.
 
 Ready-made classes in `suncoil.client`:
 

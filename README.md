@@ -88,7 +88,7 @@ uv run suncoil test
 
 - **[Tutorial](docs/TUTORIAL.md): your first program, step by step.** No
   knowledge of Solana needed.
-- [Examples](examples/README.md): ten programs with tests, from a counter to
+- [Examples](examples/README.md): programs with tests, from a counter to
   a token swap
 - [Cookbook](docs/COOKBOOK.md): short solutions for common tasks
 - [Guide](docs/GUIDE.md): the whole language, tests, clients, deployment

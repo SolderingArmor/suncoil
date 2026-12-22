@@ -472,6 +472,18 @@ class BodyWriter:
                 return f"rt::token::{prefix}_{e.name}(&a_{e.account.name}){at(e.span)}"
             case ir.ReadData():
                 return f"rt::read::<{rust_type(e.type)}>(&a_{e.account.name}, {self.bare(e.offset)}){at(e.span)}"
+            case ir.TransactionInfo():
+                generic = f"::<{rust_type(e.type)}>" if e.name == "read" else ""
+                args = ", ".join([f"&a_{e.account.name}", *(self.bare(a) for a in e.args)])
+                return f"rt::transaction::{e.name}{generic}({args}){at(e.span)}"
+            case ir.InstructionCalls():
+                pairs = ", ".join(f"({p}, {self.bare(a)})" for p, a in zip(e.positions, e.addresses))
+                return (f"rt::transaction::calls(&a_{e.account.name}, {self.bare(e.index)}, program_id, "
+                        f"{byte_string(e.discriminator)}, &[{pairs}]){at(e.span)}")
+            case ir.InstructionVerifies():
+                message = self.encoded([(v, True) for v in e.message])
+                return (f"rt::transaction::verifies(&a_{e.account.name}, {self.bare(e.index)}, "
+                        f"&{self.atom(e.signer)}, {message}.as_slice()){at(e.span)}")
             case ir.ReturnedValue():
                 return (f"rt::returned_value::<{rust_type(e.type)}, {e.type.size}>"
                         f"(a_{e.program.name}.address()){at(e.span)}")

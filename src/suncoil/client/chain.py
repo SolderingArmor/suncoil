@@ -161,8 +161,8 @@ class Chain(ABC):
 
     def send(self, *instructions: Instruction, signers: Sequence[Keypair] = (), fee_payer: Keypair | None = None,
              lookup_tables: Sequence[LookupTable] = ()) -> Receipt:
-        """Send instructions in one transaction and wait for the result.
-        Raises ``TransactionFailed`` if a program rejects it."""
+        """Send instructions in one transaction and wait for the result. The
+        keypairs they were made with sign; ``signers`` adds others. Raises ``TransactionFailed`` if a program rejects it."""
         return self._send(instructions, signers, fee_payer, lookup_tables, simulate=False)
 
     def simulate(self, *instructions: Instruction, signers: Sequence[Keypair] = (), fee_payer: Keypair | None = None,
@@ -172,6 +172,7 @@ class Chain(ABC):
 
     def _send(self, instructions: Sequence[Instruction], signers: Sequence[Keypair], fee_payer: Keypair | None,
               lookup_tables: Sequence[LookupTable], simulate: bool) -> Receipt:
+        signers = [*signers, *(keypair for i in instructions for keypair in i.keypairs)]
         payer = fee_payer or self.payer or (signers[0] if signers else None)
         if payer is None:
             raise ValueError("nobody pays the fee: pass `fee_payer=keypair`, or create the chain with `payer=keypair`")
@@ -264,7 +265,7 @@ class Chain(ABC):
 
     def transfer(self, source: Keypair, target: AddressLike, lamports: int) -> Receipt:
         """Send lamports from a wallet to any address."""
-        return self.send(transfer(source, target, lamports), signers=[source])
+        return self.send(transfer(source, target, lamports))
 
     # ---- tokens ----
 
@@ -276,14 +277,13 @@ class Chain(ABC):
         self.send(
             create_account(authority, keypair, rent, tokens.MINT_SIZE, token_program),
             tokens.initialize_mint(keypair, authority, decimals, freeze_authority, token_program),
-            signers=[authority, keypair],
         )
         return keypair.address
 
     def create_token_account(self, payer: Keypair, owner: AddressLike, mint: AddressLike) -> Address:
         """The token account of ``owner`` for ``mint``, created if missing."""
         program = self._token_program(mint)
-        self.send(tokens.create_token_account(payer, owner, mint, program), signers=[payer])
+        self.send(tokens.create_token_account(payer, owner, mint, program))
         return tokens.token_address(owner, mint, program)
 
     def mint_tokens(self, mint: AddressLike, owner: AddressLike, authority: Keypair, amount: int) -> Address:
@@ -293,7 +293,6 @@ class Chain(ABC):
         self.send(
             tokens.create_token_account(authority, owner, mint, program),
             tokens.mint_tokens(mint, account, authority, amount, program),
-            signers=[authority],
         )
         return account
 
@@ -304,7 +303,6 @@ class Chain(ABC):
         return self.send(
             tokens.create_token_account(source, target, mint, program),
             tokens.transfer_tokens(source_account, target_account, source, amount, program),
-            signers=[source],
         )
 
     def token_balance(self, mint: AddressLike, owner: AddressLike) -> int:

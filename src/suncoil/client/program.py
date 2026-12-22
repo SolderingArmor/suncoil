@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import difflib
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from ..address import Address
@@ -113,15 +113,12 @@ class InstructionCall:
         # A parameter of the program may have the name of an option, and then comes first.
         options = {name: given[name] for name in ("signers", "fee_payer") if name in given and name not in self._names()}
         values = {name: value for name, value in given.items() if name not in options}
-        signers: Iterable[Keypair] = options.get("signers", ())
+        signers: Sequence[Keypair] = options.get("signers", ())
         fee_payer: Keypair | None = options.get("fee_payer")
         instruction = self.instruction(**values)
-        flat = [v for value in values.values() for v in (value if isinstance(value, (list, tuple)) else [value])]
-        needed = {a.address for a in instruction.accounts if a.signer}
-        keypairs = [*signers, *(v for v in flat if isinstance(v, Keypair) and v.address in needed)]
         chain = self._program.chain
         send = chain.simulate if simulate else chain.send
-        receipt = send(instruction, signers=keypairs, fee_payer=fee_payer)
+        receipt = send(instruction, signers=signers, fee_payer=fee_payer)
         returns = self._idl.get("returns")
         if returns is None or receipt.returned is None:
             return receipt
@@ -131,7 +128,7 @@ class InstructionCall:
 
     def instruction(self, /, **values: Any) -> Instruction:
         """The instruction alone, to send several in one transaction:
-        ``chain.send(bank.open.instruction(...), bank.deposit.instruction(...), signers=[alice])``."""
+        ``chain.send(bank.open.instruction(...), bank.deposit.instruction(...))``."""
         name = self._idl["name"]
         known = self._names()
         for given in values:
@@ -150,7 +147,8 @@ class InstructionCall:
             for item in values.get(self._rest["name"], ()):
                 accounts.append(item if isinstance(item, AccountMeta) else AccountMeta(
                     to_address(item, self._rest["name"]), isinstance(item, Keypair), bool(self._rest["writable"])))
-        return Instruction(self._program.address, accounts, data)
+        flat = [v for value in values.values() for v in (value if isinstance(value, (list, tuple)) else [value])]
+        return Instruction(self._program.address, accounts, data).with_keypairs(flat)
 
     def _addresses(self, values: Mapping[str, Any]) -> dict[str, Address]:
         """The address of every account, in order."""

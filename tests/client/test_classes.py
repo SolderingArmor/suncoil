@@ -228,3 +228,14 @@ def test_record() -> None:
     assert (record.balance, record["balance"]) == (5, 5)
     with pytest.raises(AttributeError, match="no field `owner`; there are: balance"):
         record.owner
+
+
+def test_instructions_sign_with_their_keypairs() -> None:
+    chain = LocalChain()
+    alice, bob = chain.wallet(sol(5)), chain.wallet(sol(5))
+    first, second = transfer(alice, bob, sol(1)), transfer(bob, alice, sol(2))
+    chain.send(first, second)
+    assert chain.balance(bob) == sol(4)
+    assert first.keypairs == [alice]  # bob only receives
+    assert "keypairs" not in repr(first)
+    assert first == transfer(alice.address, bob.address, sol(1))

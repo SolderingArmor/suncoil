@@ -24,7 +24,8 @@ __all__ = [
     # definitions
     "account", "event", "instruction", "rust", "struct",
     # accounts
-    "AnyAccount", "At", "Init", "InitIfNeeded", "Mint", "Mut", "Payer", "Program", "Seed", "Signer", "TokenAccount", "Wallet",
+    "AnyAccount", "At", "Init", "InitIfNeeded", "Mint", "Mut", "Payer", "Program", "Seed", "Signer", "TokenAccount",
+    "Transaction", "TransactionInstruction", "Wallet",
     # checks, logs and time
     "current_epoch", "current_slot", "emit", "now", "require",
     # lamports and accounts
@@ -186,6 +187,38 @@ class Mint(AnyAccount):
     decimals: u8
 
 
+class TransactionInstruction:
+    """One of ``transaction.instructions``. ``read(instruction, offset, type)``
+    and ``data_size(instruction)`` give its data."""
+
+    program: Address
+    accounts: Sequence[Address]
+
+    def calls(self, instruction: Callable[..., object], /, **accounts: Address) -> bool:
+        """True if it calls ``instruction`` of this program, with these
+        accounts: ``last.calls(repay, pool=address_of(pool))``."""
+        _on_chain_only()
+
+    def verifies(self, signer: Address, /, *message: object) -> bool:
+        """True if it is a call of Solana's Ed25519 program that checks a
+        signature of ``signer`` under ``message``: values, encoded as for
+        ``sha256``. Clients create it with ``signature_check``. Put something
+        into the message that makes it valid only once, and only here."""
+        _on_chain_only()
+
+
+class Transaction(AnyAccount):
+    """The running transaction, to look at its other instructions, for example
+    ``transaction.instructions[-1]``. Clients pass this account on their own.
+
+    It has the instructions that the transaction lists, not the ones that
+    programs call. ``current_index`` is the place of the running one; if a
+    program calls this one, it is the place of that program's instruction."""
+
+    instructions: Sequence[TransactionInstruction]
+    current_index: u64
+
+
 @dataclass(frozen=True)
 class At:
     """The only address an account may have:
@@ -323,8 +356,9 @@ def find_address(*seeds: Seed) -> Address:
     _on_chain_only()
 
 
-def read(account: AnyAccount, offset: u64, type: type[T]) -> T:
-    """Decode a value from an account's data: ``read(price_feed, 8, u64)``."""
+def read(account: AnyAccount | TransactionInstruction, offset: u64, type: type[T]) -> T:
+    """Decode a value from an account's data: ``read(price_feed, 8, u64)``, or
+    from the data of an instruction in ``transaction.instructions``."""
     _on_chain_only()
 
 

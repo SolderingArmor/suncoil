@@ -192,6 +192,11 @@ def _expr(e: ir.Expr) -> str:
             return f"{e.info.value}({e.account.name})"
         case ir.ReadData():
             return f"read({e.account.name}, {_expr(e.offset)}, {e.type})"
+        case ir.TransactionInfo():
+            return f"{e.account.name}.{e.name}({', '.join(_expr(a) for a in e.args)}):{e.type}"
+        case ir.InstructionCalls():
+            accounts = [f", {name}={_expr(a)}" for name, a in zip(e.names, e.addresses)]
+            return f"{e.account.name}.calls({_expr(e.index)}, {e.function}{''.join(accounts)})"
         case ir.RuntimeCall() | ir.IntCall():
             return f"{e.name}({', '.join(_expr(a) for a in e.args)})"
         case ir.Hash():

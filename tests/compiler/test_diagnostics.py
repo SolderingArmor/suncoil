@@ -15,7 +15,7 @@ from suncoil.compiler.rust import generate
 
 HEADER = ("from suncoil import *\n").replace("*", ", ".join([
     "Address", "AnyAccount", "At", "Exactly", "Init", "InitIfNeeded", "Max", "Mint", "Mut", "Payer", "Program", "Seed", "Signer",
-    "TokenAccount", "Wallet", "account", "address_of", "close_account", "create_mint", "emit", "event", "i64",
+    "TokenAccount", "Transaction", "Wallet", "account", "address_of", "close_account", "create_mint", "emit", "event", "i64",
     "instruction", "invoke", "lamports_of", "raw", "read", "require", "rust", "sha256", "struct", "transfer_lamports",
     "transfer_tokens", "u8", "u64", "write"]))
 HEADER += "from enum import Enum\nfrom typing import Annotated\n"
@@ -309,7 +309,6 @@ def test_module_diagnostics(src: str, code: str | None, fragment: str | None) ->
 
 
 FLOW_CASES = [
-    ("p: Payer, a: Init[P], v: Mut[A]", "transfer_lamports(v, p, 1)", "SC0415", "creates `a`"),
     ("p: Mut[Signer], v: Mut[A]", "transfer_lamports(v, p, 1)\n    transfer_lamports(p, v, 1)", "SC0415",
      "before lamports are taken out"),
     ("p: Mut[Signer], v: Mut[A]", "close_account(v, p)\n    v.n = 1", "SC0417", "already closed"),
@@ -475,6 +474,39 @@ def test_memory_of_optional_values() -> None:
     d = one(errors(src))
     assert d.code == "SC0404"
     assert "bytes of memory" in d.message
+
+
+# (body, code, message fragment) with the parameters `counter`, `transaction` and `amount`
+TRANSACTION_CASES = [
+    ("x = transaction.instructions[0]\nx = transaction.instructions[1]", "SC0410", "`x` is an instruction"),
+    ("x = transaction.instructions[0]\nprint(x)", "SC0412", "`x` is an instruction, not a value"),
+    ("print(transaction.instructions[0])", "SC0412", "an instruction cannot be used as a value"),
+    ("print(transaction.instructions)", "SC0412", "the instructions cannot be used as a value"),
+    ("print(transaction.size)", "SC0303", "a Transaction has no attribute `size`"),
+    ("print(transaction.instructions[0].data)", "SC0303", "an instruction has no attribute `data`"),
+    ("print(transaction.instructions[0].accounts)", "SC0412", "the accounts of an instruction"),
+    ("require(transaction.instructions[0].runs(), \"no\")", "SC0303", "an instruction has no method `runs`"),
+    ("require(transaction.instructions[0].calls(amount), \"no\")", "SC0409", "calls(...) takes an instruction"),
+    ("require(transaction.instructions[0].calls(), \"no\")", "SC0409", "calls(...) takes an instruction"),
+    ("require(transaction.instructions[0].calls(run, count=address_of(counter)), \"no\")", "SC0409",
+     "`run` has no account `count`"),
+    ("require(transaction.instructions[0].calls(run, counter=amount), \"no\")", "SC0305", "expected Address"),
+    ("require(transaction.instructions[0].verifies(counter.authority), \"no\")", "SC0409", "verifies(...) takes"),
+    ("require(transaction.instructions[0].verifies(amount, amount), \"no\")", "SC0305", "expected Address"),
+]
+
+
+@pytest.mark.parametrize("body, code, fragment", TRANSACTION_CASES)
+def test_transaction(body: str, code: str, fragment: str) -> None:
+    d = one(body_errors(body, "counter: Counter, transaction: Transaction, amount: u64"))
+    assert d.code == code
+    assert fragment in d.message
+
+
+def test_transaction_can_only_be_read() -> None:
+    d = one(body_errors("pass", "transaction: Mut[Transaction]"))
+    assert d.code == "SC0408"
+    assert d.hint == "write `transaction: Transaction`"
 
 
 def test_every_code_is_tested() -> None:

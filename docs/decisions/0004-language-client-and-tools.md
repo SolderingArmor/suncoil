@@ -39,6 +39,12 @@ that cannot be written.
 - **Optional values where a value is needed** are unwrapped with a check at
   run time; mypy asks for an explicit test.
 
+- **Other instructions of the transaction** are visible through a
+  `Transaction` parameter. `calls(function, name=address)` compares the
+  program, the discriminator and accounts by name, because checking these by
+  hand with offsets is where such programs go wrong. `verifies(...)` accepts
+  only a signature check whose parts are all in that one instruction.
+
 ### Safety
 
 - Account data is a copy on the heap, written back at the end. Accounts

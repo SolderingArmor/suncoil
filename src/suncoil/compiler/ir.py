@@ -139,6 +139,7 @@ class AccountKind(Enum):
     TOKEN_ACCOUNT = "token_account"  # SPL Token or Token-2022 account
     MINT = "mint"  # SPL Token or Token-2022 mint
     PROGRAM = "program"  # any executable account (``Program``)
+    TRANSACTION = "transaction"  # the Instructions sysvar (``Transaction``); ``address`` is set
     ANY = "any"  # no checks (``AnyAccount``)
     SYSTEM_PROGRAM = "system_program"  # implicit, for Init and transfers from signers
     TOKEN_PROGRAM = "token_program"  # implicit, for token calls
@@ -209,6 +210,7 @@ class Instruction:
     span: Span
     rest: RestParam | None = None
     doc: str = ""
+    settles: bool = False  # moves lamports directly, and creates accounts after that
 
 
 @dataclass
@@ -469,6 +471,47 @@ class ReadData:
 
 
 @dataclass
+class TransactionInfo:
+    """Reads the running transaction. ``name`` is a function in
+    ``transaction.rs``. An instruction is its index, which ``at`` and
+    ``from_end`` have checked."""
+
+    name: str
+    account: AccountParam
+    args: list[Expr]
+    type: ValueType
+    span: Span
+
+
+@dataclass
+class InstructionCalls:
+    """``instruction.calls(function, name=address)``. The front end fills in
+    ``discriminator`` and ``positions`` when it knows all instructions."""
+
+    account: AccountParam
+    index: Expr
+    function: str
+    names: list[str]
+    addresses: list[Expr]
+    span: Span
+    discriminator: bytes = b""
+    positions: list[int] = field(default_factory=list)
+    type: BoolType = BOOL
+
+
+@dataclass
+class InstructionVerifies:
+    """``instruction.verifies(signer, *message)``"""
+
+    account: AccountParam
+    index: Expr
+    signer: Expr
+    message: list[Expr]
+    span: Span
+    type: BoolType = BOOL
+
+
+@dataclass
 class RuntimeCall:
     """A library function without account parameters, such as ``now()``."""
 
@@ -625,7 +668,8 @@ class IfExpr:
 Expr = (
     IntConst | BoolConst | AddressConst | EnumConst | TextConst | BytesConst | NoneConst
     | Local | Arg | FieldRef | StructField | Index | StructNew | ListNew | Some | Unwrap | IsNone
-    | Length | Contains | Pop | KeyRef | AccountInfo | TokenField | ReadData | RuntimeCall | ReturnedValue
+    | Length | Contains | Pop | KeyRef | AccountInfo | TokenField | ReadData | TransactionInfo | InstructionCalls
+    | InstructionVerifies | RuntimeCall | ReturnedValue
     | Hash | FindAddress | Call | IntCall | BinOp | Neg | Invert | Compare | BoolOp | Not | Convert | IfExpr
 )
 

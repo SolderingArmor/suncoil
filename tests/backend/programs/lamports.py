@@ -77,6 +77,18 @@ def facts(vault: Vault, other: AnyAccount, who: Signer) -> None:
 
 
 @instruction
+def move(owner: Mut[Signer], payer: Payer, old: Mut[Vault], new: Init[Vault], amount: u64, others: list[Mut[AnyAccount]]) -> None:
+    """Takes lamports out of an account, and creates another one."""
+    require(old.owner == owner.key, "not your vault")
+    new.owner = payer.key
+    new.deposited = amount
+    transfer_lamports(old, new, amount)
+    for other in others:
+        transfer_lamports(old, other, amount)
+    close_account(old, owner)
+
+
+@instruction
 def share(source: Mut[Signer], amount: u64, targets: list[Mut[AnyAccount]]) -> None:
     each = amount // len(targets)
     for target in targets:

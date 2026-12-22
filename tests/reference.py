@@ -83,7 +83,7 @@ COMPILE_ERRORS = {
     "SC0412": "Accounts are not values: they cannot be stored or compared. Use their address.",
     "SC0413": "This cannot be a seed of an address.",
     "SC0414": "Seed fields never change after the account was created, because its address depends on them.",
-    "SC0415": "Solana does not allow this order of creating accounts and moving lamports.",
+    "SC0415": "Solana does not allow a call to another program after lamports were taken out of an account.",
     "SC0416": "Some path through the function ends without `return`.",
     "SC0417": "`close_account` is not possible here.",
     "SC0418": "This account cannot be used for this action.",
@@ -112,6 +112,9 @@ def _program_names() -> str:
         for name in found:
             if not re.fullmatch(r"[iu]\d+", name):
                 lines += _entry(name, definitions[name])
+                node, _ = definitions[name]
+                if isinstance(node, ast.ClassDef):
+                    lines += _members(node)
     return "\n".join(lines)
 
 

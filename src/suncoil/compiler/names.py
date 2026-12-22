@@ -11,7 +11,7 @@ from .types import INT_TYPES
 DECORATORS = frozenset({"account", "event", "struct", "instruction", "rust"})
 
 ACCOUNT_TYPES = frozenset({
-    "Signer", "Payer", "Wallet", "TokenAccount", "Mint", "Program", "AnyAccount", "Mut", "Init", "InitIfNeeded",
+    "Signer", "Payer", "Wallet", "TokenAccount", "Mint", "Program", "Transaction", "AnyAccount", "Mut", "Init", "InitIfNeeded",
 })
 
 

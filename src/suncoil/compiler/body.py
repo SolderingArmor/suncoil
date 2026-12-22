@@ -184,6 +184,7 @@ def type_name(p: ir.AccountParam) -> str:
         ir.AccountKind.MINT: "Mint",
         ir.AccountKind.PROGRAM: "Program",
         ir.AccountKind.ANY: "AnyAccount",
+        ir.AccountKind.TRANSACTION: "Transaction",
     }
     return names.get(p.kind, p.kind.value)
 
@@ -218,6 +219,7 @@ class Variable:
     fresh: bool = True  # False: a copy of a value stored elsewhere
     has_shared_parts: bool = False  # True: an item or field of it is such a copy
     changes: list[ast.expr] = field(default_factory=list)  # where its value is changed in place
+    transaction: ir.AccountParam | None = None  # set: it is an instruction of the transaction, by its index
 
 
 PlacePath = tuple[str, ...]
@@ -292,10 +294,6 @@ class BodyChecker:
         if self.returns is not None and not always_returns(body) and not self.diag:
             self.diag.error("SC0416", f"`{fn.name}` must return a {self.returns} on every path", fn,
                             hint="add a `return` at the end")
-        created = [p.name for p in self.accounts.values() if p.init and p.account is not None and p.account.pda]
-        if created and self.withdraws:
-            self.diag.error("SC0415", f"`{fn.name}` creates `{created[0]}` and also takes lamports out of an account",
-                            fn, hint="Solana does not allow both in one instruction; use two instructions")
         return body
 
     # ---- statements --------------------------------------------------------
@@ -412,6 +410,11 @@ class BodyChecker:
             body = self.loop_body(s.body)
             del self.accounts[name]
             return ir.ForAccounts(account, self.rest, body, span)
+        transaction = self.instructions_of(s.iter)
+        if transaction is not None:
+            count = ir.TransactionInfo("count", transaction, [], U64, span)
+            body = self.loop_body(s.body, {name: Variable(U64, transaction=transaction)})
+            return ir.ForRange(name, U64, ir.IntConst(0, U64, span), count, body, span)
         items = self.value(s.iter)
         if items is None:
             return None
@@ -512,6 +515,10 @@ class BodyChecker:
         existing = self.lookup(name)
         if existing is None and not self.check_new_name(name, target):
             return None
+        if existing is not None and existing.transaction is not None:
+            self.diag.error("SC0410", f"`{name}` is an instruction and cannot get a new value", target,
+                            hint="use another name")
+            return None
         if existing is not None:
             if ann is not None:
                 self.diag.error("SC0203", f"`{name}` is already defined", target,
@@ -534,6 +541,12 @@ class BodyChecker:
             account = self.rest_account(name, target)
             self.accounts[name] = account
             return ir.LetAccount(account, self.rest, index, span)
+        if ann is None and self.gives_instruction(value):
+            found = self.instruction(value)
+            if found is None:
+                return None
+            self.scopes[-1][name] = Variable(U64, transaction=found[0])
+            return ir.Let(name, U64, found[1], span)
         if ann is not None:
             v = self.expect(value, ann)
         else:
@@ -1602,6 +1615,10 @@ class BodyChecker:
     def name(self, node: ast.Name) -> Typed | None:
         span = Span.of(node)
         variable = self.lookup(node.id)
+        if variable is not None and variable.transaction is not None:
+            self.diag.error("SC0412", f"`{node.id}` is an instruction, not a value", node,
+                            hint=f"use `{node.id}.program`, `{node.id}.accounts` or `{node.id}.calls(...)`")
+            return None
         if variable is not None:
             return ir.Local(node.id, variable.type, span)
         if node.id in self.args:
@@ -1641,6 +1658,8 @@ class BodyChecker:
             return ir.EnumConst(node.attr, enum, span)
         if isinstance(base, ast.Name) and base.id in self.accounts:
             return self.account_attribute(self.accounts[base.id], node)
+        if self.gives_instruction(base):
+            return self.instruction_attribute(node)
         value = self.value(base)
         if value is None:
             return None
@@ -1663,6 +1682,8 @@ class BodyChecker:
             token_fields = _TOKEN_FIELDS.get(p.kind, {})
             if node.attr in token_fields:
                 return ir.TokenField(p, node.attr, token_fields[node.attr], span)
+            if p.kind is ir.AccountKind.TRANSACTION:
+                return self.transaction_attribute(p, node)
             self.diag.error("SC0303", f"a {type_name(p)} has no attribute `{node.attr}`", node,
                             hint=f"attributes: {', '.join(['key', *token_fields])}")
             return None
@@ -1687,6 +1708,13 @@ class BodyChecker:
             self.diag.error("SC0412", "an account cannot be used as a value", node,
                             hint=f"give it a name first: `account = {ast.unparse(node)}`")
             return None
+        if self.instructions_of(node.value) is not None:
+            self.diag.error("SC0412", "an instruction cannot be used as a value", node,
+                            hint=f"use `{ast.unparse(node)}.program`, `.accounts` or `.calls(...)`")
+            return None
+        if isinstance(node.value, ast.Attribute) and self.gives_instruction(node.value.value) \
+                and node.value.attr == "accounts":
+            return self.instruction_account(node.value.value, node)
         items = self.value(node.value)
         if items is None:
             return None
@@ -1985,6 +2013,8 @@ class BodyChecker:
         elif builtin in self.fe.events:
             self.diag.error("SC0409", "an event can only be used in emit(...)", node)
             return None
+        if isinstance(node.func, ast.Attribute) and self.gives_instruction(node.func.value):
+            return self.instruction_method(node, node.func)
         if isinstance(node.func, ast.Attribute) and node.func.attr == "pop" and self.method_of(node.func) is None:
             return self.pop(node)
         if self.is_unknown_call(node):
@@ -2071,6 +2101,8 @@ class BodyChecker:
         if arg is None:
             self.diag.error("SC0409", f"{name}(...) takes one account", node)
             return None
+        if name == "data_size" and self.gives_instruction(arg):
+            return self.instruction_info("data_size", arg, [], U64, node)
         account = self.accounts.get(arg.id) if isinstance(arg, ast.Name) else None
         if account is None or account.is_self:
             self.diag.error("SC0418", f"{name}(...) takes one account parameter", arg)
@@ -2093,6 +2125,11 @@ class BodyChecker:
         if bound is None:
             return None
         t = self.fe.value_type(bound["type"])
+        if is_read and self.gives_instruction(bound["account"]):
+            position = self.expect(bound["offset"], U64)
+            if t is None or position is None:
+                return None
+            return self.instruction_info("read", bound["account"], [position], t, node)
         if is_read:
             kinds = [k for k in ir.AccountKind if k is not ir.AccountKind.PROGRAM_ACCOUNT]
             account = self.account_of(name, "account", bound["account"], kinds, "an AnyAccount", writable=False)
@@ -2111,6 +2148,11 @@ class BodyChecker:
             return None
         if self.rest is not None and isinstance(arg, ast.Name) and arg.id == self.rest.name:
             return ir.RuntimeCall("rest_length", [], U64, Span.of(node))
+        transaction = self.instructions_of(arg)
+        if transaction is not None:
+            return ir.TransactionInfo("count", transaction, [], U64, Span.of(node))
+        if isinstance(arg, ast.Attribute) and arg.attr == "accounts" and self.gives_instruction(arg.value):
+            return self.instruction_info("account_count", arg.value, [], U64, node)
         items = self.value(arg)
         if items is None:
             return None
@@ -2122,6 +2164,113 @@ class BodyChecker:
             self.diag.error("SC0305", f"{items.type} has no length", node)
             return None
         return ir.Length(items, Span.of(node))
+
+    # ---- the running transaction ----
+
+    def instructions_of(self, node: ast.expr) -> ir.AccountParam | None:
+        """The ``Transaction`` account, if ``node`` is ``transaction.instructions``."""
+        if not (isinstance(node, ast.Attribute) and node.attr == "instructions" and isinstance(node.value, ast.Name)):
+            return None
+        account = self.accounts.get(node.value.id)
+        return account if account is not None and account.kind is ir.AccountKind.TRANSACTION else None
+
+    def gives_instruction(self, node: ast.expr) -> bool:
+        """True for ``transaction.instructions[i]`` and variables that hold one."""
+        if isinstance(node, ast.Name):
+            variable = self.lookup(node.id)
+            return variable is not None and variable.transaction is not None
+        return isinstance(node, ast.Subscript) and self.instructions_of(node.value) is not None
+
+    def instruction(self, node: ast.expr) -> tuple[ir.AccountParam, ir.Expr] | None:
+        """The ``Transaction`` account and the index of an instruction."""
+        span = Span.of(node)
+        if isinstance(node, ast.Name):
+            variable = self.lookup(node.id)
+            assert variable is not None and variable.transaction is not None
+            return variable.transaction, ir.Local(node.id, U64, span)
+        assert isinstance(node, ast.Subscript)
+        account = self.instructions_of(node.value)
+        assert account is not None
+        index = self.expr(node.slice) if not isinstance(node.slice, ast.Slice) else self.index_value(node.slice)
+        if isinstance(index, Literal) and index.value < 0:
+            back = ir.IntConst(-index.value, U64, span)
+            return account, ir.TransactionInfo("from_end", account, [back], U64, span)
+        checked = self.coerce(index, U64, node.slice) if index is not None else None
+        return (account, ir.TransactionInfo("at", account, [checked], U64, span)) if checked is not None else None
+
+    def instruction_info(
+        self, name: str, instruction: ast.expr, args: list[ir.Expr], t: ValueType, node: ast.AST,
+    ) -> ir.Expr | None:
+        found = self.instruction(instruction)
+        return ir.TransactionInfo(name, found[0], [found[1], *args], t, Span.of(node)) if found is not None else None
+
+    def transaction_attribute(self, p: ir.AccountParam, node: ast.Attribute) -> ir.Expr | None:
+        if node.attr == "current_index":
+            return ir.TransactionInfo("current_index", p, [], U64, Span.of(node))
+        if node.attr == "instructions":
+            self.diag.error("SC0412", "the instructions cannot be used as a value", node,
+                            hint=f"use `{ast.unparse(node)}[-1]`, `len(...)` or a `for` loop")
+            return None
+        self.diag.error("SC0303", f"a Transaction has no attribute `{node.attr}`", node,
+                        hint="attributes: key, instructions, current_index")
+        return None
+
+    def instruction_attribute(self, node: ast.Attribute) -> ir.Expr | None:
+        if node.attr == "program":
+            return self.instruction_info("program", node.value, [], ADDRESS, node)
+        hint = "attributes: program, accounts, calls(...); for its data, use `read(instruction, offset, type)`"
+        if node.attr == "accounts":
+            self.diag.error("SC0412", "the accounts of an instruction cannot be used as a value", node,
+                            hint=f"use `{ast.unparse(node)}[i]` or `len({ast.unparse(node)})`")
+        else:
+            self.diag.error("SC0303", f"an instruction has no attribute `{node.attr}`", node, hint=hint)
+        return None
+
+    def instruction_account(self, instruction: ast.expr, node: ast.Subscript) -> ir.Expr | None:
+        index = self.index_value(node.slice)
+        position = index if index is None or index.type == U64 else ir.Convert(index, U64, index.span)
+        return self.instruction_info("account", instruction, [position], ADDRESS, node) if position is not None else None
+
+    def instruction_method(self, node: ast.Call, method: ast.Attribute) -> ir.Expr | None:
+        if method.attr == "calls":
+            return self.instruction_calls(node, method.value)
+        if method.attr == "verifies":
+            return self.instruction_verifies(node, method.value)
+        self.diag.error("SC0303", f"an instruction has no method `{method.attr}`", node,
+                        hint="methods: calls(...), verifies(...)")
+        return None
+
+    def instruction_verifies(self, node: ast.Call, instruction: ast.expr) -> ir.Expr | None:
+        """``instruction.verifies(signer, amount, nonce)``"""
+        if len(node.args) < 2 or node.keywords:
+            self.diag.error("SC0409", "verifies(...) takes the address of the signer, and the message", node,
+                            hint="for example: check.verifies(oracle.key, price, timestamp)")
+            return None
+        found = self.instruction(instruction)
+        signer = self.expect(node.args[0], ADDRESS)
+        values = [self.typed_value(a, "an integer here") for a in node.args[1:]]
+        message = [v for v in values if v is not None]
+        if found is None or signer is None or len(message) != len(values) or not self.check_buffer(message, node):
+            return None
+        return ir.InstructionVerifies(found[0], found[1], signer, message, Span.of(node))
+
+    def instruction_calls(self, node: ast.Call, instruction: ast.expr) -> ir.Expr | None:
+        """``instruction.calls(repay, pool=address_of(pool))``"""
+        target = node.args[0] if len(node.args) == 1 else None
+        names = [k.arg for k in node.keywords if k.arg is not None]
+        if not (isinstance(target, ast.Name) and target.id in self.fe.instruction_names and self.fe.visible(target.id)) \
+                or len(names) != len(node.keywords):
+            self.diag.error("SC0409", "calls(...) takes an instruction of this program, and addresses of its accounts",
+                            node, hint="for example: last.calls(repay, pool=address_of(pool))")
+            return None
+        found = self.instruction(instruction)
+        addresses = [self.expect(k.value, ADDRESS) for k in node.keywords]
+        checked = [a for a in addresses if a is not None]
+        if found is None or len(checked) != len(addresses):
+            return None
+        call = ir.InstructionCalls(found[0], found[1], target.id, names, checked, Span.of(node))
+        self.fe.instruction_calls.append((call, node))
+        return call
 
     def int_call(self, name: str, node: ast.Call) -> Typed | None:
         """min, max, abs and wrapping_add/sub/mul"""

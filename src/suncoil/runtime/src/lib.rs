@@ -7,6 +7,7 @@
 //! - `errors`: error codes, and log lines that say where a failure happened;
 //! - `accounts`: account checks, creation, raw data, lamports and closing;
 //! - `token`: SPL Token and Token-2022 accounts and calls;
+//! - `transaction`: the other instructions of the transaction;
 //! - `invoke`: calls to any other program;
 //! - `values`: Borsh encoding;
 //! - `collections`: text and lists;
@@ -28,6 +29,7 @@ mod math;
 mod memory;
 mod system;
 pub mod token;
+pub mod transaction;
 mod types;
 mod values;
 

@@ -22,15 +22,23 @@ A 32-byte Solana address (public key).
 Write it as text, `Address("So11111111111111111111111111111111111111112")`;
 `str(address)` gives the text back.
 
+- `.is_on_curve -> bool`: True if a keypair can exist for this address; program-derived addresses are never on the curve.
+- `.derive(program: Address, *seeds: str | bytes) -> Address`: The program-derived address (PDA) of `seeds`.
+- `.derive_with_bump(program: Address, *seeds: str | bytes) -> tuple[Address, int]`: The PDA of `seeds`, and its canonical bump: the largest last seed that gives an address without a keypair.
+
 #### `Exactly`
 
 The size of a bytes or list value that never changes:
 `Annotated[bytes, Exactly(32)]`, `Annotated[list[u64], Exactly(4)]`.
 
+- `size: int`
+
 #### `Max`
 
 The most a text, bytes or list value can hold:
 `Annotated[str, Max(32)]` (bytes of UTF-8), `Annotated[list[u64], Max(10)]`.
+
+- `size: int`
 
 ### Definitions
 
@@ -89,10 +97,14 @@ list item: `Option(name="yes", votes=0)`.
 
 Any account, without checks. The program must check what it needs.
 
+- `key: Address`
+
 #### `At`
 
 The only address an account may have:
 `token_program: Annotated[Program, At(TOKEN_PROGRAM)]`.
+
+- `address: Address`
 
 #### `Init`
 
@@ -107,6 +119,9 @@ starts with zeros and empty values; set its seed fields every time.
 #### `Mint`
 
 A mint of SPL Token or Token-2022.
+
+- `supply: u64`
+- `decimals: u8`
 
 #### `Mut`
 
@@ -135,6 +150,32 @@ An account that must have signed the transaction.
 #### `TokenAccount`
 
 A token account of SPL Token or Token-2022.
+
+- `mint: Address`
+- `owner: Address`
+- `amount: u64`
+
+#### `Transaction`
+
+The running transaction, to look at its other instructions, for example
+`transaction.instructions[-1]`. Clients pass this account on their own.
+
+It has the instructions that the transaction lists, not the ones that
+programs call. `current_index` is the place of the running one; if a
+program calls this one, it is the place of that program's instruction.
+
+- `instructions: Sequence[TransactionInstruction]`
+- `current_index: u64`
+
+#### `TransactionInstruction`
+
+One of `transaction.instructions`. `read(instruction, offset, type)`
+and `data_size(instruction)` give its data.
+
+- `program: Address`
+- `accounts: Sequence[Address]`
+- `.calls(instruction: Callable[..., object], /, **accounts: Address) -> bool`: True if it calls `instruction` of this program, with these accounts: `last.calls(repay, pool=address_of(pool))`.
+- `.verifies(signer: Address, /, *message: object) -> bool`: True if it is a call of Solana's Ed25519 program that checks a signature of `signer` under `message`: values, encoded as for `sha256`. Clients create it with `signature_check`. Put something into the message that makes it valid only once, and only here.
 
 #### `Wallet`
 
@@ -268,10 +309,11 @@ The address of this program.
 #### `read`
 
 ```text
-read(account: AnyAccount, offset: u64, type: type[T]) -> T
+read(account: AnyAccount | TransactionInstruction, offset: u64, type: type[T]) -> T
 ```
 
-Decode a value from an account's data: `read(price_feed, 8, u64)`.
+Decode a value from an account's data: `read(price_feed, 8, u64)`, or
+from the data of an instruction in `transaction.instructions`.
 
 #### `resize`
 
@@ -506,7 +548,7 @@ A Solana chain: `LocalChain` or `Cluster`.
 - `.airdrop(address: AddressLike, lamports: int) -> None`: Create lamports. Not possible on mainnet.
 - `.time -> int`: The chain's clock, as Unix seconds.
 - `.slot -> int`: The number of the current slot.
-- `.send(*instructions: Instruction, signers: Sequence[Keypair]=(), fee_payer: Keypair | None=None, lookup_tables: Sequence[LookupTable]=()) -> Receipt`: Send instructions in one transaction and wait for the result. Raises `TransactionFailed` if a program rejects it.
+- `.send(*instructions: Instruction, signers: Sequence[Keypair]=(), fee_payer: Keypair | None=None, lookup_tables: Sequence[LookupTable]=()) -> Receipt`: Send instructions in one transaction and wait for the result. The keypairs they were made with sign; `signers` adds others. Raises `TransactionFailed` if a program rejects it.
 - `.simulate(*instructions: Instruction, signers: Sequence[Keypair]=(), fee_payer: Keypair | None=None, lookup_tables: Sequence[LookupTable]=()) -> Receipt`: Like `send`, but nothing changes on the chain.
 - `.send_transaction(transaction: Transaction, simulate: bool=False) -> Receipt`: Send a transaction that is signed already.
 - `.load(program: str | Path | dict[str, Any], address: AddressLike | None=None) -> Program`: A client for a program: a Suncoil source file (`"bank.py"`), or the IDL of any Anchor-compatible program (a `.json` file or its content). A local chain also builds and deploys source files.
@@ -533,11 +575,14 @@ A cluster by name (`"devnet"`, `"testnet"`, `"mainnet"`,
 
 #### `Instruction`
 
-One call of a program.
+One call of a program. It remembers the `keypairs` it was made with,
+so `chain.send` can sign for them. They are not part of what is sent.
 
 - `program: Address`
 - `accounts: Sequence[AccountMeta]`
 - `data: bytes`
+- `keypairs: Sequence[Keypair]`
+- `.with_keypairs(values: Iterable[object]) -> Instruction`: The same call, with those of `values` that are keypairs which have to sign.
 
 #### `Keypair`
 
@@ -712,6 +757,16 @@ memo(text: str, *signers: AddressLike) -> Instruction
 
 Put a note into the transaction.
 
+#### `signature_check`
+
+```text
+signature_check(signer: AddressLike, message: bytes, signature: Signature) -> Instruction
+```
+
+Let Solana's Ed25519 program check a signature made with
+`keypair.sign(message)`. Put it right before the instruction that asks
+`check.verifies(signer, ...)`.
+
 #### `sol`
 
 ```text
@@ -834,7 +889,7 @@ Other programs have their own codes. Those of the token programs start at 0: 1 i
 | SC0412 | Accounts are not values: they cannot be stored or compared. Use their address. |
 | SC0413 | This cannot be a seed of an address. |
 | SC0414 | Seed fields never change after the account was created, because its address depends on them. |
-| SC0415 | Solana does not allow this order of creating accounts and moving lamports. |
+| SC0415 | Solana does not allow a call to another program after lamports were taken out of an account. |
 | SC0416 | Some path through the function ends without `return`. |
 | SC0417 | `close_account` is not possible here. |
 | SC0418 | This account cannot be used for this action. |

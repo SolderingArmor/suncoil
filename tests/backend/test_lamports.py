@@ -90,3 +90,20 @@ def test_list_of_accounts(chain: LocalChain, bank: Program, alice: Keypair) -> N
     assert [chain.balance(p) - sol(1) for p in people] == [1_000_003, *[1_000_000] * 4]
     with fails(None, "division by zero"):
         bank.share(source=alice, amount=5, targets=[])
+
+
+def test_take_out_and_create(chain: LocalChain, bank: Program, alice: Keypair) -> None:
+    """Solana compares balances at each call, so the ones changed before an
+    account is created must be known to it."""
+    bank.open(owner=alice, amount=sol(5))
+    old = bank.Vault.address(owner=alice)
+    rent = chain.balance(old) - sol(5)
+    bob, others = chain.wallet(sol(1)), [chain.wallet(sol(1)).address for _ in range(3)]
+    new = bank.Vault.address(owner=bob)
+    before = chain.balance(alice)
+    bank.move(owner=alice, payer=bob, old=old, new=new, amount=sol(1), others=others)
+    assert chain.balance(old) == 0
+    assert chain.balance(new) == rent + sol(1)
+    assert bank.Vault.get(owner=bob).deposited == sol(1)
+    assert [chain.balance(other) for other in others] == [sol(2)] * 3
+    assert chain.balance(alice) == before + rent + sol(1)

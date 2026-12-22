@@ -18,6 +18,8 @@ you need. New here? Start with the [tutorial](TUTORIAL.md).
 - [Any number of accounts](#any-number-of-accounts)
 - [Call another Anchor or Suncoil program](#call-another-anchor-or-suncoil-program)
 - [Read data of another program](#read-data-of-another-program)
+- [Accept a signed message](#accept-a-signed-message)
+- [No calls from other programs](#no-calls-from-other-programs)
 - [Pause a program](#pause-a-program)
 - [Add a field later](#add-a-field-later)
 - [Use Rust](#use-rust)
@@ -442,6 +444,82 @@ def is_popular(counter: AnyAccount) -> bool:
 `int.from_bytes(hashlib.sha256(b"account:Counter").digest()[:8], "little")`.
 
 Always check the owner: anyone can create an account with any data.
+
+## Accept a signed message
+
+Somebody signs a message off the chain (a price, a voucher, a place on a
+guest list), and anybody can bring it. Solana's Ed25519 program checks the
+signature in the instruction before yours.
+
+```python
+from suncoil import (
+    Address, Init, Mut, Payer, Seed, Signer, Transaction, account, address_of, instruction, require, transfer_lamports, u64,
+)
+
+
+@account
+class Shop:
+    owner: Address
+
+    def seeds(self) -> tuple[Seed, ...]:
+        return ("shop", self.owner)
+
+
+@account
+class Used:
+    """Exists once a voucher is used, so nobody uses it twice."""
+
+    shop: Address
+    voucher: u64
+
+    def seeds(self) -> tuple[Seed, ...]:
+        return ("used", self.shop, self.voucher)
+
+
+@instruction
+def open_shop(owner: Payer, shop: Init[Shop]) -> None:
+    shop.owner = owner.key
+
+
+@instruction
+def redeem(user: Payer, shop: Mut[Shop], used: Init[Used], transaction: Transaction, voucher: u64, amount: u64) -> None:
+    used.shop = address_of(shop)
+    used.voucher = voucher
+    check = transaction.instructions[transaction.current_index - 1]
+    signed = check.verifies(shop.owner, address_of(shop), user.key, voucher, amount)
+    require(signed, "the owner did not sign this")
+    transfer_lamports(shop, user, amount)
+```
+
+The client signs the same values, one after another, and sends the check first:
+
+```python
+from suncoil.client import signature_check
+
+message = bytes(shop) + bytes(user.address) + voucher.to_bytes(8, "little") + amount.to_bytes(8, "little")
+check = signature_check(owner.address, message, owner.sign(message))
+chain.send(check, program.redeem.instruction(user=user, shop=shop, voucher=voucher, amount=amount))
+```
+
+Say in the message where, for whom and how often it is valid. Without `shop`,
+`user` and `voucher` in it, a voucher would work in other shops, for other
+people, and again and again.
+
+## No calls from other programs
+
+```python
+from suncoil import Signer, Transaction, instruction, program_id, require
+
+
+@instruction
+def draw(player: Signer, transaction: Transaction) -> None:
+    current = transaction.instructions[transaction.current_index]
+    require(current.program == program_id(), "call this directly")
+```
+
+A program that calls yours can undo everything if it does not like the result.
+So can a later instruction; `require(len(transaction.instructions) == 1, ...)`
+rules that out too.
 
 ## Pause a program
 

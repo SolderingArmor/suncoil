@@ -1,5 +1,6 @@
 //! `invoke`: calls to any program.
 
+use crate::accounts::SYSTEM_PROGRAM_ID;
 use crate::errors::{code, err};
 use pinocchio::{
     cpi::{invoke_signed, invoke_signed_with_bounds, Signer},
@@ -39,8 +40,28 @@ pub fn invoke<const N: usize>(
     invoke_signed(&instruction, &views, signers)
 }
 
-/// The most accounts a call with `*rest` can pass (they are kept on the stack).
+/// The most accounts `invoke_with_rest` and `settle` can pass (they are kept on the stack).
 const MAX_ACCOUNTS: usize = 32;
+
+/// Solana rejects a call if lamports were moved directly before it, unless the
+/// call passes the accounts they moved between. This call passes all of
+/// `accounts` that can change and does nothing else, so that others can follow.
+#[inline(never)]
+pub fn settle(payer: &AccountView, accounts: &[AccountView]) -> ProgramResult {
+    // A transfer of 0 lamports, tag 2. The System Program ignores more accounts.
+    const NOTHING: [u8; 12] = [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let mut metas: [InstructionAccount; MAX_ACCOUNTS] =
+        core::array::from_fn(|_| InstructionAccount::writable_signer(payer.address()));
+    let mut views: [&AccountView; MAX_ACCOUNTS] = [payer; MAX_ACCOUNTS];
+    let mut count = 2; // from the payer to the payer
+    for view in accounts.iter().filter(|view| view.is_writable()) {
+        *metas.get_mut(count).ok_or(err(code::LIST_IS_FULL))? = InstructionAccount::writable(view.address());
+        views[count] = view;
+        count += 1;
+    }
+    let instruction = InstructionView { program_id: &SYSTEM_PROGRAM_ID, accounts: &metas[..count], data: &NOTHING };
+    invoke_signed_with_bounds::<MAX_ACCOUNTS, _>(&instruction, &views[..count], &[])
+}
 
 /// Like `invoke`, followed by all of `rest` with the rights the transaction
 /// gives them. `authority` also signs where it is in `rest`.

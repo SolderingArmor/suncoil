@@ -1,0 +1,79 @@
+"""Tests for flash_loan.py: the honest way, and ways to keep the money."""
+
+from pathlib import Path
+
+import pytest
+
+from suncoil.addresses import TOKEN_PROGRAM
+from suncoil.client import Address, Instruction, Keypair, LocalChain, Program, TransactionFailed, memo, sol, transfer
+
+LOAN = sol(40)
+FEE = LOAN // 1000 + 1
+
+
+@pytest.fixture
+def loans(chain: LocalChain) -> Program:
+    return chain.load(Path(__file__).parents[1] / "flash_loan.py")
+
+
+@pytest.fixture
+def pool(chain: LocalChain, loans: Program) -> Address:
+    return new_pool(chain, loans)
+
+
+@pytest.fixture
+def alice(chain: LocalChain) -> Keypair:
+    return chain.wallet(sol(1))
+
+
+def new_pool(chain: LocalChain, loans: Program) -> Address:
+    """A pool with 50 SOL."""
+    owner = chain.wallet()
+    loans.create(owner=owner)
+    address: Address = loans.Pool.address(owner=owner)
+    chain.transfer(owner, address, sol(50))
+    return address
+
+
+def test_loan(chain: LocalChain, loans: Program, pool: Address, alice: Keypair) -> None:
+    before = chain.balance(pool)
+    borrow = loans.borrow.instruction(borrower=alice, pool=pool, amount=LOAN)
+    repay = loans.repay.instruction(borrower=alice, pool=pool)
+    chain.send(borrow, memo("arbitrage happens here"), repay)
+    assert chain.balance(pool) == before + FEE
+    assert chain.balance(alice) == sol(1) - FEE
+
+
+def test_attacks(chain: LocalChain, loans: Program, pool: Address, alice: Keypair) -> None:
+    other_pool = new_pool(chain, loans)
+    borrow = loans.borrow.instruction(borrower=alice, pool=pool, amount=LOAN)
+    small = loans.borrow.instruction(borrower=alice, pool=pool, amount=sol(1))
+    repay = loans.repay.instruction(borrower=alice, pool=pool)
+    repay_other = loans.repay.instruction(borrower=alice, pool=other_pool)
+    # The same data and accounts, but another program.
+    fake_repay = Instruction(TOKEN_PROGRAM, repay.accounts, repay.data)
+    no_accounts = Instruction(loans.address, [], repay.data)
+    attacks: list[tuple[str, list[Instruction]]] = [
+        ("must repay this pool", [borrow]),
+        ("must repay this pool", [borrow, repay, memo("last")]),
+        ("must repay this pool", [repay, borrow]),
+        ("must repay this pool", [borrow, repay_other]),
+        ("must repay this pool", [borrow, fake_repay]),
+        ("must repay this pool", [borrow, no_accounts]),
+        ("repay the first loan first", [small, borrow, repay]),
+        ("insufficient lamports", [borrow, transfer(alice, Keypair(), sol(10)), repay]),
+    ]
+    before = chain.balance(pool)
+    for reason, instructions in attacks:
+        with pytest.raises(TransactionFailed, match=reason):
+            chain.send(*instructions)
+    assert chain.balance(pool) == before
+
+
+def test_withdraw(chain: LocalChain, loans: Program) -> None:
+    owner = chain.wallet(sol(100))
+    loans.create(owner=owner)
+    chain.transfer(owner, loans.Pool.address(owner=owner), sol(50))
+    loans.withdraw(owner=owner, amount=sol(50))
+    with pytest.raises(TransactionFailed, match="not your pool"):
+        loans.withdraw(owner=chain.wallet(), pool=loans.Pool.address(owner=owner), amount=1)
