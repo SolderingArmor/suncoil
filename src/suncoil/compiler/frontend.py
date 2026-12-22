@@ -761,7 +761,7 @@ class Frontend:
 
         wrapper: str | None = None
         inner = ann
-        if isinstance(ann, ast.Subscript) and self.resolve(ann.value) in ("Mut", "Init"):
+        if isinstance(ann, ast.Subscript) and self.resolve(ann.value) in ("Mut", "Init", "InitIfNeeded"):
             wrapper = self.resolve(ann.value)
             inner = ann.slice
         address: bytes | None = None
@@ -774,10 +774,10 @@ class Frontend:
         if library_name in _LIBRARY_ACCOUNTS:
             kind = _LIBRARY_ACCOUNTS[library_name]
             is_payer = library_name == "Payer"
-            if wrapper == "Init":
+            if wrapper in ("Init", "InitIfNeeded"):
                 hints = {"TokenAccount": "take `Mut[AnyAccount]` and call create_token_account(...)",
                          "Mint": "take `Mut[AnyAccount]` or `Mut[Signer]` and call create_mint(...)"}
-                self.diag.error("SC0408", f"`Init[{library_name}]` is not supported", ann,
+                self.diag.error("SC0408", f"`{wrapper}[{library_name}]` is not supported", ann,
                                 hint=hints.get(library_name, "`Init` creates accounts of this program's @account types"))
                 return None
             if wrapper == "Mut" and is_payer:
@@ -788,10 +788,15 @@ class Frontend:
 
         if isinstance(inner, ast.Name) and inner.id in self.accounts and self.visible(inner.id):
             acct = self.accounts[inner.id]
-            init = wrapper == "Init"
+            init = wrapper in ("Init", "InitIfNeeded")
+            may_exist = wrapper == "InitIfNeeded"
+            if may_exist and not acct.pda:
+                self.diag.error("SC0408", f"`InitIfNeeded[{inner.id}]` needs an account class with `seeds()`", ann,
+                                hint="an account without seeds is always new: use `Init[...]`")
+                return None
             # A new keypair account signs its creation; a PDA is signed for by the program.
             return ir.AccountParam(arg.arg, ir.AccountKind.PROGRAM_ACCOUNT, acct, span, signer=init and not acct.pda,
-                                   writable=wrapper is not None, init=init)
+                                   writable=wrapper is not None, init=init, may_exist=may_exist)
 
         if wrapper is not None:
             self.diag.error("SC0408", f"`{ast.unparse(inner)}` is not an account type", inner,

@@ -24,7 +24,7 @@ __all__ = [
     # definitions
     "account", "event", "instruction", "rust", "struct",
     # accounts
-    "AnyAccount", "At", "Init", "Mint", "Mut", "Payer", "Program", "Seed", "Signer", "TokenAccount", "Wallet",
+    "AnyAccount", "At", "Init", "InitIfNeeded", "Mint", "Mut", "Payer", "Program", "Seed", "Signer", "TokenAccount", "Wallet",
     # checks, logs and time
     "current_epoch", "current_slot", "emit", "now", "require",
     # lamports and accounts
@@ -214,6 +214,11 @@ Mut = Annotated[T, _Marker("Mut")]
 
 Init = Annotated[T, _Marker("Init")]
 """An account created by this instruction: ``counter: Init[Counter]``."""
+
+InitIfNeeded = Annotated[T, _Marker("InitIfNeeded")]
+"""An account created by this instruction unless it exists already:
+``stats: InitIfNeeded[Stats]``. The class needs ``seeds()``. A new account
+starts with zeros and empty values; set its seed fields every time."""
 
 
 # ---- What programs can do --------------------------------------------------

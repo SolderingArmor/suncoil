@@ -35,8 +35,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return command(args)
     except CompileError as error:
-        print(error.render() + "\n", file=sys.stderr)
-        print(f"{len(error.diagnostics)} error(s) in {_program_path(args)}", file=sys.stderr)
+        path = _shown(_program_path(args))
+        print(error.render(path.parent) + "\n", file=sys.stderr)
+        print(f"{len(error.diagnostics)} error(s) in {path}", file=sys.stderr)
         return COMPILE_ERROR
     except (ProjectError, UnsupportedIdl) as error:
         print(f"error: {error}", file=sys.stderr)

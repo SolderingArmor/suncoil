@@ -72,7 +72,7 @@ def _function(title: str, f: ir.Function) -> list[str]:
 
 
 def _param(a: ir.AccountParam) -> str:
-    flags = [name for name in ("signer", "writable", "init", "payer", "implicit") if getattr(a, name)]
+    flags = [name for name in ("signer", "writable", "init", "may_exist", "payer", "implicit") if getattr(a, name)]
     what = a.account.name if a.account else a.kind.value
     if a.address is not None:
         flags.append(f"at {base58.encode(a.address)}")

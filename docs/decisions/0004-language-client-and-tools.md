@@ -1,0 +1,81 @@
+# ADR 0004: Language, client and tools for 0.1
+
+- Status: accepted
+- Date: 2026-12-22
+
+## Context
+
+After ADR 0003 the language covered integers and checked accounts. Real
+programs also need richer values, tokens, calls to other programs, tests,
+clients and deployment. The aim for all of these: easy to read, use, debug
+and maintain, with as few dependencies as possible, and no kind of program
+that cannot be written.
+
+## Decisions
+
+### Language
+
+- **Python's own notation wherever it exists**: `Enum`, `T | None`, `list`,
+  `bytes`, `assert`, `print`, f-strings, imports. Programs stay valid for
+  mypy, so the compiler accepts nothing that Python's types reject (for
+  example, `bytes` has no `append`).
+- **Sizes are part of the type**: `Annotated[str, Max(32)]`. Accounts get
+  room for the largest value once. This makes rent predictable and avoids
+  resizing. Data is stored as Borsh, as in Anchor.
+- **Checks come from parameter types.** Where Suncoil cannot check
+  (`AnyAccount`), the name says so.
+- **An escape for everything**: `invoke` for any program, `read`, `write` and
+  `resize` for any data, `@rust` for any code.
+- **Optional values where a value is needed** are unwrapped with a check at
+  run time; mypy asks for an explicit test.
+
+### Safety
+
+- Account data is a copy on the heap, written back at the end. Accounts
+  passed to a call are stored before it and loaded again after it.
+- `transfer_lamports` out of an account must come after calls to other
+  programs, because the runtime compares balances at each call. The compiler
+  reports a wrong order.
+- `close_account` empties the account and gives it back to the System
+  Program, so it cannot be revived in the same transaction. Using a closed
+  account is a compile error.
+- `InitIfNeeded` needs seeds, which are verified again after the body.
+
+### Errors
+
+- Every failure logs the Python file and line, or the account at fault. This
+  costs some program size, and saves the time it takes to find a bug.
+- Anchor's codes where they exist, 5900 and up for Suncoil's own, 6000 and up
+  for `require`.
+
+### Build
+
+- Programs are built for **SBPF v3**. All clusters refuse new programs with an
+  older version (SIMD-0500), although `cargo-build-sbf` still builds v0 by
+  default and LiteSVM accepts it. A test deploys to `solana-test-validator`
+  to notice such differences.
+- `cargo-build-sbf` succeeds even if a function needs too much stack.
+  Suncoil makes this an error that names the function.
+
+### Client
+
+- **One API for the local chain and for clusters** (`suncoil.client`), used by
+  the tests of programs as well.
+- **solders is its only dependency**: signatures, messages and LiteSVM. RPC
+  uses the standard library. The compiler has no dependencies.
+- **The Python client reads the IDL at run time**, so there is no code to
+  generate and it works with any Anchor program.
+- **The TypeScript client is one generated file without dependencies**, whose
+  instructions have the types of `@solana/kit`.
+
+### IDL
+
+- Anchor's format. What it cannot express (seeds of an account type, lists of
+  accounts) is in `metadata.suncoil`, which other tools ignore.
+
+## Consequences
+
+- Text and lists take their largest size in every account.
+- Not in 0.1: maps, enums with values in variants, optional accounts, and
+  running programs as plain Python. Each has a way around it, see the
+  [guide](../GUIDE.md#limits).

@@ -84,15 +84,21 @@ def deposit(owner: Signer, vault: Mut[Vault], amount: u64) -> None:
 | class with `seeds()` | every account of the type is at a program-derived address ([ADR 0003](decisions/0003-pda-seeds-and-payer.md)) | address == PDA(seeds), canonical bump (stored) |
 | `Signer` | must have signed the transaction | signer flag |
 | `Payer` | a `Signer` that pays for `Init` accounts | signer and writable flags |
-| `Program[X]` | another program, for cross-program calls | executable, expected id |
-| `Close[Vault, to]` | close the account, refund rent to `to` | + destination writable |
+| `InitIfNeeded[Vault]` | create the account, or use the one that exists | as `Init` or `Mut`; seeds checked again after the body |
+| `Wallet` | a wallet, or a PDA without data | owned by the System Program |
+| `TokenAccount`, `Mint` | SPL Token or Token-2022 | owner, size, initialized |
+| `Program` | another program, for cross-program calls | executable |
+| `AnyAccount` | any account | none: the program checks it |
+| `list[AnyAccount]` | all further accounts | none |
+| `Annotated[X, At(address)]` | one fixed account | + address |
 
-Regular parameters (`amount: u64`, `name: str`) are instruction data,
-deserialized with Borsh.
+Accounts are closed with `close_account(vault, owner)`. Regular parameters
+(`amount: u64`) are instruction data, deserialized with Borsh. The
+[guide](GUIDE.md) describes all of this for users.
 
 ### Errors and events
-- `require(cond, "message")` or `require(cond, MyError.Code)`; custom error
-  enums map to Anchor-compatible error codes.
+- `require(cond, "message")`; messages get error codes from 6000, in order of
+  first use, and are in the IDL.
 - `emit(Event(...))` for typed events (Anchor event format).
 
 ---
@@ -101,6 +107,10 @@ deserialized with Borsh.
 
 A statically typed subset of Python. Every function parameter, return and
 class field is annotated; local variables are inferred.
+
+The language as implemented is in the [guide](GUIDE.md); decisions about it
+are in [ADR 0004](decisions/0004-language-client-and-tools.md). This section
+is the wider plan: maps, data enums and comprehensions are not implemented.
 
 ### Types
 - **Integers**: `u8 … u128`, `i8 … i128`, all overflow-checked (overflow
@@ -172,8 +182,8 @@ beyond comprehensions, closures capturing mutable state, inheritance (v1).
 program.py ──parse──► AST ──resolve + type check──► typed IR ──lower──► back end ──► program.so
                                                          │
                                                          ├──► IDL (Anchor-compatible JSON)
-                                                         ├──► Python client (solders)
-                                                         └──► TypeScript client (later)
+                                                                  ├──► Python client (reads the IDL)
+                                                                  └──► TypeScript client (one file)
 ```
 
 - **Parsing**: source must be valid Python, so the standard `ast` module (or
@@ -217,8 +227,8 @@ program.py ──parse──► AST ──resolve + type check──► typed IR
   keeps them apart from user codes (6000 and up). Out-of-range conversions
   return Anchor's `InvalidNumericConversion` (4102). A `bool` byte other than
   0 or 1 is rejected (102 in instruction data, 3003 in an account).
-- **Exact sizes.** An account must have exactly its type's size (3003).
-  To be revisited when accounts can grow (realloc).
+- **Exact sizes.** An account must have exactly its type's size (3003); text
+  and lists have room for their largest size.
 - **`Init` (keypair).** The account must sign and be system-owned (3011).
   As in Anchor, an address that already holds lamports is topped up,
   allocated and assigned, so sending lamports to it cannot block creation.
@@ -230,8 +240,8 @@ program.py ──parse──► AST ──resolve + type check──► typed IR
   `find_program_address` syscall, which costs 1500 CU per candidate. Every
   later load re-derives the address from the seeds and the stored bump
   with one SHA-256 (2006).
-- **Messages.** `require` messages are not logged on chain in v0: the code
-  identifies the error, and the IDL (later) maps codes to messages.
+- **Messages.** Failures log the Python file and line, or the account at
+  fault ([ADR 0004](decisions/0004-language-client-and-tools.md)).
 
 ---
 
@@ -239,7 +249,7 @@ program.py ──parse──► AST ──resolve + type check──► typed IR
 
 - `suncoil test` runs `pytest` against **LiteSVM** (an in-process Solana VM):
   milliseconds per test, no validator.
-- **Python execution mode**: the same program runs under CPython with a
+- **Python execution mode** (planned): the same program runs under CPython with a
   simulated account store, so developers can set breakpoints and step
   through instructions in VS Code / PyCharm. A conformance test suite checks
   that Python mode and the compiled program behave identically.
@@ -257,7 +267,7 @@ program.py ──parse──► AST ──resolve + type check──► typed IR
     for bug reports, CI logs and support; `--json` for machine-readable
     output. The name follows the common CLI convention (`flutter doctor`,
     `brew doctor`).
-- `suncoil init` templates: counter, vault, escrow, token, multisig, voting.
+- `suncoil new` templates: counter, vault, escrow, coin, multisig, voting.
 - `suncoil build`, `deploy`, `idl`, `client`.
 
 ---
@@ -336,15 +346,18 @@ do.
 3. **Back end v0** — counter program builds and runs in LiteSVM. *Done*
    (`suncoil emit`, `suncoil build`); `suncoil test` moved to step 4.
 4. **PDAs, close, system transfers, errors, events**; vault and escrow
-   examples; `suncoil test` with a generated Python client. PDAs and
-   `Payer` (ADR 0003): *done.*
-5. **CI matrix** on all three OSes across the supported toolchain range; canary toolchain check.
-6. **Rich types I** — methods, nested structs, enums, `Option`, `Array`.
-7. **Rich types II** — `str`, `bytes`, `Vec` with realloc, `Map` (both flavours).
-8. **CPI** — SPL Token / Token-2022 / ATA; token example.
-9. **Python execution mode** + conformance suite.
-10. **IDL + clients** (Python, then TypeScript); devnet deploy.
-11. **Docs site + playground**, public 0.1 release.
+   examples; `suncoil test`. *Done.*
+5. **Rich types** — methods, structs, enums, optional values, text, bytes,
+   lists. *Done.*
+6. **CPI** — any program, SPL Token, Token-2022; examples. *Done.*
+7. **IDL and clients** (Python, TypeScript), `suncoil deploy`, `doctor` with
+   the canary check. *Done;* tested with a local validator, not yet on devnet.
+8. **CI matrix** on all three OSes across the supported toolchain range. A
+   first workflow for Linux and macOS exists.
+9. **Independent security review**, then a public 0.1 release.
+10. **Python execution mode** + conformance suite.
+11. Maps, enums with values, optional accounts, verifiable builds.
+12. **Docs site + playground**.
 
 ---
 

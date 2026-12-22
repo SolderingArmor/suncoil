@@ -28,19 +28,27 @@ Read before working:
 
 ## Development
 - `uv sync`, then `uv run pytest` and `uv run mypy` (strict). Both must pass.
-  Tests in `tests/backend/` build programs with `cargo build-sbf` (skipped
-  if it is not installed) and run them in LiteSVM.
-- Compiler code: `src/suncoil/compiler/` (front end, IR, diagnostics, Rust
-  back end, CLI). The user-facing API is `src/suncoil/__init__.py`.
+  Tests in `tests/backend/` and `examples/tests/` build programs with
+  `cargo build-sbf` and run them in LiteSVM; `tests/client/test_cluster.py`
+  deploys to `solana-test-validator`. Without these tools they are skipped.
+- Compiler code: `src/suncoil/compiler/`. In order: `frontend.py`
+  (declarations), `body.py` (statements, types), `ir.py`, `rust.py` and
+  `rustbody.py` (Rust), `idl.py`, `typescript.py` with `client_runtime.ts`,
+  `build.py`, `cli.py`. The compiler must not need any package.
+- The user-facing API is `src/suncoil/__init__.py` (in programs) and
+  `src/suncoil/client/` (tests, scripts). Document changes in `docs/GUIDE.md`,
+  whose code is tested.
 - Runtime crate: `src/suncoil/runtime/` (`suncoil-rt`), copied into every
   generated crate. Test it with `cargo test` there. Dependency changes
   update its `Cargo.lock`, which pins every generated build.
 - Every example in `examples/` has golden IR and Rust files in
-  `tests/compiler/golden/` and must pass `mypy --strict`.
+  `tests/compiler/golden/`, a test in `examples/tests/`, and must pass
+  `mypy --strict`. `suncoil new` uses the examples as templates.
+- `SUNCOIL_UPDATE_GOLDEN=1 uv run pytest tests/compiler` accepts new golden
+  files; review their diff.
 - Every diagnostic has a test in `tests/compiler/test_diagnostics.py`.
 
 ## Next step
-Roadmap step 4, continued. ADR 0003 (PDAs, `Payer`) is implemented. Next:
-close and system transfers, with vault and escrow examples, then
-`suncoil test` with a Python client generated from the IR (prototype:
-`tests/backend/svm.py`).
+Roadmap steps 1-7 are implemented (ADR 0004). Next: try a deployment on
+devnet, extend CI to Windows, choose a license, and get the generated code
+and `suncoil-rt` reviewed before a 0.1 release.

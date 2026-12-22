@@ -1,0 +1,418 @@
+# Guide
+
+Everything you need to write, test and deploy a Solana program in Python.
+More complete programs are in [examples/](../examples/), each with tests.
+
+- [Start](#start)
+- [Programs](#programs)
+- [Accounts](#accounts)
+- [Values](#values)
+- [SOL](#sol) and [tokens](#tokens)
+- [Other programs](#other-programs)
+- [Events, logs and errors](#events-logs-and-errors)
+- [Tests](#tests)
+- [Clients](#clients)
+- [Deploy](#deploy)
+- [Limits](#limits)
+
+## Start
+
+You need Python 3.11 or newer and the
+[Solana CLI](https://solana.com/docs/intro/installation).
+
+```bash
+suncoil new bank --template vault   # or counter, coin, escrow, multisig, voting
+cd bank
+uv run suncoil test
+```
+
+| Command | What it does |
+|---|---|
+| `suncoil check` | finds mistakes, in milliseconds |
+| `suncoil test` | builds the program and runs the tests on a local chain |
+| `suncoil build` | builds the program (`.so`) |
+| `suncoil client` | writes a TypeScript client |
+| `suncoil idl` | prints the interface, compatible with Anchor |
+| `suncoil deploy` | deploys or upgrades the program |
+| `suncoil doctor` | checks your installation |
+
+Commands use the program named in `pyproject.toml`
+(`[tool.suncoil] program = "bank.py"`), or the file you give them.
+
+## Programs
+
+A program keeps its data in **accounts**. An `@account` class says what is in
+them, and `@instruction` functions are what people can call.
+
+```python
+from suncoil import Address, Init, Mut, Payer, Seed, Signer, account, instruction, require, u64
+
+
+@account
+class Vault:
+    owner: Address
+    balance: u64
+
+    def seeds(self) -> tuple[Seed, ...]:
+        """One vault per owner."""
+        return ("vault", self.owner)
+
+
+@instruction
+def open(owner: Payer, vault: Init[Vault]) -> None:
+    vault.owner = owner.key
+
+
+@instruction
+def add(owner: Signer, vault: Mut[Vault], amount: u64) -> None:
+    require(vault.owner == owner.key, "not your vault")
+    vault.balance += amount
+```
+
+- `require(condition, message)` stops the transaction if the condition is
+  false. Nothing it did remains. `assert condition, message` does the same.
+- An instruction can return a value: `-> u64`.
+- Functions without a decorator are helpers. They can take accounts too.
+- Methods of an `@account` class can change it: `vault.deposit(5)`.
+- A program can have several files: `from prices import fee`.
+
+**Who may do what is your decision.** Suncoil checks that `owner` signed and
+that `vault` is a real `Vault`. Only your `require` connects the two.
+
+## Accounts
+
+The type of a parameter says what is checked before your code runs.
+
+| Parameter | What you get |
+|---|---|
+| `Vault` | an account of your program, to read |
+| `Mut[Vault]` | ... to change |
+| `Init[Vault]` | a new account, paid for by the `Payer` |
+| `InitIfNeeded[Vault]` | a new account, or the one that exists |
+| `Signer` | someone who signed the transaction |
+| `Payer` | a signer who pays for new accounts |
+| `Wallet` | a wallet or a PDA without data |
+| `TokenAccount`, `Mint` | a token account or mint, of SPL Token or Token-2022 |
+| `Program` | another program |
+| `AnyAccount` | any account; **you** have to check it |
+| `list[AnyAccount]` | all further accounts, as the last parameter |
+| `Annotated[Program, At(ADDRESS)]` | only the account at this address |
+
+`Mut[...]` also works with `Signer`, `Wallet`, `TokenAccount`, `Mint` and
+`AnyAccount`. All of these have `.key`, their address. For your own accounts
+use `address_of(vault)`.
+
+**Seeds.** An account class with `seeds()` lives at an address computed from
+its own fields (a program-derived address, PDA). Clients can find it without
+being told, and nobody can pass a wrong one. Seed fields are set when the
+account is created and never change. Without `seeds()`, a new account needs a
+keypair of its own.
+
+**InitIfNeeded.** A new account starts with zeros and empty values. Set the
+seed fields every time; if they do not fit the address, the transaction
+fails.
+
+## Values
+
+| Type | |
+|---|---|
+| `u8` ... `u128`, `i8` ... `i128` | integers; overflow stops the transaction |
+| `bool`, `Address` | |
+| `Annotated[str, Max(32)]` | text of up to 32 bytes |
+| `Annotated[bytes, Max(64)]`, `Annotated[bytes, Exactly(32)]` | |
+| `Annotated[list[u64], Max(10)]`, `Annotated[list[u64], Exactly(4)]` | |
+| `u64 \| None` | a value that can be missing |
+| `class Status(Enum)` | one of several names, numbered from 0 |
+| `@struct class Option` | several values together |
+
+```python
+from enum import Enum
+from typing import Annotated
+
+from suncoil import Address, Max, Mut, Signer, account, instruction, now, require, struct, u64
+
+MAX_BIDS: u64 = 16
+
+
+class Status(Enum):
+    OPEN = 0
+    CLOSED = 1
+
+
+@struct
+class Bid:
+    bidder: Address
+    amount: u64
+
+
+@account
+class Auction:
+    title: Annotated[str, Max(40)]
+    status: Status
+    bids: Annotated[list[Bid], Max(MAX_BIDS)]
+    winner: Address | None
+
+
+@instruction
+def bid(bidder: Signer, auction: Mut[Auction], amount: u64) -> None:
+    require(auction.status == Status.OPEN, "the auction is closed")
+    for earlier in auction.bids:
+        require(amount > earlier.amount, "too low")
+    auction.bids.append(Bid(bidder=bidder.key, amount=amount))
+    auction.winner = bidder.key
+```
+
+- Integers of different types do not mix: write `u64(small)`. Constants fit in
+  where they are used.
+- `//` and `%` work as in Python, also for negative numbers. There are no
+  floating-point numbers: count in the smallest unit.
+- `wrapping_add`, `wrapping_sub` and `wrapping_mul` ignore overflow.
+- Text, bytes and lists grow with `+=`; lists also have `append`, `pop` and
+  `clear`.
+- `for bid in auction.bids` gives copies. To change an item, use its index:
+  `auction.bids[i].amount = 5`.
+
+## SOL
+
+One SOL is 1,000,000,000 lamports.
+
+```python
+from suncoil import Mut, Seed, Signer, Wallet, account, close_account, instruction, transfer_lamports, Address, u64
+
+
+@account
+class Jar:
+    owner: Address
+
+    def seeds(self) -> tuple[Seed, ...]:
+        return ("jar", self.owner)
+
+
+@instruction
+def tip(guest: Mut[Signer], jar: Mut[Jar], amount: u64) -> None:
+    transfer_lamports(guest, jar, amount)
+
+
+@instruction
+def take(owner: Mut[Signer], jar: Mut[Jar], amount: u64) -> None:
+    assert jar.owner == owner.key, "not your jar"
+    transfer_lamports(jar, owner, amount)
+
+
+@instruction
+def close(owner: Mut[Signer], jar: Mut[Jar]) -> None:
+    assert jar.owner == owner.key, "not your jar"
+    close_account(jar, owner)
+
+
+@instruction
+def pay_from_pot(player: Signer, pot: Mut[Wallet], winner: Mut[Wallet], amount: u64) -> None:
+    assert amount < 1000, "too much"
+    transfer_lamports(pot, winner, amount, seeds=("pot", player.key))
+```
+
+An account always keeps the lamports that Solana requires for its size. A PDA
+without data, like `pot`, is given by its seeds.
+
+## Tokens
+
+```python
+from suncoil import AnyAccount, Mint, Mut, Payer, TokenAccount, create_token_account, instruction, transfer_tokens, u64
+
+
+@instruction
+def send(sender: Payer, receiver: AnyAccount, mint: Mint, source: Mut[TokenAccount], target: Mut[AnyAccount],
+         amount: u64) -> None:
+    create_token_account(sender, target, receiver, mint)  # if it is missing
+    transfer_tokens(source, target, sender, amount)
+```
+
+There are also `create_mint`, `mint_tokens`, `burn_tokens` and
+`close_token_account`. The authority can be a signer, an account of your
+program (it signs by itself), or a PDA given by `seeds=(...)`.
+
+A `TokenAccount` has `.mint`, `.owner` and `.amount`; a `Mint` has `.supply`,
+`.decimals` and more. Check `.mint` and `.owner` with `require` whenever they
+matter. See [escrow.py](../examples/escrow.py) and [coin.py](../examples/coin.py).
+
+## Other programs
+
+`invoke` calls any program. The data is a tuple of values, encoded one after
+another as almost all programs expect them.
+
+```python
+from typing import Annotated
+
+from suncoil import AnyAccount, At, Mut, Program, Signer, discriminator, instruction, invoke, read, returned_value, u8, u64
+from suncoil.addresses import SYSTEM_PROGRAM, TOKEN_PROGRAM
+
+
+@instruction
+def swap(user: Signer, pool: Mut[AnyAccount], exchange: Annotated[Program, At(TOKEN_PROGRAM)], amount: u64) -> u64:
+    invoke(exchange, accounts=[user, pool], data=(discriminator("global:swap"), amount))
+    return returned_value(exchange, u64)
+
+
+@instruction
+def price(feed: AnyAccount) -> u64:
+    assert feed.key != SYSTEM_PROGRAM, "not a price feed"
+    return read(feed, 8, u64)
+```
+
+- Accounts keep the rights they have in your instruction. `readonly(pool)`
+  passes one without the right to change it, and `*accounts` passes a whole
+  list on.
+- `authority=vault` lets your program sign for its own account. For a PDA
+  without data, add `seeds=(...)`.
+- `raw(data)` leaves out the length of text or bytes.
+- Always fix the address of a program you call, with `At(...)` or `require`.
+- `read`, `write` and `resize` work on the data of any account, also of ones
+  too large to load. Check `owner_of(account)` before you trust it.
+
+**Rust.** Anything Suncoil cannot say can be a Rust function in a file next to
+the program:
+
+```text
+@rust("math.rs")
+def square_root(value: u64) -> u64: ...
+```
+
+`math.rs` then has `pub fn square_root(value: u64) -> Result<u64, ProgramError>`.
+
+## Events, logs and errors
+
+```python
+from suncoil import Address, Signer, emit, event, instruction, u64
+
+
+@event
+class Paid:
+    who: Address
+    amount: u64
+
+
+@instruction
+def pay(who: Signer, amount: u64) -> None:
+    print(f"paying {amount}")
+    emit(Paid(who=who.key, amount=amount))
+```
+
+Failures say what happened and where:
+
+```text
+bank.py:24: not your vault (error 6000)
+account `vault`: the address does not match its seeds (error 2006)
+```
+
+Mistakes found by `suncoil check` point at the code and suggest a fix:
+
+```text
+error[SC0302]: cannot combine u64 and u8 in `+`
+  --> bank.py:21:13
+   |
+21 |     total = vault.balance + fee
+   |             ^^^^^^^^^^^^^^^^^^^
+  = help: convert explicitly, e.g. u64(fee)
+```
+
+## Tests
+
+Tests are ordinary pytest tests. The `chain` fixture is a new, empty chain
+inside the test process; a test takes milliseconds.
+
+```python
+import pytest
+
+from suncoil.client import LocalChain, TransactionFailed, sol
+
+
+def test_only_the_owner(chain: LocalChain) -> None:
+    bank = chain.load("bank.py")  # builds and deploys it
+    alice, mallory = chain.wallet(), chain.wallet(sol(5))
+
+    bank.open(owner=alice)
+    bank.add(owner=alice, amount=7)
+    assert bank.Vault.get(owner=alice).balance == 7
+
+    with pytest.raises(TransactionFailed, match="not your vault"):
+        bank.add(owner=mallory, vault=bank.Vault.address(owner=alice), amount=1)
+```
+
+- Leave out accounts that can be found: PDAs, and programs like the System
+  Program.
+- A call returns a receipt with `.returned`, `.events`, `.printed`, `.logs`,
+  `.units` (compute units) and `.fee`.
+- `chain.set_time(...)` and `chain.advance(seconds=60)` move the clock.
+- `chain.create_mint(...)`, `chain.mint_tokens(...)` and
+  `chain.token_balance(...)` set up tokens.
+- `chain.set_account(...)` writes any account, to play the attacker.
+
+## Clients
+
+**Python.** `Cluster` has the same methods as the local chain:
+
+```python
+from suncoil.client import Cluster, Keypair, sol
+
+cluster = Cluster("devnet", payer=Keypair.load())
+bank = cluster.load("bank.py")
+alice = Keypair()
+cluster.transfer(cluster.payer, alice, sol(1))
+receipt = bank.open(owner=alice)
+```
+
+`cluster.load("idl.json")` works with any Anchor program. To put several
+instructions in one transaction:
+`cluster.send(bank.open.instruction(...), bank.add.instruction(...), signers=[alice])`.
+
+Ready-made classes in `suncoil.client`:
+
+| | |
+|---|---|
+| `Address` (also `PublicKey`) | `str(address)`, `Address.derive(program, *seeds)`, `.is_on_curve` |
+| `Keypair` | `.load()`, `.save(path)`, `.from_base58(text)`, `.sign(message)`, `.address` |
+| `Signature` | `.verify(address, message)` |
+| `Transaction`, `LookupTable` | signing with several people, large transactions |
+| `Instruction`, `AccountMeta` | instructions for any program |
+| `transfer`, `create_account`, `memo`, `compute_unit_limit`, `compute_unit_price` | ready-made instructions |
+| `token_address`, `MintInfo`, `TokenAccountInfo` | tokens |
+| `sol`, `to_sol` | SOL to lamports and back |
+
+Known addresses, such as `TOKEN_PROGRAM`, are in `suncoil.addresses`.
+
+**TypeScript.** `suncoil client` writes one file without dependencies. Its
+instructions can be sent with [`@solana/kit`](https://github.com/anza-xyz/kit):
+
+```ts
+import { accounts, errors, events, instructions } from "./clients/bank.ts";
+
+const instruction = await instructions.add({ owner: signer, amount: 5n });
+const vault = await accounts.Vault.fetch(rpcUrl, await accounts.Vault.address({ owner: signer }));
+```
+
+Anchor's own clients work with the output of `suncoil idl`.
+
+## Deploy
+
+```bash
+uv run suncoil deploy                      # devnet
+uv run suncoil deploy --cluster mainnet    # asks first
+```
+
+The same command upgrades the program. Its address comes from
+`keys/<program>-keypair.json`, which the first `deploy`, `client` or `idl`
+creates. **Back this file up and never commit it.** The Solana CLI's keypair
+pays and is the only one that can upgrade the program.
+
+## Limits
+
+- An account class can have 10 KB. Use `read` and `write` for larger ones.
+- Arguments: 2000 bytes, but a transaction has only 1232 bytes in total.
+- The variables of one function: 4096 bytes. The build says if that is not
+  enough.
+- Text and lists need a maximum size, because an account's size is fixed when
+  it is created.
+- Not available: floating-point numbers, inheritance, exceptions, dicts (use
+  one account per key, found by its seeds), enums whose variants hold values,
+  and optional accounts (use a list of accounts).
+- Programs do not run as plain Python; tests run the compiled program.

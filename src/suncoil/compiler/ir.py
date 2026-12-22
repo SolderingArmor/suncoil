@@ -157,6 +157,7 @@ class AccountParam:
     signer: bool = False  # keypair Init accounts sign their creation; PDA Init accounts do not
     writable: bool = False
     init: bool = False  # created by this instruction (must be system-owned and empty)
+    may_exist: bool = False  # with ``init``: used as it is if it exists (``InitIfNeeded``)
     payer: bool = False  # a ``Payer``: a writable signer that pays rent for Init accounts
     implicit: bool = False  # added by the compiler, not written by the user
     is_self: bool = False  # `self` in a method of an @account class

@@ -82,9 +82,9 @@ fn load_into<T: Value>(
     value: &mut T,
 ) -> ProgramResult {
     ensure(a.owned_by(program_id), code::ACCOUNT_OWNED_BY_WRONG_PROGRAM)?;
-    ensure(a.data_len() == 8 + T::SIZE, code::ACCOUNT_DID_NOT_DESERIALIZE)?;
     let data = a.try_borrow()?;
-    ensure(data[..8] == discriminator[..], code::ACCOUNT_DISCRIMINATOR_MISMATCH)?;
+    ensure(data.starts_with(discriminator), code::ACCOUNT_DISCRIMINATOR_MISMATCH)?;
+    ensure(data.len() == 8 + T::SIZE, code::ACCOUNT_DID_NOT_DESERIALIZE)?;
     value.fill(&mut Reader::new(&data[8..])).ok_or(err(code::ACCOUNT_DID_NOT_DESERIALIZE))
 }
 

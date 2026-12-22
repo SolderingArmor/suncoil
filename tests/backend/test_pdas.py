@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 from helpers import PROGRAMS, fails, tamper
 
@@ -87,3 +89,30 @@ def test_config_seed_mismatch(pdas: Program, alice: Keypair) -> None:
     # The address for flag=True, while the body writes flag=False.
     with fails(2006):
         pdas.init_config(payer=alice, flag=False, value=0, config=pdas.Config.address(flag=True))
+
+
+def test_init_if_needed(chain: LocalChain, pdas: Program, alice: Keypair) -> None:
+    address = pdas.Stats.address(user=alice)
+    pdas.visit(payer=alice, user=alice, gift=5)
+    pdas.visit(payer=chain.wallet(), user=alice, gift=1)
+    assert pdas.Stats.at(address) == {"user": alice.address, "visits": 2, "bump": pdas.Stats.at(address).bump}
+    size = len(pdas.Stats.encode(user=alice, visits=0, bump=0))
+    assert chain.balance(address) == chain.minimum_balance(size) + 6
+
+
+def test_init_if_needed_checks_what_exists(chain: LocalChain, pdas: Program, alice: Keypair) -> None:
+    pdas.visit(payer=alice, user=alice, gift=0)
+    address = pdas.Stats.address(user=alice)
+    bob = chain.wallet()
+    with fails(2006, "account `stats`"):  # the stats of someone else
+        pdas.visit(payer=bob, user=bob, stats=address, gift=0)
+    with fails(2006, "account `stats`"):  # a new account at a wrong address
+        pdas.visit(payer=bob, user=bob, stats=pdas.Stats.address(user=Keypair()), gift=0)
+    pdas.open_vault(owner=alice, id=7)
+    with fails(3002, "different type"):
+        pdas.visit(payer=alice, user=alice, stats=pdas.Vault.address(owner=alice, id=7), gift=0)
+    account = chain.account(address)
+    assert account is not None
+    chain.set_account(address, replace(account, owner=Keypair().address))
+    with fails(3007, "belongs to another program"):
+        pdas.visit(payer=alice, user=alice, gift=0)

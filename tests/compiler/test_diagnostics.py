@@ -13,7 +13,7 @@ from suncoil.compiler.diagnostics import CompileError, Diagnostic
 from suncoil.compiler.frontend import compile_source
 
 HEADER = ("from suncoil import *\n").replace("*", ", ".join([
-    "Address", "AnyAccount", "At", "Exactly", "Init", "Max", "Mint", "Mut", "Payer", "Program", "Seed", "Signer",
+    "Address", "AnyAccount", "At", "Exactly", "Init", "InitIfNeeded", "Max", "Mint", "Mut", "Payer", "Program", "Seed", "Signer",
     "TokenAccount", "Wallet", "account", "address_of", "close_account", "create_mint", "emit", "event", "i64",
     "instruction", "invoke", "lamports_of", "raw", "read", "require", "rust", "sha256", "struct", "transfer_lamports",
     "transfer_tokens", "u8", "u64", "write"]))
@@ -224,6 +224,8 @@ MODULE_CASES = [
      "no `Payer` pays for it"),
     ("@account\nclass A:\n    x: u64\n@instruction\ndef f(p: Payer, q: Payer, a: Init[A]) -> None:\n    pass\n",
      "SC0407", "exactly one `Payer`"),
+    ("@account\nclass A:\n    x: u64\n@instruction\ndef f(p: Payer, a: InitIfNeeded[A]) -> None:\n    pass\n",
+     "SC0408", "needs an account class with `seeds()`"),
     ("@instruction\ndef f(s: Mut[Payer]) -> None:\n    pass\n", "SC0408", "`Mut[Payer]` is not supported"),
     ("@instruction\ndef f(s: Mut[u64]) -> None:\n    pass\n", "SC0408", "is not an account type"),
     ("@instruction\ndef f(s: Signer) -> None:\n    pass\n@instruction\ndef f(s: Signer) -> None:\n    pass\n",

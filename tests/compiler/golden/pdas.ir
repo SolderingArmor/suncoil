@@ -15,6 +15,13 @@ account Config  # 18 bytes, PDA
   [9..17] value: u64
   [17..18] bump: u8  # implicit
 
+account Stats  # 49 bytes, PDA
+  seeds (b'stats', self.user)
+  [0..8] discriminator
+  [8..40] user: Address
+  [40..48] visits: u64
+  [48..49] bump: u8  # implicit
+
 instruction open_vault  # b5f8e44306af25a7
   account owner: signer [signer, writable, payer]
   account vault: Vault [writable, init]
@@ -45,6 +52,16 @@ instruction mirror  # 55658cdf660a9319
   account vault: Vault []
   account config: Config [writable]
   config.value = vault.balance
+
+instruction visit  # ffcf664750068570
+  account payer: signer [signer, writable, payer]
+  account stats: Stats [writable, init, may_exist]
+  account system_program: system_program [implicit]
+  arg user: Address
+  arg gift: u64
+  stats.user = arg.user
+  stats.visits = (stats.visits + 1u64):u64
+  TransferLamports(source=payer, target=stats, amount=arg.gift)
 
 errors
   6000: 'not your vault'

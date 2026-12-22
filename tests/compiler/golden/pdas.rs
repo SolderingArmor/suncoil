@@ -63,6 +63,26 @@ pub mod types {
             f(&[b"config\x00".as_slice(), b"\x01".as_slice(), seed_2.as_slice()])
         }
     }
+
+    rt::structure!(
+        /// Account `Stats`: 49 bytes with the discriminator.
+        Stats {
+            user: Address,
+            visits: u64,
+            bump: u8,
+        }
+    );
+
+    impl Stats {
+        /// `sha256("account:Stats")[:8]`
+        pub const DISCRIMINATOR: [u8; 8] = [190, 125, 51, 63, 169, 197, 36, 238];
+
+        /// Calls `f` with the PDA seeds of this account (`Stats.seeds()`, without the bump).
+        #[inline(always)]
+        pub fn with_seeds<R>(&self, f: impl FnOnce(&[&[u8]; 2]) -> R) -> R {
+            f(&[b"stats".as_slice(), self.user.as_ref()])
+        }
+    }
 }
 
 // ---- Instructions (data: discriminator, then Borsh arguments) ----
@@ -79,6 +99,9 @@ pub fn process_instruction(program_id: &Address, accounts: &mut [AccountView], d
     }
     if let Some(args) = data.strip_prefix(&[85, 101, 140, 223, 102, 10, 147, 25]) {
         return ix_mirror(program_id, accounts, args);
+    }
+    if let Some(args) = data.strip_prefix(&[255, 207, 102, 71, 80, 6, 133, 112]) {
+        return ix_visit(program_id, accounts, args);
     }
     Err(rt::fail(rt::err(rt::code::INSTRUCTION_FALLBACK_NOT_FOUND), "unknown instruction"))
 }
@@ -205,5 +228,48 @@ fn ix_mirror(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         d_config.value = d_vault.balance;
     }
     rt::store(&mut a_config, &types::Config::DISCRIMINATOR, d_config)?;
+    Ok(())
+}
+
+// ---- def visit(payer: Payer, stats: InitIfNeeded[Stats], user: Address, gift: u64) -> None: ----
+
+#[inline(never)]
+fn ix_visit(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
+    let mut args = rt::Args::new(data);
+    let arg_user: Address = args.read().at("argument `user`")?;
+    let arg_gift: u64 = args.read().at("argument `gift`")?;
+    args.finish().at("arguments of `visit`")?;
+    let [a_payer, a_stats, a_system_program, ..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`visit` needs 3 accounts: payer, stats, system_program"));
+    };
+    let (mut a_payer, mut a_stats, mut a_system_program,) = (*a_payer, *a_stats, *a_system_program,);
+    // payer: Payer
+    rt::check_signer(&a_payer).at("account `payer`")?;
+    rt::check_writable(&a_payer).at("account `payer`")?;
+    // stats: InitIfNeeded[Stats]
+    rt::check_writable(&a_stats).at("account `stats`")?;
+    let is_new_stats = rt::check_system_owned(&a_stats).is_ok();
+    let d_stats = if is_new_stats { rt::hold::<types::Stats>() } else { rt::load::<types::Stats>(&a_stats, program_id, &types::Stats::DISCRIMINATOR) }.at("account `stats`")?;
+    if !is_new_stats {
+        d_stats.with_seeds(|seeds| rt::check_pda(&a_stats, program_id, seeds, d_stats.bump)).at("account `stats`")?;
+    }
+    // system_program: added by the compiler
+    rt::check_system_program(&a_system_program).at("account `system_program`")?;
+    let prefunded_stats = a_stats.lamports();
+    'body: {
+        // stats.user = user
+        d_stats.user = arg_user;
+        // stats.visits += 1
+        d_stats.visits = d_stats.visits.py_add(1u64).at("pdas.py:62")?;
+        // transfer_lamports(payer, stats, gift)
+        rt::transfer(&a_payer, &a_stats, arg_gift, &[]).at("pdas.py:63")?;
+    }
+    // stats: created at the PDA of `Stats.seeds()`
+    if is_new_stats {
+        d_stats.bump = d_stats.with_seeds(|seeds| rt::create_pda(&a_payer, &a_stats, prefunded_stats, 8 + types::Stats::SIZE, program_id, seeds)).at("account `stats`")?;
+    } else { // the body must not change the seeds
+        d_stats.with_seeds(|seeds| rt::check_pda(&a_stats, program_id, seeds, d_stats.bump)).at("account `stats`")?;
+    }
+    rt::store(&mut a_stats, &types::Stats::DISCRIMINATOR, d_stats)?;
     Ok(())
 }

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ast
 from dataclasses import dataclass
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -75,9 +76,11 @@ class CompileError(Exception):
         self.sources = sources or {}  # file name -> source, for excerpts
         super().__init__(f"{len(diagnostics)} error(s)\n\n{self.render()}")
 
-    def render(self) -> str:
-        """Every diagnostic, with excerpts of the source."""
-        return "\n\n".join(d.render(d.span.file, self.sources.get(d.span.file, "")) for d in self.diagnostics)
+    def render(self, folder: Path = Path()) -> str:
+        """Every diagnostic, with excerpts of the source. ``folder`` is where
+        the program is, so that editors and terminals can open the files."""
+        return "\n\n".join(d.render(str(folder / d.span.file), self.sources.get(d.span.file, ""))
+                           for d in self.diagnostics)
 
 
 class Diagnostics:

@@ -296,10 +296,7 @@ class _Generator:
         self.emit("};" if returned else "}", 1)
         for a in inits:
             if payer is not None and a.account is not None and a.account.pda:
-                self.emit(f"// {a.name}: created at the PDA of `{a.account.name}.seeds()`", 1)
-                self.emit(f"d_{a.name}.bump = d_{a.name}.with_seeds(|seeds| rt::create_pda(&a_{payer.name}, "
-                          f"&a_{a.name}, prefunded_{a.name}, 8 + {data_type(a)}::SIZE, program_id, seeds))"
-                          f"{_at_account(a)};", 1)
+                self.create_pda(a, payer)
         closed = {s.account.name for s in _statements(ix.body) if isinstance(s, ir.CloseAccount)}
         for a in loaded:
             if a.writable and a.name in closed:
@@ -312,6 +309,25 @@ class _Generator:
             self.emit(f"rt::return_value(rt::Buffer::<{ix.returns.size}>::new().value(returned).as_slice());", 1)
         self.emit("Ok(())", 1)
         self.emit("}")
+
+    def create_pda(self, a: ir.AccountParam, payer: ir.AccountParam) -> None:
+        """After the body, when the seed fields are set."""
+        assert a.account is not None
+        self.emit(f"// {a.name}: created at the PDA of `{a.account.name}.seeds()`", 1)
+        create = (f"d_{a.name}.bump = d_{a.name}.with_seeds(|seeds| rt::create_pda(&a_{payer.name}, "
+                  f"&a_{a.name}, prefunded_{a.name}, 8 + {data_type(a)}::SIZE, program_id, seeds)){_at_account(a)};")
+        if not a.may_exist:
+            self.emit(create, 1)
+            return
+        self.emit(f"if is_new_{a.name} {{", 1)
+        self.emit(create, 2)
+        self.emit("} else { // the body must not change the seeds", 1)
+        self.emit(self.pda_check(a), 2)
+        self.emit("}", 1)
+
+    def pda_check(self, a: ir.AccountParam) -> str:
+        return (f"d_{a.name}.with_seeds(|seeds| rt::check_pda(&a_{a.name}, program_id, seeds, d_{a.name}.bump))"
+                f"{_at_account(a)};")
 
     def arguments(self, ix: ir.Instruction) -> None:
         self.emit("let mut args = rt::Args::new(data);", 1)
@@ -357,17 +373,23 @@ class _Generator:
         }
         if a.kind in by_kind:
             checks.append(f"{by_kind[a.kind]}({view})")
-        if a.init:
+        if a.init and not a.may_exist:
             checks.append(f"rt::check_system_owned({view})")
         for check in checks:
             self.emit(f"{check}{_at_account(a)};", 1)
         if a.account is None:
             return
-        value = f"rt::hold::<{data_type(a)}>()" if a.init else load(a)
-        self.emit(f"let d_{a.name} = {value}{_at_account(a)};", 1)
+        new = f"rt::hold::<{data_type(a)}>()"
+        if a.may_exist:
+            self.emit(f"let is_new_{a.name} = rt::check_system_owned({view}).is_ok();", 1)
+            self.emit(f"let d_{a.name} = if is_new_{a.name} {{ {new} }} else {{ {load(a)} }}{_at_account(a)};", 1)
+            self.emit(f"if !is_new_{a.name} {{", 1)
+            self.emit(self.pda_check(a), 2)
+            self.emit("}", 1)
+            return
+        self.emit(f"let d_{a.name} = {new if a.init else load(a)}{_at_account(a)};", 1)
         if a.account.pda and not a.init:
-            self.emit(f"d_{a.name}.with_seeds(|seeds| rt::check_pda({view}, program_id, seeds, d_{a.name}.bump))"
-                      f"{_at_account(a)};", 1)
+            self.emit(self.pda_check(a), 1)
 
 
 def source_param(a: ir.AccountParam) -> str:
@@ -378,7 +400,7 @@ def source_param(a: ir.AccountParam) -> str:
         return f"{a.name}: added by the compiler"
     what = a.account.name if a.account is not None else ("Payer" if a.payer else names[a.kind])
     if a.init:
-        what = f"Init[{what}]"
+        what = f"{'InitIfNeeded' if a.may_exist else 'Init'}[{what}]"
     elif a.writable and not a.payer:
         what = f"Mut[{what}]"
     return f"{a.name}: {what}"

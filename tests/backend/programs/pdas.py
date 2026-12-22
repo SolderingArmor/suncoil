@@ -1,6 +1,6 @@
 """Test program: PDA accounts (ADR 0003) with every kind of seed."""
 
-from suncoil import Address, Init, Mut, Payer, Seed, Signer, account, instruction, require, u8, u64
+from suncoil import Address, Init, InitIfNeeded, Mut, Payer, Seed, Signer, account, instruction, require, transfer_lamports, u8, u64
 
 
 @account
@@ -45,3 +45,19 @@ def init_config(payer: Payer, config: Init[Config], flag: bool, value: u64) -> N
 @instruction
 def mirror(vault: Vault, config: Mut[Config]) -> None:
     config.value = vault.balance
+
+
+@account
+class Stats:
+    user: Address
+    visits: u64
+
+    def seeds(self) -> tuple[Seed, ...]:
+        return ("stats", self.user)
+
+
+@instruction
+def visit(payer: Payer, stats: InitIfNeeded[Stats], user: Address, gift: u64) -> None:
+    stats.user = user
+    stats.visits += 1
+    transfer_lamports(payer, stats, gift)
