@@ -133,6 +133,28 @@ that cannot be written.
 - `if number:` and `optional or default` are errors: with amounts, 0 and None
   are easily confused.
 
+- **Classes, functions inside functions and `lambda` have no cost at run
+  time.** Inherited methods are compiled for each class, inner functions become
+  functions of their own, and a `lambda` is put where it is called.
+- **Functions change their arguments by reference**, as in Python. Two arguments
+  that are the same object, or a part of it, are refused, because the compiled
+  program could not keep them in step.
+- **Dicts and sets keep the order of insertion** and look keys up one after
+  another. Hashing would cost more for the sizes that fit an account. Data from
+  outside that has a key twice is rejected, so `len` can be trusted.
+- A loop over a dict fails if the dict got or lost a key in it. Python only
+  notices a different number of keys; the compiled program also refuses to
+  remove one key and add another.
+- `upper`, `lower` and `replace` have room for a fixed size of the result, and
+  the tables for letters are those of the Rust compiler. `lower` refuses `Σ`,
+  whose small form depends on its place in the word.
+- An Enum is stored as the position of its variant, whatever its numbers are.
+- `with` works for functions of the program with `@contextmanager`, which are
+  put around the block.
+- **An optional account must be checked before each use, and the compiler proves
+  it.** A type checker for Python asks for the same. An error at run time would
+  only be found by the first user who leaves the account out.
+
 ### Client
 
 - **One API for the local chain and for clusters** (`suncoil.client`), used by
@@ -148,10 +170,13 @@ that cannot be written.
 
 - Anchor's format. What it cannot express (seeds of an account type, lists of
   accounts) is in `metadata.suncoil`, which other tools ignore.
+- They see a dict as a list of entries and a set as a list, which have the same
+  bytes. The program's own address stands for a missing optional account, as in
+  Anchor.
 
 ## Consequences
 
-- Text and lists take their largest size in every account.
-- Not in 0.1: maps, enums with values in variants, optional accounts, and
-  running programs as plain Python. Each has a way around it, see the
+- Text, lists, dicts and sets take their largest size in every account.
+- Not in 0.1: enums with values in variants, and running programs as plain
+  Python. Each has a way around it, see the
   [guide](../GUIDE.md#limits).

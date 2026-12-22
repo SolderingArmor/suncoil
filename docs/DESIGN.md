@@ -111,7 +111,7 @@ class field is annotated; local variables are inferred.
 
 The language as implemented is in the [guide](GUIDE.md); decisions about it
 are in [ADR 0004](decisions/0004-language-client-and-tools.md). This section
-is the wider plan: maps and data enums are not implemented.
+is the wider plan: data enums are not implemented.
 
 ### Types
 - **Integers**: `u8 … u128`, `i8 … i128`, all overflow-checked (overflow
@@ -123,12 +123,12 @@ is the wider plan: maps and data enums are not implemented.
   - `Array[T, N]` — fixed size.
   - `Vec[T]` — growable; stored length-prefixed. Growing an account's data
     uses Solana's account resize (`realloc`) with rent top-up.
-  - `Map[K, V]` — two flavours: small in-account maps (sorted, bounded) and
-    **PDA-backed maps** where each entry is its own account
+  - Maps — two flavours: `dict[K, V]` and `set[T]` with a maximum size inside of
+    an account, in the order of insertion, and **PDA-backed maps** where each entry is its own account
     (`seeds = [prefix, key]`). The latter is the idiomatic, parallel-friendly
     Solana pattern and the docs should teach it.
 - User classes: plain data classes (nested structs) and `@account` classes,
-  both with methods. No inheritance initially.
+  both with methods and inheritance.
 
 ### Integer semantics — **Decided** (2026-12-04)
 - Mixing integer types is an error; conversions are explicit and checked
@@ -181,7 +181,8 @@ Two decisions differ from Python on purpose:
 ### Not supported
 Floats, `eval`/`exec`, arbitrary imports (only `suncoil` and the program's
 own modules), `try/except` (failures abort the transaction), generators
-beyond comprehensions, closures capturing mutable state, inheritance (v1).
+beyond comprehensions and `@contextmanager`, functions as values that are
+stored or returned, recursion.
 
 ---
 
@@ -365,7 +366,7 @@ do.
    first workflow for Linux and macOS exists.
 9. **Independent security review**, then a public 0.1 release.
 10. **Python execution mode** + conformance suite.
-11. Maps, enums with values, optional accounts, verifiable builds.
+11. Enums with values, verifiable builds. Maps and optional accounts are *done.*
 12. **Docs site + playground**.
 
 ---
@@ -377,7 +378,8 @@ do.
 2. ~~Compiler implementation language~~ — **Decided**: Python
    ([ADR 0002](decisions/0002-compiler-language-python.md)).
 3. How far to go with Anchor compatibility vs a leaner own format.
-4. `Map` semantics and syntax for PDA-backed maps.
+4. Semantics and syntax for PDA-backed maps. In accounts, `dict` and `set` are
+   implemented.
 5. ~~License~~ — **Decided**: Apache-2.0. It is permissive, includes a patent
    grant, and is common for Solana tools.
 6. ~~PDA and payer syntax~~ — **Decided**: seeds are a `seeds(self)` method

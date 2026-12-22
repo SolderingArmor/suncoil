@@ -32,8 +32,10 @@ Read before working:
   `cargo build-sbf` and run them in LiteSVM; `tests/client/test_cluster.py`
   deploys to `solana-test-validator`. Without these tools they are skipped.
 - Compiler code: `src/suncoil/compiler/`. In order: `frontend.py`
-  (declarations), `idioms.py` (Python idioms as simpler statements), `body.py`
-  (statements, types), `ir.py`, `rust.py` and
+  (declarations), `classes.py` (inheritance), `optional.py` (optional accounts),
+  `idioms.py` (Python idioms as simpler statements), `closures.py` (`lambda`,
+  inner functions, `with`), `texts.py`, `dicts.py`, `body.py` (statements,
+  types), `ir.py`, `rust.py` and
   `rustbody.py` (Rust), `idl.py`, `typescript.py` with `client_runtime.ts`,
   `build.py`, `cli.py`. The compiler must not need any package.
 - The user-facing API is `src/suncoil/__init__.py` (in programs) and
@@ -43,7 +45,8 @@ Read before working:
   docstrings and `tests/reference.py`, which also explains every error code.
 - `SUNCOIL_FUZZ=100-105 uv run pytest tests/backend/test_differential.py`
   compares more random programs with CPython, and programs that move money
-  with a model. Run it after changes to `body.py`, `rustbody.py` or the
+  with a model. `test_idioms.py` compares each construct with CPython;
+  `SUNCOIL_PART=0/8` runs an eighth of it. Run both after changes to `body.py`, `rustbody.py` or the
   runtime crate.
 - Runtime crate: `src/suncoil/runtime/` (`suncoil-rt`), copied into every
   generated crate. Test it with `cargo test` there. Dependency changes

@@ -111,6 +111,7 @@ The type of a parameter says what is checked before your code runs.
 | `TokenAccount`, `Mint` | a token account or mint, of SPL Token or Token-2022 |
 | `Program` | another program |
 | `AnyAccount` | any account; **you** have to check it |
+| `Vault \| None`, `Mut[Vault] \| None`, `Signer \| None` | an account that may be missing |
 | `list[AnyAccount]` | all further accounts, as the last parameter |
 | `list[Mut[Vault]]` | the same, each one checked in a `for` loop; also with `Signer`, `Wallet`, `TokenAccount`, `Mint` |
 | `Annotated[Program, At(ADDRESS)]` | only the account at this address |
@@ -133,6 +134,34 @@ keypair of its own.
 seed fields every time; if they do not fit the address, the transaction
 fails.
 
+**Optional accounts.** With `| None`, a transaction can leave an account out.
+Every use must come after a check, or `suncoil check` reports it:
+
+```python
+from suncoil import Address, Mut, Seed, Signer, account, instruction, require, u64
+
+
+@account
+class Profile:
+    owner: Address
+    points: u64
+
+    def seeds(self) -> tuple[Seed, ...]:
+        return ("profile", self.owner)
+
+
+@instruction
+def buy(buyer: Signer, profile: Mut[Profile], referrer: Mut[Profile] | None, price: u64) -> None:
+    require(profile.owner == buyer.key, "not your profile")
+    profile.points += price
+    if referrer is not None:
+        referrer.points += price // 10
+```
+
+Clients leave it out or pass `None`. The sender decides that, so never treat a
+missing account as a proof of something. `Init[Vault] | None` creates the
+account only if it is given. A `Payer` cannot be optional.
+
 ## Values
 
 | Type | |
@@ -142,6 +171,8 @@ fails.
 | `Annotated[str, Max(32)]` | text of up to 32 bytes |
 | `Annotated[bytes, Max(64)]`, `Annotated[bytes, Exactly(32)]` | |
 | `Annotated[list[u64], Max(10)]`, `Annotated[list[u64], Exactly(4)]` | |
+| `Annotated[dict[Address, u64], Max(10)]` | keys and their values, in the order they were added |
+| `Annotated[set[Address], Max(10)]` | each value once |
 | `u64 \| None` | a value that can be missing |
 | `class Status(Enum)` | one of several names, numbered from 0 |
 | `@struct class Option` | several values together |
@@ -193,6 +224,15 @@ def bid(bidder: Signer, auction: Mut[Auction], amount: u64) -> None:
 - Text, bytes and lists grow with `+=`. Lists have `append`, `insert`,
   `extend`, `pop`, `remove`, `index` and `clear`, and `del items[0]`.
   `items[-1]` is the last one.
+- Dicts have `get`, `pop`, `popitem`, `setdefault`, `update`, `keys`, `values`,
+  `items`, `clear`, `copy` and `|`; sets have `add`, `remove`, `discard`, `pop`,
+  the operators `|`, `&`, `-`, `^`, `<=` and their methods. A missing key stops
+  the transaction, like a full dict. Keys can be numbers, bool, addresses,
+  text, Enum values, and tuples of them.
+- A dict looks at its keys one after another, so it is meant for tens of
+  entries. For more, use [one account for each key](COOKBOOK.md#one-account-per-user).
+- Python promises no order for sets. Here a loop follows the order in which the
+  items were added.
 - Lists and bytes can be cut like in Python: `items[1:3]`, `items[-2:]`. A
   slice is a copy, also `items[:]`.
 - `u64.from_bytes(data[:8], "little")` makes a number of bytes, and `bytes(32)`
@@ -323,9 +363,79 @@ def checkout(cart: Mut[Cart], size: u8) -> u64:
 - `items + more`, `[0] * 8`, `sort`, `reverse`, `count`, `copy`.
 - Text and bytes: `+`, `in`, `startswith`, `endswith`, `encode`, `decode`,
   `hex`, and `number.to_bytes(8, "little")`.
-- Default values of parameters and `@struct` fields, and methods of `@struct`
-  classes that read their value.
-- `if items:` for lists, text and bytes; `status.value` and `Status(1)`.
+- Default values of parameters and `@struct` fields, `*args`, `lambda`, and
+  functions inside functions.
+- Classes: methods, inheritance, `@property`, `@staticmethod`, `@classmethod`,
+  constants (`ClassVar`), methods of an Enum, and exceptions of your own.
+- Functions and methods can change a list, dict or `@struct` that they get, as
+  in Python.
+- `items[::2]`, `items[1:3] = [5]`, `if (price := best(book)) > 10:`, tuples in
+  variables, and `with` for functions with `@contextmanager`.
+- Text: `len(text)`, `text[0]`, `text[::-1]`, loops, `upper`, `lower`, `strip`,
+  `split`, `join`, `replace`, `find`, `f"{amount:>10,}"` and more.
+- `if items:` for lists, dicts, sets, text and bytes; `status.value` and
+  `Status(1)`.
+
+```python
+from typing import Annotated, ClassVar
+
+from suncoil import Address, Init, Max, Mut, Payer, Signer, account, instruction, require, u16, u64
+
+
+class NotAllowed(Exception):
+    pass
+
+
+@account
+class Owned:
+    owner: Address
+
+    def check(self, signer: Address) -> None:
+        if signer != self.owner:
+            raise NotAllowed("not the owner")
+
+
+@account
+class Club(Owned):
+    LIMIT: ClassVar[u64] = 100
+    points: Annotated[dict[Address, u64], Max(20)]
+    banned: Annotated[set[Address], Max(20)]
+
+    @property
+    def total(self) -> u64:
+        return sum(self.points.values())
+
+
+@instruction
+def found(owner: Payer, club: Init[Club]) -> None:
+    club.owner = owner.key
+
+
+@instruction
+def reward(owner: Signer, club: Mut[Club], member: Address, points: u64) -> u64:
+    club.check(owner.key)
+    require(member not in club.banned, "this member is banned")
+    club.points[member] = club.points.get(member, 0) + points
+    require(club.total <= Club.LIMIT, "too many points")
+    return club.total
+
+
+@instruction
+def ban(owner: Signer, club: Mut[Club], member: Address) -> None:
+    club.check(owner.key)
+    club.banned.add(member)
+    club.points.pop(member, None)
+
+
+@instruction
+def best(club: Club) -> Address:
+    return max(club.points, key=lambda member: club.points[member])
+
+
+@instruction
+def even_scores(club: Club) -> u16:
+    return u16(len({score for score in club.points.values() if score % 2 == 0}))
+```
 
 **What does not work, and what to write instead:**
 
@@ -334,19 +444,13 @@ def checkout(cart: Mut[Cart], size: u8) -> u64:
 | `float`, `/`, `round` | integers in the smallest unit, `//`, `mul_div` |
 | `int`, `x = 5` without a type | `u64`, `x: u64 = 5` |
 | `if amount:`, `maybe or 5` | `if amount != 0:`, `5 if maybe is None else maybe`; 0 and None are easily confused |
-| `dict`, `set` | a list of structs, or one account for each key, found by its seeds |
-| `try`, own exception classes | check first; a failure undoes the whole transaction |
+| `try` ... `except` | check first; a failure undoes the whole transaction |
 | recursion | a loop, because Solana's call stack is small |
-| inheritance, `@property`, `@staticmethod`, methods of an Enum | functions, and methods without a decorator |
-| a function that changes a list or struct it gets | give it the account, `book: Mut[Book]`, or return the new value |
-| a variable for a tuple, `*args`, `*rest` | a `@struct` class, a list |
-| `lambda`, functions inside functions, generators with `yield` | functions of the file |
-| `a := b`, `with`, `global`, `async` | plain assignments |
-| `items[::2]`, `items[1:3] = ...` | `range(0, len(items), 2)`, `items = items[:1] + more` |
-| `len(text)`, `text[0]`, `upper`, `split`, `join` | `text != ""`, `text.encode()`; do the rest in the client |
-| `f"{x:>5}"` | `f"{x}"` |
-| an Enum with other numbers than 0, 1, 2 | constants, or a `match` that gives the number |
-| `import` of other packages | `suncoil`, files in the same folder, and `isqrt`, `deepcopy`, `Enum`, `Annotated` |
+| generators with `yield` | a list; `yield` works in a `@contextmanager` |
+| `views = votes.items()` in a variable | loop over it, or `list(votes.items())` |
+| `[*items, 5]` | `items + [5]` |
+| `global`, `async`, `isinstance` | an account, plain calls, a `match` over an Enum |
+| `import` of other packages | `suncoil`, files in the same folder, and `isqrt`, `deepcopy`, `Enum`, `Annotated`, `contextmanager` |
 
 Each of these gives an error with a hint, never a program that does something
 else. A variable that only one branch of an `if` assigns does not exist after
@@ -667,8 +771,8 @@ pays and is the only one that can upgrade the program.
   returned value: 1024 bytes.
 - The variables of one function: 4096 bytes. The build says if that is not
   enough.
-- Text and lists need a maximum size, because an account's size is fixed when
+- Text, lists, dicts and sets need a maximum size, because an account's size is fixed when
   it is created.
-- Not available: what [Python](#python) lists, enums whose variants hold
-  values, and optional accounts (use a list of accounts).
+- Not available: what [Python](#python) lists, and enums whose variants hold
+  values.
 - Programs do not run as plain Python; tests run the compiled program.

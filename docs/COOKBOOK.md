@@ -156,7 +156,9 @@ def remove(captain: Signer, team: Mut[Team], position: u64) -> None:
     team.members.pop()
 ```
 
-For more than some hundred entries, use one account per entry.
+With `dict[Address, u64]` the team can also store a number for each member:
+`team.shares[member] = 5`. For more than some tens of entries, use
+[one account per entry](#one-account-per-user).
 
 ## Split a payment
 
