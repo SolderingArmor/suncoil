@@ -1,0 +1,270 @@
+"""Changing an object by another name: ``member = club.members[i]`` and then
+``member.points += 1``. Python has one object with two names. The compiled
+program has a copy, which it writes back to its home after each change. That
+is right only while the home still holds the same object and both are equal;
+whatever could break this makes the change an error."""
+
+from __future__ import annotations
+
+import ast
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING
+
+from . import ir
+from .typed import is_mutable, is_temporary, shown_name
+from .types import U64, DictType, OptionType, ValueType
+
+if TYPE_CHECKING:
+    from .body import BodyChecker, Change, Variable
+
+LARGEST: int = 1024
+"""Larger objects are not copied back and forth."""
+
+
+@dataclass
+class Home:
+    """The place whose object a variable names."""
+
+    place: ir.Place
+    pins: list[ir.Let] = field(default_factory=list)  # indexes, as they were when the variable got its value
+    is_used: bool = False
+
+
+@dataclass
+class Pending:
+    """What a statement has changed so far, and what it may change."""
+
+    written: list[tuple[str, ast.expr]]
+    allowed: set[ast.expr]
+
+
+def is_moved(home: ir.PlacePath, change: Change) -> bool:
+    """True if another object may be at ``home`` after the change."""
+    from .body import overlaps
+
+    is_same_list = change.in_list and len(change.place) >= len(home)
+    return len(change.place) <= len(home) and overlaps(change.place, home) and not is_same_list
+
+
+class Homes:
+    """Finds homes, and writes changed copies back."""
+
+    def __init__(self, checker: BodyChecker) -> None:
+        self.checker = checker
+        self.written: list[tuple[str, ast.expr]] = []  # variables that this statement changes
+        self.allowed: set[ast.expr] = set()  # what this statement can change last, after it has read everything
+        self.pinned: dict[int, tuple[ir.Stmt, Home]] = {}  # by the id of the statement that gives the value
+        self.open_changes = 0
+        self.count = 0
+        self.writes: list[tuple[str, ast.expr]] = []  # all changes, to check them again for the next round of a loop
+
+    # ---- where an object is ----
+
+    def index_name(self) -> str:
+        """A new variable for an index."""
+        self.count += 1
+        return f"{self.count}_home"
+
+    def of(self, value: ir.Expr) -> Home | None:
+        """The home of a variable that gets ``value``."""
+        if not is_mutable(value.type) or isinstance(value.type, OptionType) or value.type.size > LARGEST:
+            return None
+        if isinstance(value, ir.StructField) and isinstance(value.base, ir.Local) and is_temporary(value.base.name):
+            pair = self.checker.lookup(value.base.name)
+            return pair.part_homes.get(value.name) if pair is not None else None
+        pins: list[ir.Let] = []
+        place = self.pin(value, pins)
+        return Home(place, pins) if place is not None else None
+
+    def of_item(self, items: ir.Expr, item_type: ValueType, index: str, index_type: ValueType = U64) -> Home | None:
+        """The home of the item at ``index``, a variable that never changes."""
+        if not is_mutable(item_type) or isinstance(item_type, OptionType) or item_type.size > LARGEST:
+            return None
+        pins: list[ir.Let] = []
+        place = self.pin(items, pins)
+        if place is None:
+            return None
+        return Home(ir.Index(place, ir.Local(index, index_type, items.span), item_type, items.span), pins)
+
+    def pin(self, place: ir.Expr, pins: list[ir.Let]) -> ir.Place | None:
+        """The same place, where all indexes are constants or new variables."""
+        match place:
+            case ir.Local() | ir.FieldRef():
+                return place
+            case ir.StructField():
+                base = self.pin(place.base, pins)
+                return replace(place, base=base) if base is not None else None
+            case ir.Index():
+                base = self.pin(place.base, pins)
+                if base is None or isinstance(place.index, ir.IntConst):
+                    return replace(place, base=base) if base is not None else None
+                name = self.index_name()
+                pins.append(ir.Let(name, place.index.type, place.index, place.index.span))
+                return replace(place, base=base, index=ir.Local(name, place.index.type, place.index.span))
+        return None
+
+    def declare(self, variable: Variable, statement: ir.Let) -> None:
+        """``statement`` gives a new variable its value."""
+        variable.home = self.of(statement.value)
+        if variable.home is not None:
+            self.pinned[id(statement)] = (statement, variable.home)
+
+    def with_pins(self, body: list[ir.Stmt]) -> list[ir.Stmt]:
+        """Adds the indexes that are needed before their statements."""
+        out: list[ir.Stmt] = []
+        for statement in body:
+            _, home = self.pinned.pop(id(statement), (None, None))
+            if home is not None and home.is_used:
+                out += home.pins
+                if isinstance(statement, ir.Let) and home.pins:
+                    statement.value = home.place  # each index is computed once
+            out.append(statement)
+        return out
+
+    # ---- changes ----
+
+    def start(self, s: ast.stmt) -> Pending:
+        """Finds what ``s`` may change by another name. Nothing in ``s`` may
+        read the home between the change and the end of the statement. Returns
+        what is still to do for the statement around ``s``: the value of an
+        assignment can contain statements, for example those of a ``lambda``."""
+        outer = Pending(self.written, self.allowed)
+        self.written = []
+        self.allowed = set()
+        targets: list[ast.expr] = []
+        value: ast.expr | None = None
+        match s:
+            case ast.Assign():
+                targets, value = s.targets, s.value
+            case ast.AugAssign():
+                targets = [s.target]
+            case ast.Delete():
+                targets = s.targets
+            case ast.AnnAssign():
+                targets, value = [s.target], s.value
+            case ast.Expr():
+                value = s.value
+        for target in targets:
+            self.allow(target)
+        is_kept = all(isinstance(target, ast.Name) for target in targets)
+        if is_kept and isinstance(value, ast.Call):
+            self.allowed |= {*value.args, *(keyword.value for keyword in value.keywords)}
+            self.allow(value.func)
+        return outer
+
+    def allow(self, node: ast.expr) -> None:
+        self.allowed.add(node)
+        while isinstance(node, (ast.Attribute, ast.Subscript)):
+            node = node.value
+            self.allowed.add(node)
+
+    def change(self, name: str, variable: Variable, is_part: bool, node: ast.expr) -> bool:
+        """True if the change of the copy ``name`` can be written back."""
+        if variable.home is None or node not in self.allowed or (is_part and variable.has_shared_parts):
+            return False
+        self.written.append((name, node))
+        self.open_changes += 1
+        return True
+
+    def is_twin(self, name: str, variable: Variable) -> bool:
+        """True after ``name = first``, where ``first`` was a new object that
+        nothing else had, and while both are still the same object."""
+        if not variable.fresh or variable.has_shared_parts or variable.home is None:
+            return False
+        flow = self.checker.flow
+        is_current = name not in flow.moved and all(entry[0] != name for entry in flow.stale)
+        return isinstance(variable.home.place, ir.Local) and is_current
+
+    def check_complete(self) -> None:
+        """A change that is not written back would be lost without a word."""
+        assert self.open_changes == 0 and not self.written, "a changed copy was not written back"
+
+    def write_back(
+        self, outer: Pending, changes_before: int, stale_before: frozenset[tuple[str, ir.PlacePath]],
+    ) -> list[ir.Stmt]:
+        """Statements that store the changed copies at their homes."""
+        written, self.written, self.allowed = self.written, outer.written, outer.allowed
+        self.open_changes -= len(written)
+        out: list[ir.Stmt] = []
+        for name, node in dict(written).items():
+            out += self.store(name, node, changes_before, stale_before)
+        return out
+
+    def store(
+        self, name: str, node: ast.expr, changes_before: int, stale_before: frozenset[tuple[str, ir.PlacePath]],
+    ) -> list[ir.Stmt]:
+        from .body import path_of
+
+        checker = self.checker
+        changes = [change for change, _ in checker.object_changes[changes_before:]]
+        names, out = [name], list[ir.Stmt]()
+        variable = checker.lookup(name)
+        # Then only `name` may change the object, not the names before it.
+        is_twin = variable is not None and self.is_twin(name, variable)
+        while variable is not None and variable.home is not None:
+            home = variable.home
+            path = path_of(home.place)
+            assert path is not None
+            is_twin = is_twin and isinstance(home.place, ir.Local)
+            if not self.can_store(name, variable, node, changes, names, stale_before) \
+                    or not is_twin and not checker.check_mutable(home.place, node, is_home=True):
+                return []
+            home.is_used = True
+            self.writes.append((name, node))
+            checker.copy_reads.append((name, (), node))
+            out.append(ir.Assign(home.place, ir.Local(name, variable.type, home.place.span), home.place.span))
+            own = ("", name)
+            inner = [replace(change, place=(*path, *change.place[2:])) for change in changes if change.place[:2] == own]
+            root = ir.root(home.place)
+            if isinstance(root, ir.Local):
+                names.append(root.name)
+            stale = checker.flow.stale
+            for change in inner:
+                checker.apply_change(change)
+            kept = {entry for entry in checker.flow.stale if entry in stale or entry[0] not in names}
+            checker.flow = replace(checker.flow, stale=frozenset(kept))
+            if not isinstance(root, ir.Local):
+                break
+            changes, name = inner, root.name
+            variable = checker.lookup(name)
+        # All these names see the change.
+        kept = {entry for entry in checker.flow.stale if entry in stale_before or entry[0] not in names}
+        checker.flow = replace(checker.flow, stale=frozenset(kept))
+        return out
+
+    def can_store(
+        self, name: str, variable: Variable, node: ast.expr, changes: list[Change], names: list[str],
+        stale_before: frozenset[tuple[str, ir.PlacePath]],
+    ) -> bool:
+        """The whole object is written back, so all of it must be up to date."""
+        checker = self.checker
+        assert variable.home is not None
+        if variable.has_shared_parts:
+            checker.changes_copy(node)
+            return False
+        others = [change for change in changes if change.place[0] != "" or change.place[1] not in names]
+        is_changed = any(origin.after_change(change) is not None for origin in variable.origins for change in others)
+        if is_changed or any(entry[0] == name for entry in stale_before):
+            checker.out_of_date(name, node)
+            return False
+        if name in checker.flow.moved:
+            self.moved(name, node)
+            return False
+        return True
+
+    def moved(self, name: str, node: ast.expr) -> None:
+        from .body import describe_path, path_of
+
+        variable = self.checker.lookup(name)
+        assert variable is not None and variable.home is not None
+        path = path_of(variable.home.place)
+        assert path is not None
+        self.checker.diag.error(
+            "SC0411", f"`{shown_name(name)}` may not be at `{describe_path(path)}` any more, so it cannot be changed here",
+            node, hint="change it before the list gets, loses or moves items, or before the variable gets another value")
+
+    def check_next_round(self, before: int, names_outside: set[str], moved_before: frozenset[str]) -> None:
+        """What a round of a loop moves is moved in the next round."""
+        for name, node in self.writes[before:]:
+            if name in names_outside and name in self.checker.flow.moved and name not in moved_before:
+                self.moved(name, node)

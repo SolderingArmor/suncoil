@@ -2,7 +2,7 @@
 The prices come from oracle.py, which runs next to it."""
 
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
@@ -155,6 +155,10 @@ def test_liquidation(exchange: Exchange) -> None:
     with pytest.raises(TransactionFailed, match="enough margin"):
         exchange.liquidate(bob, alice)
     exchange.set_price(91.5)  # 150 are left
+    # Giving the wallet to another program does not help Alice.
+    wallet = exchange.chain.account(alice.address)
+    assert wallet is not None
+    exchange.chain.set_account(alice.address, replace(wallet, owner=exchange.program.address))
     assert exchange.liquidate(bob, alice) == exchange.coins(bob) == 45
     assert exchange.state.pool == 100_000 + 1000 - 45
     with pytest.raises(TransactionFailed):

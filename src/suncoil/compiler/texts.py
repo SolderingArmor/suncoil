@@ -11,7 +11,7 @@ from . import ir
 from .diagnostics import Span
 from .idioms import is_simple, placed
 from .typed import Literal, without_none
-from .types import I64, U64, ArrayType, BoolType, IntType, ListType, TextType, ValueType
+from .types import BOOL, I64, U64, ArrayType, BoolType, IntType, ListType, TextType, ValueType
 
 if TYPE_CHECKING:
     from .body import BodyChecker
@@ -27,9 +27,13 @@ _METHODS: dict[str, tuple[list[str], list[str]]] = {
     "upper": ([], []), "lower": ([], []), "strip": ([], ["chars"]), "lstrip": ([], ["chars"]), "rstrip": ([], ["chars"]),
     "removeprefix": (["prefix"], []), "removesuffix": (["suffix"], []), "replace": (["old", "new"], []),
     "count": (["sub"], []), "find": (["sub"], []), "index": (["sub"], []), "split": ([], ["sep", "maxsplit"]),
-    "join": (["iterable"], []),
+    "join": (["iterable"], []), "isdigit": ([], []), "isalpha": ([], []), "isalnum": ([], []), "isspace": ([], []),
+    "islower": ([], []), "isupper": ([], []),
 }
 """Methods of text: parameters that are needed, and others."""
+_TESTS = {"isdigit": "is_digit", "isalpha": "is_alpha", "isalnum": "is_alnum", "isspace": "is_blank", "islower": "is_lower",
+          "isupper": "is_upper"}
+"""Methods that are True or False, and their functions in the runtime."""
 _POSITIONAL = {"strip", "lstrip", "rstrip", "removeprefix", "removesuffix", "replace", "count", "find", "index", "join"}
 """Python does not accept the parameters of these methods by name."""
 
@@ -72,6 +76,8 @@ class Texts:
             return U64
         if name == "find":
             return I64
+        if name in _TESTS:
+            return BOOL
         return t if name != "split" else None
 
     def call(self, node: ast.Call, name: str, t: ValueType | None = None, count: int | None = None) -> ir.Expr | None:
@@ -97,6 +103,8 @@ class Texts:
         checked = [part for part in parts if part is not None]
         if len(checked) != len(parts):
             return None
+        if name in _TESTS:
+            return ir.ViewCall(_TESTS[name], [text], BOOL, span, can_fail=True, is_text=True)
         size = self.size_of(text)
         if name in ("count", "find", "index"):
             function, result = {"count": ("count_text", U64), "find": ("find", I64), "index": ("index_of", U64)}[name]
@@ -216,6 +224,8 @@ class Texts:
                 index = checker.coerce(index, I64, node.slice)
             if index is None:
                 return None
+            index = checker.plain(index)
+            assert not isinstance(index, Literal)
             if not isinstance(index.type, IntType):
                 self.diag.error("SC0305", f"an index must be an integer, not {index.type}", node.slice)
                 return None

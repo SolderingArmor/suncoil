@@ -59,6 +59,7 @@ pub mod types {
 
     rt::structure!(
         /// `tuple[Address, u64]`, which a function returns.
+        #[derive(PartialOrd)]
         Tuple_2 {
             item_0: Address,
             item_1: u64,
@@ -377,7 +378,7 @@ fn ix_vote(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     Ok(())
 }
 
-// ---- def pay(guild: Mut[Guild], receiver: Mut[Wallet], number: u32) -> None: ----
+// ---- def pay(guild: Mut[Guild], receiver: Mut[AnyAccount], number: u32) -> None: ----
 
 #[inline(never)]
 fn ix_pay(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
@@ -392,9 +393,9 @@ fn ix_pay(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     rt::check_writable(&a_guild).at("account `guild`")?;
     let d_guild = rt::load::<types::Guild>(&a_guild, program_id, &types::Guild::DISCRIMINATOR).at("account `guild`")?;
     d_guild.with_seeds(|seeds| rt::check_pda(&a_guild, program_id, seeds, d_guild.bump)).at("account `guild`")?;
-    // receiver: Mut[Wallet]
+    // receiver: Mut[AnyAccount]
     rt::check_writable(&a_receiver).at("account `receiver`")?;
-    rt::check_system_owned(&a_receiver).at("account `receiver`")?;
+    rt::check_distinct(&a_guild, &a_receiver).at("accounts `guild` and `receiver`")?;
     'body: {
         // require(number in guild.payments, "no such payment")
         rt::require(d_guild.payments.has(&arg_number), 6007, "guild.py:135: no such payment")?;

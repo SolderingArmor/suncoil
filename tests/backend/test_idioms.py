@@ -683,6 +683,154 @@ ALL_CASES = {
     "dict: slice": 'l = list(state.votes)[:1]\nreturn i64(l[0])',
     "dict: match": 'match state.votes.get(z):\n    case None:\n        return 1\n    case 3:\n        return 2\n    case _:\n        return 3',
     "dict: own key loop": 'for k, v in state.votes.items():\n    state.votes[k] = v + u16(k)\nreturn i64(sum(state.votes.values()))',
+    # changing something by another name, and more ordinary Python
+    "item": "p = state.pairs[0]\np.a = 9\n"
+            "return i64(sum(p.a for p in state.pairs)) + i64(sum(p.b for p in state.pairs)) * 7",
+    "item read": "p = state.pairs[-1]\np.a += 9\nreturn i64(p.a) * 1000 + i64(state.pairs[-1].a)",
+    "loop": "for p in state.pairs:\n    p.a += 1\n"
+            "return i64(sum(p.a for p in state.pairs)) + i64(sum(p.b for p in state.pairs)) * 7",
+    "loop enum": "for i, p in enumerate(state.pairs):\n    p.a = u8(i)\n    i = 0\n    p.b = 3\n"
+                 "return i64(sum(p.a for p in state.pairs)) + i64(sum(p.b for p in state.pairs)) * 7",
+    "loop var index": "i: u64 = 0\np = state.pairs[i]\ni = 1\np.a = 77\n"
+                      "return i64(sum(p.a for p in state.pairs)) + i64(sum(p.b for p in state.pairs)) * 7",
+    "pop after": "p = state.pairs[1]\np.a = 5\nstate.pairs.pop(0)\n"
+                 "return i64(sum(p.a for p in state.pairs)) + i64(sum(p.b for p in state.pairs)) * 7 + i64(p.a)",
+    "replaced after": "p = state.pairs[0]\np.a = 5\nstate.pairs[z % 2] = Pair(1, 1)\n"
+                      "return i64(sum(p.a for p in state.pairs)) + i64(sum(p.b for p in state.pairs)) * 7 + i64(p.a)",
+    "two names no read": "p = state.pairs[0]\nq = state.pairs[1]\np.a = 5\nq.a = 6\n"
+                         "return i64(sum(p.a for p in state.pairs)) + i64(sum(p.b for p in state.pairs)) * 7",
+    "alias chain": "p = state.pairs[0]\nq = p\nq.a = 5\nreturn i64(p.a) + i64(state.pairs[0].a) * 10",
+    "loop nested": "t = 0 * y\nfor p in state.pairs:\n    for q in state.pairs:\n        q.a += 1\n    t += 1\n"
+                   "return i64(sum(p.a for p in state.pairs)) + i64(sum(p.b for p in state.pairs)) * 7 + t",
+    "rebind in body": "p = state.pairs[0]\np.a = 1\np = state.pairs[1]\n"
+                      "return i64(sum(p.a for p in state.pairs)) + i64(sum(p.b for p in state.pairs)) * 7 + i64(p.b)",
+    "defined in loop": "for i in range(2):\n    p = state.pairs[i]\n    p.b = i64(i + 3)\n"
+                       "return i64(sum(p.a for p in state.pairs)) + i64(sum(p.b for p in state.pairs)) * 7",
+    "while": "i: u64 = 0\nwhile i < len(state.pairs):\n    p = state.pairs[i]\n    i += 1\n"
+             "    p.a = u8(i)\n"
+             "return i64(sum(p.a for p in state.pairs)) + i64(sum(p.b for p in state.pairs)) * 7",
+    "box part": "q = state.box.pair\nq.a = 6\nreturn i64(state.box.pair.a)",
+    "box list": "n = state.box.items\nn.append(4)\nreturn i64(sum(state.box.items)) + i64(len(n))",
+    "box list loop": "n = state.box.items\nfor i in range(2):\n    n.append(u16(i))\nn.sort()\n"
+                     "return i64(sum(state.box.items)) + i64(n[0])",
+    "box pop": "n = state.box.items\nn.append(4)\nk = n.pop()\nreturn i64(k) + i64(len(state.box.items))",
+    "box both": "b = state.box\nq = b.pair\nq.a = 6\nb.items.append(2)\n"
+                "return i64(state.box.pair.a) + i64(len(state.box.items)) + i64(b.pair.a)",
+    "dict values": "for g in state.groups.values():\n    g.append(1)\n"
+                   "return i64(sum(sum(g) for g in state.groups.values()))",
+    "dict items": "for k, g in state.groups.items():\n    g.append(1)\n    g[0] = 7\n"
+                  "return i64(sum(sum(g) for g in state.groups.values()))",
+    "dict get by name": "state.groups[4] = [1, 2]\ng = state.groups[4]\ng.append(3)\n"
+                        "return i64(sum(state.groups[4])) + i64(len(g))",
+    "dict key changes": "k: u16 = u16(z) % 2\nstate.groups = {0: [1], 1: [2]}\ng = state.groups[k]\nk = 1 - k\n"
+                        "g.append(3)\nreturn i64(sum(state.groups[0])) + i64(len(g))",
+    "zip by name": "for p, n in zip(state.pairs, state.numbers):\n    p.a = u8(n % 200)\n"
+                   "return i64(sum(p.a for p in state.pairs)) + i64(sum(p.b for p in state.pairs)) * 7",
+    "unpack": "p, q = state.pairs[0], state.pairs[1]\np.a, q.a = q.a, p.a\n"
+              "return i64(state.pairs[0].a) * 1000 + i64(state.pairs[1].a)",
+    "stored copy": "p = state.pairs[0]\nstate.pair = deepcopy(p)\np.a = 5\n"
+                   "return i64(state.pair.a) + i64(state.pairs[0].a) * 5",
+    "sort after": "p = state.pairs[0]\np.a = 200\nstate.pairs.sort(key=lambda q: q.a)\n"
+                  "return i64(sum(p.a for p in state.pairs)) + i64(sum(p.b for p in state.pairs)) * 7",
+    "branch": "p = state.pairs[0]\nif z > 3:\n    p.a = 1\nelse:\n    p.b = 2\n"
+              "return i64(sum(p.a for p in state.pairs)) + i64(sum(p.b for p in state.pairs)) * 7 + i64(p.a)",
+    "branch moves leaves": "p = state.pairs[0]\nif z > 3:\n    state.pairs.pop(0)\n    return 1\np.a = 1\n"
+                           "return i64(sum(p.a for p in state.pairs)) + i64(sum(p.b for p in state.pairs)) * 7",
+    "break": "for p in state.pairs:\n    if p.a > 2:\n        p.a = 1\n        break\n    p.b = 3\n"
+             "return i64(sum(p.a for p in state.pairs)) + i64(sum(p.b for p in state.pairs)) * 7",
+    "value reads home": "p = state.pairs[0]\np.b = i64(state.pairs[0].a)\np.b += state.pairs[0].b % 100\n"
+                        "return i64(sum(p.a for p in state.pairs)) + i64(sum(p.b for p in state.pairs)) * 7",
+    "slice": "n = state.box.items\nn[:1] = [9]\ndel n[0]\nreturn i64(len(state.box.items))",
+    "augment": "n = state.numbers\nn += [1]\nn[0] = 4\n"
+               "return i64(sum(m % 1000 for m in state.numbers)) + i64(len(n))",
+    "grow while loop": "for p in state.pairs:\n    p.a = 1\n    if len(state.pairs) < 4:\n"
+                       "        state.pairs.append(Pair(8, 8))\n"
+                       "return i64(sum(p.a for p in state.pairs)) + i64(sum(p.b for p in state.pairs)) * 7",
+    "fresh list typed": "l: Annotated[list[Pair], Max(4)] = [Pair(1, 2), Pair(3, 4)]\nfor p in l:\n"
+                        "    p.a += z % 9\nm = l[0]\nm.b = 7\nreturn i64(sum(i64(p.a) * p.b for p in l))",
+    "deep": "l: Annotated[list[Box], Max(3)] = [Box(Pair(1, 2), [1]), Box(Pair(3, 4), [2])]\n"
+            "for b in l:\n    q = b.pair\n    q.a += z % 9\n    for i in range(2):\n"
+            "        b.items.append(u16(i))\n"
+            "return i64(sum(b.pair.a for b in l)) + i64(sum(sum(b.items) for b in l))",
+    "optional": "m: Annotated[list[u8], Max(3)] | None = [1]\nif m is not None:\n    n = m\n    n.append(2)\n"
+                "    return i64(len(n))\nreturn 0",
+    "text param": "t = state.text\nt = t.strip()\nreturn i64(len(t))",
+    "param": "x = x % 100\nx += 1\nif z > 3:\n    y = 5\nz = z // 2\nreturn i64(x) + i64(z) + y % 7",
+    "param loop": "for _ in range(3):\n    x //= 2\nreturn i64(x % 1000)",
+    "compare types": "return i64(z < x) + 2 * i64(z == len(state.numbers)) + 4 * i64(y < x) + 8 * i64(y >= z) + 16 * i64(x != z)",
+    "min tuples": "best = max((n, z) for n in state.numbers)\nreturn i64(best[0] % 1000)",
+    "sorted tuples": "l = sorted((p.b, p.a) for p in state.pairs)\nreturn i64(l[0][0]) * 1000 + i64(l[0][1])",
+    "two for": "return i64(sum(a * b for a in (1, 2, u64(z) % 5) for b in range(3)))",
+    "two for any": "return i64(any(a % 7 == b for a in state.numbers for b in range(2))) + 2 * i64(all(a % 7 != b for a in state.numbers for b in (5, 6)))",
+    "three for any": "return i64(any(a + b + c == z for a in range(3) for b in range(3) if b != 1 for c in range(2)))",
+    "two for list": "l = [a * 10 + b for a in range(3) for b in range(2) if a != b]\n"
+                    "return i64(sum(i * n for i, n in enumerate(l)))",
+    "exact": "l: Annotated[list[u64], Exactly(3)] = [i * x % 100 for i in range(3)]\n"
+             "g: Annotated[list[Annotated[list[u64], Exactly(2)]], Exactly(3)] = [[a, a + i] for i, a in enumerate(l)]\n"
+             "return i64(sum(sum(r) for r in g))",
+    "exact two": "l: Annotated[list[u64], Exactly(4)] = [a + b for a in (0, 2) for b in range(2)]\n"
+                 "return i64(l[3]) * 10 + i64(l[1])",
+    "join bytes": "d = b''.join([bytes([z]), b'ab', bytes([1, 2])])\n"
+                  "e = b''.join(n.to_bytes(8, 'big') for n in (x, x ^ 1))\n"
+                  "return i64(len(d)) + i64(e[7]) * 100 + i64(d[0])",
+    "bytes list": "l: Annotated[list[u8], Max(4)] = [1, z]\nreturn i64(bytes(l)[1]) + i64(len(bytes(l)))",
+    "parse": "return i64('12') + i64(' -1_000 ') + i64(u8('+7'))",
+    "parse f": "return i64(f'{y}') % 1000",
+    "parse u": "return i64(u8(f'{x}'))",
+    "not a number 0": "return i64('') % 1000",
+    "not a number 1": "return i64('-') % 1000",
+    "not a number 2": "return i64('1_') % 1000",
+    "not a number 3": "return i64('_1') % 1000",
+    "not a number 4": "return i64('1__0') % 1000",
+    "not a number 5": "return i64('1 2') % 1000",
+    "parse 6": "return i64('-0') % 1000",
+    "not a number 7": "return i64('0x1') % 1000",
+    "not a number 8": "return i64('--1') % 1000",
+    "not a number 9": "return i64(' ') % 1000",
+    "not a number 10": "return i64('+') % 1000",
+    "parse 11": "return i64('00012') % 1000",
+    "parse 12": "return i64('9223372036854775807') % 1000",
+    "not a number 13": "return i64('9223372036854775808') % 1000",
+    "parse 14": "return i64('-9223372036854775808') % 1000",
+    "tests": "n: i64 = 0\nfor s in ('', 'a1', '12', 'ab', 'AB', ' ', 'aB', 'a!', '!'):\n"
+             "    n = n * 2 + i64(s.isdigit())\n    n = n * 2 + i64(s.isalpha())\n"
+             "    n = n * 2 + i64(s.isalnum())\n    n = n * 2 + i64(s.isspace())\n"
+             "    n = n * 2 + i64(s.islower())\n    n = n * 2 + i64(s.isupper())\nreturn n",
+    "shift": "m = x & (1 << z % 60)\nm |= 1 << (z % 9)\nk = sum(1 << b for b in (1, 2, z % 30))\n"
+             "return i64(m % 1000) + i64(k)",
+    "shift u8": "m: u8 = 1 << (z % 9)\nreturn i64(m)",
+    "small set": "return i64(len({x, 5, u64(z)}))",
+    "reverse var": "l = sorted(state.numbers, reverse=z > 3)\n"
+                   "state.signed.sort(reverse=y > 0, key=lambda n: n % 5)\n"
+                   "return i64(l[0] % 1000) + i64(state.signed[0])",
+    "index opt": "k: u64 | None = 1 if z > 3 else 0\nreturn i64(state.numbers[k] % 100)",
+    "index opt text": "k: u64 | None = 1 if z > 3 else 0\nreturn i64(ord('abc'[k]))",
+    "new alias": "p = Pair(1, 2)\nq = p\nq.b += y % 9\nreturn p.b",
+    "new alias loop after": "p = Pair(1, 2)\nq = p\nt = 0 * y\nfor _ in range(2):\n    q.b += y % 9\n    t = t * 7 + p.b\n"
+                            "return t",
+    "new alias loop before": "p = Pair(1, 2)\nq = p\nt = 0 * y\nfor _ in range(2):\n    t = t * 7 + p.b\n    q.b += y % 9\n"
+                             "return t",
+    "new list alias": "p = deepcopy(state.numbers)\nq = p\nq.append(4)\nreturn i64(sum(p))",
+    "new list alias loop": "p = deepcopy(state.numbers)\nq = p\nt = 0 * y\nfor _ in range(2):\n"
+                           "    t = t * 7 + i64(sum(p))\n    q[0] = 4\nreturn t",
+    "lambda in value": "p = state.pairs[0]\np.a = max(state.votes, key=lambda k: k % 5)\n"
+                       "return i64(state.pairs[0].a)",
+    "genexp in append": "n = state.box.items\nn.append(next((i for i in state.numbers if i > 7), 6))\n"
+                        "return i64(len(state.box.items))",
+    "genexp of itself": "n = state.box.items\nn.append(sum(i for i in n))\nreturn i64(sum(state.box.items))",
+    "nested loops": "for p in state.pairs:\n    for n in state.numbers:\n"
+                    "        p.b += i64(n) + sum(i64(m) for m in state.numbers)\n"
+                    "return sum(p.b % 1000 for p in state.pairs)",
+    "twin stored after": "p = Pair(1, 2)\nq = p\nq.b = 5\nstate.pair = p\nreturn state.pair.b * 10 + q.b",
+    "three names": "p = Pair(1, 2)\nq = p\nr = q\nr.b = 5\nreturn p.b * 100 + q.b * 10 + r.b",
+    "twin in branch": "p = Pair(1, 2)\nif z > 3:\n    q = p\n    q.b = 5\nreturn p.b",
+    "twin part": "b = Box(Pair(1, 2), [1])\nc = b\nc.pair.b = 7\nc.items.append(3)\n"
+                 "return b.pair.b * 10 + i64(len(b.items))",
+    "twin loop": "xs: Annotated[list[u64], Max(4)] = [1, 2, 3, 4]\nys = xs\nfor v in xs:\n    ys.remove(v)\n"
+                 "return i64(sum(xs))",
+    "four names": "a = Pair(1, 2)\nb = a\nc = b\nd = c\nfor i in range(3):\n    d.b += i64(i)\n"
+                  "return a.b * 1000 + b.b * 100 + c.b * 10",
+    "max of bytes": "return i64(max(b'ab', b'cd') == b'cd') + i64(max((x, z), (x // 2, z // 2))[1] == z) * 2",
 }
 ARGUMENTS = [(0, 0, 0), (1, -1, 1), (7, 5, 2), (300, -321, 5), (2**64 - 1, 2**63 - 1, 7), (12, -7, 9), (40, 99, 200), (5, 5, 255)]
 
@@ -730,5 +878,5 @@ def test_like_python(chain: LocalChain, path: Path, name: str) -> None:
         results.add(found)
     is_failing = name in ("list + too long", "min of nothing", "min by key of nothing", "dict that grows in a loop",
                             "dict that shrinks in a loop", "dict popitem of nothing",
-                            "dict delete without the key", "set without the item", "set that changes in a loop")
+                            "dict delete without the key", "set without the item", "set that changes in a loop") or name.startswith("not a number")
     assert (results == {None}) == is_failing, results

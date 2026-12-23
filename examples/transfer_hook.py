@@ -5,10 +5,9 @@ and the transfer fails if this program does."""
 from typing import Annotated
 
 from suncoil import (
-    Address, AnyAccount, At, Exactly, Init, Mint, Mut, Payer, Program, Seed, Signer, TokenAccount, account, close_account,
-    instruction, invoke, lamports_of, minimum_balance, program_id, raw, require, transfer_lamports, u8, u32, u64, write,
+    Address, AnyAccount, Exactly, Init, Mint, Mut, Payer, Seed, Signer, TokenAccount, account, close_account,
+    create_account, instruction, raw, require, u8, u32, u64, write,
 )
-from suncoil.addresses import SYSTEM_PROGRAM
 
 # The first 8 bytes of SHA-256("spl-transfer-hook-interface:execute"), which
 # all transfer hooks share.
@@ -28,21 +27,11 @@ class Allowed:
 
 
 @instruction
-def create_account_list(
-    authority: Payer, mint: Mint, account_list: Mut[AnyAccount], system: Annotated[Program, At(SYSTEM_PROGRAM)],
-) -> None:
+def create_account_list(authority: Payer, mint: Mint, account_list: Mut[AnyAccount]) -> None:
     """Tells wallets and Token-2022 which accounts ``execute`` needs besides
     the usual five: ``Allowed`` of the receiver, as a rule to find its address."""
     require(mint.mint_authority == authority.key, "only the authority of the token")
-    # Not with the System Program's "create account": that fails if somebody
-    # has sent a lamport to this address before.
-    rent = minimum_balance(LIST_SIZE)
-    transfer_lamports(authority, account_list, rent - min(rent, lamports_of(account_list)))
-    allocate, assign = u32(8), u32(1)
-    invoke(system, accounts=[account_list], data=(allocate, LIST_SIZE), authority=account_list,
-           seeds=("extra-account-metas", mint.key))
-    invoke(system, accounts=[account_list], data=(assign, program_id()), authority=account_list,
-           seeds=("extra-account-metas", mint.key))
+    create_account(authority, account_list, LIST_SIZE, seeds=("extra-account-metas", mint.key))
     write(account_list, 0, (
         EXECUTE,
         u32(4 + 35),  # bytes that follow

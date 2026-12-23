@@ -94,6 +94,36 @@ def test_account_facts(bank: Program, alice: Keypair) -> None:
     bank.facts(vault=bank.Vault.address(owner=alice), other=Keypair().address, who=alice)
 
 
+def test_accounts_without_a_class(chain: LocalChain, bank: Program, alice: Keypair) -> None:
+    new = Keypair()
+    bank.create_raw(payer=alice, data=new, size=100)
+    account = chain.account(new)
+    assert account is not None
+    assert (account.data, account.owner, account.lamports) == (bytes(100), bank.address, chain.minimum_balance(100))
+    with fails(3011, "the account already exists"):
+        bank.create_raw(payer=alice, data=new, size=200)
+
+    raw = Address.derive(bank.address, "raw", (7).to_bytes(8, "little"))
+    chain.airdrop(raw, 5)  # sent by somebody to block it
+    bank.create_raw_pda(payer=alice, data=raw, size=10_000, number=7)
+    account = chain.account(raw)
+    assert account is not None and account.lamports == chain.minimum_balance(10_000)
+    assert account.data == bytes(9992) + (7).to_bytes(8, "little")
+    with fails(3011, "the account already exists"):
+        bank.create_raw_pda(payer=alice, data=raw, size=10_000, number=7)
+    with fails(2006):  # another address than the one of the seeds
+        bank.create_raw_pda(payer=alice, data=raw, size=10_000, number=8)
+    with fails(None):  # it needs more lamports for more bytes
+        bank.grow(data=raw, size=10_001)
+    chain.airdrop(raw, sol(1))
+    bank.grow(data=raw, size=20_000)
+    chain.advance(slots=1)
+    with fails(None):  # at most 10 KB in one instruction
+        bank.grow(data=raw, size=20_000 + 10_241)
+    account = chain.account(raw)
+    assert account is not None and account.data[10_000:] == bytes(10_000), "new bytes are zero"
+
+
 def test_list_of_accounts(chain: LocalChain, bank: Program, alice: Keypair) -> None:
     people = [chain.wallet(sol(1)).address for _ in range(5)]
     bank.share(source=alice, amount=5_000_003, targets=people)

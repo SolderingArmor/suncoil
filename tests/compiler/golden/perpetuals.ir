@@ -191,7 +191,7 @@ instruction close_position  # 7b86510031446262
 instruction liquidate  # dfb3e27d302e274a
   account market: Market [writable]
   account position: Position [writable]
-  account trader: wallet [writable]
+  account trader: any [writable]
   account safe: token_account [writable]
   account target: token_account [writable]
   account feed: any []

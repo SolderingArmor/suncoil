@@ -26,6 +26,7 @@ from .instructions import (
     AccountMeta, Instruction, compute_unit_limit, compute_unit_price, create_account, memo, signature_check,
     transfer,
 )
+from .keccak import keccak256
 from .keys import Keypair, Signature
 from .local import LocalChain
 from .program import AccountType, Program
@@ -40,5 +41,5 @@ __all__ = [
     "AccountInfo", "AccountMeta", "AccountType", "Address", "Chain", "Cluster", "Instruction", "Keypair",
     "LAMPORTS_PER_SOL", "LocalChain", "LookupTable", "MintInfo", "Program", "PublicKey", "Receipt", "Record",
     "RpcError", "Signature", "TokenAccountInfo", "Transaction", "TransactionExpired", "TransactionFailed",
-    "compute_unit_limit", "compute_unit_price", "create_account", "memo", "signature_check", "sol", "to_sol", "token_address", "transfer",
+    "compute_unit_limit", "compute_unit_price", "create_account", "keccak256", "memo", "signature_check", "sol", "to_sol", "token_address", "transfer",
 ]

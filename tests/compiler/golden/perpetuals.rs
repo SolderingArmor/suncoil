@@ -439,9 +439,8 @@ fn ix_liquidate(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     rt::check_writable(&a_position).at("account `position`")?;
     let d_position = rt::load::<types::Position>(&a_position, program_id, &types::Position::DISCRIMINATOR).at("account `position`")?;
     d_position.with_seeds(|seeds| rt::check_pda(&a_position, program_id, seeds, d_position.bump)).at("account `position`")?;
-    // trader: Mut[Wallet]
+    // trader: Mut[AnyAccount]
     rt::check_writable(&a_trader).at("account `trader`")?;
-    rt::check_system_owned(&a_trader).at("account `trader`")?;
     // safe: Mut[TokenAccount]
     rt::check_writable(&a_safe).at("account `safe`")?;
     rt::token::check_account(&a_safe).at("account `safe`")?;
@@ -457,7 +456,9 @@ fn ix_liquidate(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_market, &a_position).at("accounts `market` and `position`")?;
+    rt::check_distinct(&a_market, &a_trader).at("accounts `market` and `trader`")?;
     rt::check_distinct(&a_market, &a_feed).at("accounts `market` and `feed`")?;
+    rt::check_distinct(&a_position, &a_trader).at("accounts `position` and `trader`")?;
     rt::check_distinct(&a_position, &a_feed).at("accounts `position` and `feed`")?;
     let returned: u64 = 'body: {
         // require(position.market == address_of(market) and position.trader == trader.key, "wrong position")

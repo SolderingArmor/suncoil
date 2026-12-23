@@ -5,7 +5,7 @@ the shares change, what came in before is still shared the old way."""
 from typing import Annotated
 
 from suncoil import (
-    Address, Init, Max, Mut, Payer, Seed, Signer, Wallet, account, data_size, instruction, lamports_of,
+    Address, AnyAccount, Init, Max, Mut, Payer, Seed, Signer, account, data_size, instruction, lamports_of,
     minimum_balance, mul_div, require, transfer_lamports, u16, u64,
 )
 
@@ -62,7 +62,7 @@ def change_shares(manager: Signer, split: Mut[Split], shares: Shares) -> None:
 
 
 @instruction
-def take(split: Mut[Split], member: Mut[Wallet]) -> u64:
+def take(split: Mut[Split], member: Mut[AnyAccount]) -> u64:
     """Anybody may ask for it; the money goes to the member."""
     split.share_income(new_income(split))
     amount = split.owed.pop(member.key, 0)
@@ -72,7 +72,7 @@ def take(split: Mut[Split], member: Mut[Wallet]) -> u64:
 
 
 @instruction
-def take_all(split: Mut[Split], members: list[Mut[Wallet]]) -> u64:
+def take_all(split: Mut[Split], members: list[Mut[AnyAccount]]) -> u64:
     split.share_income(new_income(split))
     before = sum(split.owed.values())
     for member in members:

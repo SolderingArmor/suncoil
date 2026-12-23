@@ -59,8 +59,8 @@ instruction find_luck  # a545861d884f56e0
 
 instruction draw  # 3d283eb81fb01882
   account lottery: Lottery [writable]
-  account operator: wallet [writable]
-  account winner: wallet [writable]
+  account operator: any [writable]
+  account winner: any [writable]
   arg secret: bytes (exactly 32)
   require (operator.key == lottery.operator) else error 6006
   require (sha256(arg.secret) == lottery.secret_hash) else error 6007
@@ -77,7 +77,7 @@ instruction draw  # 3d283eb81fb01882
 
 instruction refund  # 0260b7fb3fd02e2e
   account lottery: Lottery [writable]
-  account player: wallet [writable]
+  account player: any [writable]
   require (current_slot() > (lottery.last_slot + 10000u64):u64) else error 6012
   let part: u64 = (lottery.bond // Length(value=lottery.tickets)):u64
   require (player.key == Pop(items=lottery.tickets)) else error 6013

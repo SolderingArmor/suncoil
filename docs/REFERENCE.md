@@ -247,6 +247,16 @@ close_account(account: object, target: object) -> None
 
 Delete an account of this program and send its lamports to `target`.
 
+#### `create_account`
+
+```text
+create_account(payer: Signer, account: AnyAccount, size: u64, *, seeds: tuple[Seed, ...]=()) -> None
+```
+
+Create an account of this program with `size` zero bytes, for
+`write` and `read`: with its `seeds` a PDA, else `account` signs. For
+an `@account` class use `Init[...]`, which also checks it later.
+
 #### `data_size`
 
 ```text
@@ -724,6 +734,7 @@ Every instruction is a method, and every account type an attribute:
     print(vault.balance)
 
 - `Program(idl: dict[str, Any], chain: Chain, address: Address)`
+- `.read_struct(address: AddressLike, name: str, offset: int=0) -> Record`: A `@struct` in the data of an account, as `read(account, offset, Post)` gives it in a program: `forum.read_struct(posts, "Post", 333)`.
 - `.decode_event(data: bytes) -> Record | None`: An event from the log; its name is under `"event"`.
 
 #### `PublicKey`
@@ -832,6 +843,16 @@ create_account(payer: AddressLike, account: AddressLike, lamports: int, size: in
 Create an account of `size` bytes for the program `owner`. Both
 `payer` and `account` sign.
 
+#### `keccak256`
+
+```text
+keccak256(*parts: bytes) -> bytes
+```
+
+The Keccak-256 hash of all parts together, like `keccak256(...)` in a
+program for bytes. Numbers have to be converted before:
+`number.to_bytes(8, "little")` for a `u64`.
+
 #### `memo`
 
 ```text
@@ -938,6 +959,8 @@ Your own messages have codes from 6000. Codes below 5000 mean the same as in Anc
 | 5907 | the text is too long | `Max(...)` counts bytes: `é` has two. |
 | 5908 | the list or text does not contain this value | Test `value in items` before `index(...)` and `remove(...)`. |
 | 5909 | these bytes are not UTF-8 text | `decode()` needs the bytes of a text. |
+| 5917 | this text is not a whole number | `u64(text)` needs digits, like `42`. |
+| 5918 | tests like `isdigit()` only support ASCII characters | Python knows digits and letters of many scripts; test other text with your own list. |
 | 5910 | `lower()` does not support the letter `Σ` | Its small form depends on its place in the word. |
 | 5911 | the separator is empty | `split(...)` needs text to look for. |
 | 5912 | this is not one character | `ord(...)` takes text with one character, and `chr(...)` the number of one. |

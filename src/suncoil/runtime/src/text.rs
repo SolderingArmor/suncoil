@@ -206,6 +206,72 @@ pub fn index_of(text: &str, part: &str) -> Result<u64> {
     text.find(part).map(|start| characters(&text[..start])).ok_or(err(code::NOT_IN_LIST))
 }
 
+/// `u64(text)`, for which Python accepts spaces around the number and single
+/// underscores between its digits. Digits of other scripts fail.
+pub fn parse<T: TryFrom<u128> + TryFrom<i128>>(text: &str) -> Result<T> {
+    let text = text.trim_matches(is_space);
+    let is_negative = text.starts_with('-');
+    let digits = if is_negative || text.starts_with('+') { &text[1..] } else { text };
+    let mut number = 0u128;
+    let mut may_separate = false;
+    for byte in digits.bytes() {
+        if byte == b'_' && may_separate {
+            may_separate = false;
+            continue;
+        }
+        ensure(byte.is_ascii_digit(), code::NOT_A_NUMBER)?;
+        let larger = number.checked_mul(10).and_then(|number| number.checked_add(u128::from(byte - b'0')));
+        number = larger.ok_or(err(code::INVALID_NUMERIC_CONVERSION))?;
+        may_separate = true;
+    }
+    ensure(may_separate, code::NOT_A_NUMBER)?; // it ends with a digit
+    let converted = if is_negative {
+        0i128.checked_sub_unsigned(number).and_then(|number| T::try_from(number).ok())
+    } else {
+        T::try_from(number).ok()
+    };
+    converted.ok_or(err(code::INVALID_NUMERIC_CONVERSION))
+}
+
+/// True if there are characters, and all pass the test. Python knows more
+/// letters and digits than ASCII has; rather than answer differently, others
+/// fail.
+#[inline(always)]
+fn all(text: &str, test: impl Fn(&u8) -> bool) -> Result<bool> {
+    ensure(text.is_ascii(), code::NOT_ASCII)?;
+    Ok(!text.is_empty() && text.as_bytes().iter().all(test))
+}
+
+/// `text.isdigit()`
+pub fn is_digit(text: &str) -> Result<bool> {
+    all(text, u8::is_ascii_digit)
+}
+
+/// `text.isalpha()`
+pub fn is_alpha(text: &str) -> Result<bool> {
+    all(text, u8::is_ascii_alphabetic)
+}
+
+/// `text.isalnum()`
+pub fn is_alnum(text: &str) -> Result<bool> {
+    all(text, u8::is_ascii_alphanumeric)
+}
+
+/// `text.isspace()`
+pub fn is_blank(text: &str) -> Result<bool> {
+    all(text, |byte| is_space(char::from(*byte)))
+}
+
+/// `text.islower()`: there is a letter, and none is large.
+pub fn is_lower(text: &str) -> Result<bool> {
+    all(text, |byte| !byte.is_ascii_uppercase()).map(|is_small| is_small && text.bytes().any(|byte| byte.is_ascii_lowercase()))
+}
+
+/// `text.isupper()`: there is a letter, and none is small.
+pub fn is_upper(text: &str) -> Result<bool> {
+    all(text, |byte| !byte.is_ascii_lowercase()).map(|is_large| is_large && text.bytes().any(|byte| byte.is_ascii_uppercase()))
+}
+
 /// `ord(text)`
 #[inline(always)]
 pub fn ord(text: &str) -> Result<u64> {
@@ -337,4 +403,42 @@ pub fn format_text<const N: usize>(text: &str, fill: char, align: u8, width: usi
     result.add(text)?;
     result.fill_with(fill, padding - left)?;
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_from_text() {
+        assert_eq!(parse::<u64>(" 1_000\n"), Ok(1000));
+        assert_eq!(parse::<i64>("-9223372036854775808"), Ok(i64::MIN));
+        assert_eq!(parse::<u128>("340282366920938463463374607431768211455"), Ok(u128::MAX));
+        assert_eq!(parse::<i128>("-170141183460469231731687303715884105728"), Ok(i128::MIN));
+        assert_eq!(parse::<u8>("-0"), Ok(0));
+        for wrong in ["", " ", "-", "+", "_1", "1_", "1__0", "--1", "+-1", "- 1", "1 2", "0x1", "1.0", "١"] {
+            assert_eq!(parse::<u64>(wrong), Err(err(code::NOT_A_NUMBER)), "{wrong}");
+        }
+        for (large, fits) in [("256", false), ("-1", false), ("255", true)] {
+            assert_eq!(parse::<u8>(large).is_ok(), fits, "{large}");
+        }
+        assert!(parse::<u128>("340282366920938463463374607431768211456").is_err());
+        assert!(parse::<i128>("-170141183460469231731687303715884105729").is_err());
+    }
+
+    #[test]
+    fn kinds_of_letters() {
+        for (text, answers) in [
+            ("", [false; 6]),
+            ("12", [true, false, true, false, false, false]),
+            ("aB", [false, true, true, false, false, false]),
+            ("a1", [false, false, true, false, true, false]),
+            ("A!", [false, false, false, false, false, true]),
+            (" \t\n\x1c", [false, false, false, true, false, false]),
+        ] {
+            let found = [is_digit(text), is_alpha(text), is_alnum(text), is_blank(text), is_lower(text), is_upper(text)];
+            assert_eq!(found, answers.map(Ok), "{text:?}");
+        }
+        assert_eq!(is_digit("²"), Err(err(code::NOT_ASCII)));
+    }
 }

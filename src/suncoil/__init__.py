@@ -29,7 +29,7 @@ __all__ = [
     # checks, logs and time
     "current_epoch", "current_slot", "emit", "now", "require",
     # lamports and accounts
-    "address_of", "close_account", "data_size", "find_address", "is_signer", "is_writable", "lamports_of",
+    "address_of", "close_account", "create_account", "data_size", "find_address", "is_signer", "is_writable", "lamports_of",
     "minimum_balance", "owner_of", "program_id", "read", "resize", "transfer_lamports", "write",
     # tokens
     "approve_tokens", "burn_tokens", "close_token_account", "create_mint", "create_token_account", "freeze_tokens",
@@ -375,6 +375,13 @@ def read(account: AnyAccount | TransactionInstruction, offset: u64, type: object
 def write(account: AnyAccount, offset: u64, value: object) -> None:
     """Encode a value into an account's data, or several ones after another:
     ``write(account, 0, (u32(1), raw(b"abc")))``."""
+    _on_chain_only()
+
+
+def create_account(payer: Signer, account: AnyAccount, size: u64, *, seeds: tuple[Seed, ...] = ()) -> None:
+    """Create an account of this program with ``size`` zero bytes, for
+    ``write`` and ``read``: with its ``seeds`` a PDA, else ``account`` signs. For
+    an ``@account`` class use ``Init[...]``, which also checks it later."""
     _on_chain_only()
 
 

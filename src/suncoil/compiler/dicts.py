@@ -10,10 +10,11 @@ from . import ir
 from .diagnostics import Span
 from .idioms import is_simple, placed
 from .typed import is_hashable, is_mutable, without_none
-from .types import BOOL, DictType, OptionType, SetType, ValueType
+from .types import ArrayType, BOOL, DictType, OptionType, SetType, ValueType
 
 if TYPE_CHECKING:
     from .body import BodyChecker, Variable
+    from .homes import Home
 
 Collection = DictType | SetType
 
@@ -245,6 +246,14 @@ class Dicts:
         result = found[0]
         return ir.Compute([ir.Let(name, result, ir.CollectionNew(result, [], [], span), span), *steps],
                           ir.Local(name, result, span), result, span)
+
+    def small_set(self, node: ast.Set) -> ir.Expr | None:
+        """``{a, b, c}`` that no variable keeps: its values give the type."""
+        values = self.idioms.display(placed(ast.List(node.elts, ast.Load()), node))
+        if values is None:
+            return None
+        assert isinstance(values.type, ArrayType)
+        return self.set_new(node.elts, SetType(values.type.item, values.type.count), node)
 
     def cannot_infer(self, node: ast.expr) -> None:
         is_dict = isinstance(node, (ast.Dict, ast.DictComp)) or self.idioms.is_call(node, "dict")
@@ -615,6 +624,7 @@ class Dicts:
         before = len(checker.object_changes)
         key_name, value_name, value_type = name, None, None
         first: list[ir.Stmt] = []
+        home: Home | None = None
         if isinstance(t, SetType):
             key_type, variable = t.item, Variable(t.item)
         else:
@@ -624,10 +634,12 @@ class Dicts:
             if kind != "keys":
                 key_name, value_name, value_type = self.idioms.temporary("key"), name, t.value
                 variable = Variable(t.value, fresh=False, origins=[Origin((), place) for place in places])
+                home = variable.home = checker.homes.of_item(items, t.value, key_name, t.key)
             if kind == "items":
                 value_name = self.idioms.temporary("value")
                 pair = checker.fe.tuple_type((t.key, t.value))
                 variable = Variable(pair, fresh=False, origins=[Origin(("item_1",), place) for place in places])
+                variable.part_homes = {"item_1": home} if home is not None else {}
                 values: list[ir.Expr] = [ir.Local(key_name, t.key, span), ir.Local(value_name, t.value, span)]
                 first = [ir.Let(name, pair, ir.StructNew(pair, values, span), span)]
         checked = checker.loop_body(body, {name: variable, **counter}, reads_before=reads_before)
@@ -636,5 +648,8 @@ class Dicts:
         can_change = path is not None and any(
             len(change.place) <= len(path) and overlaps(change.place, path) for change in changes)
         index = next(iter(counter), None)
-        return ir.ForEach(key_name, items, key_type, [*first, *checked], span, index, False,
+        loop = ir.ForEach(key_name, items, key_type, [*first, *checked], span, index, False,
                           value_name if value_type is not None else None, can_change)
+        if home is not None:
+            checker.homes.pinned[id(loop)] = (loop, home)
+        return loop

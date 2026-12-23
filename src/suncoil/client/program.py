@@ -66,6 +66,18 @@ class Program:
     def __repr__(self) -> str:
         return f"<Program {self.name} at {self.address}>"
 
+    def read_struct(self, address: AddressLike, name: str, offset: int = 0) -> Record:
+        """A ``@struct`` in the data of an account, as ``read(account, offset,
+        Post)`` gives it in a program: ``forum.read_struct(posts, "Post", 333)``."""
+        account = self.chain.account(address)
+        if account is None:
+            raise LookupError(f"there is no account at {to_address(address)}")
+        if name not in self.codec.types:
+            raise LookupError(f"{self.name} has no struct `{name}`{_suggestion(name, list(self.codec.types))}")
+        record, _ = self.codec.decode({"defined": {"name": name}}, account.data, offset)
+        assert isinstance(record, Record)
+        return record
+
     def decode_event(self, data: bytes) -> Record | None:
         """An event from the log; its name is under ``"event"``."""
         name = self._events.get(data[:8])

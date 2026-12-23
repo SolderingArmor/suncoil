@@ -180,3 +180,37 @@ that cannot be written.
 - Not in 0.1: enums with values in variants, and running programs as plain
   Python. Each has a way around it, see the
   [guide](../GUIDE.md#limits).
+
+## Changing an item by its name (added later)
+
+`member = club.members[i]`, then `member.points += 1`, is ordinary Python, and
+so is `for member in club.members: member.points = 0`. At first this was an
+error, because the compiled program works on copies. Writing ten example
+programs in a natural way ran into it again and again.
+
+**Decision:** the compiler remembers where the object of a variable is stored,
+its *home*, and writes the changed copy back there after the statement.
+
+- Why not a Rust reference: Rust allows only one name that can change an
+  object, and Python programs use the list and the item at the same time.
+- It stays an error where the result could differ from Python: when the home
+  may hold another object by then (the list lost, gained or moved items, or
+  got a new value), when the copy is out of date, when the item shares a part
+  with something else, and inside a larger expression, where the rest could
+  read the home too early.
+- Indexes are kept as they were when the variable got its value.
+- The compiler stops with an internal error if a change was accepted but not
+  written back, so a mistake in it cannot give a wrong program.
+- `test_differential.py` compares random programs with such changes with
+  CPython. This found one mistake before the first release of the feature:
+  a `lambda` in the new value made the compiler forget the change.
+
+## Payments to accounts that do not sign (added later)
+
+The examples used `Mut[Wallet]` for people who get paid without signing, and
+compared the key. But anybody can assign their own wallet to another program,
+and `Wallet` then refuses it. One party could block a payment to another one,
+for example a trader their own liquidation. The examples now use
+`Mut[AnyAccount]` with the comparison of the key, and the guide says why.
+`Wallet` itself still checks the owner: a PDA without data must be owned by
+the System Program to pay with it.

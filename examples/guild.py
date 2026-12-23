@@ -5,7 +5,7 @@ from enum import Enum
 from typing import Annotated
 
 from suncoil import (
-    Address, Init, Max, Mut, Payer, Seed, Signer, Wallet, account, i64, instruction, now, require, struct,
+    Address, AnyAccount, Init, Max, Mut, Payer, Seed, Signer, account, i64, instruction, now, require, struct,
     transfer_lamports, u32, u64,
 )
 
@@ -131,7 +131,7 @@ def vote(signer: Signer, guild: Mut[Guild], number: u32, receiver: Address, amou
 
 
 @instruction
-def pay(guild: Mut[Guild], receiver: Mut[Wallet], number: u32) -> None:
+def pay(guild: Mut[Guild], receiver: Mut[AnyAccount], number: u32) -> None:
     require(number in guild.payments, "no such payment")
     payment = guild.payments.pop(number)
     require(now() < payment.ends_at, "too late")

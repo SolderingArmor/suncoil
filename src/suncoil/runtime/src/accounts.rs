@@ -195,6 +195,20 @@ pub fn create_account(payer: &AccountView, account: &AccountView, space: usize, 
     create(payer, account, account.lamports(), space, space, owner, &[])
 }
 
+/// `create_account(payer, account, size)`: an account without a class.
+#[inline(never)]
+pub fn create_raw(
+    payer: &AccountView,
+    account: &AccountView,
+    size: u64,
+    program_id: &Address,
+    signers: &[Signer],
+) -> ProgramResult {
+    check_system_owned(account)?;
+    let space = usize::try_from(size).map_err(|_| err(code::OUTSIDE_ACCOUNT_DATA))?;
+    create(payer, account, account.lamports(), space, space, program_id, signers)
+}
+
 /// `prefunded` is the account's balance before the instruction body ran.
 /// Lamports the body sent to the account are a deposit: they do not count
 /// towards the rent. `rent_space` is the size that the rent is paid for: an

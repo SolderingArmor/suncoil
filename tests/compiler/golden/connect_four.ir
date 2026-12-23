@@ -51,8 +51,8 @@ function lines_through
 function pay_winner
   account game: Game [writable]
   arg winner: Address
-  account host: wallet [writable]
-  account guest: wallet [writable]
+  account host: any [writable]
+  account guest: any [writable]
   if (arg.winner == host.key):
     TransferLamports(source=game, target=host, amount=(game.stake * 2u64):u64)
   else:
@@ -96,8 +96,8 @@ instruction join  # ce37026a71dc11a3
 instruction move  # 45a9dd167b020ad2
   account player: signer [signer]
   account game: Game [writable]
-  account host: wallet [writable]
-  account guest: wallet [writable]
+  account host: any [writable]
+  account guest: any [writable]
   arg column: u8
   returns bool
   require (game.player():Address == player.key) else error 6006
@@ -125,8 +125,8 @@ instruction move  # 45a9dd167b020ad2
 
 instruction claim  # 3ec6d6c1d59f6cd2
   account game: Game [writable]
-  account host: wallet [writable]
-  account guest: wallet [writable]
+  account host: any [writable]
+  account guest: any [writable]
   require ((host.key == game.host) and (Some(value=guest.key) == game.guest)) else error 6007
   require (now() >= (game.moved_at + 86400i64):i64) else error 6009
   let late: Address = game.player():Address

@@ -6,7 +6,7 @@ come from the program in oracle.py."""
 from typing import Annotated
 
 from suncoil import (
-    Address, AnyAccount, At, Init, Mint, Mut, Payer, Program, Seed, Signer, TokenAccount, Wallet, account, address_of,
+    Address, AnyAccount, At, Init, Mint, Mut, Payer, Program, Seed, Signer, TokenAccount, account, address_of,
     close_account, create_token_account, discriminator, i64, i128, instruction, invoke, now, readonly, require,
     returned_value, transfer_tokens, u64,
 )
@@ -169,7 +169,7 @@ def close_position(
 
 @instruction
 def liquidate(
-    market: Mut[Market], position: Mut[Position], trader: Mut[Wallet], safe: Mut[TokenAccount],
+    market: Mut[Market], position: Mut[Position], trader: Mut[AnyAccount], safe: Mut[TokenAccount],
     target: Mut[TokenAccount], feed: AnyAccount, oracle: Annotated[Program, At(ORACLE)],
 ) -> u64:
     """Anybody can end a position that has lost almost everything, before it

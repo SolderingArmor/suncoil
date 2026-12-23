@@ -87,7 +87,7 @@ instruction show_bid  # 7c661131d3e6c83e
       auction.price = arg.amount
 
 instruction settle  # af2ab957908366d4
-  account bidder: wallet [writable]
+  account bidder: any [writable]
   account auction: Auction [writable]
   account bid: Bid [writable]
   account safe: token_account [writable]
@@ -104,7 +104,7 @@ instruction settle  # af2ab957908366d4
   CloseAccount(account=bid, target=bidder)
 
 instruction refund  # 0260b7fb3fd02e2e
-  account bidder: wallet [writable]
+  account bidder: any [writable]
   account auction: Auction [writable]
   account bid: Bid [writable]
   require ((bid.auction == auction.key) and (bidder.key == bid.bidder)) else error 6012

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from suncoil.addresses import SYSTEM_PROGRAM, TOKEN_2022_PROGRAM
+from suncoil.addresses import TOKEN_2022_PROGRAM
 from suncoil.client import (
     AccountMeta, Address, Instruction, Keypair, LocalChain, Program, TransactionFailed, create_account, token_address,
 )
@@ -70,8 +70,7 @@ def create_hooked_mint(chain: LocalChain, issuer: Keypair, hook: Address) -> Add
 def shares(chain: LocalChain) -> Shares:
     program, issuer = chain.load(Path(__file__).parents[1] / "transfer_hook.py"), chain.wallet()
     shares = Shares(chain, program, issuer, create_hooked_mint(chain, issuer, program.address))
-    program.create_account_list(authority=issuer, mint=shares.mint, account_list=shares.account_list(),
-                                system=SYSTEM_PROGRAM)
+    program.create_account_list(authority=issuer, mint=shares.mint, account_list=shares.account_list())
     return shares
 
 
@@ -116,8 +115,7 @@ def test_nobody_can_block_the_list(chain: LocalChain) -> None:
     program, issuer = chain.load(Path(__file__).parents[1] / "transfer_hook.py"), chain.wallet()
     shares = Shares(chain, program, issuer, create_hooked_mint(chain, issuer, program.address))
     chain.airdrop(shares.account_list(), 1_000_000)
-    program.create_account_list(authority=issuer, mint=shares.mint, account_list=shares.account_list(),
-                                system=SYSTEM_PROGRAM)
+    program.create_account_list(authority=issuer, mint=shares.mint, account_list=shares.account_list())
     alice, bob = shares.person(), shares.person()
     chain.mint_tokens(shares.mint, alice, issuer, 100)
     shares.allow(bob)
@@ -133,8 +131,6 @@ def test_only_the_issuer(shares: Shares) -> None:
     with pytest.raises(TransactionFailed, match="only the authority"):
         shares.program.forbid(authority=mallory, mint=shares.mint, allowed=shares.allowed(mallory))
     with pytest.raises(TransactionFailed, match="only the authority"):
-        shares.program.create_account_list(authority=mallory, mint=shares.mint, account_list=shares.account_list(),
-                                           system=SYSTEM_PROGRAM)
+        shares.program.create_account_list(authority=mallory, mint=shares.mint, account_list=shares.account_list())
     with pytest.raises(TransactionFailed):  # it exists already
-        shares.program.create_account_list(authority=shares.issuer, mint=shares.mint, account_list=shares.account_list(),
-                                           system=SYSTEM_PROGRAM)
+        shares.program.create_account_list(authority=shares.issuer, mint=shares.mint, account_list=shares.account_list())

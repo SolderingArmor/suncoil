@@ -9,7 +9,7 @@ should be larger than what an operator could win."""
 from typing import Annotated
 
 from suncoil import (
-    Address, AnyAccount, At, Exactly, Init, Max, Mut, Payer, Seed, Signer, Wallet, account, close_account, current_slot,
+    Address, AnyAccount, At, Exactly, Init, Max, Mut, Payer, Seed, Signer, account, close_account, current_slot,
     instruction, read, require, sha256, transfer_lamports, u32, u64,
 )
 
@@ -78,7 +78,7 @@ def find_luck(lottery: Mut[Lottery], slot_hashes: Annotated[AnyAccount, At(SLOT_
 
 
 @instruction
-def draw(lottery: Mut[Lottery], operator: Mut[Wallet], winner: Mut[Wallet], secret: Hash) -> None:
+def draw(lottery: Mut[Lottery], operator: Mut[AnyAccount], winner: Mut[AnyAccount], secret: Hash) -> None:
     """Clients compute the winner before, in the same way."""
     require(operator.key == lottery.operator, "wrong operator")
     require(sha256(secret) == lottery.secret_hash, "wrong secret")
@@ -95,7 +95,7 @@ def draw(lottery: Mut[Lottery], operator: Mut[Wallet], winner: Mut[Wallet], secr
 
 
 @instruction
-def refund(lottery: Mut[Lottery], player: Mut[Wallet]) -> None:
+def refund(lottery: Mut[Lottery], player: Mut[AnyAccount]) -> None:
     """If there was no draw: pays back the last ticket, with its part of the
     bond. Anybody can send this, once for each ticket."""
     require(current_slot() > lottery.last_slot + PATIENCE, "the operator still has time")

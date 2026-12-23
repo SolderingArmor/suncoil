@@ -1,6 +1,6 @@
 """Tests for lottery.py: a draw that can be checked, and money back without one."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from pathlib import Path
 
@@ -103,6 +103,10 @@ def test_an_operator_who_does_not_draw_pays(shop: Shop) -> None:
         shop.program.close(operator=shop.operator, lottery=shop.lottery)
     with pytest.raises(TransactionFailed, match="not the owner"):
         shop.program.refund(lottery=shop.lottery, player=shop.players[0].address)
+    # A player who gives their wallet to another program does not block the others.
+    wallet = shop.chain.account(last)
+    assert wallet is not None
+    shop.chain.set_account(last, replace(wallet, owner=shop.program.address))
     for player in reversed(shop.players):
         before = shop.chain.balance(player.address)
         shop.program.refund(lottery=shop.lottery, player=player.address)

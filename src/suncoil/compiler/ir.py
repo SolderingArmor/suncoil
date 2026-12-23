@@ -1213,6 +1213,16 @@ class WriteData:
 
 
 @dataclass
+class CreateRawAccount:
+    """Creates an account of this program that has no class."""
+
+    payer: AccountParam
+    account: Authority
+    size: Expr
+    span: Span
+
+
+@dataclass
 class ResizeData:
     account: AccountParam
     size: Expr
@@ -1253,7 +1263,7 @@ class Reverse:
 Stmt = (
     Raise | Let | Assign | CollectionChange | Append | Insert | Extend | Clear | Require | If | While | ForRange | ForEach | ForAccounts | LetAccount | Break | Continue
     | Return | ExprStmt | TransferLamports | CloseAccount | TokenCall | SetAuthority | CreateTokenAccount | CreateMint | Invoke
-    | WriteData | ResizeData | Emit | Print | Sort | Reverse | Replace
+    | WriteData | CreateRawAccount | ResizeData | Emit | Print | Sort | Reverse | Replace
 )
 
 

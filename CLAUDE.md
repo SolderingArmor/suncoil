@@ -34,8 +34,8 @@ Read before working:
 - Compiler code: `src/suncoil/compiler/`. In order: `frontend.py`
   (declarations), `classes.py` (inheritance), `optional.py` (optional accounts),
   `idioms.py` (Python idioms as simpler statements), `closures.py` (`lambda`,
-  inner functions, `with`), `texts.py`, `dicts.py`, `body.py` (statements,
-  types), `ir.py`, `rust.py` and
+  inner functions, `with`), `texts.py`, `dicts.py`, `homes.py` (changing an
+  item by its name), `body.py` (statements, types), `ir.py`, `rust.py` and
   `rustbody.py` (Rust), `idl.py`, `typescript.py` with `client_runtime.ts`,
   `build.py`, `cli.py`. The compiler must not need any package.
 - The user-facing API is `src/suncoil/__init__.py` (in programs) and

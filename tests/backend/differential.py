@@ -184,6 +184,7 @@ class Writer:
             choices += [self.write_if, self.write_if, self.write_for, self.write_while, self.write_match]
         choices += [self.change_dict, self.change_dict, self.change_groups, self.change_set, self.change_part, self.name_value]
         choices += [self.unpack, self.reorder, self.define_in_branches, self.filter, self.share_name]
+        choices += [self.change_item, self.change_item, self.rebind]
         self.rng.choice(choices)(depth)
 
     def define(self, depth: int) -> None:
@@ -247,6 +248,70 @@ class Writer:
             inner += 1
         for step in steps:
             self.emit(inner, step)
+
+    def change_item(self, depth: int) -> None:
+        """Names something that is stored elsewhere, and changes it by its
+        name, also after other statements, which may move it."""
+        kind = self.rng.random()
+        index = self.index()
+        if kind < 0.3:
+            name = self.new_name("Pair")
+            self.emit(depth, f"{name} = state.pairs[{index}]")
+        elif kind < 0.5:
+            self.scopes.append({})
+            name = self.new_name("Pair")
+            self.emit(depth, self.rng.choice([
+                f"for {name} in state.pairs:", f"for i{name}, {name} in enumerate(state.pairs):",
+                f"for {name}, i{name} in zip(state.pairs, state.numbers):"]))
+            for _ in range(self.rng.randrange(1, 3)):
+                self.emit(depth + 1, self.item_change(name, "Pair"))
+            self.body_of_loop(depth)
+            self.scopes.pop()
+            return
+        elif kind < 0.65:
+            name = self.new_name("Numbers")
+            self.emit(depth, f"{name} = state.box.items")
+        elif kind < 0.8:
+            box, name = self.new_name("Box"), self.new_name("Pair")
+            self.emit(depth, f"{box} = state.box")
+            self.emit(depth, f"{name} = {box}.pair")
+        else:
+            name = f"group{self.names}"
+            self.names += 1
+            self.emit(depth, self.rng.choice([
+                f"for {name} in state.groups.values():", f"for key, {name} in state.groups.items():"]))
+            change = self.item_change(name, "Numbers")
+            self.emit(depth + 1, change if "push_to" not in change else f"{name}.reverse()")
+            self.emit(depth + 1, f"seen = seen % 1000000 * 3 + i64(len({name}))")
+            return
+        t = next(scope[name] for scope in reversed(self.scopes) if name in scope)
+        if self.rng.random() < 0.4:
+            self.statement(depth)
+        self.emit(depth, self.item_change(name, t))
+        if self.rng.random() < 0.4:
+            self.statement(depth)
+            self.emit(depth, self.item_change(name, t))
+
+    def item_change(self, name: str, t: str) -> str:
+        if t == "Pair":
+            return self.rng.choice([
+                f"{name}.a = {self.number('u8', 1)}", f"{name}.b = {self.number('i64', 1)}", f"{name}.b ^= {self.number('i64', 0)}",
+                f"{name}.a, {name}.b = {self.number('u8', 0)}, {self.number('i64', 0)}"])
+        value = self.number("u16", 1)
+        return self.rng.choice([f"{name}.append({value})", f"{name}[{self.index()}] = {value}", f"{name}.sort()", f"{name}.pop()",
+                                f"{name}.insert(0, {value})", f"{name} += [{value}]", f"push_to({name}, {value})"])
+
+    def rebind(self, depth: int) -> None:
+        """Assigns to a parameter, or uses what needs types from its place."""
+        x, z = self.number("u64", 1), self.number("u8", 1)
+        self.emit(depth, self.rng.choice([
+            f"x = {x}", f"z = {z}", f"y = {self.number('i64', 1)}", f"x += {x}", "z //= 2", f"x, z = {x}, {z}",
+            f"state.count = x & (1 << {z} % 64)", f"state.flag = {x} < {z}", f"state.flag = {self.number('i64', 0)} != {z}",
+            f"state.count = max((u64(n), x) for n in {self.place('Numbers')})[1]",
+            f"state.count = sum(u64(n) * m for n in {self.place('Numbers')} for m in range(3))",
+            f"state.flag = any(n == m for n in {self.place('Numbers')} for m in state.tags)",
+            f"{self.place('Numbers')}.sort(reverse={self.condition(0)})",
+        ]))
 
     def shared(self, t: str) -> str:
         """An expression for a value that can be changed in place."""

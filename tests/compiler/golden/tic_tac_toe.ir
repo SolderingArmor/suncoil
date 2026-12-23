@@ -82,8 +82,8 @@ instruction call_time  # b2030f9b086fdc88
 
 instruction pay_out  # 7a070e7747bca622
   account game: Game [writable]
-  account host: wallet [writable]
-  account guest: wallet [writable]
+  account host: any [writable]
+  account guest: any [writable]
   require ((host.key == game.host) and (guest.key == game.guest)) else error 6008
   if (game.result == Result.X_WON):
     TransferLamports(source=game, target=host, amount=(2u64 * game.stake):u64)

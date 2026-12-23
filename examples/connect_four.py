@@ -5,7 +5,7 @@ every column, row and diagonal."""
 from typing import Annotated
 
 from suncoil import (
-    Address, Init, Max, Mut, Payer, Seed, Signer, Wallet, account, close_account, i64, instruction, now, require,
+    Address, AnyAccount, Init, Max, Mut, Payer, Seed, Signer, account, close_account, i64, instruction, now, require,
     transfer_lamports, u8, u64,
 )
 
@@ -72,7 +72,7 @@ def lines_through(board: Board, cell: u64) -> tuple[Board, Board, Board, Board]:
     )
 
 
-def pay_winner(game: Mut[Game], winner: Address, host: Mut[Wallet], guest: Mut[Wallet]) -> None:
+def pay_winner(game: Mut[Game], winner: Address, host: Mut[AnyAccount], guest: Mut[AnyAccount]) -> None:
     if winner == host.key:
         transfer_lamports(game, host, game.stake * 2)
     else:
@@ -99,7 +99,7 @@ def join(guest: Mut[Signer], game: Mut[Game], stake: u64) -> None:
 
 
 @instruction
-def move(player: Signer, game: Mut[Game], host: Mut[Wallet], guest: Mut[Wallet], column: u8) -> bool:
+def move(player: Signer, game: Mut[Game], host: Mut[AnyAccount], guest: Mut[AnyAccount], column: u8) -> bool:
     """Returns True if this move ends the game."""
     require(game.player() == player.key, "not your turn")
     require(host.key == game.host and guest.key == game.guest, "wrong players")
@@ -122,7 +122,7 @@ def move(player: Signer, game: Mut[Game], host: Mut[Wallet], guest: Mut[Wallet],
 
 
 @instruction
-def claim(game: Mut[Game], host: Mut[Wallet], guest: Mut[Wallet]) -> None:
+def claim(game: Mut[Game], host: Mut[AnyAccount], guest: Mut[AnyAccount]) -> None:
     """The other player did not move in time. Anybody may call it."""
     require(host.key == game.host and guest.key == game.guest, "wrong players")
     require(now() >= game.moved_at + TIME_TO_MOVE, "there is still time")

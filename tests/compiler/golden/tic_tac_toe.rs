@@ -256,7 +256,7 @@ fn ix_call_time(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     Ok(())
 }
 
-// ---- def pay_out(game: Mut[Game], host: Mut[Wallet], guest: Mut[Wallet]) -> None: ----
+// ---- def pay_out(game: Mut[Game], host: Mut[AnyAccount], guest: Mut[AnyAccount]) -> None: ----
 
 #[inline(never)]
 fn ix_pay_out(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
@@ -270,12 +270,12 @@ fn ix_pay_out(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     rt::check_writable(&a_game).at("account `game`")?;
     let d_game = rt::load::<types::Game>(&a_game, program_id, &types::Game::DISCRIMINATOR).at("account `game`")?;
     d_game.with_seeds(|seeds| rt::check_pda(&a_game, program_id, seeds, d_game.bump)).at("account `game`")?;
-    // host: Mut[Wallet]
+    // host: Mut[AnyAccount]
     rt::check_writable(&a_host).at("account `host`")?;
-    rt::check_system_owned(&a_host).at("account `host`")?;
-    // guest: Mut[Wallet]
+    // guest: Mut[AnyAccount]
     rt::check_writable(&a_guest).at("account `guest`")?;
-    rt::check_system_owned(&a_guest).at("account `guest`")?;
+    rt::check_distinct(&a_game, &a_host).at("accounts `game` and `host`")?;
+    rt::check_distinct(&a_game, &a_guest).at("accounts `game` and `guest`")?;
     'body: {
         // require(host.key == game.host and guest.key == game.guest, "wrong players")
         rt::require((*a_host.address() == d_game.host) && (*a_guest.address() == d_game.guest), 6008, "tic_tac_toe.py:105: wrong players")?;

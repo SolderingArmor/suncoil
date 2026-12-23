@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 from enum import Enum
 from pathlib import Path
@@ -14,8 +15,8 @@ from suncoil import base58
 from suncoil.addresses import SYSTEM_PROGRAM, TOKEN_PROGRAM
 from suncoil.client import (
     AccountMeta, Address, Instruction, Keypair, LocalChain, LookupTable, PublicKey, Record, Signature, Transaction,
-    TransactionFailed, compute_unit_limit, compute_unit_price, create_account, memo, sol, to_sol, token_address,
-    transfer,
+    TransactionFailed, compute_unit_limit, compute_unit_price, create_account, keccak256, memo, sol,
+    to_sol, token_address, transfer,
 )
 from suncoil.client.codec import Codec
 
@@ -248,3 +249,43 @@ def test_instructions_sign_with_their_keypairs() -> None:
     assert first.keypairs == [alice]  # bob only receives
     assert "keypairs" not in repr(first)
     assert first == transfer(alice.address, bob.address, sol(1))
+
+
+def test_keccak256() -> None:
+    """Published examples, and one longer than a block of 136 bytes."""
+    assert keccak256().hex() == "c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"
+    assert keccak256(b"abc").hex() == "4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45"
+    assert keccak256(b"a", b"bc") == keccak256(b"abc")
+    assert keccak256(b"abc") != hashlib.sha3_256(b"abc").digest()
+    lengths = {keccak256(bytes(length)) for length in (0, 1, 134, 135, 136, 137, 271, 272, 273)}
+    assert len(lengths) == 9
+
+
+def test_read_struct(chain: LocalChain, tmp_path: Path) -> None:
+    """A struct in an account that has no class."""
+    path = tmp_path / "notes.py"
+    path.write_text(NOTES, encoding="utf-8")
+    notes, writer = chain.load(path), chain.wallet()
+    place = Address.derive(notes.address, "notes")
+    with pytest.raises(LookupError, match="there is no account at"):
+        notes.read_struct(place, "Note")
+    notes.save(writer=writer, notes=place, text="hello")
+    assert notes.read_struct(place, "Note", 8) == {"number": 5, "text": "hello"}
+    with pytest.raises(LookupError, match="has no struct `Nota`.*Note"):
+        notes.read_struct(place, "Nota")
+
+
+NOTES = """
+from typing import Annotated
+from suncoil import AnyAccount, Max, Mut, Payer, create_account, instruction, struct, u64, write
+
+@struct
+class Note:
+    number: u64
+    text: Annotated[str, Max(20)]
+
+@instruction
+def save(writer: Payer, notes: Mut[AnyAccount], text: Annotated[str, Max(20)]) -> None:
+    create_account(writer, notes, 40, seeds=("notes",))
+    write(notes, 8, Note(5, text))
+"""

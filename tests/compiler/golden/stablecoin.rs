@@ -40,6 +40,7 @@ pub mod types {
 
     rt::structure!(
         /// `tuple[u64, u128]`, which a function returns.
+        #[derive(PartialOrd)]
         Tuple_1 {
             item_0: u64,
             item_1: u128,

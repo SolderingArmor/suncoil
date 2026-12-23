@@ -227,7 +227,7 @@ fn ix_find_luck(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     Ok(())
 }
 
-// ---- def draw(lottery: Mut[Lottery], operator: Mut[Wallet], winner: Mut[Wallet], secret: Hash) -> None: ----
+// ---- def draw(lottery: Mut[Lottery], operator: Mut[AnyAccount], winner: Mut[AnyAccount], secret: Hash) -> None: ----
 
 #[inline(never)]
 fn ix_draw(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
@@ -242,12 +242,12 @@ fn ix_draw(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_writable(&a_lottery).at("account `lottery`")?;
     let d_lottery = rt::load::<types::Lottery>(&a_lottery, program_id, &types::Lottery::DISCRIMINATOR).at("account `lottery`")?;
     d_lottery.with_seeds(|seeds| rt::check_pda(&a_lottery, program_id, seeds, d_lottery.bump)).at("account `lottery`")?;
-    // operator: Mut[Wallet]
+    // operator: Mut[AnyAccount]
     rt::check_writable(&a_operator).at("account `operator`")?;
-    rt::check_system_owned(&a_operator).at("account `operator`")?;
-    // winner: Mut[Wallet]
+    // winner: Mut[AnyAccount]
     rt::check_writable(&a_winner).at("account `winner`")?;
-    rt::check_system_owned(&a_winner).at("account `winner`")?;
+    rt::check_distinct(&a_lottery, &a_operator).at("accounts `lottery` and `operator`")?;
+    rt::check_distinct(&a_lottery, &a_winner).at("accounts `lottery` and `winner`")?;
     'body: {
         // require(operator.key == lottery.operator, "wrong operator")
         rt::require(*a_operator.address() == d_lottery.operator, 6006, "lottery.py:83: wrong operator")?;
@@ -282,7 +282,7 @@ fn ix_draw(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     Ok(())
 }
 
-// ---- def refund(lottery: Mut[Lottery], player: Mut[Wallet]) -> None: ----
+// ---- def refund(lottery: Mut[Lottery], player: Mut[AnyAccount]) -> None: ----
 
 #[inline(never)]
 fn ix_refund(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
@@ -296,9 +296,9 @@ fn ix_refund(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_writable(&a_lottery).at("account `lottery`")?;
     let d_lottery = rt::load::<types::Lottery>(&a_lottery, program_id, &types::Lottery::DISCRIMINATOR).at("account `lottery`")?;
     d_lottery.with_seeds(|seeds| rt::check_pda(&a_lottery, program_id, seeds, d_lottery.bump)).at("account `lottery`")?;
-    // player: Mut[Wallet]
+    // player: Mut[AnyAccount]
     rt::check_writable(&a_player).at("account `player`")?;
-    rt::check_system_owned(&a_player).at("account `player`")?;
+    rt::check_distinct(&a_lottery, &a_player).at("accounts `lottery` and `player`")?;
     'body: {
         // require(current_slot() > lottery.last_slot + PATIENCE, "the operator still has time")
         rt::require(rt::current_slot().at("lottery.py:101")? > d_lottery.last_slot.py_add(10000u64).at("lottery.py:101")?, 6012, "lottery.py:101: the operator still has time")?;

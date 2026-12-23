@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from typing import Annotated, ClassVar
 
 from suncoil import (
-    Address, Init, InitIfNeeded, Max, Mut, Payer, Seed, Signer, Wallet, account, address_of, close_account, i64,
+    Address, AnyAccount, Init, InitIfNeeded, Max, Mut, Payer, Seed, Signer, account, address_of, close_account, i64,
     instruction, mul_div, now, require, transfer_lamports, u16, u64,
 )
 
@@ -168,7 +168,7 @@ def insure_rain(
     pay_premium(owner, pool, payout, RainPolicy.premium(payout))
 
 
-def finish(pool: Mut[Pool], owner: Mut[Wallet], payout: u64, is_bad: bool) -> None:
+def finish(pool: Mut[Pool], owner: Mut[AnyAccount], payout: u64, is_bad: bool) -> None:
     with covered(pool):
         pool.promised -= payout
         if is_bad:
@@ -179,7 +179,7 @@ def finish(pool: Mut[Pool], owner: Mut[Wallet], payout: u64, is_bad: bool) -> No
 
 @instruction
 def report_flight(
-    reporter: Signer, pool: Mut[Pool], policy: Mut[FlightPolicy], owner: Mut[Wallet], minutes_late: u16,
+    reporter: Signer, pool: Mut[Pool], policy: Mut[FlightPolicy], owner: Mut[AnyAccount], minutes_late: u16,
 ) -> bool:
     require(pool.reporter == reporter.key and policy.pool == address_of(pool), "not the reporter")
     require(policy.owner == owner.key, "wrong owner")
@@ -192,7 +192,7 @@ def report_flight(
 
 @instruction
 def report_rain(
-    reporter: Signer, pool: Mut[Pool], policy: Mut[RainPolicy], owner: Mut[Wallet], millimeters: u16,
+    reporter: Signer, pool: Mut[Pool], policy: Mut[RainPolicy], owner: Mut[AnyAccount], millimeters: u16,
 ) -> bool:
     require(pool.reporter == reporter.key and policy.pool == address_of(pool), "not the reporter")
     require(policy.owner == owner.key, "wrong owner")

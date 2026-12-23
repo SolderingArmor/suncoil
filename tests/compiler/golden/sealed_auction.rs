@@ -302,9 +302,8 @@ fn ix_settle(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`settle` needs 7 accounts: bidder, auction, bid, safe, target, token_program, token_2022_program"));
     };
     let (mut a_bidder, mut a_auction, mut a_bid, mut a_safe, mut a_target, mut p_token_program, mut p_token_2022_program,) = (*a_bidder, *a_auction, *a_bid, *a_safe, *a_target, *p_token_program, *p_token_2022_program,);
-    // bidder: Mut[Wallet]
+    // bidder: Mut[AnyAccount]
     rt::check_writable(&a_bidder).at("account `bidder`")?;
-    rt::check_system_owned(&a_bidder).at("account `bidder`")?;
     // auction: Mut[Auction]
     rt::check_writable(&a_auction).at("account `auction`")?;
     let d_auction = rt::load::<types::Auction>(&a_auction, program_id, &types::Auction::DISCRIMINATOR).at("account `auction`")?;
@@ -323,6 +322,8 @@ fn ix_settle(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::token::check_program(&p_token_program).at("account `token_program`")?;
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
+    rt::check_distinct(&a_bidder, &a_auction).at("accounts `bidder` and `auction`")?;
+    rt::check_distinct(&a_bidder, &a_bid).at("accounts `bidder` and `bid`")?;
     rt::check_distinct(&a_auction, &a_bid).at("accounts `auction` and `bid`")?;
     'body: {
         // require(bid.auction == address_of(auction) and safe.key == auction.safe, "accounts of another auction")
@@ -351,7 +352,7 @@ fn ix_settle(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     Ok(())
 }
 
-// ---- def refund(bidder: Mut[Wallet], auction: Mut[Auction], bid: Mut[Bid]) -> None: ----
+// ---- def refund(bidder: Mut[AnyAccount], auction: Mut[Auction], bid: Mut[Bid]) -> None: ----
 
 #[inline(never)]
 fn ix_refund(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
@@ -361,9 +362,8 @@ fn ix_refund(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`refund` needs 3 accounts: bidder, auction, bid"));
     };
     let (mut a_bidder, mut a_auction, mut a_bid,) = (*a_bidder, *a_auction, *a_bid,);
-    // bidder: Mut[Wallet]
+    // bidder: Mut[AnyAccount]
     rt::check_writable(&a_bidder).at("account `bidder`")?;
-    rt::check_system_owned(&a_bidder).at("account `bidder`")?;
     // auction: Mut[Auction]
     rt::check_writable(&a_auction).at("account `auction`")?;
     let d_auction = rt::load::<types::Auction>(&a_auction, program_id, &types::Auction::DISCRIMINATOR).at("account `auction`")?;
@@ -372,6 +372,8 @@ fn ix_refund(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_writable(&a_bid).at("account `bid`")?;
     let d_bid = rt::load::<types::Bid>(&a_bid, program_id, &types::Bid::DISCRIMINATOR).at("account `bid`")?;
     d_bid.with_seeds(|seeds| rt::check_pda(&a_bid, program_id, seeds, d_bid.bump)).at("account `bid`")?;
+    rt::check_distinct(&a_bidder, &a_auction).at("accounts `bidder` and `auction`")?;
+    rt::check_distinct(&a_bidder, &a_bid).at("accounts `bidder` and `bid`")?;
     rt::check_distinct(&a_auction, &a_bid).at("accounts `auction` and `bid`")?;
     'body: {
         // require(bid.auction == address_of(auction) and bidder.key == bid.bidder, "not this bidder")

@@ -11,15 +11,9 @@ instruction create_account_list  # 1236f0422a926da1
   account authority: signer [signer, writable, payer]
   account mint: mint []
   account account_list: any [writable]
-  account system: program [at 11111111111111111111111111111111]
   account system_program: system_program [implicit]
   require (mint.mint_authority == Some(value=authority.key)) else error 6000
-  let rent: u64 = minimum_balance(51u64)
-  TransferLamports(source=authority, target=account_list, amount=(rent - min(rent, lamports_of(account_list))):u64)
-  let allocate: u32 = 8u32
-  let assign: u32 = 1u32
-  Invoke(program=system, accounts=[[account_list, True, True]], data=[[allocate, False], [51u64, False]], authority=account_list with seeds ['extra-account-metas', mint.key])
-  Invoke(program=system, accounts=[[account_list, True, True]], data=[[assign, False], [program_id(), False]], authority=account_list with seeds ['extra-account-metas', mint.key])
+  CreateRawAccount(payer=authority, account=account_list with seeds ['extra-account-metas', mint.key], size=51u64)
   WriteData(account=account_list, offset=0u64, data=[[b'i%e\xc5K\xfbf\x1a', False], [39u32, False], [1u32, False], [1u8, False], [b'\x01\x07allowed', True], [b'\x03\x01', True], [b'\x04\x02  ', True]])
 
 instruction allow  # 3c678c416e6d93a4

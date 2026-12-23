@@ -1,9 +1,9 @@
 """Test program: moving lamports, closing accounts, PDAs without data."""
 
 from suncoil import (
-    Address, AnyAccount, Init, Mut, Payer, Seed, Signer, Wallet, account, address_of, close_account, data_size,
-    find_address, instruction, is_signer, is_writable, lamports_of, minimum_balance, owner_of, program_id, require,
-    transfer_lamports, u64,
+    Address, AnyAccount, Init, Mut, Payer, Seed, Signer, Wallet, account, address_of, close_account, create_account,
+    data_size, find_address, instruction, is_signer, is_writable, lamports_of, minimum_balance, owner_of, program_id, read,
+    require, resize, transfer_lamports, u64, write,
 )
 
 
@@ -71,6 +71,24 @@ def pot_in(player: Mut[Signer], pot: Mut[Wallet], amount: u64) -> None:
 @instruction
 def pot_out(player: Mut[Signer], pot: Mut[Wallet], amount: u64) -> None:
     transfer_lamports(pot, player, amount, seeds=("pot", player.key))
+
+
+@instruction
+def create_raw(payer: Payer, data: Mut[Signer], size: u64) -> None:
+    """At the address of a new keypair."""
+    create_account(payer, data, size)
+
+
+@instruction
+def create_raw_pda(payer: Payer, data: Mut[AnyAccount], size: u64, number: u64) -> None:
+    create_account(payer, data, size, seeds=("raw", number))
+    write(data, size - 8, number)
+    require(read(data, size - 8, u64) == number and owner_of(data) == program_id(), "not written")
+
+
+@instruction
+def grow(data: Mut[AnyAccount], size: u64) -> None:
+    resize(data, size)
 
 
 @instruction

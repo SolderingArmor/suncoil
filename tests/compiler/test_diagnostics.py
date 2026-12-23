@@ -15,7 +15,7 @@ from suncoil.compiler.rust import generate
 
 HEADER = ("from suncoil import *\n").replace("*", ", ".join([
     "Address", "AnyAccount", "At", "Exactly", "Init", "InitIfNeeded", "Max", "Mint", "Mut", "Payer", "Program", "Seed", "Signer",
-    "TokenAccount", "Transaction", "Wallet", "account", "address_of", "close_account", "create_mint", "emit", "event", "i64",
+    "TokenAccount", "Transaction", "Wallet", "account", "address_of", "close_account", "create_account", "create_mint", "emit", "event", "i64",
     "instruction", "invoke", "lamports_of", "mul_div", "raw", "read", "require", "rust", "sha256", "struct", "transfer_lamports",
     "transfer_tokens", "u8", "u64", "write"]))
 HEADER += "from copy import deepcopy\nfrom enum import Enum\nfrom math import isqrt\nfrom typing import Annotated\n"
@@ -83,8 +83,8 @@ BODY_CASES = [
     ("assert amount", "SC0305", "expected bool, found u64"),
     ("x = ...", "SC0304", "is not supported here"),
     ("x = require(amount > 0, 'x')", "SC0409", "is a statement, not a value"),
-    ("amount = 1", "SC0410", "cannot assign to parameter `amount`"),
-    ("amount += 1", "SC0410", "cannot assign to parameter `amount`"),
+    ("amount = 1\namount += 1", None, None),
+    ("counter = 1", "SC0410", "cannot assign to parameter `counter`"),
     ("LIMIT = 1", "SC0410", "cannot assign to `LIMIT`"),
     ("f = amount\nprint(f)", None, ""),  # the name of an instruction
     ("y = undefined", "SC0201", "`undefined` is not defined"),
@@ -129,7 +129,8 @@ BODY_CASES = [
     ("x = counter.items[::amount]", "SC0102", "the step of a slice must be a constant"),
     ("x = amount[0]", "SC0303", "has no items"),
     ("counter.items.sort(key=amount)", "SC0102", "calling `amount` is not supported"),
-    ("items = counter.items\nitems.append(1)", "SC0411", "is a copy"),
+    ("items = counter.items\nitems.append(1)", None, None),
+    ("items = counter.items\ncounter.items = [1]\nitems.append(1)", "SC0411", "`items` may not be at `counter.items` any more"),
     ("x = Address('nope')", "SC0306", "not a Solana address"),
     ("print(counter)", "SC0412", "cannot be used as a value"),
     ("print(f'{amount:.2f}')", "SC0102", "the format `.2f` does not work with integers"),
@@ -152,7 +153,7 @@ BODY_CASES = [
     ("counter.items += amount", "SC0305", "expected list[u64]"),
     ("counter.blob.append(1)", "SC0303", "bytes (at most 4) has no `append`"),
     ("counter.blob[0] = 1", "SC0411", "bytes cannot be changed in place"),
-    ("x = bytes(amount)", "SC0409", "bytes(...) takes a list of values"),
+    ("x = bytes(amount)", "SC0409", "bytes(...) takes a list of u8, not u64"),
     ("x = int.from_bytes(bytes(8), 'little')", "SC0102", "`int.from_bytes` has no fixed size"),
     ("x = u64.from_bytes(bytes(8), 'middle')", "SC0409", "the byte order"),
     ("x = i64.from_bytes(bytes(8), 'big')", "SC0409", "from_bytes gives unsigned numbers"),
@@ -432,13 +433,15 @@ ORDER_CASES: list[tuple[str, str | None, str]] = [
     ("p = Pair(1, 1)\nps: Annotated[list[Pair], Max(2)] = [p]\nps[0].a = 3", "SC0411", "`ps` is a copy"),
     ("ys = s.items()\nys.append(1)", "SC0411", "`ys` is a copy"),
     # two variables for one object: a change by one of them shows in the other
-    ("p = Pair(1, 1)\nq = p\nq.a = 5\nprint(p.a)", "SC0422", "`p` is a copy of `q`, which has changed"),
+    ("p = Pair(1, 1)\nq = p\nq.a = 5\nprint(p.a)", None, ""),  # both names see it
+    ("p = Pair(1, 1)\nq = p\nr = p\nr.a = 5", "SC0411", "`r` is a copy"),
+    ("p = Pair(1, 1)\nq = p\ns.pair = p\nq.a = 5", "SC0411", "`q` is a copy"),
     ("p = Pair(1, 1)\nq = p\nq.a = 5\nprint(p.b)", None, ""),  # another field
     ("p = Pair(1, 1)\nq = p\nq.a = 5\nprint(q.a)", None, ""),
     ("p = Pair(1, 1)\nq: Pair | None = p\nif q is not None:\n    q.a = 5\nprint(p.a)", "SC0422", "is a copy of `q`"),
     ("p = Pair(1, 1)\nq = p if s.n > 1 else None\nif q is not None:\n    q.a = 5\nprint(p.a)", "SC0422", "is a copy of `q`"),
-    ("p = Pair(1, 1)\nq = p\nfor i in range(2):\n    print(p.a)\n    q.a = 5", "SC0422", "is a copy of `q`"),
-    (XS + "ys = xs\nfor x in xs:\n    ys.append(x)", "SC0422", "`xs` is a copy of `ys`"),
+    ("p = Pair(1, 1)\nq = p\nfor i in range(2):\n    print(p.a)\n    q.a = 5", None, ""),
+    (XS + "ys = xs\nfor x in xs:\n    ys.append(x)", None, ""),  # too long, also in Python
     # copies whose original changes: Python would see the change through both
     ("p = s.pairs[0]\ns.pairs[0].a = 5\nprint(p.a)", "SC0422", "`p` is a copy of `s.pairs[0]`, which has changed"),
     ("p = s.pairs[0]\ns.pairs[0].a = 5\nprint(p.b)", None, ""),  # another field
@@ -511,6 +514,60 @@ def test_order_and_copies(body: str, code: str | None, fragment: str) -> None:
     assert fragment in d.message
 
 
+NEW_CASES = [
+    ("x = u64('12') + u64(f' {s.n} ')", None, ""),
+    ("x = max((s.n, s.n + 1), (s.n * 2, s.n))[0] + sorted((p.b, p.a) for p in s.pairs)[0][0]", None, ""),
+    ("x = min(p for p in s.pairs)", "SC0305", "`min` needs numbers, text or addresses, not Pair"),
+    ("x: Annotated[list[u64], Exactly(3)] = [n for n in range(4)]", "SC0305", "a comprehension cannot give"),
+    ("x: Annotated[list[u64], Exactly(3)] = [n for n in range(3) if n > 1]", "SC0305", "a comprehension cannot give"),
+    ("x: Annotated[list[u64], Exactly(3)] = [n for n in s.kept]", "SC0305", "a comprehension cannot give"),
+    ("x: Annotated[list[u64], Exactly(6)] = [n * m for n in range(3) for m in (1, 2)]", None, ""),
+    ("x = b''.join([b'a', bytes([1, 2])])", None, ""),
+    ("x = b''.join([b'a', s.n])", "SC0305", "expected bytes, found"),
+    ("x = b'-'.join([b'a', b'b'])", "SC0409", 'only `b"".join(parts)` works for bytes'),
+    ("x = bytes(s.kept)", "SC0409", "takes a list of u8, not list[u64]"),
+    ("p = s.pairs[0]\np.a += 1\nfor q in s.pairs:\n    q.a += p.a", "SC0422", "is a copy of"),
+    ("for p in s.pairs:\n    p.a, p.b = p.b, p.a", None, ""),
+    ("p = s.pairs[0]\nif s.n > 1:\n    p = s.pairs[1]\np.a = 5", "SC0411", "`p` may not be at `s.pairs[0]` any more"),
+    ("p = s.pairs[0]\nfor i in range(2):\n    p.a = 5\n    s.pairs.pop(0)", "SC0411", "`p` may not be at `s.pairs[0]` any more"),
+]
+
+
+@pytest.mark.parametrize("body, code, fragment", NEW_CASES, ids=[c[0].replace("\n", "; ") for c in NEW_CASES])
+def test_more_ordinary_python(body: str, code: str | None, fragment: str) -> None:
+    test_order_and_copies(body, code, fragment)
+
+
+CREATING = """
+@account
+class Thing:
+    n: u64
+@instruction
+def f(payer: Payer, thing: {}, size: u64) -> None:
+    create_account({})
+"""
+
+
+@pytest.mark.parametrize("kind, call, message, hint", [
+    ("Mut[AnyAccount]", "payer, thing, size, seeds=('a', size)", None, None),
+    ("Mut[Signer]", "payer, thing, 8", None, None),
+    ("AnyAccount", "payer, thing, size, seeds=('a', size)", "", None),
+    ("Mut[Thing]", "payer, thing, size", "create_account is for accounts without a class", "use `Init[Thing]`"),
+    ("Mut[AnyAccount]", "payer, thing", "create_account", None),
+    ("list[Mut[AnyAccount]]", "payer, thing[0], size", "must be an account parameter", "account = thing[0]"),
+])
+def test_create_account(kind: str, call: str, message: str | None, hint: str | None) -> None:
+    source = HEADER + CREATING.format(kind, call)
+    if "list" in kind:
+        source = source.replace(f"thing: {kind}, size: u64", f"size: u64, thing: {kind}")
+    if message is None:
+        compile_source(source)
+        return
+    d = one(errors(source))
+    assert message in d.message
+    assert hint is None or (d.hint is not None and hint in d.hint)
+
+
 def test_bump_of_a_new_account() -> None:
     for body in ("x = v.bump", "x = v.read()"):
         src = HEADER + pda("return ('v', self.n)", extra="    def read(self) -> u8:\n        return self.bump\n")
@@ -560,8 +617,8 @@ IDIOM_CASES = [
     ("a = b = amount", None, ""),
     ("a = 1 < max(amount, 2) < 5", None, ""),
     ("a = [x for x in counter.items if x > 1]", None, ""),
-    ("a = [x for _ in counter.items for x in counter.items]", "SC0307", "cannot infer the type of"),
-    ("a = counter.small < max(amount, 2) < 5", "SC0302", "cannot combine u8 and u64"),
+    ("a = [x for _ in counter.items for x in counter.items]", None, ""),
+    ("a = counter.small < max(amount, 2) < 5", None, ""),
     ("a = 1 < max(amount, 2) < amount < 5", "SC0302", "a comparison of more than three values"),
     ("a = 1 < amount < max(amount, 2) < 5", "SC0302", "a comparison of more than three values"),
     ("a, b = amount", "SC0305", "cannot unpack u64 into 2 names"),
@@ -575,9 +632,9 @@ IDIOM_CASES = [
     ("for i in ():\n    pass", "SC0305", "there is nothing in this list"),
     ("x = sum(counter.items, 5)", "SC0409", "sum(...) takes one list"),
     ("x = sum(counter.title)", "SC0305", "this needs integers, not str"),
-    ("x = min(k > 1 for k in counter.items)", "SC0305", "`min` needs integers, not bool"),
+    ("x = min(k > 1 for k in counter.items)", "SC0305", "`min` needs numbers, text or addresses, not bool"),
     ("x = min(counter.items, default=max(amount, 1))", "SC0409", "`default` must be a simple value"),
-    ("x = any(a > b for a in counter.items for b in counter.items)", "SC0102", "`any` works with one `for`"),
+    ("x = any(a > b for a in counter.items for b in counter.items)", None, ""),
     ("x = all(k for k in counter.items)", "SC0305", "expected bool, found u64"),
     ("x = counter.items.count(max(amount, 1))", None, ""),
     ("x = [k for k in range(amount)]", "SC0307", "cannot infer the type of"),
@@ -607,7 +664,8 @@ IDIOM_CASES = [
     ("if amount > 5:\n    fee = amount\nelse:\n    fee = True\nprint(fee)", "SC0201", "has a different type in each branch: u64 and bool"),
     ("with amount:\n    pass", "SC0102", "`with` works with the program's own functions"),
     # text
-    ("x = counter.title.isdigit()", "SC0102", "is not supported"),
+    ("x = counter.title.isdigit()", None, ""),
+    ("x = counter.title.isidentifier()", "SC0102", "is not supported"),
     ("x = counter.title.upper(1)", "SC0409", "takes no arguments"),
     ("x = counter.title.strip(chars='a')", "SC0409", "takes its arguments without a name"),
     ("x = counter.title.count(5)", "SC0305", "expected"),
@@ -710,18 +768,21 @@ CHANGING_CASES = [
     ("x = both(counter.items, counter.items)", "SC0418", "`both` changes `items`, which is also in `others`"),
     ("a = counter.items\nx = both(counter.items, a)", "SC0418", "`both` changes `items`, which is also in `others`"),
     ("with_account(counter, counter.items)", "SC0418", "which is also in the account `counter`"),
-    ("a = counter.items\nadd(a, 1)", "SC0411", "`a` is a copy"),
+    ("a = counter.items\nadd(a, 1)", None, ""),
+    ("a = counter.items\nx = a.pop() + 1", "SC0411", "cannot be changed inside a larger expression"),
     ("def g(n: Annotated[list[u64], Max(4)] | None) -> None:\n    if n is not None:\n        n.append(1)\ng(counter.items)",
      "SC0305", "`g` changes `n`, so it needs exactly"),
     ("a = counter.items\nadd(counter.items, 1)\nx = a[0]", "SC0422", "`a` is a copy of `counter.items`, which has changed"),
     ("a: Annotated[list[u64], Max(4)] = [amount, 1]\nb = Point(1)\ncounter.items = a[:]\nb.move()", None, ""),
-    ("points: Annotated[list[Point], Max(4)] = [Point(1), Point(2)]\nfor p in points:\n    p.move()", "SC0411", "`p` is a copy"),
+    ("points: Annotated[list[Point], Max(4)] = [Point(1), Point(2)]\nfor p in points:\n    p.move()", None, ""),
+    ("points: Annotated[list[Point], Max(4)] = [Point(1), Point(2)]\np = points[0]\npoints.pop(0)\np.move()", "SC0411", "`p` may not be at `points[0]` any more"),
+    ("points: Annotated[list[Point], Max(4)] = [Point(1), Point(2)]\nfor p in reversed(points):\n    p.move()", "SC0411", "`p` is a copy"),
     ("def f(items: Annotated[list[u64], Max(4)]) -> None:\n    counter.items = items\n    items.append(1)\nf([1])", "SC0411", ""),
     ("points: Annotated[list[Point], Max(4)] = [Point(1), Point(2)]\ndef f(p: Point, q: Point) -> None:\n    p.x = q.x\nf(points[0], points.pop(0))",
      "SC0420", "another argument of `f` changes `points`"),
     ("def f(*n: u64) -> None:\n    n.append(1)\nf(1)", "SC0411", "`n` cannot be changed"),
     ("def f(n: Annotated[list[u64], Max(4)]) -> None:\n    n = [1]\nf([1])", "SC0410", "cannot assign to parameter"),
-    ("def f(n: Annotated[bytes, Max(4)]) -> None:\n    n += b'a'\nf(b'a')", "SC0410", "cannot assign to parameter"),
+    ("def f(n: Annotated[bytes, Max(4)]) -> None:\n    n += b'a'\nf(b'a')", None, ""),
 ]
 
 
@@ -1012,7 +1073,7 @@ def test_self_as_an_account(method: str, parameter: str, body: str, message: str
 
 
 def test_hint_of_a_comparison_with_a_call() -> None:
-    d = one(body_errors("a = counter.small < max(amount, 2) < 5"))
+    d = one(body_errors("a = counter.small + max(amount, 2)"))
     assert d.hint == "convert explicitly, e.g. u64(counter.small)"
 
 

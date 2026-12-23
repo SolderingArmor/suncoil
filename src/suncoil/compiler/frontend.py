@@ -385,7 +385,7 @@ class Frontend:
     def is_type(self, node: ast.expr) -> bool:
         """True for an expression that names a type of values."""
         if isinstance(node, ast.Subscript):
-            return self.resolve(node.value) in ("Annotated", "Mut", "Init", "InitIfNeeded")
+            return self.is_tuple(node) or self.resolve(node.value) in ("Annotated", "Mut", "Init", "InitIfNeeded")
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
             return self.is_type(node.left)
         if not isinstance(node, ast.Name):
@@ -1267,7 +1267,8 @@ class Frontend:
     def function_return_type(self, fn: ast.FunctionDef) -> ValueType | None:
         """Functions can also return ``tuple[A, B]``."""
         node = fn.returns
-        return self.value_type(node) if node is not None and self.is_tuple(node) else self.return_type(fn)
+        is_empty = node is None or (isinstance(node, ast.Constant) and node.value is None)
+        return self.return_type(fn) if node is None or is_empty else self.value_type(node)
 
     @staticmethod
     def is_tuple(node: ast.expr) -> bool:

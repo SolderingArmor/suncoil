@@ -45,6 +45,7 @@ ACTIONS: dict[str, Action] = {
     "set_freeze_authority": Action(("mint", "authority", "new_authority"), ("seeds",)),
     "invoke": Action(("program", "accounts", "data"), ("authority", "seeds")),
     "write": Action(("account", "offset", "value")),
+    "create_account": Action(("payer", "account", "size"), ("seeds",)),
     "resize": Action(("account", "size")),
 }
 

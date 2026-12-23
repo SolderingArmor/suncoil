@@ -38,6 +38,7 @@ pub mod types {
 
     rt::structure!(
         /// `tuple[str (at most 3 bytes), Address]`, which a function returns.
+        #[derive(PartialOrd)]
         Tuple_1 {
             item_0: rt::Text<3>,
             item_1: Address,

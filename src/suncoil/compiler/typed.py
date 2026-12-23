@@ -55,6 +55,8 @@ def has_order(value_type: ValueType) -> bool:
     ordered like in Python, by the first byte that differs."""
     if isinstance(value_type, (ListType, ArrayType)):
         return value_type.item == U8
+    if isinstance(value_type, TupleType):
+        return all(has_order(item) for _, item in value_type.fields)
     return isinstance(value_type, (IntType, AddressType, TextType))
 
 

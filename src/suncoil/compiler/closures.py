@@ -443,7 +443,7 @@ class Closures:
         while body:
             stmt = body.pop(0)
             if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Yield):
-                if not any(isinstance(n, (ast.Yield, ast.YieldFrom, ast.Return)) for n in _own_parts([*before, *body])):
+                if not any(isinstance(n, (ast.Yield, ast.YieldFrom, ast.Return)) for n in own_parts([*before, *body])):
                     return before, stmt.value.value, body
                 break
             if isinstance(stmt, ast.Try) and not stmt.handlers and not stmt.orelse and not body:
@@ -457,7 +457,7 @@ class Closures:
         return None
 
 
-def _own_parts(stmts: Sequence[ast.stmt]) -> Iterator[ast.AST]:
+def own_parts(stmts: Sequence[ast.stmt]) -> Iterator[ast.AST]:
     """All parts of ``stmts`` that are not in a function inside of them."""
     for part in stmts:
         if not isinstance(part, ast.FunctionDef):

@@ -444,10 +444,11 @@ fn ix_report_flight(program_id: &Address, accounts: &mut [AccountView], data: &[
     rt::check_writable(&a_policy).at("account `policy`")?;
     let d_policy = rt::load::<types::FlightPolicy>(&a_policy, program_id, &types::FlightPolicy::DISCRIMINATOR).at("account `policy`")?;
     d_policy.with_seeds(|seeds| rt::check_pda(&a_policy, program_id, seeds, d_policy.bump)).at("account `policy`")?;
-    // owner: Mut[Wallet]
+    // owner: Mut[AnyAccount]
     rt::check_writable(&a_owner).at("account `owner`")?;
-    rt::check_system_owned(&a_owner).at("account `owner`")?;
     rt::check_distinct(&a_pool, &a_policy).at("accounts `pool` and `policy`")?;
+    rt::check_distinct(&a_pool, &a_owner).at("accounts `pool` and `owner`")?;
+    rt::check_distinct(&a_policy, &a_owner).at("accounts `policy` and `owner`")?;
     let returned: bool = 'body: {
         // require(pool.reporter == reporter.key and policy.pool == address_of(pool), "not the reporter")
         rt::require((d_pool.reporter == *a_reporter.address()) && (d_policy.pool == *a_pool.address()), 6007, "insurance.py:184: not the reporter")?;
@@ -493,10 +494,11 @@ fn ix_report_rain(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     rt::check_writable(&a_policy).at("account `policy`")?;
     let d_policy = rt::load::<types::RainPolicy>(&a_policy, program_id, &types::RainPolicy::DISCRIMINATOR).at("account `policy`")?;
     d_policy.with_seeds(|seeds| rt::check_pda(&a_policy, program_id, seeds, d_policy.bump)).at("account `policy`")?;
-    // owner: Mut[Wallet]
+    // owner: Mut[AnyAccount]
     rt::check_writable(&a_owner).at("account `owner`")?;
-    rt::check_system_owned(&a_owner).at("account `owner`")?;
     rt::check_distinct(&a_pool, &a_policy).at("accounts `pool` and `policy`")?;
+    rt::check_distinct(&a_pool, &a_owner).at("accounts `pool` and `owner`")?;
+    rt::check_distinct(&a_policy, &a_owner).at("accounts `policy` and `owner`")?;
     let returned: bool = 'body: {
         // require(pool.reporter == reporter.key and policy.pool == address_of(pool), "not the reporter")
         rt::require((d_pool.reporter == *a_reporter.address()) && (d_policy.pool == *a_pool.address()), 6007, "insurance.py:197: not the reporter")?;
@@ -610,7 +612,7 @@ fn f_pay_premium(program_id: &Address, mut a_owner: AccountView, mut a_pool: Acc
     Ok(())
 }
 
-// ---- def finish(pool: Mut[Pool], owner: Mut[Wallet], payout: u64, is_bad: bool) -> None: ----
+// ---- def finish(pool: Mut[Pool], owner: Mut[AnyAccount], payout: u64, is_bad: bool) -> None: ----
 
 fn f_finish(program_id: &Address, mut a_pool: AccountView, d_pool: &mut types::Pool, mut a_owner: AccountView, arg_payout: u64, arg_is_bad: bool) -> ProgramResult {
     // pool.promised -= payout

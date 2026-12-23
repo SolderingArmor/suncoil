@@ -120,7 +120,7 @@ function pay_premium
 
 function finish
   account pool: Pool [writable]
-  account owner: wallet [writable]
+  account owner: any [writable]
   arg payout: u64
   arg is_bad: bool
   pool.promised = (pool.promised - arg.payout):u64
@@ -222,7 +222,7 @@ instruction report_flight  # 617ce1e468b6589a
   account reporter: signer [signer]
   account pool: Pool [writable]
   account policy: FlightPolicy [writable]
-  account owner: wallet [writable]
+  account owner: any [writable]
   arg minutes_late: u16
   returns bool
   require ((pool.reporter == reporter.key) and (policy.pool == pool.key)) else error 6007
@@ -237,7 +237,7 @@ instruction report_rain  # 041c463a8c596354
   account reporter: signer [signer]
   account pool: Pool [writable]
   account policy: RainPolicy [writable]
-  account owner: wallet [writable]
+  account owner: any [writable]
   arg millimeters: u16
   returns bool
   require ((pool.reporter == reporter.key) and (policy.pool == pool.key)) else error 6007

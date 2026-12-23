@@ -496,6 +496,12 @@ class BodyWriter:
                 offset = self.simple(s.offset, "offset")
                 self.emit(f"rt::write(&mut a_{s.account.name}, {offset}, "
                           f"{self.encoded(s.data)}.as_slice()){at(s.span)};")
+            case ir.CreateRawAccount():
+                created = s.account.account if isinstance(s.account, ir.PdaAuthority) else s.account
+                assert isinstance(created, ir.AccountParam)
+                room = self.simple(s.size, "size")
+                self.signed(s.account, s.span, lambda signers:
+                            f"rt::create_raw(&a_{s.payer.name}, &a_{created.name}, {room}, program_id, {signers})")
             case ir.ResizeData():
                 self.emit(f"rt::resize(&mut a_{s.account.name}, {self.bare(s.size)}){at(s.span)};")
             case _:

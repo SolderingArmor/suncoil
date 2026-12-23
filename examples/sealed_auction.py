@@ -6,7 +6,7 @@ is worth to you."""
 from typing import Annotated
 
 from suncoil import (
-    Address, AnyAccount, Exactly, Init, Mint, Mut, Payer, Seed, Signer, TokenAccount, Wallet, account, address_of,
+    Address, AnyAccount, Exactly, Init, Mint, Mut, Payer, Seed, Signer, TokenAccount, account, address_of,
     close_account, close_token_account, create_token_account, i64, instruction, now, require, sha256, transfer_lamports,
     transfer_tokens, u64,
 )
@@ -97,7 +97,7 @@ def show_bid(auction: Mut[Auction], bid: Mut[Bid], amount: u64, salt: Hash) -> N
 
 @instruction
 def settle(
-    bidder: Mut[Wallet], auction: Mut[Auction], bid: Mut[Bid], safe: Mut[TokenAccount], target: Mut[TokenAccount],
+    bidder: Mut[AnyAccount], auction: Mut[Auction], bid: Mut[Bid], safe: Mut[TokenAccount], target: Mut[TokenAccount],
 ) -> None:
     """The winner gets the tokens, and what they paid too much."""
     require(bid.auction == address_of(auction) and safe.key == auction.safe, "accounts of another auction")
@@ -112,7 +112,7 @@ def settle(
 
 
 @instruction
-def refund(bidder: Mut[Wallet], auction: Mut[Auction], bid: Mut[Bid]) -> None:
+def refund(bidder: Mut[AnyAccount], auction: Mut[Auction], bid: Mut[Bid]) -> None:
     """The deposit goes back to everybody who did not win."""
     require(bid.auction == address_of(auction) and bidder.key == bid.bidder, "not this bidder")
     require(now() >= auction.shown_until, "bids can still be shown")

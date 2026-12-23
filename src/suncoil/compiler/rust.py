@@ -38,7 +38,8 @@ from .rustbody import (
     load, pda_check, program_view, store, view,
 )
 from .rustnames import byte_array, byte_string, comment, crate_name, ident, rust_type, string
-from .types import AddressType, StructType
+from .typed import has_order
+from .types import AddressType, StructType, TupleType
 
 RUNTIME_DIR = Path(__file__).resolve().parent.parent / "runtime"
 RUNTIME_CRATE = "suncoil-rt"
@@ -218,6 +219,8 @@ class _Generator:
         self.emit()
         self.emit("rt::structure!(", 1)
         self.emit(f"/// {doc}", 2)
+        if isinstance(struct, TupleType) and has_order(struct):
+            self.emit("#[derive(PartialOrd)]", 2)
         self.emit(f"{ident(struct.name)} {{", 2)
         for name, t in struct.fields:
             self.emit(f"{ident(name)}: {rust_type(t)},", 3)

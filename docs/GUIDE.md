@@ -124,6 +124,11 @@ use `address_of(vault)`.
 The same account cannot be passed for two parameters if one of them could
 change what the other one sees; the transaction then fails with error 2040.
 
+**Paying somebody who does not sign.** Take `Mut[AnyAccount]` and check its
+`key`. `Wallet` also checks that the System Program owns the account. That
+sounds safer, but people can give their wallet to another program, so the
+loser of a game could block the payment of the winner in this way.
+
 **Seeds.** An account class with `seeds()` lives at an address computed from
 its own fields (a program-derived address, PDA). Clients can find it without
 being told, and nobody can pass a wrong one. Seed fields are set when the
@@ -214,8 +219,9 @@ def bid(bidder: Signer, auction: Mut[Auction], amount: u64) -> None:
     auction.winner = bidder.key
 ```
 
-- Integers of different types do not mix: write `u64(small)`. Constants fit in
-  where they are used.
+- Integers of different types do not mix in calculations: write `u64(small)`.
+  They can be compared, and constants fit in where they are used.
+- `u64("12")` reads a number from text, and fails if there is none.
 - `//` and `%` work as in Python, also for negative numbers. There are no
   floating-point numbers: count in the smallest unit.
 - `wrapping_add`, `wrapping_sub` and `wrapping_mul` ignore overflow.
@@ -241,8 +247,7 @@ def bid(bidder: Signer, auction: Mut[Auction], amount: u64) -> None:
 - Storing a list or struct copies it, as the account keeps its own data. If
   Python would see a difference, `suncoil check` reports it. For example,
   after `best = book.bids[0]` and `book.bids[0].size -= 5`, Python also changes
-  `best.size`; here it is an error to read it. The same is true for two
-  variables, after `second = first`.
+  `best.size`; here it is an error to read it.
 - If you want two separate values, say so: with `from copy import deepcopy`,
   `book.last = deepcopy(book.bids[0])`.
 - Shorter text and lists fit where longer ones do; for a list in a variable,
@@ -252,8 +257,9 @@ def bid(bidder: Signer, auction: Mut[Auction], amount: u64) -> None:
   hash or a signed message: `known: u64 = maybe`.
 - Addresses, text and bytes can be compared with `<`, for example to pass the
   two tokens of a pool in one fixed order.
-- `for bid in auction.bids` gives copies. To change an item, use its index:
-  `for i, bid in enumerate(auction.bids)`, then `auction.bids[i].amount = 5`.
+- A name for an item changes the item, as in Python: `best = book.bids[0]`,
+  then `best.size -= 5`, or `for bid in book.bids: bid.size = 0`. This must be
+  a statement of its own, and come before the list loses or moves items.
 
 A name for a type, and a list that never changes:
 
@@ -357,7 +363,8 @@ def checkout(cart: Mut[Cart], size: u8) -> u64:
 - `a, b = b, a`, `a = b = 0`, `divmod`, and functions that return a tuple.
 - `sum`, `min`, `max`, `any`, `all` and `sorted`, also with
   `x for x in items if ...`; `len`, `abs`, `pow`, `str`, `bool`.
-- List comprehensions: `large = [p * 2 for p in book.prices if p > 100]`, and
+- Parameters that are numbers, text or the like can get a new value.
+- List comprehensions, also with several `for`: `large = [p * 2 for p in book.prices if p > 100]`, and
   `book.orders = [order for order in book.orders if order.size > 0]` to remove
   items; the same with a dict: `{k: v for k, v in votes.items() if v > 0}`. A new list has room for as many items as its source; for more, or with
   another source than a list, give the variable a type.
@@ -374,7 +381,7 @@ def checkout(cart: Mut[Cart], size: u8) -> u64:
 - `items[::2]`, `items[1:3] = [5]`, `if (price := best(book)) > 10:`, tuples in
   variables, and `with` for functions with `@contextmanager`.
 - Text: `len(text)`, `text[0]`, `text[::-1]`, loops, `upper`, `lower`, `strip`,
-  `split`, `join`, `replace`, `find`, `f"{amount:>10,}"` and more.
+  `split`, `join`, `replace`, `find`, `isdigit`, `f"{amount:>10,}"` and more.
 - Types in quotes, as in `def is_above(self, other: "Role") -> bool` inside
   `class Role`; `best = price if price > 0 else None`.
 - `if items:` for lists, dicts, sets, text and bytes; `status.value` and
@@ -575,6 +582,9 @@ def price(feed: AnyAccount) -> u64:
 - Always fix the address of a program you call, with `At(...)` or `require`.
 - `read`, `write` and `resize` work on the data of any account, also of ones
   too large to load. Check `owner_of(account)` before you trust it.
+- `create_account(payer, posts, 0, seeds=("posts", topic))` makes such an
+  account, which can grow up to 10 MB, by 10 KB in each instruction. The
+  [forum](../examples/forum.py) keeps thousands of posts in one.
 
 **Rust.** Anything Suncoil cannot say can be a Rust function in a file next to
 the program:
@@ -740,6 +750,10 @@ Ready-made classes in `suncoil.client`:
 | `transfer`, `create_account`, `memo`, `compute_unit_limit`, `compute_unit_price` | ready-made instructions |
 | `token_address`, `MintInfo`, `TokenAccountInfo` | tokens |
 | `sol`, `to_sol` | SOL to lamports and back |
+| `keccak256` | the same hash as in programs; for SHA-256, Python has `hashlib` |
+
+`bank.Vault.get(owner=alice)` reads an account, and
+`forum.read_struct(posts, "Post", offset)` a `@struct` out of any account.
 
 Known addresses, such as `TOKEN_PROGRAM`, are in `suncoil.addresses`.
 

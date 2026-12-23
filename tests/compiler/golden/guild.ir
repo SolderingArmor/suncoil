@@ -123,7 +123,7 @@ instruction vote  # e36e9b17887eac19
 
 instruction pay  # 7712d841c0757adc
   account guild: Guild [writable]
-  account receiver: wallet [writable]
+  account receiver: any [writable]
   arg number: u32
   require Contains(item=arg.number, items=guild.payments) else error 6007
   let payment: Payment = Pop(items=guild.payments, index=arg.number)

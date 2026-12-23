@@ -27,6 +27,7 @@ pub mod types {
 
     rt::structure!(
         /// `tuple[Address, u16]`, which a function returns.
+        #[derive(PartialOrd)]
         Tuple_1 {
             item_0: Address,
             item_1: u16,
@@ -35,6 +36,7 @@ pub mod types {
 
     rt::structure!(
         /// `tuple[Address, u64]`, which a function returns.
+        #[derive(PartialOrd)]
         Tuple_2 {
             item_0: Address,
             item_1: u64,
@@ -173,7 +175,7 @@ fn ix_change_shares(program_id: &Address, accounts: &mut [AccountView], data: &[
     Ok(())
 }
 
-// ---- def take(split: Mut[Split], member: Mut[Wallet]) -> u64: ----
+// ---- def take(split: Mut[Split], member: Mut[AnyAccount]) -> u64: ----
 
 #[inline(never)]
 fn ix_take(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
@@ -187,9 +189,9 @@ fn ix_take(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_writable(&a_split).at("account `split`")?;
     let d_split = rt::load::<types::Split>(&a_split, program_id, &types::Split::DISCRIMINATOR).at("account `split`")?;
     d_split.with_seeds(|seeds| rt::check_pda(&a_split, program_id, seeds, d_split.bump)).at("account `split`")?;
-    // member: Mut[Wallet]
+    // member: Mut[AnyAccount]
     rt::check_writable(&a_member).at("account `member`")?;
-    rt::check_system_owned(&a_member).at("account `member`")?;
+    rt::check_distinct(&a_split, &a_member).at("accounts `split` and `member`")?;
     let returned: u64 = 'body: {
         // split.share_income(new_income(split))
         { let value_0 = f_new_income(program_id, a_split, &mut *d_split)?; m_Split_share_income(program_id, &mut *d_split, value_0)? };
@@ -211,7 +213,7 @@ fn ix_take(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     Ok(())
 }
 
-// ---- def take_all(split: Mut[Split], members: list[Mut[Wallet]]) -> u64: ----
+// ---- def take_all(split: Mut[Split], members: list[Mut[AnyAccount]]) -> u64: ----
 
 #[inline(never)]
 fn ix_take_all(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
@@ -244,7 +246,6 @@ fn ix_take_all(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
         for index in 0..rest.len() {
             let mut a_member = rest[index];
             rt::check_writable(&a_member).at("revenue_split.py:78")?;
-            rt::check_system_owned(&a_member).at("revenue_split.py:78")?;
             rt::check_distinct(&a_member, &a_split).at("revenue_split.py:78")?;
             // if (amount := split.owed.pop(member.key, 0)) > 0:
             let mut l_amount: u64 = <u64 as rt::Value>::ZERO;

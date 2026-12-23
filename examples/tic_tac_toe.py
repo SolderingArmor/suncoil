@@ -5,7 +5,7 @@ from enum import Enum
 from typing import Annotated
 
 from suncoil import (
-    Address, Exactly, Init, Mut, Payer, Seed, Signer, Wallet, account, close_account, i64, instruction, now,
+    Address, AnyAccount, Exactly, Init, Mut, Payer, Seed, Signer, account, close_account, i64, instruction, now,
     require, transfer_lamports, u8, u64,
 )
 
@@ -100,7 +100,7 @@ def call_time(game: Mut[Game]) -> None:
 
 
 @instruction
-def pay_out(game: Mut[Game], host: Mut[Wallet], guest: Mut[Wallet]) -> None:
+def pay_out(game: Mut[Game], host: Mut[AnyAccount], guest: Mut[AnyAccount]) -> None:
     """Anybody can send this after the end. The rent goes back to the host."""
     require(host.key == game.host and guest.key == game.guest, "wrong players")
     if game.result is Result.X_WON:

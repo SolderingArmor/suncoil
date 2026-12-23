@@ -55,7 +55,7 @@ instruction change_shares  # d5777fb246c98347
 
 instruction take  # 95e23468068ee627
   account split: Split [writable]
-  account member: wallet [writable]
+  account member: any [writable]
   returns u64
   split.share_income(new_income(split):u64)
   let amount: u64 = (let 1_key: Address = member.key; let 2_default: u64 = 0u64; (Pop(items=split.owed, index=1_key) if Contains(item=1_key, items=split.owed) else 2_default))
@@ -65,7 +65,7 @@ instruction take  # 95e23468068ee627
 
 instruction take_all  # 50d0b2dc09f98cc7
   account split: Split [writable]
-  rest members: wallet [writable]
+  rest members [writable]
   returns u64
   split.share_income(new_income(split):u64)
   let before: u64 = (let 1_sum: u64 = 0u64; for 3_key, 2_item: Address in split.owed:; 1_sum = (1_sum + 2_item):u64; 1_sum)

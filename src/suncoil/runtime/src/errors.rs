@@ -44,6 +44,8 @@ pub mod code {
     pub const DICT_IS_FULL: u32 = 5914;
     pub const DICT_IS_EMPTY: u32 = 5915;
     pub const DICT_CHANGED_IN_LOOP: u32 = 5916;
+    pub const NOT_A_NUMBER: u32 = 5917;
+    pub const NOT_ASCII: u32 = 5918;
 }
 
 #[inline(always)]
@@ -136,6 +138,8 @@ fn describe(error: &ProgramError) -> &'static str {
             code::DICT_IS_FULL => "the dict or set is full",
             code::DICT_IS_EMPTY => "the dict or set is empty",
             code::DICT_CHANGED_IN_LOOP => "the dict or set got or lost a key inside a loop over it",
+            code::NOT_A_NUMBER => "this text is not a whole number",
+            code::NOT_ASCII => "tests like `isdigit()` only support ASCII characters",
             code::LIST_IS_EMPTY => "the list is empty",
             code::OUTSIDE_ACCOUNT_DATA => "outside the account's data, or not a valid value",
             code::NO_RETURNED_VALUE => "the program did not return a value of this type",

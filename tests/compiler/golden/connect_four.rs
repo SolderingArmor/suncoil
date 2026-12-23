@@ -34,6 +34,7 @@ pub mod types {
 
     rt::structure!(
         /// `tuple[str (at most 42 bytes), str (at most 42 bytes), str (at most 42 bytes), str (at most 42 bytes)]`, which a function returns.
+        #[derive(PartialOrd)]
         Tuple_1 {
             item_0: rt::Text<42>,
             item_1: rt::Text<42>,
@@ -170,7 +171,7 @@ fn ix_join(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     Ok(())
 }
 
-// ---- def move(player: Signer, game: Mut[Game], host: Mut[Wallet], guest: Mut[Wallet], column: u8) -> bool: ----
+// ---- def move(player: Signer, game: Mut[Game], host: Mut[AnyAccount], guest: Mut[AnyAccount], column: u8) -> bool: ----
 
 #[inline(never)]
 fn ix_move(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
@@ -187,12 +188,12 @@ fn ix_move(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_writable(&a_game).at("account `game`")?;
     let d_game = rt::load::<types::Game>(&a_game, program_id, &types::Game::DISCRIMINATOR).at("account `game`")?;
     d_game.with_seeds(|seeds| rt::check_pda(&a_game, program_id, seeds, d_game.bump)).at("account `game`")?;
-    // host: Mut[Wallet]
+    // host: Mut[AnyAccount]
     rt::check_writable(&a_host).at("account `host`")?;
-    rt::check_system_owned(&a_host).at("account `host`")?;
-    // guest: Mut[Wallet]
+    // guest: Mut[AnyAccount]
     rt::check_writable(&a_guest).at("account `guest`")?;
-    rt::check_system_owned(&a_guest).at("account `guest`")?;
+    rt::check_distinct(&a_game, &a_host).at("accounts `game` and `host`")?;
+    rt::check_distinct(&a_game, &a_guest).at("accounts `game` and `guest`")?;
     let returned: bool = 'body: {
         // require(game.player() == player.key, "not your turn")
         rt::require(m_Game_player(program_id, &mut *d_game)? == *a_player.address(), 6006, "connect_four.py:104: not your turn")?;
@@ -252,7 +253,7 @@ fn ix_move(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     Ok(())
 }
 
-// ---- def claim(game: Mut[Game], host: Mut[Wallet], guest: Mut[Wallet]) -> None: ----
+// ---- def claim(game: Mut[Game], host: Mut[AnyAccount], guest: Mut[AnyAccount]) -> None: ----
 
 #[inline(never)]
 fn ix_claim(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
@@ -266,12 +267,12 @@ fn ix_claim(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::check_writable(&a_game).at("account `game`")?;
     let d_game = rt::load::<types::Game>(&a_game, program_id, &types::Game::DISCRIMINATOR).at("account `game`")?;
     d_game.with_seeds(|seeds| rt::check_pda(&a_game, program_id, seeds, d_game.bump)).at("account `game`")?;
-    // host: Mut[Wallet]
+    // host: Mut[AnyAccount]
     rt::check_writable(&a_host).at("account `host`")?;
-    rt::check_system_owned(&a_host).at("account `host`")?;
-    // guest: Mut[Wallet]
+    // guest: Mut[AnyAccount]
     rt::check_writable(&a_guest).at("account `guest`")?;
-    rt::check_system_owned(&a_guest).at("account `guest`")?;
+    rt::check_distinct(&a_game, &a_host).at("accounts `game` and `host`")?;
+    rt::check_distinct(&a_game, &a_guest).at("accounts `game` and `guest`")?;
     'body: {
         // require(host.key == game.host and guest.key == game.guest, "wrong players")
         rt::require((*a_host.address() == d_game.host) && (Some(*a_guest.address()) == d_game.guest), 6007, "connect_four.py:127: wrong players")?;
@@ -379,7 +380,7 @@ fn f_lines_through(program_id: &Address, arg_board: rt::Text<42>, arg_cell: u64)
     return Ok(types::Tuple_1 { item_0: { let start = Some(rt::bound(l_column)); let stop = None; rt::slice_text::<42>(arg_board.as_str(), start, stop, 7).at("connect_four.py:68")? }, item_1: { let start = Some(rt::bound(l_row.py_mul(7u64).at("connect_four.py:69")?)); let stop = Some(rt::bound(l_row.py_add(1u64).at("connect_four.py:69")?.py_mul(7u64).at("connect_four.py:69")?)); rt::slice_text::<42>(arg_board.as_str(), start, stop, 1).at("connect_four.py:69")? }, item_2: { let value_0 = arg_cell.py_sub(l_down_left.py_mul(8u64).at("connect_four.py:70")?).at("connect_four.py:70")?; let value_2 = 6u64.py_sub(l_row).at("connect_four.py:70")?.min(7u64.py_sub(l_column).at("connect_four.py:70")?).py_add(l_down_left).at("connect_four.py:70")?; n1_diagonal(program_id, value_0, 8u64, value_2, arg_board)? }, item_3: { let value_0 = arg_cell.py_sub(l_down_right.py_mul(6u64).at("connect_four.py:71")?).at("connect_four.py:71")?; let value_2 = 6u64.py_sub(l_row).at("connect_four.py:71")?.min(l_column.py_add(1u64).at("connect_four.py:71")?).py_add(l_down_right).at("connect_four.py:71")?; n1_diagonal(program_id, value_0, 6u64, value_2, arg_board)? } });
 }
 
-// ---- def pay_winner(game: Mut[Game], winner: Address, host: Mut[Wallet], guest: Mut[Wallet]) -> None: ----
+// ---- def pay_winner(game: Mut[Game], winner: Address, host: Mut[AnyAccount], guest: Mut[AnyAccount]) -> None: ----
 
 fn f_pay_winner(program_id: &Address, mut a_game: AccountView, d_game: &mut types::Game, arg_winner: Address, mut a_host: AccountView, mut a_guest: AccountView) -> ProgramResult {
     // if winner == host.key:
