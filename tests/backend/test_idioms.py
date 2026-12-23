@@ -206,6 +206,13 @@ def add_all(items: Annotated[list[u16], Max(5)], n: u8) -> None:
         items.append(u16(n))
     items[0] = items[0] // 2
 
+def take(box: Box) -> i64:
+    return i64(box.items.pop()) if box.items else -1
+
+def take_first(state: Mut[State]) -> i64:
+    box = state.box
+    return take(box) * 2 + take(box)
+
 def raise_pair(pair: Pair, by: i64 = 1) -> None:
     pair.b += by
 
@@ -831,6 +838,40 @@ ALL_CASES = {
     "four names": "a = Pair(1, 2)\nb = a\nc = b\nd = c\nfor i in range(3):\n    d.b += i64(i)\n"
                   "return a.b * 1000 + b.b * 100 + c.b * 10",
     "max of bytes": "return i64(max(b'ab', b'cd') == b'cd') + i64(max((x, z), (x // 2, z // 2))[1] == z) * 2",
+    "list of names": "p, q = state.pairs[0].a, state.pairs[1].a\nn = [p, q, 5]\nreturn i64(n[x % 3])",
+    "list of one": "n = [x]\nn[0] += 1\nreturn i64(n[0] % 1000)",
+    "list with none": "n = [state.maybe, 5]\nreturn i64(len(n)) if n[z % 2] is None else 7",
+    "list with none 2": "n = [None, x]\nreturn 1 if n[z % 2] is None else 2",
+    "list of texts": "n = ['a', 'bcd', state.text]\nreturn i64(len(n[z % 3]) + len(''.join(n)))",
+    "list of pairs": "n = [Pair(1), Pair(z)]\nn[1].a //= 2\nreturn i64(sum(p.a for p in n))",
+    "list of booleans": "n = [z > 3, x > 9, y > 0]\nreturn i64(sum(n)) * 10 + i64(any(n))",
+    "list by calls": "n = [ends((x % 9, 1)), 3]\nreturn i64(max(n))",
+    "list for loop": "t: i64 = 0\nfor n in [z, 7]:\n    t += i64(n)\nreturn t",
+    "list negative": "n = [y, -1]\nreturn min(n)",
+    "list compared": "n = [z, 3]\nreturn i64(n == [z, 3]) + i64([z, 4] < n)",
+    "list in list": "n = [z, 3]\nreturn i64(3 in n) + i64(z in [n[1], 4])",
+    "zip of texts": "n: i64 = 0\nfor name, p in zip(('ab', 'c'), state.pairs):\n    n = n * 100 + i64(len(name)) * i64(p.a % 10)\nreturn n",
+    "zip numbers": "n: i64 = 0\nfor a, b in zip((x, 2, 3), (z, 5)):\n    n += i64(a % 100) * i64(b)\nreturn n",
+    "tuples of types 2": "return i64((u64(z), state.text) == (z, '4')) + i64((state.numbers[0], z) >= (state.count, x)) * 2",
+    "named pops": "b = state.box\nreturn i64(b.items.pop()) * 10 + i64(b.items.pop())",
+    "named pops 2": "b = state.box\nn = i64(b.items.pop()) - i64(b.items.pop())\nreturn n * 100 + i64(len(state.box.items))",
+    "named push pop": "b = state.box\nb.items.append(b.items.pop() + b.items.pop())\nreturn i64(state.box.items[-1])",
+    "named index pop": "b = state.box\nb.items.append(4)\nb.items[b.items.pop() % 2] = b.items.pop()\nreturn i64(state.box.items[0])",
+    "named add": "b = state.box\nn: i64 = 5\nn += take(b) * take(b)\nreturn n + i64(sum(state.box.items))",
+    "named if": "b = state.box\nif b.items.pop() > 1:\n    state.box.items.append(9)\nreturn i64(sum(state.box.items))",
+    "named elif": "b = state.box\nif z > 200:\n    return 1\nelif take(b) == 2:\n    return i64(sum(state.box.items))\nreturn 0",
+    "named return": "b = state.box\nif x > 5:\n    return take(b) * 3 + take(b)\nreturn take_first(state)",
+    "named return list": "return take_first(state) + i64(len(state.box.items))",
+    "named other field": "b = state.box\nstate.count = u64(b.items.pop())\nreturn i64(state.count)",
+    "named other field 2": "b = state.box\nstate.numbers[1] = b.items.pop() + state.numbers[0]\nreturn i64(state.numbers[1])",
+    "named condition": "b = state.box\nn = take(b) if z > 9 else 0\nreturn n * 10 + i64(len(state.box.items))",
+    "named and": "b = state.box\nn = z > 9 and take(b) > 0\nreturn i64(n) * 10 + i64(len(state.box.items))",
+    "named in loop": "n: i64 = 0\nstate.groups = {1: [5, 6], 2: [u16(z)]}\nfor g in state.groups.values():\n    n += i64(g.pop()) + 1\nreturn n + i64(sum(len(g) for g in state.groups.values()))",
+    "named item": "state.groups[4] = [1, 2]\ng = state.groups[4]\nn = i64(g.pop()) * 10 + i64(g.pop())\nreturn n + i64(len(state.groups[4]))",
+    "named twin": "b = Box(Pair(1), [4, 5, 6])\nc = b\nn = i64(c.items.pop()) * 10 + i64(c.items.pop())\nreturn n + i64(len(b.items))",
+    "named fstring": "b = state.box\nt = f'{take(b)}{take(b)}'\nreturn i64(t)",
+    "named tuple": "b = state.box\nm, n = take(b), take(b)\nreturn m * 10 + n + i64(len(state.box.items))",
+    "named chain": "b = state.box\nm = n = take(b)\nreturn m * 10 + n + i64(len(state.box.items))",
 }
 ARGUMENTS = [(0, 0, 0), (1, -1, 1), (7, 5, 2), (300, -321, 5), (2**64 - 1, 2**63 - 1, 7), (12, -7, 9), (40, 99, 200), (5, 5, 255)]
 

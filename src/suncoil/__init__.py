@@ -357,8 +357,10 @@ def close_account(account: object, target: object) -> None:
     _on_chain_only()
 
 
-def find_address(*seeds: Seed) -> Address:
-    """The program-derived address (PDA) of ``seeds``."""
+def find_address(*seeds: Seed, program: Address | None = None) -> Address:
+    """The program-derived address (PDA) of ``seeds``, for this program or
+    another ``program``. Where a wallet keeps tokens of a mint:
+    ``find_address(owner, TOKEN_PROGRAM, mint, program=ASSOCIATED_TOKEN_PROGRAM)``."""
     _on_chain_only()
 
 

@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 from . import ir
 from .diagnostics import Span
-from .idioms import is_simple, names_in, placed
+from .idioms import ReturnValue, is_simple, names_in, placed
 from .typed import Literal, Typed, is_mutable
 from .types import ValueType
 
@@ -119,18 +119,6 @@ class _AfterBody(ast.NodeTransformer):
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.stmt:
         return node
-
-
-class ReturnValue(ast.stmt):
-    """``name = value``, where ``value`` gets the type that the function
-    returns."""
-
-    _fields = ("value",)
-
-    def __init__(self, name: str = "", value: ast.expr | None = None) -> None:
-        super().__init__()
-        self.name = name
-        self.value = value
 
 
 def _statements(found: ast.stmt | list[ast.stmt]) -> list[ast.stmt]:

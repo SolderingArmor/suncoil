@@ -196,8 +196,8 @@ its *home*, and writes the changed copy back there after the statement.
 - It stays an error where the result could differ from Python: when the home
   may hold another object by then (the list lost, gained or moved items, or
   got a new value), when the copy is out of date, when the item shares a part
-  with something else, and inside a larger expression, where the rest could
-  read the home too early.
+  with something else, and inside a larger expression that may read the home in
+  another way, which would be too early.
 - Indexes are kept as they were when the variable got its value.
 - The compiler stops with an internal error if a change was accepted but not
   written back, so a mistake in it cannot give a wrong program.

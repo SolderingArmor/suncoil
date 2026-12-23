@@ -298,6 +298,11 @@ class Writer:
                 f"{name}.a = {self.number('u8', 1)}", f"{name}.b = {self.number('i64', 1)}", f"{name}.b ^= {self.number('i64', 0)}",
                 f"{name}.a, {name}.b = {self.number('u8', 0)}, {self.number('i64', 0)}"])
         value = self.number("u16", 1)
+        if self.rng.random() < 0.4:  # changes inside a larger expression
+            return self.rng.choice([
+                f"{name}.append({name}.pop())", f"seen = seen % 1000 + i64({name}.pop()) * 3 - i64({name}.pop())",
+                f"if {name}.pop() > {value}: seen = seen % 1000 + 1", f"state.count = u64({name}.pop()) + {self.number('u64', 0)}",
+                f"{name}[{name}.pop() % 2] = {name}.pop()", f"seen = seen % 1000 + (i64({name}.pop()) if {self.condition(0)} else 7)"])
         return self.rng.choice([f"{name}.append({value})", f"{name}[{self.index()}] = {value}", f"{name}.sort()", f"{name}.pop()",
                                 f"{name}.insert(0, {value})", f"{name} += [{value}]", f"push_to({name}, {value})"])
 

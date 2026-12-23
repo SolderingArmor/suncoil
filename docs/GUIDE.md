@@ -258,8 +258,11 @@ def bid(bidder: Signer, auction: Mut[Auction], amount: u64) -> None:
 - Addresses, text and bytes can be compared with `<`, for example to pass the
   two tokens of a pool in one fixed order.
 - A name for an item changes the item, as in Python: `best = book.bids[0]`,
-  then `best.size -= 5`, or `for bid in book.bids: bid.size = 0`. This must be
-  a statement of its own, and come before the list loses or moves items.
+  then `best.size -= 5`, or `for bid in book.bids: bid.size = 0`. This must come
+  before the list loses or moves items. In a larger expression, like
+  `total = stack.pop() + stack.pop()`, nothing else may read the same place.
+- `[first.key, second.key]` needs no annotation if the items show the type. Such
+  a list keeps its size; write `Annotated[list[Address], Max(5)]` to add more.
 
 A name for a type, and a list that never changes:
 
@@ -512,6 +515,11 @@ def pay_from_pot(player: Signer, pot: Mut[Wallet], winner: Mut[Wallet], amount: 
 An account always keeps the lamports that Solana requires for its size. A PDA
 without data, like `pot`, is given by its seeds. In a method, `self` is also
 the account.
+
+`find_address("vault", owner)` gives the address of a PDA of this program, and
+with `program=...` one of another program. For example, a wallet keeps its
+tokens at
+`find_address(owner, TOKEN_PROGRAM, mint, program=ASSOCIATED_TOKEN_PROGRAM)`.
 
 ## Tokens
 

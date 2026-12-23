@@ -698,6 +698,7 @@ class FindAddress:
     """``find_address(*seeds)``: the canonical PDA of the seeds."""
 
     seeds: list[Expr]
+    program: Expr | None  # None: this program
     span: Span
     type: AddressType = ADDRESS
 

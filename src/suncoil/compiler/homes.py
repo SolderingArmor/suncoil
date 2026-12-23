@@ -11,6 +11,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from . import ir
+from .idioms import ReturnValue
 from .typed import is_mutable, is_temporary, shown_name
 from .types import U64, DictType, OptionType, ValueType
 
@@ -36,6 +37,7 @@ class Pending:
 
     written: list[tuple[str, ast.expr]]
     allowed: set[ast.expr]
+    statement: ast.stmt | None
 
 
 def is_moved(home: ir.PlacePath, change: Change) -> bool:
@@ -53,6 +55,7 @@ class Homes:
         self.checker = checker
         self.written: list[tuple[str, ast.expr]] = []  # variables that this statement changes
         self.allowed: set[ast.expr] = set()  # what this statement can change last, after it has read everything
+        self.statement: ast.stmt | None = None  # the running one, if changed copies are written back right after it
         self.pinned: dict[int, tuple[ir.Stmt, Home]] = {}  # by the id of the statement that gives the value
         self.open_changes = 0
         self.count = 0
@@ -128,7 +131,9 @@ class Homes:
         read the home between the change and the end of the statement. Returns
         what is still to do for the statement around ``s``: the value of an
         assignment can contain statements, for example those of a ``lambda``."""
-        outer = Pending(self.written, self.allowed)
+        outer = Pending(self.written, self.allowed, self.statement)
+        is_simple = isinstance(s, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Expr, ReturnValue))
+        self.statement = s if is_simple else None
         self.written = []
         self.allowed = set()
         targets: list[ast.expr] = []
@@ -160,11 +165,79 @@ class Homes:
 
     def change(self, name: str, variable: Variable, is_part: bool, node: ast.expr) -> bool:
         """True if the change of the copy ``name`` can be written back."""
-        if variable.home is None or node not in self.allowed or (is_part and variable.has_shared_parts):
+        if variable.home is None or (is_part and variable.has_shared_parts):
+            return False
+        if node not in self.allowed and (self.statement is None or self.reads_home(self.statement, name, variable)):
             return False
         self.written.append((name, node))
         self.open_changes += 1
         return True
+
+    def reads_home(self, node: ast.AST, name: str, variable: Variable) -> bool:
+        """True if ``node`` may read the object of ``name`` in another way
+        than by this name. It would find the state before the change."""
+        from .body import overlaps, path_of
+
+        checker = self.checker
+        if isinstance(node, (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp, ast.NamedExpr)):
+            return True
+        root: ast.AST = node
+        inner: list[ast.AST] = []
+        while isinstance(root, (ast.Attribute, ast.Subscript)):
+            if isinstance(root, ast.Subscript):
+                inner.append(root.slice)
+            root = root.value
+        if not isinstance(root, ast.Name):
+            return any(self.reads_home(child, name, variable) for child in ast.iter_child_nodes(node))
+        if any(self.reads_home(index, name, variable) for index in inner):
+            return True
+        if root.id == name:
+            return False
+        other = checker.lookup(root.id)
+        if other is not None and (other.function is not None or not other.fresh or other.has_shared_parts):
+            return True
+        is_object = root.id in checker.accounts or (other is not None and is_mutable(other.type))
+        if other is None and not is_object:
+            return root.id in checker.args and is_mutable(checker.args[root.id].type)
+        if not is_object:
+            return False
+        place = checker.quiet_value(node) if isinstance(node, ast.expr) else None
+        path = path_of(place) if place is not None else None
+        return path is None or any(overlaps(path, home) for home in self.all_homes(variable))
+
+    def all_homes(self, variable: Variable | None) -> list[ir.PlacePath]:
+        """Where the object is, and where the object around it is."""
+        from .body import path_of
+
+        homes: list[ir.PlacePath] = []
+        while variable is not None and variable.home is not None:
+            path = path_of(variable.home.place)
+            assert path is not None
+            homes.append(path)
+            root = ir.root(variable.home.place)
+            variable = self.checker.lookup(root.name) if isinstance(root, ir.Local) else None
+        return homes
+
+    def changes_inside(self, node: ast.expr | None) -> bool:
+        """True if ``node`` contains a call like ``robot.stack.pop()`` that
+        may change an object by another name."""
+        for call in ast.walk(node) if node is not None else ():
+            if isinstance(call, ast.Call) and any(self.has_home(value) for value in (call.func, *call.args)):
+                info = self.checker.called_function(call)
+                if info is not None and info.state == "new":
+                    self.checker.fe.check_function(info)
+                params = info.function.params if info is not None else []
+                is_changing = isinstance(call.func, ast.Attribute) and call.func.attr in ("pop", "popitem", "setdefault")
+                if is_changing or any(isinstance(p, ir.DataParam) and p.is_changed for p in params):
+                    return True
+        return False
+
+    def has_home(self, node: ast.expr) -> bool:
+        """True for ``robot`` and its parts, if ``robot`` names an item."""
+        while isinstance(node, (ast.Attribute, ast.Subscript)):
+            node = node.value
+        variable = self.checker.lookup(node.id) if isinstance(node, ast.Name) else None
+        return variable is not None and variable.home is not None
 
     def is_twin(self, name: str, variable: Variable) -> bool:
         """True after ``name = first``, where ``first`` was a new object that
@@ -184,6 +257,7 @@ class Homes:
     ) -> list[ir.Stmt]:
         """Statements that store the changed copies at their homes."""
         written, self.written, self.allowed = self.written, outer.written, outer.allowed
+        self.statement = outer.statement
         self.open_changes -= len(written)
         out: list[ir.Stmt] = []
         for name, node in dict(written).items():

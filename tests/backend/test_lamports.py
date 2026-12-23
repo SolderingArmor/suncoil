@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from helpers import PROGRAMS, fails
 
-from suncoil.client import Address, Keypair, LocalChain, Program, sol
+from suncoil.client import Address, Keypair, LocalChain, Program, sol, token_address
 
 
 @pytest.fixture
@@ -92,6 +92,12 @@ def test_pda_without_data(chain: LocalChain, bank: Program, alice: Keypair) -> N
 def test_account_facts(bank: Program, alice: Keypair) -> None:
     bank.open(owner=alice, amount=0)
     bank.facts(vault=bank.Vault.address(owner=alice), other=Keypair().address, who=alice)
+
+
+def test_address_of_another_program(bank: Program) -> None:
+    for _ in range(5):  # with different bumps
+        owner, mint = Keypair().address, Keypair().address
+        assert bank.tokens_of(owner=owner, mint=mint).returned == token_address(owner, mint)
 
 
 def test_accounts_without_a_class(chain: LocalChain, bank: Program, alice: Keypair) -> None:

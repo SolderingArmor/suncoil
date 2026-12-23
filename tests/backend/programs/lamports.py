@@ -5,6 +5,7 @@ from suncoil import (
     data_size, find_address, instruction, is_signer, is_writable, lamports_of, minimum_balance, owner_of, program_id, read,
     require, resize, transfer_lamports, u64, write,
 )
+from suncoil.addresses import ASSOCIATED_TOKEN_PROGRAM, TOKEN_PROGRAM
 
 
 @account
@@ -125,3 +126,9 @@ def share(source: Mut[Signer], amount: u64, targets: list[Mut[AnyAccount]]) -> N
 def send(owner: Mut[Signer], vault: Mut[Vault], amount: u64) -> None:
     require(vault.owner == owner.key, "not your vault")
     vault.send(owner, amount)
+
+
+@instruction
+def tokens_of(owner: Address, mint: Address) -> Address:
+    """Where a wallet keeps its tokens: an address of another program."""
+    return find_address(owner, TOKEN_PROGRAM, mint, program=ASSOCIATED_TOKEN_PROGRAM)

@@ -919,7 +919,8 @@ class BodyWriter:
         writer = BodyWriter(self.source, self.constants, self.loaded, self.is_instruction)
         writer.indent = 0
         seeds = writer.seed_array(e.seeds)
-        return f"{{ {' '.join([*writer.out, f'rt::find_address(program_id, &{seeds}){at(e.span)}'])} }}"
+        program = f"&{writer.bare(e.program)}" if e.program is not None else "program_id"
+        return f"{{ {' '.join([*writer.out, f'rt::find_address({program}, &{seeds}){at(e.span)}'])} }}"
 
     def call(self, e: ir.Call) -> str:
         """A call to a function or method of the program."""

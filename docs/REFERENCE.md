@@ -268,10 +268,12 @@ The size of an account's data in bytes.
 #### `find_address`
 
 ```text
-find_address(*seeds: Seed) -> Address
+find_address(*seeds: Seed, program: Address | None=None) -> Address
 ```
 
-The program-derived address (PDA) of `seeds`.
+The program-derived address (PDA) of `seeds`, for this program or
+another `program`. Where a wallet keeps tokens of a mint:
+`find_address(owner, TOKEN_PROGRAM, mint, program=ASSOCIATED_TOKEN_PROGRAM)`.
 
 #### `is_signer`
 

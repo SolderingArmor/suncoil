@@ -15,7 +15,7 @@ from suncoil.compiler.rust import generate
 
 HEADER = ("from suncoil import *\n").replace("*", ", ".join([
     "Address", "AnyAccount", "At", "Exactly", "Init", "InitIfNeeded", "Max", "Mint", "Mut", "Payer", "Program", "Seed", "Signer",
-    "TokenAccount", "Transaction", "Wallet", "account", "address_of", "close_account", "create_account", "create_mint", "emit", "event", "i64",
+    "TokenAccount", "Transaction", "Wallet", "account", "address_of", "close_account", "create_account", "create_mint", "emit", "event", "find_address", "i64",
     "instruction", "invoke", "lamports_of", "mul_div", "raw", "read", "require", "rust", "sha256", "struct", "transfer_lamports",
     "transfer_tokens", "u8", "u64", "write"]))
 HEADER += "from copy import deepcopy\nfrom enum import Enum\nfrom math import isqrt\nfrom typing import Annotated\n"
@@ -516,6 +516,19 @@ def test_order_and_copies(body: str, code: str | None, fragment: str) -> None:
 
 NEW_CASES = [
     ("x = u64('12') + u64(f' {s.n} ')", None, ""),
+    ("x = [s.n, 5]\ny = [s.pairs[0].a, None]\nz = ['a', 'bcd']", None, ""),
+    ("x = [s.n, 5]\nx.append(3)", "SC0303", ""),
+    ("x = [s.n, 'a']", "SC0307", "cannot infer the type of this list"),
+    ("x = [1, 2]", "SC0307", "cannot infer the type of this list"),
+    ("x = s.pairs[0]\ns.n = u64(len(s.kept)) + x.a\nx.a += 1", None, ""),
+    ("k = s.kept\ns.n = k.pop() * k.pop()", None, ""),
+    ("k = s.kept\nif k.pop() > 3:\n    s.n = 1", None, ""),
+    ("k = s.kept\nx = k.pop() + s.kept[0]", "SC0411", "inside a larger expression"),
+    ("k = s.kept\nm = s.kept\nx = k.pop() + m[0]", "SC0411", "inside a larger expression"),
+    ("k = s.kept\nwhile k.pop() > 3:\n    s.n = 1", "SC0411", "inside a larger expression"),
+    ("k = s.kept\nx = sum(k.pop() for _ in range(2))", "SC0411", "inside a larger expression"),
+    ("x = find_address('a', program=5)", "SC0305", ""),
+    ("x = find_address('a', owner=s.n)", "SC0409", "`find_address` has no parameter `owner`"),
     ("x = max((s.n, s.n + 1), (s.n * 2, s.n))[0] + sorted((p.b, p.a) for p in s.pairs)[0][0]", None, ""),
     ("x = min(p for p in s.pairs)", "SC0305", "`min` needs numbers, text or addresses, not Pair"),
     ("x: Annotated[list[u64], Exactly(3)] = [n for n in range(4)]", "SC0305", "a comprehension cannot give"),
@@ -769,7 +782,7 @@ CHANGING_CASES = [
     ("a = counter.items\nx = both(counter.items, a)", "SC0418", "`both` changes `items`, which is also in `others`"),
     ("with_account(counter, counter.items)", "SC0418", "which is also in the account `counter`"),
     ("a = counter.items\nadd(a, 1)", None, ""),
-    ("a = counter.items\nx = a.pop() + 1", "SC0411", "cannot be changed inside a larger expression"),
+    ("a = counter.items\nx = a.pop() + 1", None, ""),
     ("def g(n: Annotated[list[u64], Max(4)] | None) -> None:\n    if n is not None:\n        n.append(1)\ng(counter.items)",
      "SC0305", "`g` changes `n`, so it needs exactly"),
     ("a = counter.items\nadd(counter.items, 1)\nx = a[0]", "SC0422", "`a` is a copy of `counter.items`, which has changed"),

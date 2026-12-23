@@ -12,10 +12,10 @@ from typing import TYPE_CHECKING, TypeVar
 
 from .. import base58
 from . import ir
-from .closures import Closures, LocalFunction, ReturnValue, own_parts
+from .closures import Closures, LocalFunction, own_parts
 from .diagnostics import Span
 from .homes import Home, Homes, is_moved
-from .idioms import Idioms, Step, placed
+from .idioms import ReturnValue, Idioms, Step, placed
 from .texts import CHARACTER, Texts
 from .names import ACCOUNT_INFO, ACTIONS, ADDRESSES, FULL_WIDTH, FUNCTIONS, HASHES, SUNCOIL_NAMES, WRAPPING, Action
 from .dicts import Dicts, same_content
@@ -3183,6 +3183,8 @@ class BodyChecker:
                 return self.call(node)
             case ast.JoinedStr():
                 return self.format(node)
+            case ast.List() if (t := self.common_type(node.elts)) is not None:
+                return self.expect(node, ArrayType(t, len(node.elts)))
             case ast.List():
                 self.diag.error("SC0307", "cannot infer the type of this list", node,
                                 hint="annotate the variable, e.g. `items: Annotated[list[u64], Max(10)] = [...]`")
@@ -3420,8 +3422,27 @@ class BodyChecker:
         """The list in ``[Item.WOOD, Item.IRON][number]``. It has the type of
         its first item that has one."""
         known = (self.type_of(item) for item in node.elts)
-        first = next((t for t in known if t is not None), None)
-        return self.expect(node, ArrayType(first, len(node.elts))) if first is not None else self.value(node)
+        found = self.common_type(node.elts) or next((t for t in known if t is not None), None)
+        return self.expect(node, ArrayType(found, len(node.elts))) if found is not None else self.value(node)
+
+    def common_type(self, items: list[ast.expr]) -> ValueType | None:
+        """The type of the items of ``[first.key, second.key]``. Texts can
+        have different lengths, numbers get the type of the others, and if
+        one of them can be None, all can."""
+        with_type = [item for item in items if not is_number(item) and not is_none(item)]
+        types = [self.type_of(item) for item in with_type]
+        known = [t for t in types if t is not None]
+        if not known or len(known) != len(types):
+            return None
+        can_be_none = any(is_none(item) for item in items) or any(isinstance(t, OptionType) for t in known)
+        plain = [t.item if isinstance(t, OptionType) else t for t in known]
+        texts = [t for t in plain if isinstance(t, TextType)]
+        common = max(texts, key=lambda t: t.max) if texts else plain[0]
+        if any(t != common and not isinstance(t, TextType) for t in plain):
+            return None
+        if any(is_number(item) for item in items) and not isinstance(common, IntType):
+            return None
+        return OptionType(common) if can_be_none else common
 
     def slice(self, items: ir.Expr, t: ListType | ArrayType, bounds: ast.Slice, node: ast.Subscript) -> ir.Expr | None:
         """``items[start:stop:step]``: a copy, cut like in Python."""
@@ -3550,10 +3571,16 @@ class BodyChecker:
         """``SIZE: u8 = 8`` can be used with a ``u64``."""
         return t.bits >= value.type.bits and t.fits(value.value)
 
-    @staticmethod
-    def comparable(a: ir.Expr, b: ir.Expr) -> tuple[ir.Expr, ir.Expr]:
+    def comparable(self, a: ir.Expr, b: ir.Expr) -> tuple[ir.Expr, ir.Expr]:
         """Two integers of different types as one type that has room for
-        both, so that a comparison is always right."""
+        both, so that a comparison is always right. The same for each part
+        of ``(a, b) == (c, d)``."""
+        if isinstance(a, ir.StructNew) and isinstance(b, ir.StructNew) and isinstance(a.type, TupleType) \
+                and isinstance(b.type, TupleType) and len(a.values) == len(b.values):
+            pairs = [self.comparable(x, y) for x, y in zip(a.values, b.values)]
+            roomy = [(x, y) if x.type == y.type else
+                     (self.with_more_room(x, y.type) or x, self.with_more_room(y, x.type) or y) for x, y in pairs]
+            return self.same_tuple(a, [x for x, _ in roomy]), self.same_tuple(b, [y for _, y in roomy])
         if not isinstance(a.type, IntType) or not isinstance(b.type, IntType) or a.type == b.type:
             return a, b
         larger = a.type if a.type.bits >= b.type.bits else b.type
@@ -3565,6 +3592,10 @@ class BodyChecker:
             larger = INT_TYPES[f"i{bits}"]
         first, second = (v if v.type == larger else ir.Convert(v, larger, v.span) for v in (a, b))
         return first, second
+
+    def same_tuple(self, old: ir.StructNew, values: list[ir.Expr]) -> ir.Expr:
+        """The tuple with values of other types."""
+        return ir.StructNew(self.fe.tuple_type(tuple(value.type for value in values)), values, old.span)
 
     def is_untyped(self, node: ast.expr) -> bool:
         """True for ``1 << count``, which gets its type from where it is
@@ -4168,7 +4199,15 @@ class BodyChecker:
             return ir.Hash(name, values, span)
         if name == "find_address":
             seeds = self.seed_list(node.args, node)
-            return ir.FindAddress(seeds, span) if seeds is not None else None
+            other = [keyword for keyword in node.keywords if keyword.arg != "program"]
+            if other:
+                self.diag.error("SC0409", f"`find_address` has no parameter `{other[0].arg}`", node,
+                                hint='usage: find_address("vault", owner.key), or with `program=...` for another program')
+                return None
+            owner = self.expect(node.keywords[0].value, ADDRESS) if node.keywords else None
+            if seeds is None or (node.keywords and owner is None):
+                return None
+            return ir.FindAddress(seeds, owner, span)
         if name == "discriminator":
             text = node.args[0] if len(node.args) == 1 else None
             if not (isinstance(text, ast.Constant) and isinstance(text.value, str)):

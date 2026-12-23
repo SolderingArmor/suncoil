@@ -40,6 +40,18 @@ class Step(ast.stmt):
         self.run = run
 
 
+class ReturnValue(ast.stmt):
+    """``name = value``, where ``value`` gets the type that the function
+    returns."""
+
+    _fields = ("value",)
+
+    def __init__(self, name: str = "", value: ast.expr | None = None) -> None:
+        super().__init__()
+        self.name = name
+        self.value = value
+
+
 class _Broken(ast.NodeTransformer):
     """Sets a variable before each ``break`` of one loop."""
 
@@ -166,6 +178,15 @@ class Idioms:
                     | ast.AugAssign(target=ast.Subscript(value=ast.Call() as inner)) \
                     if self.checker.dicts.method(inner) == "setdefault" and len(inner.args) == 2:
                 yield from self.changed_default(s, inner)
+            case ast.If(test=ast.Compare() | ast.Call() as test) if self.checker.homes.changes_inside(test) \
+                    and (isinstance(test, ast.Compare) or self.checker.type_of(test) == BOOL):
+                name = self.temporary("test")
+                yield placed(ast.Assign([_store(name)], test), test)
+                yield placed(ast.If(_load(name), s.body, s.orelse), s)
+            case ast.Return() if self.checker.homes.changes_inside(s.value) and self.checker.returns is not None:
+                name = self.temporary("result")
+                yield placed(ReturnValue(name, s.value), s)
+                yield placed(ast.Return(_load(name)), s)
             case ast.With():
                 yield from self.checker.closures.with_statement(s)
             case _:
@@ -449,7 +470,8 @@ class Idioms:
                 lists.append(arg)
                 continue
             name = self.temporary("list")
-            yield placed(ast.Assign([_store(name)], arg), arg)
+            same = placed(ast.List(arg.elts, ast.Load()), arg) if isinstance(arg, ast.Tuple) else arg
+            yield placed(ast.Assign([_store(name)], same), arg)
             lists.append(placed(_load(name), arg))
         index = self.temporary("index")
         length = _call("len", lists[0])
