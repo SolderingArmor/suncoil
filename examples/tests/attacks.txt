@@ -1,0 +1,185 @@
+airdrop.claim: another token account of the same owner can be `safe`
+airdrop.claim: tokens of anybody can be `target`
+batch_auction.close: tokens of anybody can be `money_to`
+batch_auction.close: tokens of anybody can be `tokens_to`
+batch_auction.close: worthless tokens can be in `money_to`
+batch_auction.close: worthless tokens can be in `tokens_to`
+batch_auction.order: another one can be `batch`
+battleship.create: anybody can be `host`
+battleship.join: anybody can be `guest`
+blackjack.claim: another one can be `table`
+blackjack.sit_down: anybody can be `player`
+booking.book: anybody can be `guest`
+bridge.claim: anybody can be `payer`
+bridge.create: anybody can be `admin`
+canvas.create: anybody can be `owner`
+canvas.grow: anybody can be `payer`
+checkers.claim: another one can be `game`
+checkers.join: anybody can be `guest`
+coin.open_shop: anybody can be `creator`
+concentrated_pool.create_pool: anybody can be `payer`
+concentrated_pool.remove: another one can be `position`
+concentrated_pool.remove: tokens of anybody can be `user_a`
+concentrated_pool.remove: tokens of anybody can be `user_b`
+concentrated_pool.swap: tokens of anybody can be `target`
+connect_four.join: anybody can be `guest`
+counter.initialize: anybody can be `authority`
+crafting.fetch: another one can be `chest`
+crafting.store: another one can be `chest`
+dao.execute: another one can be `proposal`
+dao.leave: tokens of anybody can be `target`
+dca.buy: anybody can be `keeper`
+dca.cancel: tokens of anybody can be `target`
+dca.create: a copy that belongs to another program can be `pool`
+dca.create: worthless tokens can be in `bought_to`
+escrow.accept: another token account of the same owner can be `safe`
+escrow.accept: tokens of anybody can be `taker_receives`
+escrow.cancel: another token account of the same owner can be `safe`
+escrow.cancel: tokens of anybody can be `refund`
+flash_loan.repay: anybody can be `borrower`
+forum.close_topic: another one can be `topic`
+forum.create_forum: anybody can be `owner`
+forum.hide: another one can be `topic`
+forum.open_topic: anybody can be `author`
+forum.tip: another one can be `topic`
+forum.tip: anybody can be `reader`
+forum.write_post: another one can be `topic`
+forum.write_post: anybody can be `author`
+freelance.approve: anybody can be `sender`
+freelance.close: tokens of anybody can be `client_tokens`
+freelance.close: worthless tokens can be in `client_tokens`
+freelance.decide: anybody can be `sender`
+freelance.decide: tokens of anybody can be `judge_tokens`
+freelance.pay_in: another one can be `job`
+index_fund.buy: tokens of anybody can be `shares_to`
+index_fund.sell: tokens of anybody can be `account 10`
+index_fund.sell: tokens of anybody can be `account 12`
+index_fund.sell: tokens of anybody can be `account 8`
+inheritance.inherit: another one can be `will`
+inheritance.inherit_tokens: another one can be `token`
+inheritance.open_tokens: anybody can be `payer`
+inheritance.send: any wallet can be `target`
+inheritance.send_tokens: another token account of the same owner can be `safe`
+inheritance.send_tokens: tokens of anybody can be `target`
+insurance.report_flight: another one can be `policy`
+insurance.report_rain: another one can be `policy`
+land.buy: another one can be `plot`
+land.buy: any wallet can be `seller`
+land.buy: anybody can be `buyer`
+land.change: another one can be `plot`
+land.collect: another one can be `plot`
+land.found: anybody can be `mayor`
+land.leave: another one can be `plot`
+land.measure: anybody can be `payer`
+land.spend: any wallet can be `target`
+launchpad.configure: anybody can be `admin`
+launchpad.launch: anybody can be `creator`
+lending.borrow: tokens of anybody can be `target`
+lending.liquidate: another one can be `loan`
+lending.liquidate: tokens of anybody can be `target`
+lending.repay: another one can be `loan`
+lending.unlock: a copy that belongs to another program can be `feed`
+lending.unlock: tokens of anybody can be `target`
+lending.withdraw: tokens of anybody can be `target`
+liquidity_book.create_bins: anybody can be `payer`
+liquidity_book.create_pool: anybody can be `payer`
+liquidity_book.remove: tokens of anybody can be `user_x`
+liquidity_book.remove: tokens of anybody can be `user_y`
+liquidity_book.swap: another one can be `account 10`
+liquidity_book.swap: another one can be `account 11`
+liquidity_book.swap: tokens of anybody can be `target`
+liquidity_pool.add: tokens of anybody can be `user_shares`
+liquidity_pool.create_pool: anybody can be `payer`
+liquidity_pool.remove: tokens of anybody can be `user_a`
+liquidity_pool.remove: tokens of anybody can be `user_b`
+liquidity_pool.swap: tokens of anybody can be `target`
+lottery.buy: anybody can be `player`
+lottery.refund: another one can be `lottery`
+merkle_log.add: anybody can be `author`
+mining.create: anybody can be `creator`
+mining.submit: anybody can be `miner`
+mining.submit: tokens of anybody can be `coins_to`
+multisig.approve: another one can be `proposal`
+multisig.execute: another one can be `proposal`
+name_service.register: anybody can be `buyer`
+name_service.renew: anybody can be `payer`
+nft_auction.finish: anybody can be `payer`
+nft_auction.stop: tokens of anybody can be `target`
+nft_market.buy: another token account of the same owner can be `safe`
+nft_market.cancel: another token account of the same owner can be `safe`
+nft_market.cancel: tokens of anybody can be `target`
+nft_rental.rent: anybody can be `renter`
+nft_rental.take_back: tokens of anybody can be `target`
+options.exercise: tokens of anybody can be `holder_money`
+options.exercise: tokens of anybody can be `holder_tokens`
+options.finish: tokens of anybody can be `writer_money`
+options.finish: tokens of anybody can be `writer_tokens`
+options.finish: worthless tokens can be in `writer_money`
+options.finish: worthless tokens can be in `writer_tokens`
+order_book.deposit: another one can be `market`
+order_book.withdraw: tokens of anybody can be `target`
+payment_channel.add: anybody can be `payer`
+payment_channel.close: anybody can be `sender`
+perpetuals.add_to_pool: another one can be `market`
+perpetuals.close_position: tokens of anybody can be `target`
+perpetuals.liquidate: tokens of anybody can be `target`
+perpetuals.take_from_pool: tokens of anybody can be `target`
+prediction_market.redeem: tokens of anybody can be `target`
+prediction_market.sell_pairs: tokens of anybody can be `target`
+quadratic_funding.take_rest: tokens of anybody can be `target`
+referral_shop.buy: another one can be `referrer`
+revenue_split.take_all: any wallet can be `account 2`
+revenue_split.take_all: any wallet can be `account 3`
+revenue_split.take_all: any wallet can be `account 4`
+revenue_split.take_all: any wallet can be `account 5`
+revenue_split.take_all: any wallet can be `account 6`
+revenue_split.take_all: any wallet can be `account 7`
+rewards.claim: another token account of the same owner can be `safe`
+rewards.claim: anybody can be `payer`
+robots.join: anybody can be `second`
+savings_circle.finish: another one can be `circle`
+savings_circle.join: anybody can be `member`
+savings_circle.pay: anybody can be `payer`
+sealed_auction.close: tokens of anybody can be `target`
+sealed_auction.close: worthless tokens can be in `target`
+smart_wallet.allow_app: anybody can be `sender`
+smart_wallet.create: anybody can be `payer`
+smart_wallet.send: anybody can be `sender`
+smart_wallet.stop_recovery: anybody can be `sender`
+stable_swap.add: tokens of anybody can be `shares_to`
+stable_swap.remove: tokens of anybody can be `account 7`
+stable_swap.remove: tokens of anybody can be `account 8`
+stable_swap.remove: tokens of anybody can be `account 9`
+stable_swap.swap: tokens of anybody can be `target`
+stablecoin.liquidate: another one can be `vault`
+stablecoin.liquidate: tokens of anybody can be `target`
+stablecoin.mint: tokens of anybody can be `target`
+stablecoin.repay: another one can be `vault`
+stablecoin.unlock: a copy that belongs to another program can be `feed`
+stablecoin.unlock: tokens of anybody can be `target`
+staking.claim: tokens of anybody can be `target`
+staking.fund: another one can be `pool`
+staking.unstake: tokens of anybody can be `target`
+streams.extend: another one can be `stream`
+streams.stop: tokens of anybody can be `target`
+streams.take: tokens of anybody can be `target`
+subscriptions.allow: worthless tokens can be in `tokens`
+subscriptions.collect: worthless tokens can be in `tokens`, `paid_to`
+subscriptions.create_plan: worthless tokens can be in `paid_to`
+swap.swap: tokens of anybody can be `target`
+swap.withdraw: another token account of the same owner can be `vault`
+swap.withdraw: tokens of anybody can be `target`
+tic_tac_toe.join: anybody can be `guest`
+tickets.buy: anybody can be `buyer`
+tournament.decide: anybody can be `sender`
+tournament.enter: anybody can be `player`
+transfer_hook.execute: a copy that belongs to another program can be `account_list`
+transfer_hook.execute: any wallet can be `owner`
+transfer_hook.execute: tokens of anybody can be `source`
+vesting.claim: another token account of the same owner can be `safe`
+vesting.claim: tokens of anybody can be `target`
+vote_escrow.claim: tokens of anybody can be `target`
+vote_escrow.create: anybody can be `payer`
+vote_escrow.pay_income: another one can be `escrow`
+vote_escrow.unlock: tokens of anybody can be `target`
+word_game.join: anybody can be `player`

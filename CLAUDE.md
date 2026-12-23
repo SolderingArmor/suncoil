@@ -48,6 +48,12 @@ Read before working:
   with a model. `test_idioms.py` compares each construct with CPython;
   `SUNCOIL_PART=0/8` runs an eighth of it. Run both after changes to `body.py`, `rustbody.py` or the
   runtime crate.
+- `examples/tests/attacks.txt` lists what `pytest --attack` may do with the
+  examples. Read new lines before adding them:
+  `uv run pytest examples/tests --attack --attack-known examples/tests/attacks.txt`.
+  `uv run python tests/missing_checks.py NAME` shows checks that no test needs.
+- `SUNCOIL_BROKEN=1000-4999 uv run pytest tests/compiler/test_broken_source.py`
+  damages more source files.
 - Runtime crate: `src/suncoil/runtime/` (`suncoil-rt`), copied into every
   generated crate. Test it with `cargo test` there. Dependency changes
   update its `Cargo.lock`, which pins every generated build.

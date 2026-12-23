@@ -41,4 +41,5 @@ jobs:
         working-directory: src/suncoil/runtime
       - run: uv sync
       - run: uv run suncoil doctor
-      - run: uv run pytest
+      - run: uv run pytest --ignore=examples/tests
+      - run: uv run pytest examples/tests --attack --attack-known examples/tests/attacks.txt

@@ -277,6 +277,12 @@ program.py ──parse──► AST ──resolve + type check──► typed IR
     for bug reports, CI logs and support; `--json` for machine-readable
     output. The name follows the common CLI convention (`flutter doctor`,
     `brew doctor`).
+- **Automatic attacks** (`pytest --attack`): the transactions of the usual
+  tests are the starting point, because they already have the right accounts.
+  Whether a stranger may send an instruction depends on the program, so the
+  tool cannot decide it; it lists what worked, and a reviewed list
+  (`--attack-known`) turns every new opening into a failure. Only a missing
+  signature that is not noticed, and a crash, always count as problems.
 - `suncoil new` templates: counter, vault, escrow, coin, multisig, voting.
 - `suncoil build`, `deploy`, `idl`, `client`.
 
@@ -316,6 +322,10 @@ do.
   oldest/newest supported Solana CLI, plus the pinned build toolchain.
 - Every example and template is built **and executed** in LiteSVM in CI, and
   smoke-tested on devnet before releases.
+- Random damage to source files: the compiler answers with an error or a
+  program, never with a failure of its own (`test_broken_source.py`).
+- `tests/missing_checks.py` turns off each `require` of the examples and
+  reports those that no test and no attack misses.
 - Deterministic builds: identical input → identical `.so`, with hashes in a
   build manifest; guaranteed byte-for-byte in `--verifiable` mode (enables
   verified builds).

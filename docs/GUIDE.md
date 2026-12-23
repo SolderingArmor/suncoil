@@ -727,6 +727,33 @@ def test_only_the_owner(chain: LocalChain) -> None:
   `chain.token_balance(...)` set up tokens.
 - `chain.set_account(...)` writes any account, to play the attacker.
 
+### Automatic attacks
+
+```bash
+uv run pytest --attack
+```
+
+This runs the same tests. Before each transaction that works, it simulates
+changed ones: a signature is missing, a stranger signs, an account is forged
+or belongs to somebody else, tokens are worthless, or bytes of the data are
+damaged. What worked is listed at the end:
+
+```text
+bank.add: anybody can be `owner`
+```
+
+That is right for an instruction that everybody may send, like a donation, and
+a serious bug for one that pays out. Read each line. Then keep the list, so
+that only new lines make the run fail:
+
+```bash
+uv run pytest --attack --attack-known tests/attacks.txt
+```
+
+The first run writes the file. After a change that opens something on purpose,
+add the new line. The attacks only change what your tests do, so test every
+instruction at least once. They do not replace a review of the program.
+
 ## Clients
 
 **Python.** `Cluster` has the same methods as the local chain:

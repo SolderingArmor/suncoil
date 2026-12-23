@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from solders.account import Account
 from solders.litesvm import LiteSVM
@@ -13,10 +14,14 @@ from solders.transaction_metadata import FailedTransactionMetadata, SimulatedTra
 
 from ..address import Address
 from ..addresses import SYSTEM_PROGRAM
-from .chain import AccountInfo, Chain, Outcome, explain
+from .chain import AccountInfo, Chain, Outcome, Receipt, explain
+from .instructions import Instruction
 from .keys import AddressLike, Keypair, to_address
-from .transactions import Transaction
+from .transactions import LookupTable, Transaction
 from .units import sol
+
+if TYPE_CHECKING:
+    from .attacks import Attacker
 
 
 class LocalChain(Chain):
@@ -29,6 +34,7 @@ class LocalChain(Chain):
     def __init__(self) -> None:
         super().__init__(Keypair())
         self.vm = LiteSVM()
+        self.attacker: Attacker | None = None
         """The underlying LiteSVM, for what this class does not cover."""
         assert self.payer is not None
         self.airdrop(self.payer, sol(1_000_000))
@@ -78,6 +84,12 @@ class LocalChain(Chain):
         self.set_time(self.time + seconds)
 
     # ---- transactions ----
+
+    def _send(self, instructions: Sequence[Instruction], signers: Sequence[Keypair], fee_payer: Keypair | None,
+              lookup_tables: Sequence[LookupTable], simulate: bool) -> Receipt:
+        if self.attacker is not None and not simulate:
+            self.attacker.attack(instructions, signers, fee_payer, lookup_tables)
+        return super()._send(instructions, signers, fee_payer, lookup_tables, simulate)
 
     def latest_blockhash(self) -> bytes:
         return bytes(self.vm.latest_blockhash())

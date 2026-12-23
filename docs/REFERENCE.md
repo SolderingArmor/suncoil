@@ -431,7 +431,8 @@ Create new tokens.
 revoke_tokens(source: TokenAccount, authority: object, *, seeds: tuple[Seed, ...]=()) -> None
 ```
 
-Take back what `approve_tokens` allowed.
+Take back what `approve_tokens` allowed. The one who was allowed can
+also give it up.
 
 #### `set_freeze_authority`
 
@@ -609,6 +610,7 @@ An `@account` class of a program: finds and reads its accounts.
 
 - `AccountType(program: Program, name: str, discriminator: bytes, seeds: list[dict[str, Any]] | None)`
 - `.address(**fields: Any) -> Address`: The address of the account with these seed fields: `bank.Vault.address(owner=alice)`.
+- `.find_address(**fields: Any) -> tuple[Address, int]`: The same address, and its bump.
 - `.at(address: AddressLike) -> Record`: Read the account at `address`.
 - `.get(**fields: Any) -> Record`: Read the account with these seed fields: `bank.Vault.get(owner=alice)`.
 - `.exists(**fields: Any) -> bool`: True if the account with these seed fields exists.

@@ -231,19 +231,23 @@ class AccountType:
         self._program = program
         self.name = name
         self.discriminator = discriminator
-        self._seeds = seeds
+        self.seeds = seeds
 
     def address(self, /, **fields: Any) -> Address:
         """The address of the account with these seed fields:
         ``bank.Vault.address(owner=alice)``."""
-        if self._seeds is None:
+        return self.find_address(**fields)[0]
+
+    def find_address(self, /, **fields: Any) -> tuple[Address, int]:
+        """The same address, and its bump."""
+        if self.seeds is None:
             raise TypeError(f"{self.name} accounts have no seeds; use the address they were created with")
-        names = [s["path"] for s in self._seeds if s["kind"] == "field"]
+        names = [s["path"] for s in self.seeds if s["kind"] == "field"]
         if set(fields) != set(names):
             raise TypeError(f"{self.name}.address takes {', '.join(names) or 'no fields'}")
         seeds = [bytes(s["value"]) if s["kind"] == "const"
-                 else seed_bytes(self._program.codec, s["type"], fields[s["path"]]) for s in self._seeds]
-        return Address.derive(self._program.address, *seeds)
+                 else seed_bytes(self._program.codec, s["type"], fields[s["path"]]) for s in self.seeds]
+        return Address.derive_with_bump(self._program.address, *seeds)
 
     def at(self, address: AddressLike) -> Record:
         """Read the account at ``address``."""
