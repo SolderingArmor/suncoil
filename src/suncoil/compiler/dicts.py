@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from . import ir
 from .diagnostics import Span
-from .idioms import placed
+from .idioms import is_simple, placed
 from .typed import is_hashable, is_mutable, without_none
 from .types import BOOL, DictType, OptionType, SetType, ValueType
 
@@ -197,7 +197,20 @@ class Dicts:
         found = [item for item in checked if item is not None]
         return ir.CollectionNew(t, found, [], Span.of(node)) if len(found) == len(checked) else None
 
-    def comprehension(self, node: ast.SetComp | ast.DictComp, t: ValueType | None) -> ir.Expr | None:
+    @staticmethod
+    def is_filter(target: ast.expr, value: ast.expr) -> bool:
+        """True for ``votes = {key: value for key, value in votes.items() if
+        condition}``"""
+        if not isinstance(value, ast.DictComp) or len(value.generators) != 1 or not is_simple(target):
+            return False
+        source, pair = value.generators[0].iter, value.generators[0].target
+        is_same_value = isinstance(pair, ast.Tuple) and len(pair.elts) == 2 and isinstance(value.value, ast.Name) \
+            and isinstance(pair.elts[1], ast.Name) and pair.elts[1].id == value.value.id
+        return is_same_value and ast.unparse(source) == f"{ast.unparse(target)}.items()"
+
+    def comprehension(
+        self, node: ast.SetComp | ast.DictComp, t: ValueType | None, is_filter: bool = False,
+    ) -> ir.Expr | None:
         """``{key: value for ...}`` and ``{item for ...}``. Without ``t``, the
         first look at the items gives the type, if the source has a size."""
         span, name, checker = Span.of(node), self.idioms.temporary("dict"), self.checker
@@ -214,7 +227,8 @@ class Dicts:
                 known = [found[0].key, found[0].value] if isinstance(found[0], DictType) else [found[0].item]
             values = [checker.expect(part, known[i]) if known else checker.value(part) for i, part in enumerate(parts)]
             args = [value for value in values if value is not None]
-            if len(args) < len(parts) or (len(args) == 2 and not self.idioms.is_new(args[1], parts[1])):
+            is_shared = len(args) == 2 and not is_filter and not self.idioms.is_new(args[1], parts[1])
+            if len(args) < len(parts) or is_shared:
                 return None
             if not found:
                 if not is_hashable(args[0].type):
@@ -590,7 +604,7 @@ class Dicts:
     # ---- loops -------------------------------------------------------------
 
     def loop(
-        self, target: ast.Name, items: ir.Expr, kind: str, body: list[ast.stmt], counter: dict[str, Variable], span: Span,
+        self, target: ast.Name, items: ir.Expr, kind: str, body: list[ast.stmt], counter: dict[str, Variable], span: Span, reads_before: int,
     ) -> ir.Stmt:
         """``for name in items``, and in ``items.values()`` or ``.items()``"""
         from .body import Origin, Variable, overlaps
@@ -616,7 +630,7 @@ class Dicts:
                 variable = Variable(pair, fresh=False, origins=[Origin(("item_1",), place) for place in places])
                 values: list[ir.Expr] = [ir.Local(key_name, t.key, span), ir.Local(value_name, t.value, span)]
                 first = [ir.Let(name, pair, ir.StructNew(pair, values, span), span)]
-        checked = checker.loop_body(body, {name: variable, **counter})
+        checked = checker.loop_body(body, {name: variable, **counter}, reads_before=reads_before)
         checker.iterated = checker.iterated[:-1] if path is not None else checker.iterated
         changes = [change for change, _ in checker.object_changes[before:]]
         can_change = path is not None and any(

@@ -140,6 +140,9 @@ def inherited(cls: ast.ClassDef, base: ast.ClassDef) -> ast.ClassDef:
         method = _copied(methods[called_name])
         method.name = f"{base.name}_{called_name}"
         called.append(method)
+    # The docstring is one only at the start, which now is the base's.
+    has_docstring = bool(own) and isinstance(own[0], ast.Expr) and member_name(own[0]) is None
+    docstring = [own.pop(0)] if has_docstring else []
     replaced = {name: stmt for stmt in own if (name := member_name(stmt)) is not None}
     body: list[ast.stmt] = []
     used: set[str] = set()
@@ -151,5 +154,5 @@ def inherited(cls: ast.ClassDef, base: ast.ClassDef) -> ast.ClassDef:
         used.add(name)
     is_new = [stmt for stmt in own if member_name(stmt) not in used or replaced[member_name(stmt) or ""] is not stmt]
     new = copy(cls)
-    new.body = [*body, *is_new, *called]
+    new.body = [*docstring, *body, *is_new, *called]
     return new

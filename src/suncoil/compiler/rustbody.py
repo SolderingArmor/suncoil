@@ -183,7 +183,8 @@ class BodyWriter:
                     self.emit(f"let mut l_{name}: {rust_type(value_type)};")
                 self.if_chain(s)
             case ir.While():
-                self.nested(f"while {self.bare(s.cond)}", s.body)
+                is_endless = isinstance(s.cond, ir.BoolConst) and s.cond.value
+                self.nested("loop" if is_endless else f"while {self.bare(s.cond)}", s.body)
                 self.emit("}")
             case ir.ForRange():
                 self.nested(f"for mut l_{s.name} in {self.range(s)}", s.body)

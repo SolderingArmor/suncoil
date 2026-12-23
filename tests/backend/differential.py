@@ -151,11 +151,11 @@ class Writer:
         return HEADER + "\n".join(self.function(i) for i in range(functions))
 
     def function(self, number: int) -> str:
-        self.scopes, self.lines, self.names = [{"x": "u64", "y": "i64", "z": "u8"}], [], 0
+        self.scopes, self.lines, self.names = [{"x": "u64", "y": "i64", "z": "u8"}], ["    seen: i64 = 0"], 0
         self.block(self.rng.randrange(4, 10), 1)
         result = self.number("i64", 2)
         head = f"\n@instruction\ndef run_{number}(state: Mut[State], x: u64, y: i64, z: u8) -> i64:\n"
-        return head + "\n".join(self.lines) + f"\n    return {result}\n"
+        return head + "\n".join(self.lines) + f"\n    return seen ^ {result}\n"
 
     def emit(self, depth: int, line: str) -> None:
         self.lines.append("    " * depth + line)
@@ -183,7 +183,7 @@ class Writer:
         if depth < 4:
             choices += [self.write_if, self.write_if, self.write_for, self.write_while, self.write_match]
         choices += [self.change_dict, self.change_dict, self.change_groups, self.change_set, self.change_part, self.name_value]
-        choices += [self.unpack, self.reorder, self.define_in_branches, self.filter]
+        choices += [self.unpack, self.reorder, self.define_in_branches, self.filter, self.share_name]
         self.rng.choice(choices)(depth)
 
     def define(self, depth: int) -> None:
@@ -226,6 +226,27 @@ class Writer:
         else:
             line = f" = {value}"
         self.emit(depth, self.new_name(t) + line)
+
+    def share_name(self, depth: int) -> None:
+        """Two names for one new object. A change by one of them shows in the
+        other, also in the next round of a loop."""
+        t = self.rng.choice(["Pair", "Numbers"])
+        new = f"Pair({self.number('u8', 1)}, {self.number('i64', 1)})" if t == "Pair" else f"deepcopy({self.place(t)})"
+        first, second = self.new_name(t), self.new_name(t)
+        changes = [f"{second}.b += {self.number('i64', 0)}", f"{second}.a = {self.number('u8', 0)}"] if t == "Pair" else [
+            f"{second}.append({self.number('u16', 0)})", f"{second}[0] = {self.number('u16', 0)}", f"push_to({second}, 3)"]
+        read = f"{self.rng.choice([first, second])}.b" if t == "Pair" else f"i64(sum({self.rng.choice([first, second])}))"
+        self.emit(depth, f"{first} = {new}")
+        self.emit(depth, f"{second} = {first}")
+        steps = [self.rng.choice(changes), f"seen = seen % 1000000 * 7 + {read} % 1000000"]
+        self.rng.shuffle(steps)
+        inner = depth
+        if self.rng.random() < 0.5:
+            loop = f"for _ in {first}:" if t == "Numbers" and self.rng.random() < 0.5 else "for _ in range(2):"
+            self.emit(depth, loop)
+            inner += 1
+        for step in steps:
+            self.emit(inner, step)
 
     def shared(self, t: str) -> str:
         """An expression for a value that can be changed in place."""
@@ -935,7 +956,7 @@ def plain(value: Any) -> Any:
     """Copies without any classes, to compare. A dict becomes a list, because
     its order counts, too."""
     if isinstance(value, Record):
-        return {name: plain(field) for name, field in value.items()}
+        return {name: plain(field) for name, field in dict.items(value)}
     if isinstance(value, dict):
         return [(plain(key), plain(item)) for key, item in value.items()]
     if isinstance(value, set):

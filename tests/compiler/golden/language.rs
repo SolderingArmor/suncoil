@@ -624,7 +624,7 @@ fn ix_failing(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
             // elif kind == 2:
         } else if arg_kind == 2u8 {
             // while True:
-            while true {
+            loop {
                 // data.numbers.append(1)
                 d_data.numbers.append(1u64).at("language.py:221")?;
             }

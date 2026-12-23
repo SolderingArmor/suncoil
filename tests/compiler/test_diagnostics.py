@@ -431,6 +431,14 @@ ORDER_CASES: list[tuple[str, str | None, str]] = [
     ("p = Pair(1, 1)\nps: Annotated[list[Pair], Max(2)] = [p]\nps.append(Pair(2, 2))", None, ""),
     ("p = Pair(1, 1)\nps: Annotated[list[Pair], Max(2)] = [p]\nps[0].a = 3", "SC0411", "`ps` is a copy"),
     ("ys = s.items()\nys.append(1)", "SC0411", "`ys` is a copy"),
+    # two variables for one object: a change by one of them shows in the other
+    ("p = Pair(1, 1)\nq = p\nq.a = 5\nprint(p.a)", "SC0422", "`p` is a copy of `q`, which has changed"),
+    ("p = Pair(1, 1)\nq = p\nq.a = 5\nprint(p.b)", None, ""),  # another field
+    ("p = Pair(1, 1)\nq = p\nq.a = 5\nprint(q.a)", None, ""),
+    ("p = Pair(1, 1)\nq: Pair | None = p\nif q is not None:\n    q.a = 5\nprint(p.a)", "SC0422", "is a copy of `q`"),
+    ("p = Pair(1, 1)\nq = p if s.n > 1 else None\nif q is not None:\n    q.a = 5\nprint(p.a)", "SC0422", "is a copy of `q`"),
+    ("p = Pair(1, 1)\nq = p\nfor i in range(2):\n    print(p.a)\n    q.a = 5", "SC0422", "is a copy of `q`"),
+    (XS + "ys = xs\nfor x in xs:\n    ys.append(x)", "SC0422", "`xs` is a copy of `ys`"),
     # copies whose original changes: Python would see the change through both
     ("p = s.pairs[0]\ns.pairs[0].a = 5\nprint(p.a)", "SC0422", "`p` is a copy of `s.pairs[0]`, which has changed"),
     ("p = s.pairs[0]\ns.pairs[0].a = 5\nprint(p.b)", None, ""),  # another field
@@ -481,6 +489,7 @@ ORDER_CASES: list[tuple[str, str | None, str]] = [
     ("text: Annotated[bytes, Max(4)] = b'a'\nother = text\ntext += b'b'", None, ""),
     # a list that is replaced while a loop goes over it
     ("for x in s.kept:\n    s.kept = [100]", "SC0420", "`s.kept` gets a new value inside a loop"),
+    ("for x in s.kept:\n    s.kept = [k for k in s.kept if k != x]", "SC0420", "`s.kept` gets a new value inside a loop"),
     ("for x in s.kept:\n    s.reset()", "SC0420", "`s.kept` gets a new value inside a loop"),
     ("for x in s.kept:\n    s.kept[0] = 5\n    s.pair = Pair(1, 1)", None, ""),
     ("old = s.kept\nfor x in old:\n    s.kept = [100]", None, ""),
@@ -752,6 +761,8 @@ DICT_CASES = [
     ("votes[1] = 5\nvotes[1] += amount\ndel votes[1]", None, ""),
     ("groups.setdefault(1, []).append(amount)", None, ""),
     ("both: Annotated[dict[u8, u64], Max(8)] = votes | {1: 2}\nboth.update({k: amount for k in votes})", None, ""),
+    ("both: Votes = votes.copy()\nfor k in both:\n    both = {a: b for a, b in both.items() if a != k}", "SC0420",
+     "`both` gets a new value inside a loop"),
     ("x = {}", "SC0307", "cannot infer the type of this dict"),
     ("x = set()", "SC0307", "cannot infer the type of this set"),
     ("x = {1, 2}", "SC0307", "cannot infer the type of this set"),
@@ -1281,3 +1292,68 @@ def test_a_class_inherits_from_another_file(tmp_path: Path) -> None:
         "@instruction\ndef run(payer: Payer, vault: Init[Vault]) -> None:\n    vault.owner = Item.of(payer.key).owner\n    vault.count = vault.room()\n")
     program = compile_file(main)
     assert [field.name for field in program.accounts[0].fields] == ["owner", "tags", "count", "bump"]
+
+
+def test_quoted_types() -> None:
+    """Python needs quotes for a class that is not complete yet."""
+    source = HEADER + """
+class Side(Enum):
+    LEFT = 0
+    RIGHT = 1
+
+    def other(self, *, maybe: "Side | None" = None) -> "Side":
+        return Side.LEFT if self == Side.RIGHT else Side.RIGHT
+
+@instruction
+def run(side: "Side", many: "Annotated[list['Side'], Max(2)]") -> "Side":
+    both: "Annotated[list[Side], Max(2)]" = many
+    first = both[0]
+    return first.other()
+"""
+    program = compile_source(source)
+    assert str(program.instructions[0].returns) == "Side"
+    assert "`Sid` is not a supported value type" in errors(source.replace('side: "Side"', 'side: "Sid"'))[0].message
+    assert "is not a supported value type" in errors(source.replace('side: "Side"', 'side: "a type"'))[0].message
+
+
+def test_a_docstring_in_a_class_that_inherits() -> None:
+    source = HEADER + """
+@account
+class Owned:
+    owner: Address
+
+@account
+class Vault(Owned):
+    \"\"\"Keeps money.\"\"\"
+
+    balance: u64
+
+@instruction
+def run(vault: Vault) -> u64:
+    return vault.balance
+"""
+    assert [field.name for field in compile_source(source).accounts[1].fields] == ["owner", "balance"]
+
+
+def test_an_endless_loop_needs_no_return_after_it() -> None:
+    source = HEADER + "@instruction\ndef run(n: u64) -> u64:\n    k = n\n    while True:\n        k += 1\n        if k > 9:\n            {}\n"
+    compile_source(source.format("return k"))
+    assert one(errors(source.format("break"))).code == "SC0416"
+
+
+def test_a_list_made_from_a_wrong_variable_is_one_error() -> None:
+    assert one(body_errors("xs = [x for x in wrong]\nys = [x for x in xs if x > max(1, 2)]")).code == "SC0201"
+
+
+def test_hints_that_say_what_to_write() -> None:
+    choice = "@instruction\ndef run(s: Mut[Signer], a: Mut[Wallet], b: Mut[Wallet], n: u64) -> None:\n" \
+             "    transfer_lamports(s, a if n > 1 else b, n)\n"
+    method = "@account\nclass V:\n    owner: Address\n    def seeds(self) -> tuple[Seed, ...]:\n        return (self.owner,)\n" \
+             "    def start(self, owner: Address) -> None:\n        self.owner = owner\n" \
+             "@instruction\ndef run(p: Payer, v: Init[V]) -> None:\n    v.start(p.key)\n"
+    text = "@instruction\ndef run(long: Annotated[str, Max(9)]) -> None:\n    short: Annotated[str, Max(3)] = long\n    print(short)\n"
+    for source, hint in [(choice, "use an `if` statement"), (method, "in the instruction that creates the account"),
+                         (text, "`long[:]`")]:
+        found = errors(HEADER + source)[0]
+        assert found.hint is not None and hint in found.hint, found
+    compile_source(HEADER + text.replace("= long", "= long[:]"))

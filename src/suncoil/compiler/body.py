@@ -172,10 +172,25 @@ def suggest(name: str, known: Iterable[str]) -> str | None:
     return f"did you mean `{close[0]}`?" if close else None
 
 
+def has_break(body: Sequence[ir.Stmt]) -> bool:
+    """True if a ``break`` in ``body`` ends the loop around it."""
+    for s in body:
+        if isinstance(s, ir.Break):
+            return True
+        if isinstance(s, ir.If) and (has_break(s.then) or has_break(s.else_)):
+            return True
+    return False
+
+
+def is_endless(s: ir.Stmt) -> bool:
+    """True for ``while True`` that only a ``return`` or an error can end."""
+    return isinstance(s, ir.While) and isinstance(s.cond, ir.BoolConst) and s.cond.value and not has_break(s.body)
+
+
 def always_returns(body: Sequence[ir.Stmt]) -> bool:
     """True if every path through ``body`` ends in ``return`` or ``raise``."""
     for s in body:
-        if isinstance(s, (ir.Return, ir.Raise)):
+        if isinstance(s, (ir.Return, ir.Raise)) or is_endless(s):
             return True
         if isinstance(s, ir.If) and always_returns(s.then) and always_returns(s.else_):
             return True
@@ -185,7 +200,7 @@ def always_returns(body: Sequence[ir.Stmt]) -> bool:
 def always_leaves(body: Sequence[ir.Stmt]) -> bool:
     """True if the statements after ``body`` in the same block never run after it."""
     for s in body:
-        if isinstance(s, (ir.Return, ir.Raise, ir.Break, ir.Continue)):
+        if isinstance(s, (ir.Return, ir.Raise, ir.Break, ir.Continue)) or is_endless(s):
             return True
         if isinstance(s, ir.If) and always_leaves(s.then) and always_leaves(s.else_):
             return True
@@ -427,6 +442,10 @@ def tests_none(test: ast.expr, value: ast.expr, operator: type[ast.cmpop]) -> bo
     return _is_pure(value) and ast.dump(test.left) == ast.dump(value)
 
 
+def is_none(node: ast.expr) -> bool:
+    return isinstance(node, ast.Constant) and node.value is None
+
+
 def is_choice_of_numbers(node: ast.expr) -> bool:
     """``1 if a else -1``, also with more than two choices."""
     if isinstance(node, ast.IfExp):
@@ -494,7 +513,7 @@ class BodyChecker:
         self.object_changes: list[tuple[Change, ast.stmt | None]] = []
         self.shared_changes: set[ast.stmt | None] = set()  # those that are reported
         self.value_reads: set[tuple[str, PlacePath]] = set()  # the parts of its value parameters that it reads
-        self.copy_reads: list[tuple[str, PlacePath, ast.expr]] = []  # reads of variables that are copies
+        self.copy_reads: list[tuple[str, PlacePath, ast.expr]] = []  # reads of variables, which may be copies
         self.bases: set[ast.expr] = set()  # `a` in `a.b` and `a[i]`: only a part of it is read
         self.idioms = Idioms(self)
         self.closures = Closures(self)
@@ -752,7 +771,7 @@ class BodyChecker:
             count = ir.TransactionInfo("count", transaction, [], U64, span)
             body = self.loop_body(s.body, {name: Variable(U64, transaction=transaction)})
             return ir.ForRange(name, U64, ir.IntConst(0, U64, span), count, body, span)
-        view = self.dicts.view(items_node)
+        view, reads_before = self.dicts.view(items_node), len(self.copy_reads)
         items = self.iterable(view[0] if view is not None else items_node)
         if items is None:
             return None
@@ -761,7 +780,8 @@ class BodyChecker:
                 self.diag.error("SC0102", "`reversed` does not work with a dict or set", s.iter,
                                 hint=f"make a list: `reversed(list({ast.unparse(items_node)}))`")
                 return None
-            return self.dicts.loop(target, items, view[1] if view is not None else "keys", s.body, counter, span)
+            return self.dicts.loop(target, items, view[1] if view is not None else "keys", s.body, counter, span,
+                                   reads_before)
         if isinstance(items.type, TextType):
             body = self.loop_body(s.body, {name: Variable(CHARACTER), **counter})
             return ir.ForEach(name, items, CHARACTER, body, span, index_name, is_reversed)
@@ -772,7 +792,7 @@ class BodyChecker:
         self.iterated += [path] if path is not None else []
         origins = [Origin((), (*o.place, "*")) for o in self.origins(items) if not o.part]
         item = Variable(items.type.item, fresh=False, origins=origins if is_mutable(items.type.item) else [])
-        body = self.loop_body(s.body, {name: item, **counter})
+        body = self.loop_body(s.body, {name: item, **counter}, reads_before=reads_before)  # each round reads the list
         self.iterated = self.iterated[:-1] if path is not None else self.iterated
         return ir.ForEach(name, items, items.type.item, body, span, index_name, is_reversed)
 
@@ -969,7 +989,7 @@ class BodyChecker:
             if place is None:
                 self.report_errors(value)
                 return None
-            if isinstance(place.type, ListType) and self.idioms.is_filter(target, value):
+            if self.is_filter(place.type, target, value):
                 return self.filter(place, target, value, span)
             v = self.expect(value, place.type)
             if v is None:
@@ -998,7 +1018,7 @@ class BodyChecker:
                 self.diag.error("SC0203", f"`{name}` is already defined", target,
                                 hint="annotate a variable only where it is first assigned")
                 return None
-            if isinstance(existing.type, ListType) and self.idioms.is_filter(target, value):
+            if self.is_filter(existing.type, target, value):
                 return self.filter(ir.Local(name, existing.type, Span.of(target)), target, value, span)
             v = self.expect(value, existing.type)
             if v is None:
@@ -1006,6 +1026,7 @@ class BodyChecker:
             existing.fresh = existing.fresh and self.is_fresh(v)
             existing.has_shared_parts = existing.has_shared_parts or self.has_shared_parts(v)
             existing.origins += self.origins(v)
+            self.remember_copies(("", name), self.origins(v))
             self.forget_stale(name)
             self.share(v)
             self.check_replaced(("", name), target)
@@ -1043,6 +1064,7 @@ class BodyChecker:
         if v is None:
             return None
         self.scopes[-1][name] = Variable(v.type, self.is_fresh(v), self.has_shared_parts(v), origins=self.origins(v))
+        self.remember_copies(("", name), self.origins(v))
         self.forget_stale(name)
         self.share(v)
         return ir.Let(name, v.type, v, span)
@@ -1052,16 +1074,26 @@ class BodyChecker:
         self.scopes[-1][name] = Variable(value.type, self.is_fresh(value), self.has_shared_parts(value), origins=self.origins(value))
         return ir.Let(name, value.type, value, value.span)
 
+    def is_filter(self, t: ValueType, target: ast.expr, value: ast.expr) -> bool:
+        """True if ``target = value`` only removes items of a list or dict."""
+        if isinstance(t, DictType):
+            return self.dicts.is_filter(target, value)
+        return isinstance(t, ListType) and self.idioms.is_filter(target, value)
+
     def filter(self, items: ir.Place, target: ast.expr, value: ast.expr, span: Span) -> ir.Stmt | None:
         """``items = [item for item in items if condition]``. The items may be
         shared, because the old list is gone afterwards. For other variables
         this is like removing items: the ones that are left have new places."""
-        assert isinstance(items.type, ListType) and isinstance(value, ast.ListComp)
-        left = self.idioms.comprehension(value, items.type, is_filter=True)
+        left: ir.Expr | None
+        if isinstance(value, ast.DictComp):
+            left = self.dicts.comprehension(value, items.type, is_filter=True)
+        else:
+            assert isinstance(items.type, ListType) and isinstance(value, ast.ListComp)
+            left = self.idioms.comprehension(value, items.type, is_filter=True)
         if left is None:
             return None
         self.changed(items, in_list=True, shifts=True)
-        self.check_items_replaced(items, target)
+        self.check_replaced(path_of(items), target)
         return ir.Assign(items, left, span)
 
     def needs_type(self, node: ast.expr) -> bool:
@@ -1250,7 +1282,7 @@ class BodyChecker:
             parts = path_of_argument(value)
             self.value_reads.add((root.param.name, parts))
         variable = self.lookup(root.name) if isinstance(root, ir.Local) else None
-        if path is None or variable is None or not variable.origins or not isinstance(root, ir.Local):
+        if path is None or variable is None or not isinstance(root, ir.Local):
             return
         self.copy_reads.append((root.name, path[2:], node))
         self.check_up_to_date(root.name, path[2:], node)
@@ -1272,11 +1304,20 @@ class BodyChecker:
         path = path_of(place)
         if variable is not None and path is not None:
             variable.origins += self.origins(value, (*path[2:], "*") if as_item else path[2:])
+            self.remember_copies((*path, "*") if as_item else path, self.origins(value))
         elif path is not None:
             self.store_in_account((*path, "*") if as_item else path, self.origins(value))
         if variable is not None and self.is_shared_part(value):
             variable.has_shared_parts = True
         self.share(value)
+
+    def remember_copies(self, path: PlacePath, origins: Sequence[Origin]) -> None:
+        """After ``b = a``, a change of ``b`` makes the variable ``a`` out of
+        date, like a change of ``a`` does with ``b``."""
+        for origin in origins:
+            variable = self.lookup(origin.place[1]) if origin.place[0] == "" else None
+            if variable is not None and origin.place[:2] != path[:2]:
+                variable.origins.append(Origin(origin.place[2:], (*path, *origin.part)))
 
     def store_in_account(self, path: PlacePath, origins: Sequence[Origin]) -> None:
         if "*" not in path:
@@ -1300,6 +1341,7 @@ class BodyChecker:
         variable = self.lookup(root.name) if isinstance(root, ir.Local) else None
         if variable is not None and path is not None:
             variable.origins += [Origin((*path[2:], "*", *o.part), o.place) for o in origins]
+            self.remember_copies((*path, "*"), origins)
             variable.has_shared_parts = True
         elif path is not None:
             self.store_in_account((*path, "*"), origins)
@@ -1514,8 +1556,9 @@ class BodyChecker:
             return False
         if root.field.name in acct.account.seed_fields() and not acct.init:
             self.diag.error("SC0414", f"cannot change `{text}`: it is a seed of the account's address", node,
-                            hint=f"seed fields are set when the account is created (`Init[{acct.account.name}]`) "
-                                 "and never change")
+                            hint="set seed fields in the instruction that creates the account, not in a method"
+                            if acct.is_self else "seed fields are set when the account is created "
+                                                 f"(`Init[{acct.account.name}]`) and never change")
             return False
         return True
 
@@ -1943,7 +1986,8 @@ class BodyChecker:
                 items = self.type_of(node.func.value)
                 return items.item if isinstance(items, ListType) else None
             name = node.func.id if isinstance(node.func, ast.Name) and self.fe.visible(node.func.id) else ""
-            return self.fe.structs.get(name) or self.fe.enums.get(name)
+            number = INT_TYPES.get(self.fe.resolve(node.func) or "")
+            return number or self.fe.structs.get(name) or self.fe.enums.get(name)
         if isinstance(node, ast.JoinedStr) or (
                 isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add) and isinstance(self.type_of(node.left), TextType)):
             return TextType(MAX_FORMATTED)
@@ -2388,7 +2432,8 @@ class BodyChecker:
         if isinstance(node, ast.Name) and self.is_broken(node.id):
             return None
         if account is None:
-            self.diag.error("SC0418", f"`{role}` of {action} must be an account parameter", node)
+            self.diag.error("SC0418", f"`{role}` of {action} must be an account parameter", node,
+                            hint="use an `if` statement, with a call for each account" if isinstance(node, ast.IfExp) else None)
             return None
         self.use_self(account)
         if not self.check_open(account, node):
@@ -2960,6 +3005,8 @@ class BodyChecker:
         hint = None
         if isinstance(typed.type, TextType) and isinstance(t, TextType):
             hint = f"it needs more room: write `Annotated[str, Max({typed.type.max})]` where the smaller one gets its type"
+            if not isinstance(node, ast.Constant):
+                hint += f"; or, if it is always short enough, `{ast.unparse(node)}[:]`"
         if wider is not None:
             is_list = isinstance(t, ListType)
             hint = f"this would be the same {'list' if is_list else 'object'} twice in Python; to copy it, write " \
@@ -3043,6 +3090,11 @@ class BodyChecker:
                 return self.idioms.comprehension(node, None, limit)
             case ast.ListComp() if len(node.generators) == 1 and self.idioms.is_computed(node.generators[0].iter):
                 return self.idioms.comprehension_of_result(node)
+        if any(isinstance(part, ast.Name) and self.is_broken(part.id) for part in ast.walk(node)):
+            return None  # it has no type only because of an earlier error
+        source = node.generators[0].iter if isinstance(node, ast.ListComp) else None
+        if isinstance(source, ast.Name) and self.expr(source) is None:
+            return None  # the name does not exist
         code = "SC0307" if isinstance(node, ast.ListComp) else "SC0102"
         self.diag.error(code, f"cannot infer the type of `{ast.unparse(node)}`" if code == "SC0307"
                         else f"`{ast.unparse(node)}` is not supported", node, hint=_NO_VALUE.get(type(node)))
@@ -3225,7 +3277,7 @@ class BodyChecker:
         if isinstance(node.value, ast.Attribute) and self.gives_instruction(node.value.value) \
                 and node.value.attr == "accounts":
             return self.instruction_account(node.value.value, node)
-        items = self.value(node.value)
+        items = self.chosen_from(node.value) if isinstance(node.value, ast.List) else self.value(node.value)
         if items is None:
             return None
         unwrapped = self.plain(items)
@@ -3257,6 +3309,13 @@ class BodyChecker:
             self.diag.error("SC0306", f"index {index.value} is out of range for {unwrapped.type}", node.slice)
             return None
         return ir.Index(unwrapped, index, unwrapped.type.item, Span.of(node))
+
+    def chosen_from(self, node: ast.List) -> ir.Expr | None:
+        """The list in ``[Item.WOOD, Item.IRON][number]``. It has the type of
+        its first item that has one."""
+        known = (self.type_of(item) for item in node.elts)
+        first = next((t for t in known if t is not None), None)
+        return self.expect(node, ArrayType(first, len(node.elts))) if first is not None else self.value(node)
 
     def slice(self, items: ir.Expr, t: ListType | ArrayType, bounds: ast.Slice, node: ast.Subscript) -> ir.Expr | None:
         """``items[start:stop:step]``: a copy, cut like in Python."""
@@ -3690,7 +3749,27 @@ class BodyChecker:
             return None
         return ir.Format(pieces, TextType(size), Span.of(node))
 
+    def value_or_none(self, node: ast.IfExp) -> ir.Expr | None:
+        """``value if condition else None``, and the other way round."""
+        span = Span.of(node)
+        is_none_last = is_none(node.orelse)
+        given, wanted = (node.body, ast.IsNot) if is_none_last else (node.orelse, ast.Is)
+        cond = self.condition(node.test)
+        value = self.maybe_skipped(lambda: self.value(given))
+        if cond is None or value is None:
+            return None
+        if tests_none(node.test, given, wanted):
+            plain = self.plain(value)
+            assert not isinstance(plain, Literal)
+            value = plain
+        t = value.type if isinstance(value.type, OptionType) else OptionType(value.type)
+        some: ir.Expr = value if isinstance(value.type, OptionType) else ir.Some(value, t, value.span)
+        nothing = ir.NoneConst(t, span)
+        return ir.IfExpr(cond, some, nothing, t, span) if is_none_last else ir.IfExpr(cond, nothing, some, t, span)
+
     def if_expr(self, node: ast.IfExp) -> Typed | None:
+        if is_none(node.body) != is_none(node.orelse):
+            return self.value_or_none(node)
         cond = self.condition(node.test)
         a = self.maybe_skipped(lambda: self.expr(node.body))
         b = self.maybe_skipped(lambda: self.expr(node.orelse))

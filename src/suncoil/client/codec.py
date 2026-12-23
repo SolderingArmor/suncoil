@@ -15,7 +15,17 @@ _ALIASES = {"publicKey": "pubkey"}
 
 
 class Record(dict[str, Any]):
-    """Values with names: ``vault["balance"]`` or ``vault.balance``."""
+    """Values with names: ``vault["balance"]`` or ``vault.balance``. A field
+    called like a method of dict, such as ``items``, hides the method."""
+
+    def __getattribute__(self, name: str) -> Any:
+        if not name.startswith("__") and name in self:
+            return self[name]
+        return super().__getattribute__(name)
+
+    def __reduce__(self) -> tuple[type[Record], tuple[dict[str, Any]]]:
+        """For copies, which would call ``items()`` otherwise."""
+        return Record, (dict(self),)
 
     def __getattr__(self, name: str) -> Any:
         try:
@@ -24,7 +34,7 @@ class Record(dict[str, Any]):
             raise AttributeError(f"no field `{name}`; there are: {', '.join(self)}") from None
 
     def __repr__(self) -> str:
-        return f"Record({', '.join(f'{name}={value!r}' for name, value in self.items())})"
+        return f"Record({', '.join(f'{name}={value!r}' for name, value in dict.items(self))})"
 
 
 class Codec:
@@ -183,7 +193,7 @@ def _variant(value: Any) -> tuple[str, Any]:
     if isinstance(value, Enum):
         return value.name, {}
     if isinstance(value, Mapping) and len(value) == 1:
-        (name, content), = value.items()
+        (name, content), = dict(value).items()
         return str(name), content
     return str(value), {}
 

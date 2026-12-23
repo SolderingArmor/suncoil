@@ -317,6 +317,7 @@ class Frontend:
             col = (e.offset or 1) - 1
             self.diag.error("SC0100", f"invalid Python syntax: {e.msg}", Span(line, col, line, col + 1, file))
             return
+        _QuotedTypes().visit(tree)
         tree = with_plain_names(tree, self.module_names(tree))
         for node in ast.walk(tree):
             node.suncoil_file = file  # type: ignore[attr-defined]  # read by Span.of
@@ -1620,6 +1621,44 @@ class _PlainNames(ast.NodeTransformer):
         if node.attr in known:
             return ast.copy_location(ast.Name(f"{written}.{node.attr}", node.ctx), node)
         self.generic_visit(node)
+        return node
+
+
+class _QuotedTypes(ast.NodeTransformer):
+    """``other: "Role"`` is ``other: Role``. Python needs the quotes for a
+    class that is not complete yet; here the order does not matter."""
+
+    def visit_arg(self, node: ast.arg) -> ast.arg:
+        node.annotation = self.unquoted(node.annotation) if node.annotation is not None else None
+        return node
+
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> ast.AnnAssign:
+        node.annotation = self.unquoted(node.annotation)
+        self.generic_visit(node)
+        return node
+
+    def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.FunctionDef:
+        node.returns = self.unquoted(node.returns) if node.returns is not None else None
+        self.generic_visit(node)
+        return node
+
+    def unquoted(self, node: ast.expr) -> ast.expr:
+        """The type without quotes, also in its parts. A text that is no type
+        stays, and gives an error later."""
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            try:
+                inner = ast.parse(node.value.strip(), mode="eval").body
+            except SyntaxError:
+                return node
+            for part in ast.walk(inner):
+                ast.copy_location(part, node)
+            return self.unquoted(inner)
+        if isinstance(node, ast.Subscript):
+            node.slice = self.unquoted(node.slice)
+        elif isinstance(node, ast.Tuple):
+            node.elts = [self.unquoted(item) for item in node.elts]
+        elif isinstance(node, ast.BinOp):
+            node.left, node.right = self.unquoted(node.left), self.unquoted(node.right)
         return node
 
 

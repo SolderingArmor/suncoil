@@ -241,11 +241,13 @@ def bid(bidder: Signer, auction: Mut[Auction], amount: u64) -> None:
 - Storing a list or struct copies it, as the account keeps its own data. If
   Python would see a difference, `suncoil check` reports it. For example,
   after `best = book.bids[0]` and `book.bids[0].size -= 5`, Python also changes
-  `best.size`; here it is an error to read it.
+  `best.size`; here it is an error to read it. The same is true for two
+  variables, after `second = first`.
 - If you want two separate values, say so: with `from copy import deepcopy`,
   `book.last = deepcopy(book.bids[0])`.
 - Shorter text and lists fit where longer ones do; for a list in a variable,
-  write `book.items = few[:]`.
+  write `book.items = few[:]`. Longer text needs `name = long[:]`, which fails
+  if it does not fit.
 - A value that can be None must get a type without None before it goes into a
   hash or a signed message: `known: u64 = maybe`.
 - Addresses, text and bytes can be compared with `<`, for example to pass the
@@ -357,7 +359,7 @@ def checkout(cart: Mut[Cart], size: u8) -> u64:
   `x for x in items if ...`; `len`, `abs`, `pow`, `str`, `bool`.
 - List comprehensions: `large = [p * 2 for p in book.prices if p > 100]`, and
   `book.orders = [order for order in book.orders if order.size > 0]` to remove
-  items. A new list has room for as many items as its source; for more, or with
+  items; the same with a dict: `{k: v for k, v in votes.items() if v > 0}`. A new list has room for as many items as its source; for more, or with
   another source than a list, give the variable a type.
 - `start <= now() < end`.
 - `items + more`, `[0] * 8`, `sort`, `reverse`, `count`, `copy`.
@@ -373,6 +375,8 @@ def checkout(cart: Mut[Cart], size: u8) -> u64:
   variables, and `with` for functions with `@contextmanager`.
 - Text: `len(text)`, `text[0]`, `text[::-1]`, loops, `upper`, `lower`, `strip`,
   `split`, `join`, `replace`, `find`, `f"{amount:>10,}"` and more.
+- Types in quotes, as in `def is_above(self, other: "Role") -> bool` inside
+  `class Role`; `best = price if price > 0 else None`.
 - `if items:` for lists, dicts, sets, text and bytes; `status.value` and
   `Status(1)`.
 

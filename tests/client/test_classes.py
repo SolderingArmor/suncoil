@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from enum import Enum
 from pathlib import Path
@@ -228,6 +229,14 @@ def test_record() -> None:
     assert (record.balance, record["balance"]) == (5, 5)
     with pytest.raises(AttributeError, match="no field `owner`; there are: balance"):
         record.owner
+
+
+def test_fields_hide_the_methods_of_records() -> None:
+    record = Record(items=[1], get=2, copy=3)
+    assert (record.items, record.get, record.copy) == ([1], 2, 3)
+    assert repr(record) == "Record(items=[1], get=2, copy=3)"
+    assert copy.deepcopy(record) == copy.copy(record) == {"items": [1], "get": 2, "copy": 3}
+    assert Record(a=1).get("b", 5) == 5
 
 
 def test_instructions_sign_with_their_keypairs() -> None:

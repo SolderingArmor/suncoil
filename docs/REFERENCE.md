@@ -744,7 +744,8 @@ The result of a transaction.
 
 #### `Record`
 
-Values with names: `vault["balance"]` or `vault.balance`.
+Values with names: `vault["balance"]` or `vault.balance`. A field
+called like a method of dict, such as `items`, hides the method.
 
 #### `RpcError`
 

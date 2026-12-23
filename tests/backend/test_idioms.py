@@ -48,6 +48,18 @@ def pair_and_list(z: u8) -> tuple[Pair, Annotated[list[u16], Max(5)]]:
 def power(base: u64, exponent: u8 = 2) -> u64:
     return pow(base, exponent)
 
+class Rank(Enum):
+    LOW = 1
+    MIDDLE = 5
+    HIGH = 10
+
+    def is_above(self, other: "Rank") -> bool:
+        return self.value > other.value
+
+    @staticmethod
+    def both(first: "Rank", second: "Rank | None") -> "Annotated[list[Rank], Max(2)]":
+        return [first] if second is None else [first, second]
+
 class Level(Enum):
     HIGH = -300
     LOW = 10
@@ -230,6 +242,28 @@ def unchanged(state: Mut[State]) -> Iterator[None]:
 '''
 
 ALL_CASES = {
+    "quoted types": "a, b = Rank(5), Rank.HIGH if z > 9 else Rank.LOW\nr = Rank.both(a, b if b.is_above(a) else None)\n"
+                    "return i64(len(r)) * 10 + (1 if a.is_above(b) else 0)",
+    "or None": "a = u64(z) if z > 9 else None\nb = None if x < 9 else x % 100\nc = a if a is not None else None\n"
+               "return (i64(a) if a is not None else -1) + (i64(b) if b is not None else -7) + (3 if c == a else 0)",
+    "None or an option": "a = u64(z) if z > 9 else None\nb = a if x > 0 else None\nreturn i64(b) if b is not None else -1",
+    "list or None": "a = state.numbers[:] if z > 9 else None\nif a is not None:\n    a.append(4)\n"
+                    "return i64(sum(a)) if a is not None else i64(len(state.numbers))",
+    "item of a new list": "found = [Rank.LOW, Rank.LOW, Rank.MIDDLE, Rank.HIGH][z % 4]\nn = [3, u64(z), 5][z % 3]\n"
+                          "return i64(found.value) + i64(n)",
+    "last of a new list": "return i64([u64(z), 7][-1]) + i64([z, 7][z % 3])",
+    "keep some of a dict": "votes: Annotated[dict[u8, Counter], Max(5)] = {n: Counter(u64(n), [1]) for n in range(u8(5))}\n"
+                           "votes = {n: c for n, c in votes.items() if c.total % 2 == u64(z % 2)}\n"
+                           "for n in votes:\n    votes[n].up(3)\n"
+                           "return i64(sum(c.total for c in votes.values())) * 10 + i64(len(votes))",
+    "other keys for the same values": "votes: Annotated[dict[u8, Counter], Max(5)] = {n: Counter(u64(n), [1]) for n in range(u8(5))}\n"
+                                      "votes = {n // 2: c for n, c in votes.items() if n != z}\nvotes[1].up()\n"
+                                      "return i64(votes[0].total + 10 * votes[1].total + 100 * votes[2].total)",
+    "endless loop": "n: u64 = 0\nwhile True:\n    n += 1\n    if n > u64(z):\n        return i64(n)\n"
+                    "    for i in range(5):\n        if i > 2:\n            break\n        n += i",
+    "endless loop with a break": "n: u64 = 0\nwhile True:\n    n += 3\n    if n > u64(z):\n        break\nreturn i64(n)",
+    "shorter text": "name = \"  ab \" if z > 5 else \"abc\"\nshort: Annotated[str, Max(3)] = name.strip()\n"
+                    "again: Annotated[str, Max(3)] = name[:]\nreturn i64(len(short)) * 10 + i64(len(again))",
     "swap": "a = x\nb = u64(z)\na, b = b, a\nreturn i64(a % 1000) - i64(b)",
     "fibonacci": "a: u64 = 0\nb: u64 = 1\nfor _ in range(z % 20):\n    a, b = b, a + b\nreturn i64(a)",
     "swap items": "state.numbers = [5, u16(z), 9]\nn = state.numbers\ni = u64(z) % 4\n"
