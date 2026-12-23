@@ -1,0 +1,90 @@
+program ranked_vote
+
+struct Result
+  winner: str (at most 20 bytes)
+  votes: u16
+  rounds: u8
+
+account Election  # 3201 bytes, PDA
+  seeds (b'election', self.host, self.question)
+  [0..8] discriminator
+  [8..40] host: Address
+  [40..] question: str (at most 32 bytes)
+  [after] ends_at: i64
+  [after] candidates: list[str (at most 20 bytes)] (at most 6)
+  [after] voters: set[Address] (at most 40)
+  [after] ballots: dict[Address, list[u8] (at most 6)] (at most 40)
+  [after] bump: u8  # implicit
+
+method Election.count
+  account self: Election []
+  arg out: set[u8] (at most 6)
+  returns dict[u8, u16] (at most 6)
+  let tally: dict[u8, u16] (at most 6) = (let 1_dict: dict[u8, u16] (at most 6) = {}; for number: u8 in 0u8..u8(Length(value=self.candidates)):; if (not Contains(item=number, items=arg.out)):; 1_dict.put(number, 0u16); 1_dict)
+  for 2_key, ranking: Address in self.ballots:
+    let choice: u8 | None = (let 4_place: u64 | None = None; for 3_index, number: u8 in ranking:; if (not Contains(item=number, items=arg.out)):; if True:; 4_place = Some(value=3_index); Break(); (None if IsNone(value=4_place) else Some(value=ranking[Unwrap(value=4_place)])))
+    if (not IsNone(value=choice)):
+      tally[Unwrap(value=choice)] = (tally[Unwrap(value=choice)] + 1u16):u16
+  return tally
+
+instruction create  # 181ec828051c0777
+  account host: signer [signer, writable, payer]
+  account election: Election [writable, init]
+  account system_program: system_program [implicit]
+  arg question: str (at most 32 bytes)
+  arg ends_at: i64
+  arg candidates: list[str (at most 20 bytes)] (at most 6)
+  require (arg.ends_at > now()) else error 6000
+  require ((Length(value=arg.candidates) >= 2u64) and (let 1_all: bool = True; for name: str (at most 20 bytes) in arg.candidates:; if (not (ViewCall(name='strip', args=[name], generics='20, true, true', can_fail=True, is_text=True) != '')):; 1_all = False; Break(); 1_all)) else error 6001
+  require (Length(value=(let 3_dict: set[str (at most 20 bytes)] (at most 6) = {}; for 2_item: str (at most 20 bytes) in arg.candidates:; 3_dict.add(2_item); 3_dict)) == Length(value=arg.candidates)) else error 6002
+  election.host = host.key
+  election.question = arg.question
+  election.ends_at = arg.ends_at
+  election.candidates = arg.candidates
+
+instruction allow  # 3c678c416e6d93a4
+  account host: signer [signer]
+  account election: Election [writable]
+  arg voters: set[Address] (at most 20)
+  returns u64
+  require (election.host == host.key) else error 6003
+  require (now() < election.ends_at) else error 6004
+  election.voters.update(arg.voters)
+  return Length(value=election.voters)
+
+instruction vote  # e36e9b17887eac19
+  account voter: signer [signer]
+  account election: Election [writable]
+  arg ranking: list[u8] (at most 6)
+  require Contains(item=voter.key, items=election.voters) else error 6005
+  require (now() < election.ends_at) else error 6004
+  require ((Length(value=arg.ranking) > 0u64) and (Length(value=(let 2_dict: set[u8] (at most 6) = {}; for 1_item: u8 in arg.ranking:; 2_dict.add(1_item); 2_dict)) == Length(value=arg.ranking))) else error 6006
+  require (u64((let 3_best: u8 | None = None; for 5_item: u8 in arg.ranking:; if True:; let 4_value: u8 = 5_item; if (IsNone(value=3_best) or (4_value > Unwrap(value=3_best))):; 3_best = Some(value=4_value); NotEmpty(value=3_best))) < Length(value=election.candidates)) else error 6007
+  election.ballots[voter.key] = arg.ranking
+
+instruction result  # 103fcd68b7124b2a
+  account election: Election []
+  returns Result
+  require (now() >= election.ends_at) else error 6008
+  require (Length(value=election.ballots) > 0u64) else error 6009
+  let out: set[u8] (at most 6) = {}
+  let rounds: u8 = 1u8
+  while True:
+    let tally: dict[u8, u16] (at most 6) = election.count(out):dict[u8, u16] (at most 6)
+    let best: u8 = (let 2_items: list[u8] (at most 6) = (let 3_list: list[u8] (at most 6) = []; for 1_item: u8 in tally:; Append(items=3_list, value=1_item); 3_list); let 4_best: u16 | None = None; let 5_place: u64 | None = None; for 6_index, 7_item: u8 in 2_items:; if True:; let 4_best_new: u16 = tally[7_item]; if (IsNone(value=4_best) or (4_best_new > Unwrap(value=4_best))):; 4_best = Some(value=4_best_new); 5_place = Some(value=6_index); 2_items[NotEmpty(value=5_place)])
+    if (((tally[best] * 2u16):u16 > (let 8_sum: u16 = 0u16; for 10_key, 9_item: u8 in tally:; 8_sum = (8_sum + 9_item):u16; 8_sum)) or (Length(value=tally) == 1u64)):
+      return Result(winner=election.candidates[best], votes=tally[best], rounds=rounds)
+    out.add((let 11_items: list[u8] (at most 6) = (let 13_list: list[u8] (at most 6) = []; for 12_item: u8 in tally:; Append(items=13_list, value=12_item); 13_list)[::-1]; let 14_best: u16 | None = None; let 15_place: u64 | None = None; for 16_index, 17_item: u8 in 11_items:; if True:; let 14_best_new: u16 = tally[17_item]; if (IsNone(value=14_best) or (14_best_new < Unwrap(value=14_best))):; 14_best = Some(value=14_best_new); 15_place = Some(value=16_index); 11_items[NotEmpty(value=15_place)]))
+    rounds = (rounds + 1u8):u8
+
+errors
+  6000: 'this is in the past'
+  6001: 'name two candidates'
+  6002: 'two candidates have the same name'
+  6003: 'only the host'
+  6004: 'the election is over'
+  6005: 'you cannot vote here'
+  6006: 'name each candidate once'
+  6007: 'no such candidate'
+  6008: 'the election is still running'
+  6009: 'nobody has voted'

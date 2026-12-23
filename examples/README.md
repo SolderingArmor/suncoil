@@ -45,6 +45,16 @@ have not been audited.
 | [stablecoin](stablecoin.py) | a coin backed by other tokens | debt that grows, liquidation, `tuple` results |
 | [bridge](bridge.py) | brings tokens from another blockchain | several signed messages, daily limits |
 | [merkle_log](merkle_log.py) | proves when a document existed | a growing Merkle tree, `sha256`, events |
+| [referral_shop](referral_shop.py) | pays customers for bringing others | optional accounts, and why a sender cannot just leave one out |
+| [shared_expenses](shared_expenses.py) | friends share the costs of a trip | a `with` block that checks a rule, `min` and `max` with `lambda`, sets |
+| [revenue_split](revenue_split.py) | shares every income between members | dicts with money, rounding, lists of accounts |
+| [guild](guild.py) | a group with roles and a treasury | an Enum with methods, own exceptions, dicts of structs |
+| [crafting](crafting.py) | heroes find, make and trade items | inheritance, `@property`, dicts with Enum keys |
+| [connect_four](connect_four.py) | four in a row, for money | slices with a step, functions inside functions, tuples |
+| [ranked_vote](ranked_vote.py) | an election where second choices count | dicts, sets, `next`, comprehensions |
+| [tickets](tickets.py) | numbered seats, cheaper for members | reading text with `split`, optional accounts |
+| [insurance](insurance.py) | pays for late flights and missing rain | kinds of accounts that inherit, constants of a class, `with` |
+| [index_fund](index_fund.py) | one share of many tokens | pairs of accounts in a list, a dict by mint |
 | [transfer_hook](transfer_hook.py) | a token that only some people may receive | Token-2022, fixed `discriminator`, `write` |
 
 From easy to hard, roughly in this order.

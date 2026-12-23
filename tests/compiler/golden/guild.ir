@@ -1,0 +1,148 @@
+program guild
+
+enum Role: MEMBER, OFFICER, LEADER
+
+struct Payment
+  receiver: Address
+  amount: u64
+  ends_at: i64
+  voters: set[Address] (at most 12)
+
+account Guild  # 2237 bytes, PDA
+  seeds (b'guild', self.founder, self.name)
+  [0..8] discriminator
+  [8..40] founder: Address
+  [40..] name: str (at most 24 bytes)
+  [after] members: dict[Address, Role] (at most 12)
+  [after] payments: dict[u32, Payment] (at most 4)
+  [after] next_payment: u32
+  [after] bump: u8  # implicit
+
+method Guild.role_of
+  account self: Guild []
+  arg member: Address
+  returns Role
+  let role: Role | None = self.members.get(arg.member)
+  if IsNone(value=role):
+    raise error 6000
+  return Unwrap(value=role)
+
+method Guild.votes_for
+  account self: Guild []
+  arg payment: Payment
+  returns u64
+  return (let 1_sum: u64 = 0u64; for 3_key, 4_value: Address in self.members:; let 2_item: tuple[Address, Role] = tuple[Address, Role](item_0=3_key, item_1=4_value); let member: Address = 2_item.item_0; let role: Role = 2_item.item_1; if Contains(item=member, items=arg.payment.voters):; 1_sum = (1_sum + votes(role):u64):u64; 1_sum)
+
+method Guild.all_votes
+  account self: Guild []
+  returns u64
+  return (let 1_sum: u64 = 0u64; for 2_key, role: Address in self.members:; 1_sum = (1_sum + votes(role):u64):u64; 1_sum)
+
+method Role.votes
+  arg self: Role
+  returns u64
+  return u64(EnumNumber(value=arg.self))
+
+method Role.is_above
+  arg self: Role
+  arg other: Role
+  returns bool
+  return (EnumNumber(value=arg.self) > EnumNumber(value=arg.other))
+
+instruction found  # 379b6ee438e7f361
+  account founder: signer [signer, writable, payer]
+  account guild: Guild [writable, init]
+  account system_program: system_program [implicit]
+  arg name: str (at most 24 bytes)
+  require ((ViewCall(name='strip', args=[arg.name], generics='24, true, true', can_fail=True, is_text=True) == arg.name) and (ViewCall(name='characters', args=[arg.name], generics='', can_fail=False, is_text=True) >= 3u64)) else error 6001
+  guild.founder = founder.key
+  guild.name = arg.name
+  guild.members = {founder.key: Role.LEADER}
+
+instruction set_role  # 4d4e3ee9c03dc7be
+  account signer: signer [signer]
+  account guild: Guild [writable]
+  arg member: Address
+  arg role: Role
+  let mine: Role = guild.role_of(signer.key):Role
+  if (not is_above(mine, arg.role):bool):
+    raise error 6002
+  let old: Role | None = Zero()
+  if ((not IsNone(value=(old = guild.members.get(arg.member); old))) and (not is_above(mine, Unwrap(value=old)):bool)):
+    raise error 6003
+  guild.members[arg.member] = arg.role
+
+instruction remove  # c7ba094f6081186a
+  account signer: signer [signer]
+  account guild: Guild [writable]
+  arg member: Address
+  let old: Role = guild.role_of(arg.member):Role
+  if ((arg.member != signer.key) and (not is_above(guild.role_of(signer.key):Role, old):bool)):
+    raise error 6003
+  Pop(items=guild.members, index=arg.member)
+  require (let 1_any: bool = False; for 2_key, role: Address in guild.members:; if (role == Role.LEADER):; 1_any = True; Break(); 1_any) else error 6004
+
+instruction give_leadership  # 0a6f0e36de82261a
+  account leader: signer [signer]
+  account guild: Guild [writable]
+  arg member: Address
+  require (guild.role_of(leader.key):Role == Role.LEADER) else error 6005
+  guild.role_of(arg.member):Role
+  guild.members.update({leader.key: Role.OFFICER, arg.member: Role.LEADER})
+
+instruction propose  # 5dfd52a87621665a
+  account signer: signer [signer]
+  account guild: Guild [writable]
+  arg receiver: Address
+  arg amount: u64
+  returns u32
+  if (guild.role_of(signer.key):Role == Role.MEMBER):
+    raise error 6006
+  for old: u32 in (let 2_list: list[u32] (at most 4) = []; for 1_item: u32 in guild.payments:; Append(items=2_list, value=1_item); 2_list):
+    if (now() >= guild.payments[old].ends_at):
+      Pop(items=guild.payments, index=old)
+  let number: u32 = guild.next_payment
+  guild.next_payment = (guild.next_payment + 1u32):u32
+  guild.payments[number] = Payment(receiver=arg.receiver, amount=arg.amount, ends_at=(now() + 604800i64):i64, voters={signer.key})
+  return number
+
+instruction vote  # e36e9b17887eac19
+  account signer: signer [signer]
+  account guild: Guild [writable]
+  arg number: u32
+  arg receiver: Address
+  arg amount: u64
+  returns u64
+  guild.role_of(signer.key):Role
+  require Contains(item=arg.number, items=guild.payments) else error 6007
+  let payment: Payment = guild.payments[arg.number]
+  require (tuple[Address, u64](item_0=payment.receiver, item_1=payment.amount) == tuple[Address, u64](item_0=arg.receiver, item_1=arg.amount)) else error 6008
+  require (not Contains(item=signer.key, items=payment.voters)) else error 6009
+  guild.payments[arg.number].voters.add(signer.key)
+  return guild.votes_for(guild.payments[arg.number]):u64
+
+instruction pay  # 7712d841c0757adc
+  account guild: Guild [writable]
+  account receiver: wallet [writable]
+  arg number: u32
+  require Contains(item=arg.number, items=guild.payments) else error 6007
+  let payment: Payment = Pop(items=guild.payments, index=arg.number)
+  require (now() < payment.ends_at) else error 6010
+  require (payment.receiver == receiver.key) else error 6011
+  require ((guild.votes_for(payment):u64 * 2u64):u64 > guild.all_votes():u64) else error 6012
+  TransferLamports(source=guild, target=receiver, amount=payment.amount)
+
+errors
+  6000: 'not a member'
+  6001: 'use a name of three letters or more'
+  6002: 'your role is not above this one'
+  6003: "this member's role is as high as yours"
+  6004: 'a guild needs a leader'
+  6005: 'only the leader'
+  6006: 'only officers and leaders'
+  6007: 'no such payment'
+  6008: 'another payment'
+  6009: 'you have voted'
+  6010: 'too late'
+  6011: 'wrong receiver'
+  6012: 'not enough votes'

@@ -1,0 +1,147 @@
+program tickets
+
+account Concert  # 2863 bytes, PDA
+  seeds (b'concert', self.host, self.title)
+  [0..8] discriminator
+  [8..40] host: Address
+  [40..] title: str (at most 32 bytes)
+  [after] starts_at: i64
+  [after] price: u64
+  [after] rows: u8
+  [after] row_length: u8
+  [after] owners: dict[str (at most 3 bytes), Address] (at most 60)
+  [after] inside: set[str (at most 3 bytes)] (at most 60)
+  [after] bump: u8  # implicit
+
+account Membership  # 82 bytes, PDA
+  seeds (b'membership', self.host, self.member)
+  [0..8] discriminator
+  [8..40] host: Address
+  [40..72] member: Address
+  [72..73] discount: u8
+  [73..81] ends_at: i64
+  [81..82] bump: u8  # implicit
+
+method Concert.check_seat
+  account self: Concert []
+  arg seat: str (at most 3 bytes)
+  require (let 1_compared: u64 = ViewCall(name='characters', args=[arg.seat], generics='', can_fail=False, is_text=True); ((2u64 <= 1_compared) and (1_compared <= 3u64))) else error 6000
+  let row: i64 = ViewCall(name='find', args=['ABCDEFGHIJKLMNOPQRSTUVWXYZ', ViewCall(name='character_at', args=[arg.seat], generics='', can_fail=True, is_text=True, numbers=[0i64])], generics='', can_fail=False, is_text=True)
+  let digits: str (at most 3 bytes) = arg.seat[1u64:]
+  require ((0i64 <= row) and (row < i64(self.rows))) else error 6001
+  require ((let 2_all: bool = True; for digit: str (at most 4 bytes) in digits:; if (not (('0' <= digit) and (digit <= '9'))):; 2_all = False; Break(); 2_all) and (ViewCall(name='character_at', args=[digits], generics='', can_fail=True, is_text=True, numbers=[0i64]) != '0')) else error 6000
+  let number: u64 = 0u64
+  for digit: u8 in ViewCall(name='encode', args=[digits], generics='3', can_fail=False):
+    number = ((number * 10u64):u64 + u64((digit - 48u8):u8)):u64
+  require (number <= u64(self.row_length)) else error 6002
+
+instruction create_concert  # eb4b5811563af163
+  account host: signer [signer, writable, payer]
+  account concert: Concert [writable, init]
+  account system_program: system_program [implicit]
+  arg title: str (at most 32 bytes)
+  arg starts_at: i64
+  arg price: u64
+  arg rows: u8
+  arg row_length: u8
+  require (((1u8 <= arg.rows) and (arg.rows <= 26u8)) and ((1u8 <= arg.row_length) and (arg.row_length <= 99u8))) else error 6003
+  require (arg.starts_at > now()) else error 6004
+  concert.host = host.key
+  concert.title = arg.title
+  concert.starts_at = arg.starts_at
+  concert.price = arg.price
+  concert.rows = arg.rows
+  concert.row_length = arg.row_length
+
+instruction add_member  # 0d747b827ec63922
+  account host: signer [signer, writable, payer]
+  account membership: Membership [writable, init]
+  account system_program: system_program [implicit]
+  arg member: Address
+  arg discount: u8
+  arg ends_at: i64
+  require (arg.discount <= 100u8) else error 6005
+  membership.host = host.key
+  membership.member = arg.member
+  membership.discount = arg.discount
+  membership.ends_at = arg.ends_at
+
+instruction buy  # 66063d1201daebea
+  account buyer: signer [signer, writable]
+  account concert: Concert [writable]
+  account membership: Membership []
+  account system_program: system_program [implicit]
+  arg seats: str (at most 40 bytes)
+  arg at_most: u64
+  returns u64
+  require (now() < concert.starts_at) else error 6006
+  let price: u64 = concert.price
+  if membership is not None:
+    require ((membership.member == buyer.key) and (membership.host == concert.host)) else error 6007
+    require (now() < membership.ends_at) else error 6008
+    price = mul_div(price, (100u64 - u64(membership.discount)):u64, 100u64)
+  let names: list[str (at most 8 bytes)] (at most 8) = ViewCall(name='split', args=[arg.seats, ','], generics='8, 8, { usize::MAX }', can_fail=True, is_text=True)
+  let total: u64 = 0u64
+  for name: str (at most 8 bytes) in names:
+    let seat: str (at most 3 bytes) = Format(parts=[ViewCall(name='strip', args=[name], generics='8, true, true', can_fail=True, is_text=True)])
+    concert.check_seat(seat)
+    require (not Contains(item=seat, items=concert.owners)) else error 6009
+    concert.owners[seat] = buyer.key
+    total = (total + price):u64
+  require (total <= arg.at_most) else error 6010
+  TransferLamports(source=buyer, target=concert, amount=total)
+  return total
+
+instruction give  # dc487248442174cc
+  account owner: signer [signer]
+  account concert: Concert [writable]
+  arg seat: str (at most 3 bytes)
+  arg to: Address
+  require (concert.owners.get(arg.seat) == Some(value=owner.key)) else error 6011
+  require (not Contains(item=arg.seat, items=concert.inside)) else error 6012
+  concert.owners[arg.seat] = arg.to
+
+instruction enter  # 8b31d172585b4d86
+  account host: signer [signer]
+  account visitor: signer [signer]
+  account concert: Concert [writable]
+  arg seat: str (at most 3 bytes)
+  returns u64
+  require (concert.host == host.key) else error 6013
+  require (concert.owners.get(arg.seat) == Some(value=visitor.key)) else error 6014
+  require (not Contains(item=arg.seat, items=concert.inside)) else error 6012
+  concert.inside.add(arg.seat)
+  return Length(value=concert.inside)
+
+instruction seats_of  # 3b8384c696a8a1b0
+  account concert: Concert []
+  arg owner: Address
+  returns str (at most 240 bytes)
+  let mine: list[str (at most 3 bytes)] (at most 60) = (let 1_list: list[str (at most 3 bytes)] (at most 60) = []; for 3_key, 4_value: str (at most 3 bytes) in concert.owners:; let 2_item: tuple[str (at most 3 bytes), Address] = tuple[str (at most 3 bytes), Address](item_0=3_key, item_1=4_value); let seat: str (at most 3 bytes) = 2_item.item_0; let other: Address = 2_item.item_1; if (other == arg.owner):; Append(items=1_list, value=seat); 1_list)
+  Sort(items=mine, is_descending=False)
+  return Format(parts=[Join(separator=', ', parts=mine)])
+
+instruction finish  # 434aaa847de9b625
+  account host: signer [signer, writable]
+  account concert: Concert [writable]
+  require (concert.host == host.key) else error 6013
+  require (now() >= concert.starts_at) else error 6015
+  CloseAccount(account=concert, target=host)
+
+errors
+  6000: 'write seats like B12'
+  6001: 'there is no such row'
+  6002: 'there is no such seat in the row'
+  6003: 'at most 26 rows of 99 seats'
+  6004: 'a concert in the past'
+  6005: 'at most 100 %'
+  6006: 'the concert has begun'
+  6007: 'not your membership'
+  6008: 'your membership has ended'
+  6009: 'this seat is taken'
+  6010: 'too expensive'
+  6011: 'not your seat'
+  6012: 'this ticket has been used'
+  6013: 'not your concert'
+  6014: "not the visitor's seat"
+  6015: 'wait for the concert'

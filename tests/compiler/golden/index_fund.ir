@@ -1,0 +1,111 @@
+program index_fund
+
+struct Part
+  safe: Address
+  amount: u64
+
+account Fund  # 662 bytes, PDA
+  seeds (b'fund', self.manager, self.id)
+  [0..8] discriminator
+  [8..40] manager: Address
+  [40..48] id: u64
+  [48..80] share: Address
+  [80..] basket: dict[Address, Part] (at most 8)
+  [after] is_open: bool
+  [after] bump: u8  # implicit
+
+instruction create_fund  # 2680120bcb009915
+  account manager: signer [signer, writable, payer]
+  account fund: Fund [writable, init]
+  account share: signer [signer, writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg id: u64
+  CreateMint(payer=manager, mint=share, authority=fund.key, decimals=6u8)
+  fund.manager = manager.key
+  fund.id = arg.id
+  fund.share = share.key
+
+instruction add_token  # edff1a3638304434
+  account manager: signer [signer, writable, payer]
+  account fund: Fund [writable]
+  account mint: mint []
+  account safe: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  arg amount: u64
+  require (fund.manager == manager.key) else error 6000
+  require (not fund.is_open) else error 6001
+  require ((not Contains(item=mint.key, items=fund.basket)) and (mint.key != fund.share)) else error 6002
+  require (arg.amount > 0u64) else error 6003
+  CreateTokenAccount(payer=manager, account=safe, owner=fund, mint=mint)
+  fund.basket[mint.key] = Part(safe=safe.key, amount=arg.amount)
+
+instruction open_fund  # 79e9cc1de8eda61e
+  account manager: signer [signer]
+  account fund: Fund [writable]
+  require (fund.manager == manager.key) else error 6000
+  require (Length(value=fund.basket) >= 2u64) else error 6004
+  fund.is_open = True
+
+instruction buy  # 66063d1201daebea
+  account user: signer [signer]
+  account fund: Fund []
+  account share: mint [writable]
+  account shares_to: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  rest accounts: token_account [writable]
+  arg shares: u64
+  require (fund.is_open and (share.key == fund.share)) else error 6005
+  require (arg.shares > 0u64) else error 6006
+  require (rest_length() == (2u64 * Length(value=fund.basket)):u64) else error 6007
+  let missing: set[Address] (at most 8) = (let 2_dict: set[Address] (at most 8) = {}; for 1_item: Address in fund.basket:; 2_dict.add(1_item); 2_dict)
+  for i: u64 in 0u64..rest_length() step 2:
+    let account source = accounts[i]
+    let account safe = accounts[(i + 1u64):u64]
+    Pop(items=missing, index=safe.mint)
+    let part: Part = fund.basket[safe.mint]
+    require (safe.key == part.safe) else error 6008
+    transfer_tokens(accounts=[source, safe], authority=user, amount=mul_div_up(part.amount, arg.shares, 1000000u64))
+  require (not (Length(value=missing) > 0u64)) else error 6009
+  mint_tokens(accounts=[share, shares_to], authority=fund, amount=arg.shares)
+
+instruction sell  # 33e685a4017f83ad
+  account user: signer [signer]
+  account fund: Fund []
+  account share: mint [writable]
+  account shares_from: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  rest accounts: token_account [writable]
+  arg shares: u64
+  require (share.key == fund.share) else error 6010
+  require ((arg.shares > 0u64) and ((rest_length() % 2u64):u64 == 0u64)) else error 6007
+  burn_tokens(accounts=[shares_from, share], authority=user, amount=arg.shares)
+  let paid: set[Address] (at most 8) = {}
+  for i: u64 in 0u64..rest_length() step 2:
+    let account safe = accounts[i]
+    let account target = accounts[(i + 1u64):u64]
+    require (Contains(item=safe.mint, items=fund.basket) and (not Contains(item=safe.mint, items=paid))) else error 6011
+    paid.add(safe.mint)
+    let part: Part = fund.basket[safe.mint]
+    require (safe.key == part.safe) else error 6008
+    transfer_tokens(accounts=[safe, target], authority=fund, amount=mul_div(part.amount, arg.shares, 1000000u64))
+
+errors
+  6000: 'only the manager'
+  6001: 'the basket never changes after opening'
+  6002: 'this token is in the basket'
+  6003: 'how much of it?'
+  6004: 'a basket needs two tokens'
+  6005: 'wrong share, or not open yet'
+  6006: 'buy something'
+  6007: 'pass two accounts for each token'
+  6008: 'wrong safe'
+  6009: 'a token is missing'
+  6010: 'wrong share'
+  6011: 'not in the basket, or there twice'

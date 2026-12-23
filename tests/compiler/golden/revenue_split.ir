@@ -1,0 +1,93 @@
+program revenue_split
+
+account Split  # 1197 bytes, PDA
+  seeds (b'split', self.manager, self.id)
+  [0..8] discriminator
+  [8..40] manager: Address
+  [40..48] id: u64
+  [48..] shares: dict[Address, u16] (at most 10)
+  [after] owed: dict[Address, u64] (at most 20)
+  [after] bump: u8  # implicit
+
+method Split.share_income
+  account self: Split [writable]
+  arg income: u64
+  let total: u64 = u64((let 1_sum: u16 = 0u16; for 3_key, 2_item: Address in self.shares:; 1_sum = (1_sum + 2_item):u16; 1_sum))
+  for 5_key, 6_value: Address in self.shares:
+    let 4_item: tuple[Address, u16] = tuple[Address, u16](item_0=5_key, item_1=6_value)
+    let member: Address = 4_item.item_0
+    let share: u16 = 4_item.item_1
+    let part: u64 = mul_div(arg.income, u64(share), total)
+    self.owed[member] = (self.owed.get_or(member, 0u64) + part):u64
+
+function new_income
+  account split: Split []
+  returns u64
+  let kept: u64 = (minimum_balance(data_size(split)) + (let 1_sum: u64 = 0u64; for 3_key, 2_item: Address in split.owed:; 1_sum = (1_sum + 2_item):u64; 1_sum)):u64
+  return (lamports_of(split) - kept):u64
+
+function check_shares
+  arg shares: dict[Address, u16] (at most 10)
+  require (Length(value=arg.shares) > 0u64) else error 6000
+  require (let 1_all: bool = True; for 2_key, share: Address in arg.shares:; if (not (share > 0u16)):; 1_all = False; Break(); 1_all) else error 6001
+  require ((let 3_sum: u64 = 0u64; for 4_key, share: Address in arg.shares:; 3_sum = (3_sum + u64(share)):u64; 3_sum) <= 10000u64) else error 6002
+
+instruction create  # 181ec828051c0777
+  account manager: signer [signer, writable, payer]
+  account split: Split [writable, init]
+  account system_program: system_program [implicit]
+  arg id: u64
+  arg shares: dict[Address, u16] (at most 10)
+  check_shares(arg.shares)
+  split.manager = manager.key
+  split.id = arg.id
+  split.shares = arg.shares
+
+instruction change_shares  # d5777fb246c98347
+  account manager: signer [signer]
+  account split: Split [writable]
+  arg shares: dict[Address, u16] (at most 10)
+  require (split.manager == manager.key) else error 6003
+  check_shares(arg.shares)
+  split.share_income(new_income(split):u64)
+  split.shares = arg.shares
+  split.owed = (let 1_dict: dict[Address, u64] (at most 20) = {}; for 3_key, 4_value: Address in split.owed:; let 2_item: tuple[Address, u64] = tuple[Address, u64](item_0=3_key, item_1=4_value); let member: Address = 2_item.item_0; let amount: u64 = 2_item.item_1; if ((amount > 0u64) or Contains(item=member, items=arg.shares)):; 1_dict.put(member, amount); 1_dict)
+
+instruction take  # 95e23468068ee627
+  account split: Split [writable]
+  account member: wallet [writable]
+  returns u64
+  split.share_income(new_income(split):u64)
+  let amount: u64 = (let 1_key: Address = member.key; let 2_default: u64 = 0u64; (Pop(items=split.owed, index=1_key) if Contains(item=1_key, items=split.owed) else 2_default))
+  require (amount > 0u64) else error 6004
+  TransferLamports(source=split, target=member, amount=amount)
+  return amount
+
+instruction take_all  # 50d0b2dc09f98cc7
+  account split: Split [writable]
+  rest members: wallet [writable]
+  returns u64
+  split.share_income(new_income(split):u64)
+  let before: u64 = (let 1_sum: u64 = 0u64; for 3_key, 2_item: Address in split.owed:; 1_sum = (1_sum + 2_item):u64; 1_sum)
+  for account member in members:
+    let amount: u64 = Zero()
+    if ((amount = (let 4_key: Address = member.key; let 5_default: u64 = 0u64; (Pop(items=split.owed, index=4_key) if Contains(item=4_key, items=split.owed) else 5_default)); amount) > 0u64):
+      TransferLamports(source=split, target=member, amount=amount)
+  return (before - (let 6_sum: u64 = 0u64; for 8_key, 7_item: Address in split.owed:; 6_sum = (6_sum + 7_item):u64; 6_sum)):u64
+
+instruction balance_of  # 76cfbbd06eeb76c6
+  account split: Split []
+  arg member: Address
+  returns u64
+  let waiting: u64 = split.owed.get_or(arg.member, 0u64)
+  if (not Contains(item=arg.member, items=split.shares)):
+    return waiting
+  let total: u64 = u64((let 1_sum: u16 = 0u16; for 3_key, 2_item: Address in split.shares:; 1_sum = (1_sum + 2_item):u16; 1_sum))
+  return (waiting + mul_div(new_income(split):u64, u64(split.shares[arg.member]), total)):u64
+
+errors
+  6000: 'somebody has to get the money'
+  6001: 'a share cannot be zero'
+  6002: 'too many shares'
+  6003: 'only the manager'
+  6004: 'nothing to take'

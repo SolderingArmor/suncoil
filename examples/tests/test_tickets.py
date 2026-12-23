@@ -1,0 +1,124 @@
+"""Tests for tickets.py: 26 rows of 12 seats, a ticket costs 1 SOL."""
+
+from pathlib import Path
+
+import pytest
+
+from suncoil.client import Address, Keypair, LocalChain, Program, TransactionFailed, sol
+
+NOW = 1_800_000_000
+DAY = 24 * 3600
+
+
+class Concert:
+    def __init__(self, chain: LocalChain, program: Program) -> None:
+        self.chain, self.program, self.host = chain, program, chain.wallet()
+        program.create_concert(host=self.host, title="Mozart", starts_at=NOW + DAY, price=sol(1), rows=20, row_length=12)
+        self.address: Address = program.Concert.address(host=self.host, title="Mozart")
+
+    def buy(self, buyer: Keypair, seats: str, membership: Address | None = None, at_most: int = sol(50)) -> int:
+        price = self.program.buy(buyer=buyer, concert=self.address, membership=membership, seats=seats, at_most=at_most).returned
+        self.chain.advance(slots=1)
+        assert isinstance(price, int)
+        return price
+
+    def member(self, member: Keypair, discount: int, host: Keypair | None = None, days: int = 30) -> Address:
+        host = host or self.host
+        self.program.add_member(host=host, member=member.address, discount=discount, ends_at=NOW + days * DAY)
+        address: Address = self.program.Membership.address(host=host, member=member)
+        return address
+
+    def enter(self, visitor: Keypair, seat: str) -> int:
+        inside = self.program.enter(host=self.host, visitor=visitor, concert=self.address, seat=seat).returned
+        self.chain.advance(slots=1)
+        assert isinstance(inside, int)
+        return inside
+
+    def seats(self, owner: Keypair) -> str:
+        return str(self.program.seats_of(concert=self.address, owner=owner.address).returned)
+
+
+@pytest.fixture
+def concert(chain: LocalChain) -> Concert:
+    chain.set_time(NOW)
+    return Concert(chain, chain.load(Path(__file__).parents[1] / "tickets.py"))
+
+
+def test_buying_seats(concert: Concert) -> None:
+    ann, bob = concert.chain.wallet(), concert.chain.wallet()
+    assert concert.buy(ann, "B12, A1,C3 ") == sol(3)
+    assert concert.buy(bob, "B11") == sol(1)
+    assert (concert.seats(ann), concert.seats(bob)) == ("A1, B12, C3", "B11")
+    for seats in ("B12", "D1, B11", "D1, D1"):
+        with pytest.raises(TransactionFailed, match="this seat is taken"):
+            concert.buy(bob, seats)
+    assert concert.seats(bob) == "B11", "all seats of an order, or none"
+    with pytest.raises(TransactionFailed, match="too expensive"):
+        concert.buy(bob, "D1, D2", at_most=sol(1.5))
+
+
+@pytest.mark.parametrize("seat", ["", "A", "12", "a1", "A0", "A01", "A13", "U1", "A1x", "A-1", "é1", "A1,", "B123", "A 1"])
+def test_seats_that_do_not_exist(concert: Concert, seat: str) -> None:
+    with pytest.raises(TransactionFailed) as failure:
+        concert.buy(concert.chain.wallet(), seat)
+    assert "crashed" not in str(failure.value)
+
+
+def test_members_pay_less(concert: Concert) -> None:
+    ann, bob = concert.chain.wallet(), concert.chain.wallet()
+    membership = concert.member(ann, 25)
+    assert concert.buy(ann, "A1, A2", membership) == sol(1.5)
+    assert concert.buy(ann, "A3") == sol(1), "without it, the full price"
+    with pytest.raises(TransactionFailed, match="not your membership"):
+        concert.buy(bob, "A4", membership)
+    # Bob is a member of his own club, with a large discount.
+    with pytest.raises(TransactionFailed, match="not your membership"):
+        concert.buy(bob, "A4", concert.member(bob, 100, host=bob))
+    with pytest.raises(TransactionFailed, match="your membership has ended"):
+        concert.buy(bob, "A4", concert.member(bob, 50, days=0))
+    with pytest.raises(TransactionFailed, match="at most 100 %"):
+        concert.member(concert.chain.wallet(), 101)
+
+
+def test_at_the_door(concert: Concert) -> None:
+    ann, bob = concert.chain.wallet(), concert.chain.wallet()
+    concert.buy(ann, "A1, A2")
+    concert.program.give(owner=ann, concert=concert.address, seat="A2", to=bob.address)
+    assert (concert.seats(ann), concert.seats(bob)) == ("A1", "A2")
+    assert (concert.enter(ann, "A1"), concert.enter(bob, "A2")) == (1, 2)
+    with pytest.raises(TransactionFailed, match="this ticket has been used"):
+        concert.enter(ann, "A1")
+    with pytest.raises(TransactionFailed, match="this ticket has been used"):
+        concert.program.give(owner=ann, concert=concert.address, seat="A1", to=bob.address)
+    for seat in ("A2", "A3"):
+        with pytest.raises(TransactionFailed, match="not the visitor's seat"):
+            concert.enter(ann, seat)
+    with pytest.raises(TransactionFailed, match="not your seat"):
+        concert.program.give(owner=ann, concert=concert.address, seat="A2", to=ann.address)
+
+
+def test_a_full_house(concert: Concert) -> None:
+    """60 seats are sold, and every action still works."""
+    buyers = [concert.chain.wallet() for _ in range(10)]
+    for row, buyer in enumerate(buyers):
+        concert.buy(buyer, ", ".join(f"{'ABCDEFGHIJ'[row]}{number}" for number in range(1, 7)))
+    with pytest.raises(TransactionFailed):
+        concert.buy(buyers[0], "T12")
+    assert concert.seats(buyers[9]) == "J1, J2, J3, J4, J5, J6"
+    for i, buyer in enumerate(buyers):
+        assert concert.enter(buyer, f"{'ABCDEFGHIJ'[i]}6") == i + 1
+
+
+def test_the_money(concert: Concert) -> None:
+    ann = concert.chain.wallet()
+    concert.buy(ann, "A1, A2")
+    with pytest.raises(TransactionFailed, match="wait for the concert"):
+        concert.program.finish(host=concert.host, concert=concert.address)
+    concert.chain.advance(seconds=DAY)
+    with pytest.raises(TransactionFailed, match="the concert has begun"):
+        concert.buy(ann, "A3")
+    with pytest.raises(TransactionFailed, match="not your concert"):
+        concert.program.finish(host=ann, concert=concert.address)
+    before = concert.chain.balance(concert.host)
+    concert.program.finish(host=concert.host, concert=concert.address)
+    assert concert.chain.balance(concert.host) - before > sol(2)

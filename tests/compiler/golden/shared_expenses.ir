@@ -1,0 +1,98 @@
+program shared_expenses
+
+struct Transfer
+  debtor: Address
+  creditor: Address
+  amount: u64
+
+event Spent
+  payer: Address
+  what: str (at most 32 bytes)
+  amount: u64
+
+account Trip  # 481 bytes, PDA
+  seeds (b'trip', self.host, self.name)
+  [0..8] discriminator
+  [8..40] host: Address
+  [40..] name: str (at most 32 bytes)
+  [after] balances: dict[Address, i64] (at most 10)
+  [after] bump: u8  # implicit
+
+method Trip.move
+  account self: Trip [writable]
+  arg amount: i64
+  arg giver: Address
+  arg taker: Address
+  require (Contains(item=arg.giver, items=self.balances) and Contains(item=arg.taker, items=self.balances)) else error 6000
+  self.balances[arg.giver] = (self.balances[arg.giver] + arg.amount):i64
+  self.balances[arg.taker] = (self.balances[arg.taker] - arg.amount):i64
+
+instruction start  # 3e0f75ec2f01598b
+  account host: signer [signer, writable, payer]
+  account trip: Trip [writable, init]
+  account system_program: system_program [implicit]
+  arg name: str (at most 32 bytes)
+  arg friends: set[Address] (at most 10)
+  trip.host = host.key
+  trip.name = arg.name
+  trip.balances = (let 1_dict: dict[Address, i64] (at most 10) = {}; for friend: Address in (let 2_dict: set[Address] (at most 11) = (let 1_fitted: set[Address] (at most 11) = {}; 1_fitted.update(arg.friends); 1_fitted); 2_dict.update({host.key}); 2_dict):; 1_dict.put(friend, 0i64); 1_dict)
+
+instruction add_friend  # 062d1a9df6d8ec20
+  account host: signer [signer]
+  account trip: Trip [writable]
+  arg friend: Address
+  require (trip.host == host.key) else error 6001
+  (let 1_key: Address = arg.friend; let 2_default: i64 = 0i64; if (not Contains(item=1_key, items=trip.balances)):; trip.balances[1_key] = 2_default; trip.balances[1_key])
+
+instruction spend  # f2cdff5765d9f539
+  account payer: signer [signer]
+  account trip: Trip [writable]
+  arg what: str (at most 32 bytes)
+  arg amount: u64
+  arg friends: set[Address] (at most 10)
+  require ((arg.amount > 0u64) and (Length(value=arg.friends) > 0u64)) else error 6002
+  let 1_divided: i64 = i64(arg.amount)
+  let 2_divided: i64 = i64(Length(value=arg.friends))
+  let share: i64 = (1_divided // 2_divided):i64
+  let rest: i64 = (1_divided % 2_divided):i64
+  for i, friend: Address in arg.friends:
+    trip.move((share + (rest if (i == 0u64) else 0i64)):i64, payer.key, friend)
+  if ((let 4_sum: i64 = 0i64; for 6_key, 5_item: Address in trip.balances:; 4_sum = (4_sum + 5_item):i64; 4_sum) != 0i64):
+    raise error 6003
+  emit Spent(payer.key, arg.what, arg.amount)
+
+instruction next_payment  # ad661f9cb7124679
+  account trip: Trip []
+  returns Transfer
+  let debtor: Address = (let 2_items: list[Address] (at most 10) = (let 3_list: list[Address] (at most 10) = []; for 1_item: Address in trip.balances:; Append(items=3_list, value=1_item); 3_list); let 4_best: i64 | None = None; let 5_place: u64 | None = None; for 6_index, 7_item: Address in 2_items:; if True:; let 4_best_new: i64 = trip.balances[7_item]; if (IsNone(value=4_best) or (4_best_new < Unwrap(value=4_best))):; 4_best = Some(value=4_best_new); 5_place = Some(value=6_index); 2_items[NotEmpty(value=5_place)])
+  let creditor: Address = (let 9_items: list[Address] (at most 10) = (let 10_list: list[Address] (at most 10) = []; for 8_item: Address in trip.balances:; Append(items=10_list, value=8_item); 10_list); let 11_best: i64 | None = None; let 12_place: u64 | None = None; for 13_index, 14_item: Address in 9_items:; if True:; let 11_best_new: i64 = trip.balances[14_item]; if (IsNone(value=11_best) or (11_best_new > Unwrap(value=11_best))):; 11_best = Some(value=11_best_new); 12_place = Some(value=13_index); 9_items[NotEmpty(value=12_place)])
+  return Transfer(debtor=debtor, creditor=creditor, amount=u64(min((-trip.balances[debtor]), trip.balances[creditor])))
+
+instruction settle  # af2ab957908366d4
+  account debtor: signer [signer, writable]
+  account trip: Trip [writable]
+  account creditor: wallet [writable]
+  account system_program: system_program [implicit]
+  arg amount: u64
+  let owed: i64 = (-trip.balances.get_or(debtor.key, 0i64))
+  let due: i64 = trip.balances.get_or(creditor.key, 0i64)
+  require (let 1_compared: i64 = i64(arg.amount); ((0i64 < 1_compared) and (1_compared <= min(owed, due)))) else error 6004
+  trip.move(i64(arg.amount), debtor.key, creditor.key)
+  if ((let 3_sum: i64 = 0i64; for 5_key, 4_item: Address in trip.balances:; 3_sum = (3_sum + 4_item):i64; 3_sum) != 0i64):
+    raise error 6003
+  TransferLamports(source=debtor, target=creditor, amount=arg.amount)
+
+instruction end  # b4a0f9d9c2794610
+  account host: signer [signer, writable]
+  account trip: Trip [writable]
+  require (trip.host == host.key) else error 6001
+  require (let 1_all: bool = True; for 2_key, balance: Address in trip.balances:; if (not (balance == 0i64)):; 1_all = False; Break(); 1_all) else error 6005
+  CloseAccount(account=trip, target=host)
+
+errors
+  6000: 'not on this trip'
+  6001: 'only the host'
+  6002: 'nothing to share'
+  6003: 'the balances do not add up'
+  6004: 'more than is owed'
+  6005: 'somebody still owes money'

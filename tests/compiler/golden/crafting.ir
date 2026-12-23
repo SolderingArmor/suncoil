@@ -1,0 +1,217 @@
+program crafting
+
+enum Item: WOOD, STONE, IRON, AXE, SWORD
+
+account Holder  # 69 bytes
+  [0..8] discriminator
+  [8..40] owner: Address
+  [40..] items: dict[Item, u32] (at most 5)
+
+account Hero  # 78 bytes, PDA
+  seeds (b'hero', self.owner)
+  [0..8] discriminator
+  [8..40] owner: Address
+  [40..] items: dict[Item, u32] (at most 5)
+  [after] walked_at: i64
+  [after] bump: u8  # implicit
+
+account Chest  # 235 bytes, PDA
+  seeds (b'chest', self.owner, self.number)
+  [0..8] discriminator
+  [8..40] owner: Address
+  [40..] items: dict[Item, u32] (at most 5)
+  [after] number: u8
+  [after] friends: set[Address] (at most 5)
+  [after] bump: u8  # implicit
+
+method Holder.check_owner
+  account self: Holder []
+  account signer: signer [signer]
+  require (self.owner == signer.key) else error 6000
+
+method Holder.put
+  account self: Holder [writable]
+  arg items: dict[Item, u32] (at most 5)
+  for 2_key, 3_value: Item in arg.items:
+    let 1_item: tuple[Item, u32] = tuple[Item, u32](item_0=2_key, item_1=3_value)
+    let item: Item = 1_item.item_0
+    let count: u32 = 1_item.item_1
+    self.items[item] = (self.items.get_or(item, 0u32) + count):u32
+
+method Holder.take
+  account self: Holder [writable]
+  arg items: dict[Item, u32] (at most 5)
+  for 2_key, 3_value: Item in arg.items:
+    let 1_item: tuple[Item, u32] = tuple[Item, u32](item_0=2_key, item_1=3_value)
+    let item: Item = 1_item.item_0
+    let count: u32 = 1_item.item_1
+    let have: u32 = self.items.get_or(item, 0u32)
+    if (have < count):
+      print((count - have):u32, ' more needed of item ', EnumNumber(value=item))
+      raise error 6001
+    if (have == count):
+      (let 4_key: Item = item; (Some(value=Pop(items=self.items, index=4_key)) if Contains(item=4_key, items=self.items) else None))
+    else:
+      self.items[item] = (have - count):u32
+
+method Hero.check_owner
+  account self: Hero []
+  account signer: signer [signer]
+  require (self.owner == signer.key) else error 6000
+
+method Hero.put
+  account self: Hero [writable]
+  arg items: dict[Item, u32] (at most 5)
+  for 2_key, 3_value: Item in arg.items:
+    let 1_item: tuple[Item, u32] = tuple[Item, u32](item_0=2_key, item_1=3_value)
+    let item: Item = 1_item.item_0
+    let count: u32 = 1_item.item_1
+    self.items[item] = (self.items.get_or(item, 0u32) + count):u32
+
+method Hero.take
+  account self: Hero [writable]
+  arg items: dict[Item, u32] (at most 5)
+  for 2_key, 3_value: Item in arg.items:
+    let 1_item: tuple[Item, u32] = tuple[Item, u32](item_0=2_key, item_1=3_value)
+    let item: Item = 1_item.item_0
+    let count: u32 = 1_item.item_1
+    let have: u32 = self.items.get_or(item, 0u32)
+    if (have < count):
+      print((count - have):u32, ' more needed of item ', EnumNumber(value=item))
+      raise error 6001
+    if (have == count):
+      (let 4_key: Item = item; (Some(value=Pop(items=self.items, index=4_key)) if Contains(item=4_key, items=self.items) else None))
+    else:
+      self.items[item] = (have - count):u32
+
+method Hero.strength
+  account self: Hero []
+  returns u32
+  return (1u32 + (2u32 * u32((let 1_sum: u64 = 0u64; for item: Item in self.items:; if is_tool(item):bool:; 1_sum = (1_sum + 1u64):u64; 1_sum))):u32):u32
+
+method Chest.check_owner
+  account self: Chest []
+  account signer: signer [signer]
+  require Contains(item=signer.key, items=(let 1_dict: set[Address] (at most 6) = (let 1_fitted: set[Address] (at most 6) = {}; 1_fitted.update(self.friends); 1_fitted); 1_dict.update({self.owner}); 1_dict)) else error 6002
+
+method Chest.put
+  account self: Chest [writable]
+  arg items: dict[Item, u32] (at most 5)
+  for 2_key, 3_value: Item in arg.items:
+    let 1_item: tuple[Item, u32] = tuple[Item, u32](item_0=2_key, item_1=3_value)
+    let item: Item = 1_item.item_0
+    let count: u32 = 1_item.item_1
+    self.items[item] = (self.items.get_or(item, 0u32) + count):u32
+
+method Chest.take
+  account self: Chest [writable]
+  arg items: dict[Item, u32] (at most 5)
+  for 2_key, 3_value: Item in arg.items:
+    let 1_item: tuple[Item, u32] = tuple[Item, u32](item_0=2_key, item_1=3_value)
+    let item: Item = 1_item.item_0
+    let count: u32 = 1_item.item_1
+    let have: u32 = self.items.get_or(item, 0u32)
+    if (have < count):
+      print((count - have):u32, ' more needed of item ', EnumNumber(value=item))
+      raise error 6001
+    if (have == count):
+      (let 4_key: Item = item; (Some(value=Pop(items=self.items, index=4_key)) if Contains(item=4_key, items=self.items) else None))
+    else:
+      self.items[item] = (have - count):u32
+
+method Item.is_tool
+  arg self: Item
+  returns bool
+  return (EnumNumber(value=arg.self) >= 10u8)
+
+method Item.cost
+  arg self: Item
+  returns dict[Item, u32] (at most 5)
+  if (arg.self == Item.AXE):
+    return {Item.WOOD: 3u32, Item.STONE: 2u32}
+  else:
+    if (arg.self == Item.SWORD):
+      return {Item.WOOD: 1u32, Item.IRON: 4u32}
+    else:
+      return {}
+
+instruction create_hero  # 80bac4e5946ab009
+  account owner: signer [signer, writable, payer]
+  account hero: Hero [writable, init]
+  account system_program: system_program [implicit]
+  hero.owner = owner.key
+
+instruction create_chest  # 92234cf2f3c55a00
+  account owner: signer [signer, writable, payer]
+  account chest: Chest [writable, init]
+  account system_program: system_program [implicit]
+  arg number: u8
+  arg friends: set[Address] (at most 5)
+  chest.owner = owner.key
+  chest.number = arg.number
+  chest.friends = arg.friends
+
+instruction walk  # 75e30a4480fa329a
+  account owner: signer [signer]
+  account hero: Hero [writable]
+  returns Item
+  hero.check_owner(owner)
+  require (now() >= (hero.walked_at + 60i64):i64) else error 6003
+  hero.walked_at = now()
+  let found: Item = [Item.WOOD, Item.WOOD, Item.STONE, Item.IRON][(u64((now() // 60i64):i64) % 4u64):u64]
+  hero.put({found: hero.strength():u32})
+  return found
+
+instruction craft  # a1e9b1d6f36da1e0
+  account owner: signer [signer]
+  account hero: Hero [writable]
+  arg item: Item
+  returns u32
+  hero.check_owner(owner)
+  require is_tool(arg.item):bool else error 6004
+  hero.take(cost(arg.item):dict[Item, u32] (at most 5))
+  hero.put({arg.item: 1u32})
+  return hero.strength():u32
+
+instruction store  # dc1ccfeb00eac1f6
+  account user: signer [signer]
+  account hero: Hero [writable]
+  account chest: Chest [writable]
+  arg items: dict[Item, u32] (at most 5)
+  hero.check_owner(user)
+  chest.check_owner(user)
+  hero.take(arg.items)
+  chest.put(arg.items)
+
+instruction fetch  # 277e16755553820a
+  account user: signer [signer]
+  account hero: Hero [writable]
+  account chest: Chest [writable]
+  arg items: dict[Item, u32] (at most 5)
+  hero.check_owner(user)
+  chest.check_owner(user)
+  chest.take(arg.items)
+  hero.put(arg.items)
+
+instruction trade  # b2901ad8f1bbce82
+  account first: signer [signer]
+  account second: signer [signer]
+  account mine: Hero [writable]
+  account theirs: Hero [writable]
+  arg give: dict[Item, u32] (at most 5)
+  arg get: dict[Item, u32] (at most 5)
+  mine.check_owner(first)
+  theirs.check_owner(second)
+  require (mine.key != theirs.key) else error 6005
+  mine.take(arg.give)
+  theirs.take(arg.get)
+  mine.put(arg.get)
+  theirs.put(arg.give)
+
+errors
+  6000: 'not yours'
+  6001: 'not enough items'
+  6002: 'not a friend of the owner'
+  6003: 'your hero needs a rest'
+  6004: 'this cannot be made'
+  6005: 'trade with somebody else'

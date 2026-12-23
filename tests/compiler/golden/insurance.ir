@@ -1,0 +1,262 @@
+program insurance
+
+account Pool  # 65 bytes, PDA
+  seeds (b'pool', self.reporter)
+  [0..8] discriminator
+  [8..40] reporter: Address
+  [40..48] money: u64
+  [48..56] promised: u64
+  [56..64] shares: u64
+  [64..65] bump: u8  # implicit
+
+account Deposit  # 81 bytes, PDA
+  seeds (b'deposit', self.pool, self.owner)
+  [0..8] discriminator
+  [8..40] pool: Address
+  [40..72] owner: Address
+  [72..80] shares: u64
+  [80..81] bump: u8  # implicit
+
+account Policy  # 104 bytes
+  [0..8] discriminator
+  [8..40] pool: Address
+  [40..72] owner: Address
+  [72..80] id: u64
+  [80..88] payout: u64
+  [88..96] starts_at: i64
+  [96..104] ends_at: i64
+
+account FlightPolicy  # 117 bytes, PDA
+  seeds (b'flight', self.owner, self.id)
+  [0..8] discriminator
+  [8..40] pool: Address
+  [40..72] owner: Address
+  [72..80] id: u64
+  [80..88] payout: u64
+  [88..96] starts_at: i64
+  [96..104] ends_at: i64
+  [104..] flight: str (at most 8 bytes)
+  [after] bump: u8  # implicit
+
+account RainPolicy  # 143 bytes, PDA
+  seeds (b'rain', self.owner, self.id)
+  [0..8] discriminator
+  [8..40] pool: Address
+  [40..72] owner: Address
+  [72..80] id: u64
+  [80..88] payout: u64
+  [88..96] starts_at: i64
+  [96..104] ends_at: i64
+  [104..] place: str (at most 32 bytes)
+  [after] needed: u16
+  [after] bump: u8  # implicit
+
+method Pool.free
+  account self: Pool []
+  returns u64
+  return (self.money - self.promised):u64
+
+method Policy.sign
+  account self: Policy [writable]
+  arg pool: Address
+  arg payout: u64
+  arg starts_at: i64
+  arg ends_at: i64
+  require (arg.payout > 0u64) else error 6001
+  require (((now() + 86400i64):i64 <= arg.starts_at) and (arg.starts_at < arg.ends_at) and (arg.ends_at <= (now() + 31536000i64):i64)) else error 6002
+  self.pool = arg.pool
+  self.payout = arg.payout
+  self.starts_at = arg.starts_at
+  self.ends_at = arg.ends_at
+
+method FlightPolicy.sign
+  account self: FlightPolicy [writable]
+  arg pool: Address
+  arg payout: u64
+  arg starts_at: i64
+  arg ends_at: i64
+  require (arg.payout > 0u64) else error 6001
+  require (((now() + 86400i64):i64 <= arg.starts_at) and (arg.starts_at < arg.ends_at) and (arg.ends_at <= (now() + 31536000i64):i64)) else error 6002
+  self.pool = arg.pool
+  self.payout = arg.payout
+  self.starts_at = arg.starts_at
+  self.ends_at = arg.ends_at
+
+method FlightPolicy.is_bad
+  account self: FlightPolicy []
+  arg minutes_late: u16
+  returns bool
+  return (arg.minutes_late >= 180u16)
+
+method RainPolicy.sign
+  account self: RainPolicy [writable]
+  arg pool: Address
+  arg payout: u64
+  arg starts_at: i64
+  arg ends_at: i64
+  require (arg.payout > 0u64) else error 6001
+  require (((now() + 86400i64):i64 <= arg.starts_at) and (arg.starts_at < arg.ends_at) and (arg.ends_at <= (now() + 31536000i64):i64)) else error 6002
+  self.pool = arg.pool
+  self.payout = arg.payout
+  self.starts_at = arg.starts_at
+  self.ends_at = arg.ends_at
+
+method RainPolicy.is_bad
+  account self: RainPolicy []
+  arg millimeters: u16
+  returns bool
+  return (arg.millimeters < self.needed)
+
+function pay_premium
+  account owner: signer [signer, writable]
+  account pool: Pool [writable]
+  arg payout: u64
+  arg premium: u64
+  calls system_program
+  pool.promised = (pool.promised + arg.payout):u64
+  pool.money = (pool.money + arg.premium):u64
+  require (pool.promised <= pool.money) else error 6000
+  TransferLamports(source=owner, target=pool, amount=arg.premium)
+
+function finish
+  account pool: Pool [writable]
+  account owner: wallet [writable]
+  arg payout: u64
+  arg is_bad: bool
+  pool.promised = (pool.promised - arg.payout):u64
+  if arg.is_bad:
+    pool.money = (pool.money - arg.payout):u64
+  require (pool.promised <= pool.money) else error 6000
+  if arg.is_bad:
+    TransferLamports(source=pool, target=owner, amount=arg.payout)
+
+method Policy.premium
+  arg payout: u64
+  returns u64
+  return (mul_div(arg.payout, 0u64, 100u64) + 1u64):u64
+
+method FlightPolicy.premium
+  arg payout: u64
+  returns u64
+  return (mul_div(arg.payout, 10u64, 100u64) + 1u64):u64
+
+method RainPolicy.premium
+  arg payout: u64
+  returns u64
+  return (mul_div(arg.payout, 25u64, 100u64) + 1u64):u64
+
+instruction create_pool  # e992d18ecf6840bc
+  account reporter: signer [signer, writable, payer]
+  account pool: Pool [writable, init]
+  account system_program: system_program [implicit]
+  pool.reporter = reporter.key
+
+instruction put_in  # b4abfee44e61bb33
+  account owner: signer [signer, writable, payer]
+  account pool: Pool [writable]
+  account deposit: Deposit [writable, init, may_exist]
+  account system_program: system_program [implicit]
+  arg amount: u64
+  returns u64
+  deposit.pool = pool.key
+  deposit.owner = owner.key
+  let shares: u64 = mul_div(arg.amount, (pool.shares + 1u64):u64, (pool.money + 1u64):u64)
+  require (shares > 0u64) else error 6003
+  pool.money = (pool.money + arg.amount):u64
+  pool.shares = (pool.shares + shares):u64
+  deposit.shares = (deposit.shares + shares):u64
+  TransferLamports(source=owner, target=pool, amount=arg.amount)
+  return shares
+
+instruction take_out  # 6b8ceeb0faf3c9d5
+  account owner: signer [signer, writable]
+  account pool: Pool [writable]
+  account deposit: Deposit [writable]
+  arg shares: u64
+  returns u64
+  require ((deposit.owner == owner.key) and (deposit.pool == pool.key)) else error 6004
+  let amount: u64 = mul_div(arg.shares, (pool.money + 1u64):u64, (pool.shares + 1u64):u64)
+  deposit.shares = (deposit.shares - arg.shares):u64
+  pool.shares = (pool.shares - arg.shares):u64
+  pool.money = (pool.money - amount):u64
+  require (pool.promised <= pool.money) else error 6000
+  TransferLamports(source=pool, target=owner, amount=amount)
+  return amount
+
+instruction insure_flight  # 2c6a3804c4520470
+  account owner: signer [signer, writable, payer]
+  account pool: Pool [writable]
+  account policy: FlightPolicy [writable, init]
+  account system_program: system_program [implicit]
+  arg id: u64
+  arg payout: u64
+  arg flight: str (at most 8 bytes)
+  arg starts_at: i64
+  require ((arg.flight == ViewCall(name='upper', args=[ViewCall(name='strip', args=[arg.flight], generics='8, true, true', can_fail=True, is_text=True)], generics='8', can_fail=True, is_text=True)) and (ViewCall(name='characters', args=[arg.flight], generics='', can_fail=False, is_text=True) >= 3u64)) else error 6005
+  policy.owner = owner.key
+  policy.id = arg.id
+  policy.sign(pool.key, arg.payout, arg.starts_at, (arg.starts_at + 172800i64):i64)
+  policy.flight = arg.flight
+  pay_premium(owner, pool, arg.payout, premium(arg.payout):u64)
+
+instruction insure_rain  # 895064c89a5a2445
+  account owner: signer [signer, writable, payer]
+  account pool: Pool [writable]
+  account policy: RainPolicy [writable, init]
+  account system_program: system_program [implicit]
+  arg id: u64
+  arg payout: u64
+  arg place: str (at most 32 bytes)
+  arg needed: u16
+  arg starts_at: i64
+  arg ends_at: i64
+  require (arg.needed <= 100u16) else error 6006
+  policy.owner = owner.key
+  policy.id = arg.id
+  policy.sign(pool.key, arg.payout, arg.starts_at, arg.ends_at)
+  policy.place = arg.place
+  policy.needed = arg.needed
+  pay_premium(owner, pool, arg.payout, premium(arg.payout):u64)
+
+instruction report_flight  # 617ce1e468b6589a
+  account reporter: signer [signer]
+  account pool: Pool [writable]
+  account policy: FlightPolicy [writable]
+  account owner: wallet [writable]
+  arg minutes_late: u16
+  returns bool
+  require ((pool.reporter == reporter.key) and (policy.pool == pool.key)) else error 6007
+  require (policy.owner == owner.key) else error 6008
+  require (now() >= policy.starts_at) else error 6009
+  let is_bad: bool = policy.is_bad(arg.minutes_late):bool
+  finish(pool, owner, policy.payout, is_bad)
+  CloseAccount(account=policy, target=owner)
+  return is_bad
+
+instruction report_rain  # 041c463a8c596354
+  account reporter: signer [signer]
+  account pool: Pool [writable]
+  account policy: RainPolicy [writable]
+  account owner: wallet [writable]
+  arg millimeters: u16
+  returns bool
+  require ((pool.reporter == reporter.key) and (policy.pool == pool.key)) else error 6007
+  require (policy.owner == owner.key) else error 6008
+  require (now() >= policy.ends_at) else error 6010
+  let is_bad: bool = policy.is_bad(arg.millimeters):bool
+  finish(pool, owner, policy.payout, is_bad)
+  CloseAccount(account=policy, target=owner)
+  return is_bad
+
+errors
+  6000: 'the pool has not enough money'
+  6001: 'insure something'
+  6002: 'too soon, or too late'
+  6003: 'too little'
+  6004: 'not your deposit'
+  6005: 'write the flight like LH123'
+  6006: 'nowhere rains that much'
+  6007: 'not the reporter'
+  6008: 'wrong owner'
+  6009: 'the flight has not left'
+  6010: 'it can still rain'

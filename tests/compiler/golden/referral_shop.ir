@@ -1,0 +1,110 @@
+program referral_shop
+
+event Bought
+  customer: Address
+  count: u64
+  referrer: Address | None
+  reward: u64
+
+account Shop  # 67 bytes, PDA
+  seeds (b'shop', self.owner)
+  [0..8] discriminator
+  [8..40] owner: Address
+  [40..48] price: u64
+  [48..50] reward: u16
+  [50..58] income: u64
+  [58..66] owed: u64
+  [66..67] bump: u8  # implicit
+
+account Customer  # 122 bytes, PDA
+  seeds (b'customer', self.shop, self.owner)
+  [0..8] discriminator
+  [8..40] shop: Address
+  [40..72] owner: Address
+  [72..] referrer: Address | None
+  [after] bought: u64
+  [after] earned: u64
+  [after] bump: u8  # implicit
+
+method Customer.is_new
+  account self: Customer []
+  returns bool
+  return (self.bought == 0u64)
+
+instruction open_shop  # 5403913c4f5d819d
+  account owner: signer [signer, writable, payer]
+  account shop: Shop [writable, init]
+  account system_program: system_program [implicit]
+  arg price: u64
+  arg reward: u16
+  require (arg.reward <= 5000u16) else error 6000
+  require (arg.price > 0u64) else error 6001
+  shop.owner = owner.key
+  shop.price = arg.price
+  shop.reward = arg.reward
+
+instruction buy  # 66063d1201daebea
+  account buyer: signer [signer, writable, payer]
+  account shop: Shop [writable]
+  account customer: Customer [writable, init, may_exist]
+  account referrer: Customer [writable]
+  account system_program: system_program [implicit]
+  arg count: u64
+  arg at_most: u64
+  returns u64
+  require (arg.count > 0u64) else error 6002
+  let cost: u64 = (shop.price * arg.count):u64
+  require (cost <= arg.at_most) else error 6003
+  customer.shop = shop.key
+  customer.owner = buyer.key
+  let given: Address | None = (Some(value=referrer.key) if referrer is not None else None)
+  if customer.is_new():bool:
+    customer.referrer = given
+  require (customer.referrer == given) else error 6004
+  let reward: u64 = 0u64
+  if referrer is not None:
+    require ((referrer.shop == shop.key) and (not referrer.is_new():bool)) else error 6005
+    reward = mul_div(cost, u64(shop.reward), 10000u64)
+    referrer.earned = (referrer.earned + reward):u64
+  shop.owed = (shop.owed + reward):u64
+  shop.income = (shop.income + (cost - reward):u64):u64
+  customer.bought = (customer.bought + arg.count):u64
+  TransferLamports(source=buyer, target=shop, amount=cost)
+  emit Bought(buyer.key, arg.count, given, reward)
+  return reward
+
+instruction take_reward  # 55bb5b204f2e81fc
+  account owner: signer [signer, writable]
+  account shop: Shop [writable]
+  account customer: Customer [writable]
+  returns u64
+  require ((customer.owner == owner.key) and (customer.shop == shop.key)) else error 6006
+  let 1_value: u64 = customer.earned
+  let amount: u64 = 1_value
+  customer.earned = 0u64
+  require (amount > 0u64) else error 6007
+  shop.owed = (shop.owed - amount):u64
+  TransferLamports(source=shop, target=owner, amount=amount)
+  return amount
+
+instruction collect  # d02fc29b116252ec
+  account owner: signer [signer, writable]
+  account shop: Shop [writable]
+  returns u64
+  require (shop.owner == owner.key) else error 6008
+  let 1_value: u64 = shop.income
+  let amount: u64 = 1_value
+  shop.income = 0u64
+  TransferLamports(source=shop, target=owner, amount=amount)
+  return amount
+
+errors
+  6000: 'at most half of the price'
+  6001: 'give a price'
+  6002: 'buy something'
+  6003: 'the price has changed'
+  6004: 'pass the referrer of the first purchase'
+  6005: 'not a customer of this shop'
+  6006: 'not your account'
+  6007: 'no reward yet'
+  6008: 'not your shop'

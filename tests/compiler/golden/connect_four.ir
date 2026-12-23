@@ -1,0 +1,155 @@
+program connect_four
+
+account Game  # 145 bytes, PDA
+  seeds (b'game', self.host, self.id)
+  [0..8] discriminator
+  [8..40] host: Address
+  [40..48] id: u64
+  [48..] guest: Address | None
+  [after] stake: u64
+  [after] board: str (at most 42 bytes)
+  [after] moves: u8
+  [after] moved_at: i64
+  [after] bump: u8  # implicit
+
+method Game.mark
+  account self: Game []
+  returns str (at most 1 bytes)
+  return Format(parts=[ViewCall(name='character_at', args=['XO'], generics='', can_fail=True, is_text=True, numbers=[(self.moves % 2u8):u8])])
+
+method Game.player
+  account self: Game []
+  returns Address
+  let guest: Address | None = self.guest
+  if IsNone(value=guest):
+    raise error 6000
+  return (self.host if ((self.moves % 2u8):u8 == 0u8) else Unwrap(value=guest))
+
+method Game.drop
+  account self: Game [writable]
+  arg column: u64
+  returns u64
+  require (arg.column < 7u64) else error 6001
+  let row: i64 = ViewCall(name='find', args=[self.board[arg.column::7], '.'], generics='', can_fail=False, is_text=True)
+  require (row >= 0i64) else error 6002
+  let cell: u64 = ((u64(row) * 7u64):u64 + arg.column):u64
+  self.board = Format(parts=[self.board[:cell], self.mark():str (at most 1 bytes), self.board[(cell + 1u64):u64:]])
+  return cell
+
+function lines_through
+  arg board: str (at most 42 bytes)
+  arg cell: u64
+  returns tuple[str (at most 42 bytes), str (at most 42 bytes), str (at most 42 bytes), str (at most 42 bytes)]
+  let 1_divided: u64 = arg.cell
+  let 2_divided: u64 = 7u64
+  let row: u64 = (1_divided // 2_divided):u64
+  let column: u64 = (1_divided % 2_divided):u64
+  let down_left: u64 = min(row, column)
+  let down_right: u64 = min(row, (6u64 - column):u64)
+  return tuple[str (at most 42 bytes), str (at most 42 bytes), str (at most 42 bytes), str (at most 42 bytes)](item_0=arg.board[column::7], item_1=arg.board[(row * 7u64):u64:((row + 1u64):u64 * 7u64):u64], item_2=diagonal((arg.cell - (down_left * 8u64):u64):u64, 8u64, (min((6u64 - row):u64, (7u64 - column):u64) + down_left):u64, arg.board):str (at most 42 bytes), item_3=diagonal((arg.cell - (down_right * 6u64):u64):u64, 6u64, (min((6u64 - row):u64, (column + 1u64):u64) + down_right):u64, arg.board):str (at most 42 bytes))
+
+function pay_winner
+  account game: Game [writable]
+  arg winner: Address
+  account host: wallet [writable]
+  account guest: wallet [writable]
+  if (arg.winner == host.key):
+    TransferLamports(source=game, target=host, amount=(game.stake * 2u64):u64)
+  else:
+    TransferLamports(source=game, target=guest, amount=(game.stake * 2u64):u64)
+
+function lines_through.diagonal
+  arg start: u64
+  arg step: u64
+  arg count: u64
+  arg board: str (at most 42 bytes)
+  returns str (at most 42 bytes)
+  let letters: str (at most 42 bytes) = ''
+  for i: u64 in 0u64..arg.count:
+    Extend(items=letters, value=ViewCall(name='character_at', args=[arg.board], generics='', can_fail=True, is_text=True, numbers=[(arg.start + (i * arg.step):u64):u64]))
+  return letters
+
+instruction create  # 181ec828051c0777
+  account host: signer [signer, writable, payer]
+  account game: Game [writable, init]
+  account system_program: system_program [implicit]
+  arg id: u64
+  arg stake: u64
+  game.host = host.key
+  game.id = arg.id
+  game.stake = arg.stake
+  game.board = Format(parts=['.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.', '.'])
+  TransferLamports(source=host, target=game, amount=arg.stake)
+
+instruction join  # ce37026a71dc11a3
+  account guest: signer [signer, writable]
+  account game: Game [writable]
+  account system_program: system_program [implicit]
+  arg stake: u64
+  require IsNone(value=game.guest) else error 6003
+  require (game.host != guest.key) else error 6004
+  require (game.stake == arg.stake) else error 6005
+  game.guest = Some(value=guest.key)
+  game.moved_at = now()
+  TransferLamports(source=guest, target=game, amount=arg.stake)
+
+instruction move  # 45a9dd167b020ad2
+  account player: signer [signer]
+  account game: Game [writable]
+  account host: wallet [writable]
+  account guest: wallet [writable]
+  arg column: u8
+  returns bool
+  require (game.player():Address == player.key) else error 6006
+  require ((host.key == game.host) and (Some(value=guest.key) == game.guest)) else error 6007
+  require (now() < (game.moved_at + 86400i64):i64) else error 6008
+  let four: str (at most 4 bytes) = Format(parts=[game.mark():str (at most 1 bytes), game.mark():str (at most 1 bytes), game.mark():str (at most 1 bytes), game.mark():str (at most 1 bytes)])
+  let cell: u64 = game.drop(u64(arg.column)):u64
+  let 1_values: tuple[str (at most 42 bytes), str (at most 42 bytes), str (at most 42 bytes), str (at most 42 bytes)] = lines_through(game.board, cell):tuple[str (at most 42 bytes), str (at most 42 bytes), str (at most 42 bytes), str (at most 42 bytes)]
+  let down: str (at most 42 bytes) = 1_values.item_0
+  let across: str (at most 42 bytes) = 1_values.item_1
+  let rising: str (at most 42 bytes) = 1_values.item_2
+  let falling: str (at most 42 bytes) = 1_values.item_3
+  print(Join(separator='\n', parts=(let 2_list: list[str (at most 42 bytes)] (at most 6) = []; for start: u64 in 35u64..0 inclusive step -7:; Append(items=2_list, value=game.board[start:(start + 7u64):u64]); 2_list)))
+  if (ViewCall(name='contains', args=[down, four], generics='', can_fail=False) or ViewCall(name='contains', args=[across, four], generics='', can_fail=False) or ViewCall(name='contains', args=[rising, four], generics='', can_fail=False) or ViewCall(name='contains', args=[falling, four], generics='', can_fail=False)):
+    pay_winner(game, player.key, host, guest)
+  else:
+    if (not ViewCall(name='contains', args=[game.board, '.'], generics='', can_fail=False)):
+      TransferLamports(source=game, target=guest, amount=game.stake)
+    else:
+      game.moves = (game.moves + 1u8):u8
+      game.moved_at = now()
+      return False
+  CloseAccount(account=game, target=host)
+  return True
+
+instruction claim  # 3ec6d6c1d59f6cd2
+  account game: Game [writable]
+  account host: wallet [writable]
+  account guest: wallet [writable]
+  require ((host.key == game.host) and (Some(value=guest.key) == game.guest)) else error 6007
+  require (now() >= (game.moved_at + 86400i64):i64) else error 6009
+  let late: Address = game.player():Address
+  pay_winner(game, (guest.key if (late == game.host) else host.key), host, guest)
+  CloseAccount(account=game, target=host)
+
+instruction cancel  # e8dbdf29dbecdcbe
+  account host: signer [signer, writable]
+  account game: Game [writable]
+  require (game.host == host.key) else error 6010
+  require IsNone(value=game.guest) else error 6011
+  CloseAccount(account=game, target=host)
+
+errors
+  6000: 'there is no guest yet'
+  6001: 'there are seven columns'
+  6002: 'this column is full'
+  6003: 'there is a guest already'
+  6004: 'play with somebody else'
+  6005: 'another stake'
+  6006: 'not your turn'
+  6007: 'wrong players'
+  6008: 'too late'
+  6009: 'there is still time'
+  6010: 'not your game'
+  6011: 'the game has begun'
