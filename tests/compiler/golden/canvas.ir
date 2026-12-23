@@ -1,0 +1,154 @@
+program canvas
+
+event Painted
+  painter: Address
+  x: u8
+  y: u8
+  color: u8
+
+account Canvas  # 134 bytes, PDA
+  seeds (b'canvas', self.title)
+  [0..8] discriminator
+  [8..40] owner: Address
+  [40..] title: str (at most 32 bytes)
+  [after] pixels: Address
+  [after] wait: i64
+  [after] price: u64
+  [after] painted: u64
+  [after] is_frozen: bool
+  [after] bump: u8  # implicit
+
+account Painter  # 89 bytes, PDA
+  seeds (b'painter', self.canvas, self.person)
+  [0..8] discriminator
+  [8..40] canvas: Address
+  [40..72] person: Address
+  [72..80] painted: u64
+  [80..88] next_at: i64
+  [88..89] bump: u8  # implicit
+
+function put
+  account pixels: any [writable]
+  arg x: u8
+  arg y: u8
+  arg color: u8
+  returns u8
+  let place: u64 = (((u64(arg.y) * 256u64):u64 // 2u64):u64 + (u64(arg.x) // 2u64):u64):u64
+  let old: u8 = read(pixels, place, u8)
+  if ((arg.x % 2u8):u8 == 0u8):
+    WriteData(account=pixels, offset=place, data=[[((old & 240u8):u8 | arg.color):u8, False]])
+    return (old & 15u8):u8
+  WriteData(account=pixels, offset=place, data=[[((old & 15u8):u8 | (arg.color << 4u32):u8):u8, False]])
+  return (old >> 4u32):u8
+
+instruction create  # 181ec828051c0777
+  account owner: signer [signer, writable, payer]
+  account canvas: Canvas [writable, init]
+  account pixels: any [writable]
+  account system_program: system_program [implicit]
+  arg title: str (at most 32 bytes)
+  arg wait: i64
+  arg price: u64
+  require ((arg.title != '') and (arg.wait >= 0i64)) else error 6000
+  canvas.owner = owner.key
+  canvas.title = arg.title
+  canvas.pixels = pixels.key
+  canvas.wait = arg.wait
+  canvas.price = arg.price
+  CreateRawAccount(payer=owner, account=pixels with seeds ['pixels', canvas.key], size=10240u64)
+
+instruction grow  # 01159fdd6df42728
+  account payer: signer [signer, writable]
+  account canvas: Canvas []
+  account pixels: any [writable]
+  account system_program: system_program [implicit]
+  returns u64
+  require (canvas.pixels == pixels.key) else error 6001
+  let size: u64 = min((data_size(pixels) + 10240u64):u64, 32768u64)
+  require (size > data_size(pixels)) else error 6002
+  let rent: u64 = minimum_balance(size)
+  TransferLamports(source=payer, target=pixels, amount=(max(rent, lamports_of(pixels)) - lamports_of(pixels)):u64)
+  ResizeData(account=pixels, size=size)
+  return size
+
+instruction paint  # 2b43fe2a83de51f1
+  account person: signer [signer, writable, payer]
+  account canvas: Canvas [writable]
+  account pixels: any [writable]
+  account painter: Painter [writable, init, may_exist]
+  account system_program: system_program [implicit]
+  arg x: u8
+  arg y: u8
+  arg color: u8
+  arg pays: bool
+  returns u8
+  require (canvas.pixels == pixels.key) else error 6001
+  require (not canvas.is_frozen) else error 6003
+  require (arg.color < 16u8) else error 6004
+  painter.canvas = canvas.key
+  painter.person = person.key
+  if arg.pays:
+    require (canvas.price > 0u64) else error 6005
+    TransferLamports(source=person, target=canvas, amount=canvas.price)
+  else:
+    require (now() >= painter.next_at) else error 6006
+    painter.next_at = (now() + canvas.wait):i64
+  painter.painted = (painter.painted + 1u64):u64
+  canvas.painted = (canvas.painted + 1u64):u64
+  emit Painted(person.key, arg.x, arg.y, arg.color)
+  return put(pixels, arg.x, arg.y, arg.color):u8
+
+instruction stamp  # 283de71ac1f52a0b
+  account owner: signer [signer]
+  account canvas: Canvas []
+  account pixels: any [writable]
+  arg x: u8
+  arg y: u8
+  arg width: u8
+  arg colors: list[u8] (at most 256)
+  require ((canvas.owner == owner.key) and (canvas.pixels == pixels.key)) else error 6007
+  require (not canvas.is_frozen) else error 6003
+  require ((arg.width > 0u8) and ((Length(value=arg.colors) % u64(arg.width)):u64 == 0u64)) else error 6008
+  for i, color: u8 in arg.colors:
+    if (color == 255u8):
+      Continue()
+    require (color < 16u8) else error 6004
+    let 1_divided: u64 = i
+    let 2_divided: u64 = u64(arg.width)
+    let down: u64 = (1_divided // 2_divided):u64
+    let right: u64 = (1_divided % 2_divided):u64
+    put(pixels, u8((u64(arg.x) + right):u64), u8((u64(arg.y) + down):u64), color):u8
+
+instruction count_color  # ca8627543d589e85
+  account canvas: Canvas []
+  account pixels: any []
+  arg y: u8
+  arg color: u8
+  returns u64
+  require (canvas.pixels == pixels.key) else error 6001
+  let row: bytes (exactly 128) = read(pixels, ((u64(arg.y) * 256u64):u64 // 2u64):u64, bytes (exactly 128))
+  return (let 1_sum: u64 = 0u64; for both: u8 in row:; 1_sum = (1_sum + ((1u64 if ((both & 15u8):u8 == arg.color) else 0u64) + (1u64 if ((both >> 4u32):u8 == arg.color) else 0u64)):u64):u64; 1_sum)
+
+instruction freeze  # ff5bcf54fbc2fe3f
+  account owner: signer [signer]
+  account canvas: Canvas [writable]
+  require (canvas.owner == owner.key) else error 6007
+  canvas.is_frozen = True
+
+instruction withdraw  # b712469c946da122
+  account owner: signer [signer, writable]
+  account canvas: Canvas [writable]
+  arg amount: u64
+  require (canvas.owner == owner.key) else error 6007
+  TransferLamports(source=canvas, target=owner, amount=arg.amount)
+
+errors
+  6000: 'a title, and a time to wait'
+  6001: 'another picture'
+  6002: 'it has its full size'
+  6003: 'this picture is finished'
+  6004: 'there are 16 colors'
+  6005: 'here everybody has to wait'
+  6006: 'wait a moment'
+  6007: 'not your picture'
+  6008: 'rows of the same length'

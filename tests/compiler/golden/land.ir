@@ -1,0 +1,168 @@
+program land
+
+account Land  # 95 bytes, PDA
+  seeds (b'land', self.name)
+  [0..8] discriminator
+  [8..40] mayor: Address
+  [40..] name: str (at most 32 bytes)
+  [after] width: u8
+  [after] height: u8
+  [after] tax: u64
+  [after] treasury: u64
+  [after] bump: u8  # implicit
+
+account Plot  # 204 bytes, PDA
+  seeds (b'plot', self.land, self.x, self.y)
+  [0..8] discriminator
+  [8..40] land: Address
+  [40..41] x: u8
+  [41..42] y: u8
+  [42..] owner: Address | None
+  [after] price: u64
+  [after] deposit: u64
+  [after] taxed_at: i64
+  [after] text: str (at most 100 bytes)
+  [after] bump: u8  # implicit
+
+method Plot.tax_until_now
+  account self: Plot []
+  arg tax: u64
+  returns u64
+  if IsNone(value=self.owner):
+    return 0u64
+  return mul_div_up(self.price, (arg.tax * u64((now() - self.taxed_at):i64)):u64, 3153600000u64)
+
+method Plot.settle
+  account self: Plot [writable]
+  account land: Land [writable]
+  let due: u64 = self.tax_until_now(land.tax):u64
+  let taken: u64 = min(due, self.deposit)
+  self.deposit = (self.deposit - taken):u64
+  self.taxed_at = now()
+  land.treasury = (land.treasury + taken):u64
+  TransferLamports(source=self, target=land, amount=taken)
+  if ((not IsNone(value=self.owner)) and (self.deposit == 0u64)):
+    self.owner = None
+    self.price = 0u64
+    self.text = ''
+
+instruction found  # 379b6ee438e7f361
+  account mayor: signer [signer, writable, payer]
+  account land: Land [writable, init]
+  account system_program: system_program [implicit]
+  arg name: str (at most 32 bytes)
+  arg width: u8
+  arg height: u8
+  arg tax: u64
+  require ((arg.width > 0u8) and (arg.height > 0u8)) else error 6000
+  require ((1u64 <= arg.tax) and (arg.tax <= 1000u64)) else error 6001
+  land.mayor = mayor.key
+  land.name = arg.name
+  land.width = arg.width
+  land.height = arg.height
+  land.tax = arg.tax
+
+instruction measure  # f4fad62204cf6b40
+  account payer: signer [signer, writable, payer]
+  account land: Land []
+  account plot: Plot [writable, init]
+  account system_program: system_program [implicit]
+  arg x: u8
+  arg y: u8
+  require ((arg.x < land.width) and (arg.y < land.height)) else error 6002
+  plot.land = land.key
+  plot.x = arg.x
+  plot.y = arg.y
+
+instruction buy  # 66063d1201daebea
+  account buyer: signer [signer, writable]
+  account land: Land [writable]
+  account plot: Plot [writable]
+  account seller: any [writable]
+  account system_program: system_program [implicit]
+  arg max_price: u64
+  arg new_price: u64
+  arg deposit: u64
+  returns u64
+  require (plot.land == land.key) else error 6003
+  require ((arg.new_price > 0u64) and (arg.deposit > 0u64)) else error 6004
+  let seller_address: Address | None = plot.owner
+  let due: u64 = plot.tax_until_now(land.tax):u64
+  let is_free: bool = (IsNone(value=seller_address) or (due >= plot.deposit))
+  let price: u64 = (0u64 if is_free else plot.price)
+  let rest: u64 = (0u64 if is_free else (plot.deposit - due):u64)
+  require (price <= arg.max_price) else error 6005
+  require (is_free or (seller_address == Some(value=seller.key))) else error 6006
+  require (is_free or (seller_address != Some(value=buyer.key))) else error 6007
+  TransferLamports(source=buyer, target=plot, amount=arg.deposit)
+  TransferLamports(source=buyer, target=seller, amount=price)
+  plot.settle(land)
+  TransferLamports(source=plot, target=seller, amount=rest)
+  plot.owner = Some(value=buyer.key)
+  plot.price = arg.new_price
+  plot.deposit = arg.deposit
+  plot.text = ''
+  return price
+
+instruction change  # cb76d4b134ef12cb
+  account owner: signer [signer, writable]
+  account land: Land [writable]
+  account plot: Plot [writable]
+  account system_program: system_program [implicit]
+  arg price: u64
+  arg more_deposit: u64
+  arg text: str (at most 100 bytes)
+  require (plot.land == land.key) else error 6003
+  require (arg.price > 0u64) else error 6008
+  TransferLamports(source=owner, target=plot, amount=arg.more_deposit)
+  plot.settle(land)
+  require (plot.owner == Some(value=owner.key)) else error 6009
+  plot.price = arg.price
+  plot.text = arg.text
+  plot.deposit = (plot.deposit + arg.more_deposit):u64
+
+instruction leave  # 3bea946c6b95ad70
+  account owner: signer [signer, writable]
+  account land: Land [writable]
+  account plot: Plot [writable]
+  returns u64
+  require (plot.land == land.key) else error 6003
+  plot.settle(land)
+  require (plot.owner == Some(value=owner.key)) else error 6009
+  let rest: u64 = plot.deposit
+  plot.owner = None
+  plot.price = 0u64
+  plot.deposit = 0u64
+  plot.text = ''
+  TransferLamports(source=plot, target=owner, amount=rest)
+  return rest
+
+instruction collect  # d02fc29b116252ec
+  account land: Land [writable]
+  account plot: Plot [writable]
+  require (plot.land == land.key) else error 6003
+  plot.settle(land)
+
+instruction spend  # f2cdff5765d9f539
+  account mayor: signer [signer]
+  account land: Land [writable]
+  account target: any [writable]
+  arg amount: u64
+  require (land.mayor == mayor.key) else error 6010
+  require (arg.amount <= land.treasury) else error 6011
+  land.treasury = (land.treasury - arg.amount):u64
+  TransferLamports(source=land, target=target, amount=arg.amount)
+
+errors
+  6000: 'no land'
+  6001: 'a tax from 1 % to 1000 % in a year'
+  6002: 'outside of this land'
+  6003: 'another land'
+  6004: 'a price, and a deposit for the tax'
+  6005: 'the price is higher now'
+  6006: 'wrong seller'
+  6007: 'it is yours already'
+  6008: 'a price is missing'
+  6009: 'not yours, or not any more'
+  6010: 'not the mayor'
+  6011: 'not so much'

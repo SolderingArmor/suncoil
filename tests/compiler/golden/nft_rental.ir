@@ -1,0 +1,134 @@
+program nft_rental
+
+account Rental  # 179 bytes, PDA
+  seeds (b'rental', self.nft)
+  [0..8] discriminator
+  [8..40] owner: Address
+  [40..72] nft: Address
+  [72..104] safe: Address
+  [104..112] price: u64
+  [112..120] max_hours: u64
+  [120..121] is_offered: bool
+  [121..] renter: Address | None
+  [after] paid: u64
+  [after] hours: u64
+  [after] ends_at: i64
+  [after] bump: u8  # implicit
+
+method Rental.is_rented
+  account self: Rental []
+  returns bool
+  return ((not IsNone(value=self.renter)) and (now() < self.ends_at))
+
+instruction offer  # 35cc245a970636e7
+  account owner: signer [signer, writable, payer]
+  account rental: Rental [writable, init]
+  account nft: mint []
+  account source: token_account [writable]
+  account safe: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  arg price: u64
+  arg max_hours: u64
+  require ((nft.supply == 1u64) and (nft.decimals == 0u8)) else error 6000
+  require ((1u64 <= arg.max_hours) and (arg.max_hours <= 8760u64)) else error 6001
+  rental.owner = owner.key
+  rental.nft = nft.key
+  rental.safe = safe.key
+  rental.price = arg.price
+  rental.max_hours = arg.max_hours
+  rental.is_offered = True
+  CreateTokenAccount(payer=owner, account=safe, owner=rental, mint=nft)
+  transfer_tokens(accounts=[source, safe], authority=owner, amount=1u64)
+
+instruction rent  # f599084b93fe99f3
+  account renter: signer [signer, writable]
+  account rental: Rental [writable]
+  account owner: any [writable]
+  account system_program: system_program [implicit]
+  arg hours: u64
+  arg price: u64
+  returns i64
+  require (rental.owner == owner.key) else error 6002
+  require (rental.is_offered and (not rental.is_rented():bool)) else error 6003
+  require (rental.price == arg.price) else error 6004
+  require ((1u64 <= arg.hours) and (arg.hours <= rental.max_hours)) else error 6005
+  let earned: u64 = rental.paid
+  rental.renter = Some(value=renter.key)
+  rental.paid = (arg.price * arg.hours):u64
+  rental.hours = arg.hours
+  rental.ends_at = (now() + (i64(arg.hours) * 3600i64):i64):i64
+  TransferLamports(source=renter, target=rental, amount=rental.paid)
+  TransferLamports(source=rental, target=owner, amount=earned)
+  return rental.ends_at
+
+instruction give_back  # 7f0fa824595e89d8
+  account renter: signer [signer, writable]
+  account rental: Rental [writable]
+  account owner: any [writable]
+  returns u64
+  require (rental.owner == owner.key) else error 6002
+  require ((rental.renter == Some(value=renter.key)) and rental.is_rented():bool) else error 6006
+  let hours: u64 = u64(((rental.ends_at - now()):i64 // 3600i64):i64)
+  let back: u64 = ((rental.paid // rental.hours):u64 * hours):u64
+  TransferLamports(source=rental, target=renter, amount=back)
+  TransferLamports(source=rental, target=owner, amount=(rental.paid - back):u64)
+  rental.renter = None
+  rental.paid = 0u64
+  return back
+
+instruction collect  # d02fc29b116252ec
+  account rental: Rental [writable]
+  account owner: any [writable]
+  returns u64
+  require (rental.owner == owner.key) else error 6002
+  require (not rental.is_rented():bool) else error 6007
+  let amount: u64 = rental.paid
+  rental.paid = 0u64
+  TransferLamports(source=rental, target=owner, amount=amount)
+  return amount
+
+instruction user_of  # 76ed4b049ed7f5b3
+  account rental: Rental []
+  returns Address
+  if ((not IsNone(value=rental.renter)) and (now() < rental.ends_at)):
+    return Unwrap(value=rental.renter)
+  return rental.owner
+
+instruction change  # cb76d4b134ef12cb
+  account owner: signer [signer]
+  account rental: Rental [writable]
+  arg price: u64
+  arg is_offered: bool
+  require (rental.owner == owner.key) else error 6008
+  rental.price = arg.price
+  rental.is_offered = arg.is_offered
+
+instruction take_back  # 63ffb785991e0c20
+  account owner: signer [signer, writable]
+  account rental: Rental [writable]
+  account nft: mint []
+  account safe: token_account [writable]
+  account target: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  require (rental.owner == owner.key) else error 6008
+  require ((rental.nft == nft.key) and (rental.safe == safe.key)) else error 6009
+  require (not rental.is_rented():bool) else error 6007
+  transfer_tokens(accounts=[safe, target], authority=rental, amount=1u64)
+  close_tokens(accounts=[safe, owner], authority=rental)
+  CloseAccount(account=rental, target=owner)
+
+errors
+  6000: 'not an NFT'
+  6001: 'from an hour to a year'
+  6002: 'wrong owner'
+  6003: 'not free now'
+  6004: 'the price has changed'
+  6005: 'not so long'
+  6006: 'not your rental'
+  6007: 'it is rented'
+  6008: 'not yours'
+  6009: 'another NFT'

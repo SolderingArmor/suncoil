@@ -1,0 +1,93 @@
+program payment_channel
+
+account Payments  # 49 bytes, PDA
+  seeds (b'payments', self.payer)
+  [0..8] discriminator
+  [8..40] payer: Address
+  [40..48] channels: u64
+  [48..49] bump: u8  # implicit
+
+account Channel  # 138 bytes, PDA
+  seeds (b'channel', self.payer, self.number)
+  [0..8] discriminator
+  [8..40] payer: Address
+  [40..48] number: u64
+  [48..80] receiver: Address
+  [80..112] signer: Address
+  [112..120] deposit: u64
+  [120..128] collected: u64
+  [128..] ends_at: i64 | None
+  [after] bump: u8  # implicit
+
+instruction open_channel  # 5b2dfd478ca66b6d
+  account payer: signer [signer, writable, payer]
+  account payments: Payments [writable, init, may_exist]
+  account channel: Channel [writable, init]
+  account system_program: system_program [implicit]
+  arg number: u64
+  arg receiver: Address
+  arg signer: Address
+  arg deposit: u64
+  payments.payer = payer.key
+  require (arg.number == payments.channels) else error 6000
+  payments.channels = (payments.channels + 1u64):u64
+  channel.payer = payer.key
+  channel.number = arg.number
+  channel.receiver = arg.receiver
+  channel.signer = arg.signer
+  channel.deposit = arg.deposit
+  TransferLamports(source=payer, target=channel, amount=arg.deposit)
+
+instruction add  # 29f9f992c56f38b5
+  account payer: signer [signer, writable]
+  account channel: Channel [writable]
+  account system_program: system_program [implicit]
+  arg amount: u64
+  channel.deposit = (channel.deposit + arg.amount):u64
+  TransferLamports(source=payer, target=channel, amount=arg.amount)
+
+instruction collect  # d02fc29b116252ec
+  account channel: Channel [writable]
+  account receiver: any [writable]
+  account transaction: transaction [at Sysvar1nstructions1111111111111111111111111]
+  arg total: u64
+  returns u64
+  require (channel.receiver == receiver.key) else error 6001
+  require (transaction.current_index():u64 > 0u64) else error 6002
+  let check: u64 = transaction.at((transaction.current_index():u64 - 1u64):u64):u64
+  require InstructionVerifies(account=transaction, index=check, signer=channel.signer, message=['voucher', channel.key, arg.total]) else error 6003
+  require (arg.total > channel.collected) else error 6004
+  require (arg.total <= channel.deposit) else error 6005
+  let amount: u64 = (arg.total - channel.collected):u64
+  channel.collected = arg.total
+  TransferLamports(source=channel, target=receiver, amount=amount)
+  return amount
+
+instruction stop  # 2a85203cabfdb89b
+  account payer: signer [signer]
+  account channel: Channel [writable]
+  require (channel.payer == payer.key) else error 6006
+  require IsNone(value=channel.ends_at) else error 6007
+  channel.ends_at = Some(value=(now() + 86400i64):i64)
+
+instruction close  # 62a5c9b16c41ce60
+  account sender: signer [signer]
+  account channel: Channel [writable]
+  account payer: any [writable]
+  require (channel.payer == payer.key) else error 6008
+  if (sender.key != channel.receiver):
+    let ends_at: i64 | None = channel.ends_at
+    require ((not IsNone(value=ends_at)) and (now() >= Unwrap(value=ends_at))) else error 6009
+  CloseAccount(account=channel, target=payer)
+
+errors
+  6000: 'not the next number'
+  6001: 'wrong receiver'
+  6002: 'the signature is missing'
+  6003: 'not a voucher of this channel'
+  6004: 'an old voucher'
+  6005: 'more than the deposit'
+  6006: 'not your channel'
+  6007: 'stopped already'
+  6008: 'wrong payer'
+  6009: 'the receiver can still collect'

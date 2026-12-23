@@ -65,6 +65,16 @@ have not been audited.
 | [stable_swap](stable_swap.py) | an exchange for three dollars | Newton's method, rounding in favor of the pool |
 | [mining](mining.py) | a coin that is mined like Bitcoin | `keccak256`, a difficulty that follows the time |
 | [batch_auction](batch_auction.py) | all orders trade at one price | `max` of tuples, sorting both ways, orders that cannot block others |
+| [nft_rental](nft_rental.py) | rent out an NFT, which always comes back | a price for each hour, other programs ask who may use it |
+| [land](land.py) | land that is always for sale, with a tax | a tax that grows with the time, rounding up |
+| [inheritance](inheritance.py) | a last will for SOL and tokens | signs of life, exact shares, `@property` |
+| [freelance](freelance.py) | work in steps, paid from a safe | a state for each step, deadlines, a judge |
+| [payment_channel](payment_channel.py) | thousands of payments, two transactions | signed vouchers that are valid only here and once |
+| [tournament](tournament.py) | a knock-out tournament with prizes | a tree in a list, a fair draw, disputes |
+| [blackjack](blackjack.py) | cards against a bank that cannot cheat | a chain of hashes, `Enum` results, who is late |
+| [canvas](canvas.py) | a picture that everybody paints | raw bytes with `read`, `write` and `resize`, two pixels in a byte |
+| [robots](robots.py) | two programs fight against each other | an interpreter with `match`, a stack, work over many transactions |
+| [vote_escrow](vote_escrow.py) | lock tokens and share the income | weekly history in rings, `u128`, exact shares |
 | [transfer_hook](transfer_hook.py) | a token that only some people may receive | Token-2022, fixed `discriminator`, `create_account`, `write` |
 
 From easy to hard, roughly in this order.

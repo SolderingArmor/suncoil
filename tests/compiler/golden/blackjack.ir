@@ -1,0 +1,207 @@
+program blackjack
+
+constant NAMES = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K']
+
+enum Turn: NOBODY, LUCK, BANK, PLAYER
+
+enum Result: LOST, DRAW, WON, BLACKJACK
+
+event Finished
+  player: Address
+  result: Result
+  payout: u64
+
+account Table  # 197 bytes, PDA
+  seeds (b'blackjack', self.bank, self.id)
+  [0..8] discriminator
+  [8..40] bank: Address
+  [40..48] id: u64
+  [48..56] bet: u64
+  [56..88] link: bytes (exactly 32)
+  [88..] player: Address | None
+  [after] luck: bytes (exactly 32)
+  [after] turn: Turn
+  [after] has_doubled: bool
+  [after] is_standing: bool
+  [after] cards: list[u8] (at most 12)
+  [after] bank_cards: list[u8] (at most 12)
+  [after] moved_at: i64
+  [after] bump: u8  # implicit
+
+method Table.draw
+  account self: Table [writable]
+  arg link: bytes (exactly 32)
+  returns u8
+  require (sha256(arg.link) == self.link) else error 6000
+  self.link = arg.link
+  return u8((u64.from_bytes(sha256(arg.link, self.luck)[0u64:], little) % 52u64):u64)
+
+method Table.must_deal_to_bank
+  account self: Table []
+  returns bool
+  return (self.is_standing or ((Length(value=self.cards) == 2u64) and (not (Length(value=self.bank_cards) > 0u64))))
+
+method Table.result
+  account self: Table []
+  returns Result
+  let mine: u64 = points(self.cards):u64
+  let theirs: u64 = points(self.bank_cards):u64
+  if (mine > 21u64):
+    return Result.LOST
+  if (is_blackjack(self.cards):bool != is_blackjack(self.bank_cards):bool):
+    return (Result.BLACKJACK if is_blackjack(self.cards):bool else Result.LOST)
+  if ((theirs > 21u64) or (mine > theirs)):
+    return Result.WON
+  return (Result.DRAW if (mine == theirs) else Result.LOST)
+
+function points
+  arg cards: list[u8] (at most 12)
+  returns u64
+  let ranks: list[u8] (at most 12) = (let 1_list: list[u8] (at most 12) = []; for card: u8 in arg.cards:; Append(items=1_list, value=(card % 13u8):u8); 1_list)
+  let total: u64 = (let 2_sum: u64 = 0u64; for rank: u8 in ranks:; 2_sum = (2_sum + min((u64(rank) + 1u64):u64, 10u64)):u64; 2_sum)
+  return ((total + 10u64):u64 if (Contains(item=0u8, items=ranks) and (total <= 11u64)) else total)
+
+function is_blackjack
+  arg cards: list[u8] (at most 12)
+  returns bool
+  return ((Length(value=arg.cards) == 2u64) and (points(arg.cards):u64 == 21u64))
+
+function show
+  arg cards: list[u8] (at most 12)
+  returns str (at most 40 bytes)
+  return Format(parts=[Join(separator=' ', parts=(let 2_list: list[str (at most 2 bytes)] (at most 12) = []; for card: u8 in arg.cards:; Append(items=2_list, value=NAMES[(card % 13u8):u8]); 2_list))])
+
+instruction open_table  # fb627f36670c6af6
+  account bank: signer [signer, writable, payer]
+  account table: Table [writable, init]
+  account system_program: system_program [implicit]
+  arg id: u64
+  arg bet: u64
+  arg link: bytes (exactly 32)
+  require (arg.bet >= 2u64) else error 6001
+  table.bank = bank.key
+  table.id = arg.id
+  table.bet = arg.bet
+  table.link = arg.link
+  TransferLamports(source=bank, target=table, amount=(2u64 * arg.bet):u64)
+
+instruction sit_down  # 11158ced9538bf50
+  account player: signer [signer, writable]
+  account table: Table [writable]
+  account system_program: system_program [implicit]
+  arg bet: u64
+  require IsNone(value=table.player) else error 6002
+  require (table.bet == arg.bet) else error 6003
+  table.player = Some(value=player.key)
+  table.turn = Turn.LUCK
+  table.moved_at = now()
+  TransferLamports(source=player, target=table, amount=arg.bet)
+
+instruction choose_luck  # 73693d12b87fb61d
+  account player: signer [signer]
+  account table: Table [writable]
+  arg luck: bytes (exactly 32)
+  require ((table.player == Some(value=player.key)) and (table.turn == Turn.LUCK)) else error 6004
+  table.luck = arg.luck
+  table.turn = Turn.BANK
+  table.moved_at = now()
+
+instruction deal  # 80008ad048f9cbef
+  account bank: signer [signer, writable]
+  account table: Table [writable]
+  account player: any [writable]
+  arg link: bytes (exactly 32)
+  returns Result | None
+  require ((table.bank == bank.key) and (table.player == Some(value=player.key))) else error 6005
+  require (table.turn == Turn.BANK) else error 6006
+  let card: u8 = table.draw(arg.link):u8
+  table.moved_at = now()
+  if table.must_deal_to_bank():bool:
+    Append(items=table.bank_cards, value=card)
+  else:
+    Append(items=table.cards, value=card)
+  print('player ', show(table.cards):str (at most 40 bytes), ', bank ', show(table.bank_cards):str (at most 40 bytes))
+  if ((Length(value=table.cards) < 2u64) or (not (Length(value=table.bank_cards) > 0u64))):
+    return None
+  let mine: u64 = points(table.cards):u64
+  if ((mine >= 21u64) or table.has_doubled or (Length(value=table.cards) == 12u64)):
+    table.is_standing = True
+  if (not table.is_standing):
+    table.turn = Turn.PLAYER
+    return None
+  if ((mine <= 21u64) and (points(table.bank_cards):u64 < 17u64)):
+    return None
+  let result: Result = table.result():Result
+  let stake: u64 = (table.bet * (2u64 if table.has_doubled else 1u64)):u64
+  declare payout: u64
+  if (result == Result.LOST):
+    let payout: u64 = 0u64
+  else:
+    if (result == Result.DRAW):
+      let payout: u64 = stake
+    else:
+      if (result == Result.WON):
+        let payout: u64 = (2u64 * stake):u64
+      else:
+        let payout: u64 = ((2u64 * stake):u64 + (stake // 2u64):u64):u64
+  emit Finished(player.key, result, payout)
+  TransferLamports(source=table, target=player, amount=payout)
+  CloseAccount(account=table, target=bank)
+  return Some(value=result)
+
+instruction hit  # ede17db0f22fbbb8
+  account player: signer [signer]
+  account table: Table [writable]
+  require ((table.player == Some(value=player.key)) and (table.turn == Turn.PLAYER)) else error 6004
+  table.turn = Turn.BANK
+  table.moved_at = now()
+
+instruction stand  # d7770a3d61fc7ef3
+  account player: signer [signer]
+  account table: Table [writable]
+  require ((table.player == Some(value=player.key)) and (table.turn == Turn.PLAYER)) else error 6004
+  table.is_standing = True
+  table.turn = Turn.BANK
+  table.moved_at = now()
+
+instruction double  # a2d64a48856dcb66
+  account player: signer [signer, writable]
+  account table: Table [writable]
+  account system_program: system_program [implicit]
+  require ((table.player == Some(value=player.key)) and (table.turn == Turn.PLAYER)) else error 6004
+  require (Length(value=table.cards) == 2u64) else error 6007
+  table.has_doubled = True
+  table.turn = Turn.BANK
+  table.moved_at = now()
+  TransferLamports(source=player, target=table, amount=table.bet)
+
+instruction claim  # 3ec6d6c1d59f6cd2
+  account table: Table [writable]
+  account bank: any [writable]
+  account player: any [writable]
+  require ((table.bank == bank.key) and (table.player == Some(value=player.key))) else error 6005
+  require (now() >= (table.moved_at + 3600i64):i64) else error 6008
+  if (table.turn == Turn.BANK):
+    let stake: u64 = (table.bet * (2u64 if table.has_doubled else 1u64)):u64
+    TransferLamports(source=table, target=player, amount=((2u64 * table.bet):u64 + stake):u64)
+  CloseAccount(account=table, target=bank)
+
+instruction close_table  # 95d62c0ebef48430
+  account bank: signer [signer, writable]
+  account table: Table [writable]
+  require (table.bank == bank.key) else error 6009
+  require IsNone(value=table.player) else error 6010
+  CloseAccount(account=table, target=bank)
+
+errors
+  6000: 'not the next link of the chain'
+  6001: 'a bet is missing'
+  6002: 'this table is taken'
+  6003: 'another bet'
+  6004: 'not your turn'
+  6005: 'wrong people'
+  6006: 'wait for the player'
+  6007: 'only with two cards'
+  6008: 'there is still time'
+  6009: 'not your table'
+  6010: 'there is a player'

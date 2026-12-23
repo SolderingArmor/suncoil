@@ -1,0 +1,183 @@
+program inheritance
+
+struct Heir
+  person: Address
+  share: u16
+
+account Will  # 938 bytes, PDA
+  seeds (b'will', self.owner)
+  [0..8] discriminator
+  [8..40] owner: Address
+  [40..48] silence: i64
+  [48..56] seen_at: i64
+  [56..57] is_open: bool
+  [57..65] sol: u64
+  [65..] heirs: list[Heir] (at most 10)
+  [after] paid: list[Address] (at most 10)
+  [after] last_words: str (at most 200 bytes)
+  [after] bump: u8  # implicit
+
+account Token  # 437 bytes, PDA
+  seeds (b'token', self.will, self.mint)
+  [0..8] discriminator
+  [8..40] will: Address
+  [40..72] mint: Address
+  [72..104] safe: Address
+  [104..112] amount: u64
+  [112..] paid: list[Address] (at most 10)
+  [after] bump: u8  # implicit
+
+method Will.check_owner
+  account self: Will [writable]
+  arg owner: Address
+  require (self.owner == arg.owner) else error 6002
+  require (not self.is_open) else error 6003
+  self.seen_at = now()
+
+method Will.share_of
+  account self: Will []
+  arg person: Address
+  returns u64
+  for heir: Heir in self.heirs:
+    if (heir.person == arg.person):
+      return u64(heir.share)
+  raise error 6004
+
+method Will.free_sol
+  account self: Will []
+  returns u64
+  return (lamports_of(self) - minimum_balance(data_size(self))):u64
+
+function check_heirs
+  arg heirs: list[Heir] (at most 10)
+  require ((let 1_sum: u64 = 0u64; for heir: Heir in arg.heirs:; 1_sum = (1_sum + u64(heir.share)):u64; 1_sum) == 10000u64) else error 6000
+  require (Length(value=(let 2_dict: set[Address] (at most 10) = {}; for heir: Heir in arg.heirs:; 2_dict.add(heir.person); 2_dict)) == Length(value=arg.heirs)) else error 6001
+
+instruction write_will  # 3cc8c4e68736d4c6
+  account owner: signer [signer, writable, payer]
+  account will: Will [writable, init]
+  account system_program: system_program [implicit]
+  arg days: u16
+  arg heirs: list[Heir] (at most 10)
+  arg last_words: str (at most 200 bytes)
+  require (arg.days >= 30u16) else error 6005
+  check_heirs(arg.heirs)
+  will.owner = owner.key
+  will.silence = (i64(arg.days) * 86400i64):i64
+  will.seen_at = now()
+  will.heirs = arg.heirs
+  will.last_words = arg.last_words
+
+instruction change_will  # 779455a041d48904
+  account owner: signer [signer]
+  account will: Will [writable]
+  arg heirs: list[Heir] (at most 10)
+  arg last_words: str (at most 200 bytes)
+  will.check_owner(owner.key)
+  check_heirs(arg.heirs)
+  will.heirs = arg.heirs
+  will.last_words = arg.last_words
+
+instruction alive  # 67c5080551d07ea7
+  account owner: signer [signer]
+  account will: Will [writable]
+  returns i64
+  will.check_owner(owner.key)
+  return (will.seen_at + will.silence):i64
+
+instruction send  # 66fb14bb414b0c45
+  account owner: signer [signer]
+  account will: Will [writable]
+  account target: any [writable]
+  arg amount: u64
+  will.check_owner(owner.key)
+  TransferLamports(source=will, target=target, amount=arg.amount)
+
+instruction open_tokens  # 89f2702943855e08
+  account payer: signer [signer, writable, payer]
+  account will: Will []
+  account token: Token [writable, init]
+  account mint: mint []
+  account safe: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  token.will = will.key
+  token.mint = mint.key
+  token.safe = safe.key
+  CreateTokenAccount(payer=payer, account=safe, owner=will, mint=mint)
+
+instruction send_tokens  # 34dfb1eb87ab4960
+  account owner: signer [signer]
+  account will: Will [writable]
+  account safe: token_account [writable]
+  account target: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg amount: u64
+  will.check_owner(owner.key)
+  transfer_tokens(accounts=[safe, target], authority=will, amount=arg.amount)
+
+instruction open_will  # 3ca3a9294f1cd2f8
+  account will: Will [writable]
+  require (not will.is_open) else error 6006
+  require (now() > (will.seen_at + will.silence):i64) else error 6007
+  will.is_open = True
+  will.sol = will.free_sol():u64
+  print(will.last_words)
+
+instruction inherit  # ff80be5fe7c60eb6
+  account will: Will [writable]
+  account heir: any [writable]
+  returns u64
+  require will.is_open else error 6008
+  require (not Contains(item=heir.key, items=will.paid)) else error 6009
+  let part: u64 = mul_div(will.sol, will.share_of(heir.key):u64, 10000u64)
+  Append(items=will.paid, value=heir.key)
+  if (Length(value=will.paid) == Length(value=will.heirs)):
+    part = will.free_sol():u64
+  TransferLamports(source=will, target=heir, amount=part)
+  return part
+
+instruction inherit_tokens  # 337406d3e0cd0a19
+  account will: Will []
+  account token: Token [writable]
+  account safe: token_account [writable]
+  account target: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg heir: Address
+  returns u64
+  require will.is_open else error 6008
+  require ((token.will == will.key) and (token.safe == safe.key)) else error 6010
+  require (target.owner == arg.heir) else error 6011
+  if (not (Length(value=token.paid) > 0u64)):
+    token.amount = safe.amount
+  require (not Contains(item=arg.heir, items=token.paid)) else error 6009
+  let part: u64 = mul_div(token.amount, will.share_of(arg.heir):u64, 10000u64)
+  Append(items=token.paid, value=arg.heir)
+  if (Length(value=token.paid) == Length(value=will.heirs)):
+    part = safe.amount
+  transfer_tokens(accounts=[safe, target], authority=will, amount=part)
+  return part
+
+instruction tear_up  # ac48d407d5d18977
+  account owner: signer [signer, writable]
+  account will: Will [writable]
+  will.check_owner(owner.key)
+  CloseAccount(account=will, target=owner)
+
+errors
+  6000: 'all shares together must be 10000'
+  6001: 'a person is there twice'
+  6002: 'not your will'
+  6003: 'the heirs have it already'
+  6004: 'not an heir'
+  6005: 'at least 30 days, so holidays are not a problem'
+  6006: 'it is open already'
+  6007: 'the owner still has time to show up'
+  6008: 'open the will first'
+  6009: 'paid already'
+  6010: 'not a safe of this will'
+  6011: 'not the tokens of this heir'

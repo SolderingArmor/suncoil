@@ -1,0 +1,177 @@
+program vote_escrow
+
+account Escrow  # 2633 bytes, PDA
+  seeds (b'escrow', self.mint)
+  [0..8] discriminator
+  [8..40] mint: Address
+  [40..72] safe: Address
+  [72..80] started_at: i64
+  [80..88] week: u64
+  [88..96] active: u64
+  [96..112] power: u128
+  [112..120] joining: u64
+  [120..136] joining_power: u128
+  [136..968] ending: list[u64] (exactly 104)
+  [968..1800] powers: list[u128] (exactly 52)
+  [1800..2216] income: list[u64] (exactly 52)
+  [2216..2632] unclaimed: list[u64] (exactly 52)
+  [2632..2633] bump: u8  # implicit
+
+account Lock  # 105 bytes, PDA
+  seeds (b'lock', self.escrow, self.owner)
+  [0..8] discriminator
+  [8..40] escrow: Address
+  [40..72] owner: Address
+  [72..80] amount: u64
+  [80..88] first_week: u64
+  [88..96] end_week: u64
+  [96..104] next_claim: u64
+  [104..105] bump: u8  # implicit
+
+method Escrow.this_week
+  account self: Escrow []
+  returns u64
+  return u64(((now() - self.started_at):i64 // 604800i64):i64)
+
+method Escrow.next_week
+  account self: Escrow [writable]
+  self.week = (self.week + 1u64):u64
+  self.power = (self.power - u128(self.active)):u128
+  self.active = (self.active - self.ending[(self.week % 104u64):u64]):u64
+  self.ending[(self.week % 104u64):u64] = 0u64
+  self.active = (self.active + self.joining):u64
+  self.power = (self.power + self.joining_power):u128
+  self.joining = 0u64
+  self.joining_power = 0u128
+  let place: u64 = (self.week % 52u64):u64
+  let rest: u64 = self.unclaimed[place]
+  let before: u64 = ((self.week - 1u64):u64 % 52u64):u64
+  if (self.powers[before] == 0u128):
+    rest = (rest + self.unclaimed[before]):u64
+    self.income[before] = 0u64
+    self.unclaimed[before] = 0u64
+  self.powers[place] = self.power
+  self.income[place] = rest
+  self.unclaimed[place] = rest
+
+method Escrow.check_time
+  account self: Escrow []
+  require (self.week == self.this_week():u64) else error 6000
+
+method Lock.power
+  account self: Lock []
+  arg week: u64
+  returns u128
+  if ((self.first_week <= arg.week) and (arg.week < self.end_week)):
+    return (u128(self.amount) * u128((self.end_week - arg.week):u64)):u128
+  return 0u128
+
+instruction create  # 181ec828051c0777
+  account payer: signer [signer, writable, payer]
+  account escrow: Escrow [writable, init]
+  account mint: mint []
+  account safe: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  escrow.mint = mint.key
+  escrow.safe = safe.key
+  escrow.started_at = now()
+  CreateTokenAccount(payer=payer, account=safe, owner=escrow, mint=mint)
+
+instruction update  # dbc858b09e3ffd7f
+  account escrow: Escrow [writable]
+  returns u64
+  for 1_unused: u64 in 0u64..20u64:
+    if (escrow.week == escrow.this_week():u64):
+      Break()
+    escrow.next_week()
+  return (escrow.this_week():u64 - escrow.week):u64
+
+instruction lock  # 1513d02bed3eff57
+  account owner: signer [signer, writable, payer]
+  account escrow: Escrow [writable]
+  account lock: Lock [writable, init]
+  account source: token_account [writable]
+  account safe: token_account [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg amount: u64
+  arg weeks: u64
+  require (escrow.safe == safe.key) else error 6001
+  require ((arg.amount > 0u64) and ((1u64 <= arg.weeks) and (arg.weeks < 104u64))) else error 6002
+  escrow.check_time()
+  lock.escrow = escrow.key
+  lock.owner = owner.key
+  lock.amount = arg.amount
+  lock.first_week = (escrow.week + 1u64):u64
+  lock.end_week = (lock.first_week + arg.weeks):u64
+  lock.next_claim = lock.first_week
+  escrow.joining = (escrow.joining + arg.amount):u64
+  escrow.joining_power = (escrow.joining_power + lock.power(lock.first_week):u128):u128
+  escrow.ending[(lock.end_week % 104u64):u64] = (escrow.ending[(lock.end_week % 104u64):u64] + arg.amount):u64
+  transfer_tokens(accounts=[source, safe], authority=owner, amount=arg.amount)
+
+instruction pay_income  # 4bc9b73b77f0a982
+  account payer: signer [signer]
+  account escrow: Escrow [writable]
+  account source: token_account [writable]
+  account safe: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg amount: u64
+  require (escrow.safe == safe.key) else error 6001
+  escrow.check_time()
+  escrow.income[(escrow.week % 52u64):u64] = (escrow.income[(escrow.week % 52u64):u64] + arg.amount):u64
+  escrow.unclaimed[(escrow.week % 52u64):u64] = (escrow.unclaimed[(escrow.week % 52u64):u64] + arg.amount):u64
+  transfer_tokens(accounts=[source, safe], authority=payer, amount=arg.amount)
+
+instruction claim  # 3ec6d6c1d59f6cd2
+  account owner: signer [signer]
+  account escrow: Escrow [writable]
+  account lock: Lock [writable]
+  account safe: token_account [writable]
+  account target: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  returns u64
+  require ((lock.owner == owner.key) and (lock.escrow == escrow.key)) else error 6003
+  require (escrow.safe == safe.key) else error 6001
+  escrow.check_time()
+  let oldest: u64 = (((escrow.week + 1u64):u64 - 52u64):u64 if (escrow.week >= 52u64) else 0u64)
+  let total: u64 = 0u64
+  for week: u64 in max(lock.next_claim, oldest)..min(escrow.week, lock.end_week):
+    let place: u64 = (week % 52u64):u64
+    if (escrow.powers[place] > 0u128):
+      let part: u64 = u64(mul_div(u128(escrow.income[place]), lock.power(week):u128, escrow.powers[place]))
+      escrow.unclaimed[place] = (escrow.unclaimed[place] - part):u64
+      total = (total + part):u64
+  lock.next_claim = max(lock.next_claim, escrow.week)
+  transfer_tokens(accounts=[safe, target], authority=escrow, amount=total)
+  return total
+
+instruction unlock  # 659b28159ebd38cb
+  account owner: signer [signer, writable]
+  account escrow: Escrow [writable]
+  account lock: Lock [writable]
+  account safe: token_account [writable]
+  account target: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  require ((lock.owner == owner.key) and (lock.escrow == escrow.key)) else error 6003
+  require (escrow.safe == safe.key) else error 6001
+  escrow.check_time()
+  require (escrow.week >= lock.end_week) else error 6004
+  require (lock.next_claim >= lock.end_week) else error 6005
+  transfer_tokens(accounts=[safe, target], authority=escrow, amount=lock.amount)
+  CloseAccount(account=lock, target=owner)
+
+errors
+  6000: 'send `update` first'
+  6001: 'wrong safe'
+  6002: 'some tokens, for 1 to 103 weeks'
+  6003: 'not your lock'
+  6004: 'still locked'
+  6005: 'claim the income first'

@@ -1,0 +1,249 @@
+program robots
+
+enum Command: WAIT, PUSH, ADD, SUBTRACT, SWAP, COPY, JUMP, JUMP_IF, MY_PLACE, ENEMY_PLACE, ENERGY, MOVE, SHOOT, REST
+
+struct Robot
+  x: i64
+  y: i64
+  stack: list[i64] (at most 8)
+  health: i64
+  energy: i64
+  place: u64
+
+account Fight  # 454 bytes, PDA
+  seeds (b'fight', self.first, self.id)
+  [0..8] discriminator
+  [8..40] first: Address
+  [40..48] id: u64
+  [48..56] bet: u64
+  [56..] first_code: bytes (at most 64)
+  [after] second: Address | None
+  [after] second_code: bytes (at most 64)
+  [after] robots: list[Robot] (at most 2)
+  [after] steps: u64
+  [after] bump: u8  # implicit
+
+method Fight.step
+  account self: Fight [writable]
+  arg number: u64
+  let code: bytes (at most 64) = (self.first_code if (arg.number == 0u64) else self.second_code)
+  let enemy: Robot = self.robots[(1u64 - arg.number):u64]
+  let 2_home: u64 = arg.number
+  let robot: Robot = self.robots[2_home]
+  let is_near: bool = (distance(robot, enemy):i64 <= 5i64)
+  let byte: u8 = next_byte(robot, code):u8
+  self.robots[2_home] = robot
+  if (byte > 13u8):
+    return
+  let 1_subject: Command = EnumOfNumber(number=byte)
+  if (1_subject == Command.WAIT):
+    pass
+  else:
+    if (1_subject == Command.PUSH):
+      push(robot, i64(next_byte(robot, code):u8))
+      self.robots[2_home] = robot
+    else:
+      if (1_subject == Command.ADD):
+        push(robot, (pop(robot):i64 + pop(robot):i64):i64)
+        self.robots[2_home] = robot
+      else:
+        if (1_subject == Command.SUBTRACT):
+          let last: i64 = pop(robot):i64
+          self.robots[2_home] = robot
+          push(robot, (pop(robot):i64 - last):i64)
+          self.robots[2_home] = robot
+        else:
+          if (1_subject == Command.SWAP):
+            let last: i64 = pop(robot):i64
+            self.robots[2_home] = robot
+            let before: i64 = pop(robot):i64
+            self.robots[2_home] = robot
+            push(robot, last)
+            self.robots[2_home] = robot
+            push(robot, before)
+            self.robots[2_home] = robot
+          else:
+            if (1_subject == Command.COPY):
+              let last: i64 = pop(robot):i64
+              self.robots[2_home] = robot
+              push(robot, last)
+              self.robots[2_home] = robot
+              push(robot, last)
+              self.robots[2_home] = robot
+            else:
+              if (1_subject == Command.JUMP):
+                robot.place = (u64(next_byte(robot, code):u8) % Length(value=code)):u64
+                self.robots[2_home] = robot
+              else:
+                if (1_subject == Command.JUMP_IF):
+                  let target: u64 = (u64(next_byte(robot, code):u8) % Length(value=code)):u64
+                  self.robots[2_home] = robot
+                  let 2_test: bool = (pop(robot):i64 > 0i64)
+                  self.robots[2_home] = robot
+                  if 2_test:
+                    robot.place = target
+                    self.robots[2_home] = robot
+                else:
+                  if (1_subject == Command.MY_PLACE):
+                    push(robot, robot.x)
+                    self.robots[2_home] = robot
+                    push(robot, robot.y)
+                    self.robots[2_home] = robot
+                  else:
+                    if (1_subject == Command.ENEMY_PLACE):
+                      push(robot, enemy.x)
+                      self.robots[2_home] = robot
+                      push(robot, enemy.y)
+                      self.robots[2_home] = robot
+                    else:
+                      if (1_subject == Command.ENERGY):
+                        push(robot, robot.energy)
+                        self.robots[2_home] = robot
+                      else:
+                        if (1_subject == Command.MOVE):
+                          move(robot, pop(robot):i64)
+                          self.robots[2_home] = robot
+                        else:
+                          if (1_subject == Command.SHOOT):
+                            if (robot.energy >= 3i64):
+                              robot.energy = (robot.energy - 3i64):i64
+                              self.robots[2_home] = robot
+                              if is_near:
+                                self.robots[(1u64 - arg.number):u64].health = (self.robots[(1u64 - arg.number):u64].health - 2i64):i64
+                          else:
+                            robot.energy = min((robot.energy + 2i64):i64, 20i64)
+                            self.robots[2_home] = robot
+
+method Fight.winner
+  account self: Fight []
+  returns Address | None
+  let 1_values: list[Robot] (at most 2) = self.robots
+  require (Length(value=1_values) == 2u64) else error 6000
+  let first: Robot = 1_values[0u64]
+  let second: Robot = 1_values[1u64]
+  if (first.health == second.health):
+    return None
+  return (Some(value=self.first) if (first.health > second.health) else self.second)
+
+method Robot.distance
+  arg self: Robot
+  arg other: Robot
+  returns i64
+  return (abs((arg.self.x - arg.other.x):i64) + abs((arg.self.y - arg.other.y):i64)):i64
+
+method Robot.pop
+  arg self: changed Robot
+  returns i64
+  return (Pop(items=arg.self.stack) if (Length(value=arg.self.stack) > 0u64) else 0i64)
+
+method Robot.push
+  arg self: changed Robot
+  arg value: i64
+  if (Length(value=arg.self.stack) == 8u64):
+    Pop(items=arg.self.stack, index=0u64)
+  Append(items=arg.self.stack, value=max(-1000i64, min(1000i64, arg.value)))
+
+method Robot.next_byte
+  arg self: changed Robot
+  arg code: bytes (at most 64)
+  returns u8
+  let value: u8 = arg.code[(arg.self.place % Length(value=arg.code)):u64]
+  arg.self.place = ((arg.self.place + 1u64):u64 % Length(value=arg.code)):u64
+  return value
+
+method Robot.move
+  arg self: changed Robot
+  arg direction: i64
+  if (arg.self.energy < 1i64):
+    return
+  arg.self.energy = (arg.self.energy - 1i64):i64
+  let 1_subject: i64 = (arg.direction % 4i64):i64
+  if (1_subject == 0i64):
+    arg.self.y = (arg.self.y - 1i64):i64
+  else:
+    if (1_subject == 1i64):
+      arg.self.x = (arg.self.x + 1i64):i64
+    else:
+      if (1_subject == 2i64):
+        arg.self.y = (arg.self.y + 1i64):i64
+      else:
+        arg.self.x = (arg.self.x - 1i64):i64
+  arg.self.x = max(0i64, min(15i64, arg.self.x))
+  arg.self.y = max(0i64, min(15i64, arg.self.y))
+
+instruction challenge  # 106b0e27f49651bb
+  account first: signer [signer, writable, payer]
+  account fight: Fight [writable, init]
+  account system_program: system_program [implicit]
+  arg id: u64
+  arg bet: u64
+  arg code: bytes (at most 64)
+  require (Length(value=arg.code) > 0u64) else error 6001
+  fight.first = first.key
+  fight.id = arg.id
+  fight.bet = arg.bet
+  fight.first_code = arg.code
+  TransferLamports(source=first, target=fight, amount=arg.bet)
+
+instruction join  # ce37026a71dc11a3
+  account second: signer [signer, writable]
+  account fight: Fight [writable]
+  account system_program: system_program [implicit]
+  arg bet: u64
+  arg code: bytes (at most 64)
+  require IsNone(value=fight.second) else error 6002
+  require (fight.bet == arg.bet) else error 6003
+  require (Length(value=arg.code) > 0u64) else error 6001
+  fight.second = Some(value=second.key)
+  fight.second_code = arg.code
+  fight.robots = [Robot(x=2i64, y=2i64, stack=[], health=10i64, energy=10i64, place=0u64), Robot(x=13i64, y=13i64, stack=[], health=10i64, energy=10i64, place=0u64)]
+  TransferLamports(source=second, target=fight, amount=arg.bet)
+
+instruction run  # cb1be4dad0452354
+  account fight: Fight [writable]
+  account first: any [writable]
+  account second: any [writable]
+  returns bool
+  require ((first.key == fight.first) and (Some(value=second.key) == fight.second)) else error 6004
+  let is_over: bool = False
+  for 1_unused: u64 in 0u64..40u64:
+    fight.step(0u64)
+    fight.step(1u64)
+    fight.steps = (fight.steps + 1u64):u64
+    is_over = ((fight.steps >= 400u64) or (let 2_any: bool = False; for robot: Robot in fight.robots:; if (robot.health <= 0i64):; 2_any = True; Break(); 2_any))
+    if is_over:
+      Break()
+  let 3_list: list[str (at most 6 bytes)] (exactly 2) = ['first', 'second']
+  for 4_index: u64 in 0u64..min(Length(value=3_list), Length(value=fight.robots)):
+    let name: str (at most 6 bytes) = 3_list[4_index]
+    let robot: Robot = fight.robots[4_index]
+    print(name, ': at ', robot.x, ', ', robot.y, ', health ', robot.health, ', energy ', robot.energy)
+  if (not is_over):
+    return False
+  let winner: Address | None = fight.winner():Address | None
+  if IsNone(value=winner):
+    TransferLamports(source=fight, target=first, amount=fight.bet)
+    TransferLamports(source=fight, target=second, amount=fight.bet)
+  else:
+    if (winner == Some(value=first.key)):
+      TransferLamports(source=fight, target=first, amount=(2u64 * fight.bet):u64)
+    else:
+      TransferLamports(source=fight, target=second, amount=(2u64 * fight.bet):u64)
+  CloseAccount(account=fight, target=first)
+  return True
+
+instruction cancel  # e8dbdf29dbecdcbe
+  account first: signer [signer, writable]
+  account fight: Fight [writable]
+  require (fight.first == first.key) else error 6005
+  require IsNone(value=fight.second) else error 6006
+  CloseAccount(account=fight, target=first)
+
+errors
+  6000: 'this list needs exactly 2 items'
+  6001: 'a program is missing'
+  6002: 'there are two players already'
+  6003: 'another bet'
+  6004: 'wrong players'
+  6005: 'not your fight'
+  6006: 'the fight has begun'

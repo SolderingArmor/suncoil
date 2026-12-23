@@ -1,0 +1,216 @@
+program freelance
+
+enum Status: PLANNED, PAID_IN, DELIVERED, DISPUTED, DONE
+
+struct Step
+  title: str (at most 60 bytes)
+  price: u64
+  days: u8
+  status: Status
+  until: i64
+  work: bytes (exactly 32) | None
+
+struct Plan
+  title: str (at most 60 bytes)
+  price: u64
+  days: u8
+
+account Job  # 1333 bytes, PDA
+  seeds (b'job', self.client, self.id)
+  [0..8] discriminator
+  [8..40] client: Address
+  [40..48] id: u64
+  [48..80] worker: Address
+  [80..112] judge: Address
+  [112..113] judge_fee: u8
+  [113..145] mint: Address
+  [145..177] safe: Address
+  [177..178] is_accepted: bool
+  [178..] steps: list[Step] (at most 10)
+  [after] bump: u8  # implicit
+
+method Job.step
+  account self: Job []
+  arg number: u8
+  arg allowed: list[Status] (at most 1)
+  returns Step
+  require self.is_accepted else error 6000
+  let step: Step = self.steps[arg.number]
+  require Contains(item=step.status, items=arg.allowed) else error 6001
+  return step
+
+method Job.step
+  account self: Job []
+  arg number: u8
+  arg allowed: list[Status] (at most 2)
+  returns Step
+  require self.is_accepted else error 6000
+  let step: Step = self.steps[arg.number]
+  require Contains(item=step.status, items=arg.allowed) else error 6001
+  return step
+
+method Status.is_open
+  arg self: Status
+  returns bool
+  return ((arg.self == Status.PAID_IN) or (arg.self == Status.DELIVERED) or (arg.self == Status.DISPUTED))
+
+instruction offer  # 35cc245a970636e7
+  account client: signer [signer, writable, payer]
+  account job: Job [writable, init]
+  account mint: mint []
+  account safe: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  arg id: u64
+  arg worker: Address
+  arg judge: Address
+  arg judge_fee: u8
+  arg plans: list[Plan] (at most 10)
+  require (Length(value={client.key, arg.worker, arg.judge}) == 3u64) else error 6002
+  require (arg.judge_fee <= 20u8) else error 6003
+  require ((Length(value=arg.plans) > 0u64) and (let 1_all: bool = True; for plan: Plan in arg.plans:; if (not ((plan.price > 0u64) and (plan.days > 0u8))):; 1_all = False; Break(); 1_all)) else error 6004
+  job.client = client.key
+  job.id = arg.id
+  job.worker = arg.worker
+  job.judge = arg.judge
+  job.judge_fee = arg.judge_fee
+  job.mint = mint.key
+  job.safe = safe.key
+  job.steps = (let 2_list: list[Step] (at most 10) = []; for plan: Plan in arg.plans:; Append(items=2_list, value=Step(title=plan.title, price=plan.price, days=plan.days, status=Status.PLANNED, until=0i64, work=None)); 2_list)
+  CreateTokenAccount(payer=client, account=safe, owner=job, mint=mint)
+
+instruction accept  # 419646d885066b04
+  account worker: signer [signer]
+  account job: Job [writable]
+  arg steps: u8
+  arg total: u64
+  require ((job.worker == worker.key) and (not job.is_accepted)) else error 6005
+  require (tuple[u64, u64](item_0=Length(value=job.steps), item_1=(let 1_sum: u64 = 0u64; for step: Step in job.steps:; 1_sum = (1_sum + step.price):u64; 1_sum)) == tuple[u64, u64](item_0=u64(arg.steps), item_1=arg.total)) else error 6006
+  job.is_accepted = True
+
+instruction pay_in  # 5196da330e9c8587
+  account client: signer [signer]
+  account job: Job [writable]
+  account source: token_account [writable]
+  account safe: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg number: u8
+  require ((job.client == client.key) and (job.safe == safe.key)) else error 6007
+  let step: Step = job.step(arg.number, [Status.PLANNED]):Step
+  transfer_tokens(accounts=[source, safe], authority=client, amount=step.price)
+  job.steps[arg.number].status = Status.PAID_IN
+  job.steps[arg.number].until = (now() + (i64(step.days) * 86400i64):i64):i64
+
+instruction deliver  # fa83de39d3e5d193
+  account worker: signer [signer]
+  account job: Job [writable]
+  arg number: u8
+  arg work: bytes (exactly 32)
+  require (job.worker == worker.key) else error 6007
+  job.step(arg.number, [Status.PAID_IN, Status.DELIVERED]):Step
+  let 1_home: u8 = arg.number
+  let step: Step = job.steps[1_home]
+  step.work = Some(value=arg.work)
+  job.steps[1_home] = step
+  step.status = Status.DELIVERED
+  job.steps[1_home] = step
+  step.until = (now() + 604800i64):i64
+  job.steps[1_home] = step
+
+instruction approve  # 454ad9247375614c
+  account sender: signer [signer]
+  account job: Job [writable]
+  account safe: token_account [writable]
+  account worker_tokens: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg number: u8
+  require ((job.safe == safe.key) and (worker_tokens.owner == job.worker)) else error 6008
+  let step: Step = job.step(arg.number, [Status.PAID_IN, Status.DELIVERED]):Step
+  let is_late: bool = ((step.status == Status.DELIVERED) and (now() >= step.until))
+  require ((sender.key == job.client) or is_late) else error 6009
+  job.steps[arg.number].status = Status.DONE
+  transfer_tokens(accounts=[safe, worker_tokens], authority=job, amount=step.price)
+
+instruction take_back  # 63ffb785991e0c20
+  account sender: signer [signer]
+  account job: Job [writable]
+  account safe: token_account [writable]
+  account client_tokens: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg number: u8
+  require ((job.safe == safe.key) and (client_tokens.owner == job.client)) else error 6008
+  let step: Step = job.step(arg.number, [Status.PAID_IN]):Step
+  let is_late: bool = ((sender.key == job.client) and (now() >= step.until))
+  require ((sender.key == job.worker) or is_late) else error 6010
+  job.steps[arg.number].status = Status.DONE
+  transfer_tokens(accounts=[safe, client_tokens], authority=job, amount=step.price)
+
+instruction dispute  # d85c8092ca558749
+  account sender: signer [signer]
+  account job: Job [writable]
+  arg number: u8
+  require ((sender.key == job.client) or (sender.key == job.worker)) else error 6007
+  job.step(arg.number, [Status.DELIVERED]):Step
+  job.steps[arg.number].status = Status.DISPUTED
+  job.steps[arg.number].until = (now() + 2592000i64):i64
+
+instruction decide  # 7b7db87df92b710f
+  account sender: signer [signer]
+  account job: Job [writable]
+  account safe: token_account [writable]
+  account worker_tokens: token_account [writable]
+  account client_tokens: token_account [writable]
+  account judge_tokens: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg number: u8
+  arg percent: u8
+  require (job.safe == safe.key) else error 6011
+  require (tuple[Address, Address](item_0=worker_tokens.owner, item_1=client_tokens.owner) == tuple[Address, Address](item_0=job.worker, item_1=job.client)) else error 6008
+  require (arg.percent <= 100u8) else error 6012
+  let step: Step = job.step(arg.number, [Status.DISPUTED]):Step
+  let is_judge: bool = (sender.key == job.judge)
+  require (is_judge or ((now() >= step.until) and (arg.percent == 50u8))) else error 6013
+  let price: u64 = step.price
+  let fee: u64 = (mul_div(price, u64(job.judge_fee), 100u64) if is_judge else 0u64)
+  let for_worker: u64 = mul_div((price - fee):u64, u64(arg.percent), 100u64)
+  job.steps[arg.number].status = Status.DONE
+  transfer_tokens(accounts=[safe, judge_tokens], authority=job, amount=fee)
+  transfer_tokens(accounts=[safe, worker_tokens], authority=job, amount=for_worker)
+  transfer_tokens(accounts=[safe, client_tokens], authority=job, amount=((price - fee):u64 - for_worker):u64)
+
+instruction close  # 62a5c9b16c41ce60
+  account client: signer [signer, writable]
+  account job: Job [writable]
+  account safe: token_account [writable]
+  account client_tokens: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  require ((job.client == client.key) and (job.safe == safe.key)) else error 6007
+  require (not (let 1_any: bool = False; for step: Step in job.steps:; if is_open(step.status):bool:; 1_any = True; Break(); 1_any)) else error 6014
+  if (safe.amount > 0u64):
+    transfer_tokens(accounts=[safe, client_tokens], authority=job, amount=safe.amount)
+  close_tokens(accounts=[safe, client], authority=job)
+  CloseAccount(account=job, target=client)
+
+errors
+  6000: 'the worker has not accepted the job'
+  6001: 'not possible now'
+  6002: 'three different people'
+  6003: 'a fee up to 20 %'
+  6004: 'steps with a price and a time'
+  6005: 'not for you, or accepted already'
+  6006: 'another offer'
+  6007: 'not your job'
+  6008: 'wrong accounts'
+  6009: 'the client still has time'
+  6010: 'the worker still has time'
+  6011: 'wrong safe'
+  6012: 'at most 100 %'
+  6013: 'not the judge of this job'
+  6014: 'a step is still open'
