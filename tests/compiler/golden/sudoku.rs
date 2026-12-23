@@ -127,7 +127,7 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_distinct(&a_author, &a_puzzle).at("accounts `author` and `puzzle`")?;
     let prefunded_puzzle = a_puzzle.lamports();
     'body: {
-        // require(ends_at > now(), "already over")
+        // require(condition=ends_at > now(), message="already over")
         rt::require(arg_ends_at > rt::now().at("sudoku.py:61")?, 6000, "sudoku.py:61: already over")?;
         // for group in groups_of(grid):
         let items = f_groups_of(program_id, arg_grid)?;
@@ -148,7 +148,7 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
                 }
                 l_1_list
             };
-            // require(len(digits) == len(set(digits)) and max(group) <= 9, "a digit is there twice, or is none")
+            // require(condition=len(digits) == len(set(digits)) and max(group) <= 9,
             rt::require(((l_digits.as_slice().len() as u64) == (({
                 let mut l_3_dict: rt::Set<u8, 9> = <rt::Set<u8, 9> as rt::Value>::ZERO;
                 let mut position = 0usize;
@@ -184,8 +184,8 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         d_puzzle.ends_at = arg_ends_at;
         // puzzle.grid = grid
         d_puzzle.grid = arg_grid;
-        // transfer_lamports(author, puzzle, prize)
-        rt::transfer(&a_author, &a_puzzle, arg_prize, &[]).at("sudoku.py:70")?;
+        // transfer_lamports(source=author, target=puzzle, amount=prize)
+        rt::transfer(&a_author, &a_puzzle, arg_prize, &[]).at("sudoku.py:71")?;
     }
     // puzzle: created at the PDA of `Puzzle.seeds()`
     d_puzzle.bump = d_puzzle.with_seeds(|seeds| rt::create_pda(&a_author, &a_puzzle, prefunded_puzzle, 8 + types::Puzzle::SIZE, program_id, seeds)).at("account `puzzle`")?;
@@ -224,8 +224,8 @@ fn ix_hide(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_distinct(&a_puzzle, &a_claim).at("accounts `puzzle` and `claim`")?;
     let prefunded_claim = a_claim.lamports();
     'body: {
-        // require(puzzle.solver is None, "somebody was faster")
-        rt::require(d_puzzle.solver.is_none(), 6002, "sudoku.py:76: somebody was faster")?;
+        // require(condition=puzzle.solver is None, message="somebody was faster")
+        rt::require(d_puzzle.solver.is_none(), 6002, "sudoku.py:77: somebody was faster")?;
         // claim.puzzle = address_of(puzzle)
         d_claim.puzzle = *a_puzzle.address();
         // claim.solver = solver.key
@@ -233,7 +233,7 @@ fn ix_hide(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
         // claim.hash = hash
         d_claim.hash = arg_hash;
         // claim.slot = current_slot()
-        d_claim.slot = rt::current_slot().at("sudoku.py:80")?;
+        d_claim.slot = rt::current_slot().at("sudoku.py:81")?;
     }
     // claim: created at the PDA of `Claim.seeds()`
     if is_new_claim {
@@ -272,12 +272,12 @@ fn ix_show(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_distinct(&a_solver, &a_claim).at("accounts `solver` and `claim`")?;
     rt::check_distinct(&a_puzzle, &a_claim).at("accounts `puzzle` and `claim`")?;
     'body: {
-        // require(puzzle.solver is None, "somebody was faster")
-        rt::require(d_puzzle.solver.is_none(), 6002, "sudoku.py:85: somebody was faster")?;
-        // require(claim.puzzle == address_of(puzzle) and claim.solver == solver.key, "not your claim")
-        rt::require((d_claim.puzzle == *a_puzzle.address()) && (d_claim.solver == *a_solver.address()), 6003, "sudoku.py:86: not your claim")?;
-        // require(current_slot() > claim.slot, "wait for the next block")
-        rt::require(rt::current_slot().at("sudoku.py:87")? > d_claim.slot, 6004, "sudoku.py:87: wait for the next block")?;
+        // require(condition=puzzle.solver is None, message="somebody was faster")
+        rt::require(d_puzzle.solver.is_none(), 6002, "sudoku.py:86: somebody was faster")?;
+        // require(condition=claim.puzzle == address_of(puzzle) and claim.solver == solver.key, message="not your claim")
+        rt::require((d_claim.puzzle == *a_puzzle.address()) && (d_claim.solver == *a_solver.address()), 6003, "sudoku.py:87: not your claim")?;
+        // require(condition=current_slot() > claim.slot, message="wait for the next block")
+        rt::require(rt::current_slot().at("sudoku.py:88")? > d_claim.slot, 6004, "sudoku.py:88: wait for the next block")?;
         // digits = b"".join([bytes(row) for row in grid])
         let mut l_digits: rt::List<u8, 81> = {
             let mut l_1_bytes: rt::List<u8, 81> = <rt::List<u8, 81> as rt::Value>::ZERO;
@@ -286,21 +286,21 @@ fn ix_show(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
                 let mut l_row = *item;
                 position += 1;
                 let value = { let start = 0u64; let stop = u64::MAX; rt::slice::<u8, 9>(l_row.as_slice(), start, stop) };
-                l_1_bytes.extend(value.as_slice()).at("sudoku.py:88")?;
+                l_1_bytes.extend(value.as_slice()).at("sudoku.py:89")?;
             }
             l_1_bytes
         };
-        // require(sha256(claim.puzzle, solver.key, digits, salt) == claim.hash, "this is not what you hid")
-        rt::require(rt::sha256(rt::Buffer::<181>::new().content(d_claim.puzzle).content(*a_solver.address()).content(l_digits).content(arg_salt).as_slice()) == d_claim.hash, 6005, "sudoku.py:89: this is not what you hid")?;
-        // require(is_solution(grid, puzzle.grid), "not a solution")
-        rt::require({ let value_1 = d_puzzle.grid; f_is_solution(program_id, arg_grid, value_1)? }, 6006, "sudoku.py:90: not a solution")?;
+        // require(condition=sha256(claim.puzzle, solver.key, digits, salt) == claim.hash, message="this is not what you hid")
+        rt::require(rt::sha256(rt::Buffer::<181>::new().content(d_claim.puzzle).content(*a_solver.address()).content(l_digits).content(arg_salt).as_slice()) == d_claim.hash, 6005, "sudoku.py:90: this is not what you hid")?;
+        // require(condition=is_solution(grid=grid, puzzle=puzzle.grid), message="not a solution")
+        rt::require({ let value_1 = d_puzzle.grid; f_is_solution(program_id, arg_grid, value_1)? }, 6006, "sudoku.py:91: not a solution")?;
         // puzzle.solver = solver.key
         d_puzzle.solver = Some(*a_solver.address());
-        // transfer_lamports(puzzle, solver, puzzle.prize)
+        // transfer_lamports(source=puzzle, target=solver, amount=puzzle.prize)
         let amount = d_puzzle.prize;
-        rt::withdraw(&mut a_puzzle, &mut a_solver, amount).at("sudoku.py:92")?;
-        // close_account(claim, solver)
-        rt::close(&mut a_claim, &mut a_solver).at("sudoku.py:93")?;
+        rt::withdraw(&mut a_puzzle, &mut a_solver, amount).at("sudoku.py:93")?;
+        // close_account(account=claim, target=solver)
+        rt::close(&mut a_claim, &mut a_solver).at("sudoku.py:94")?;
     }
     rt::store(&mut a_puzzle, &types::Puzzle::DISCRIMINATOR, d_puzzle)?;
     if a_claim.data_len() != 0 { // not closed
@@ -328,10 +328,10 @@ fn ix_give_up(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     d_claim.with_seeds(|seeds| rt::check_pda(&a_claim, program_id, seeds, d_claim.bump)).at("account `claim`")?;
     rt::check_distinct(&a_solver, &a_claim).at("accounts `solver` and `claim`")?;
     'body: {
-        // require(claim.solver == solver.key, "not your claim")
-        rt::require(d_claim.solver == *a_solver.address(), 6003, "sudoku.py:99: not your claim")?;
-        // close_account(claim, solver)
-        rt::close(&mut a_claim, &mut a_solver).at("sudoku.py:100")?;
+        // require(condition=claim.solver == solver.key, message="not your claim")
+        rt::require(d_claim.solver == *a_solver.address(), 6003, "sudoku.py:100: not your claim")?;
+        // close_account(account=claim, target=solver)
+        rt::close(&mut a_claim, &mut a_solver).at("sudoku.py:101")?;
     }
     if a_claim.data_len() != 0 { // not closed
         rt::store(&mut a_claim, &types::Claim::DISCRIMINATOR, d_claim)?;
@@ -357,12 +357,12 @@ fn ix_close(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     d_puzzle.with_seeds(|seeds| rt::check_pda(&a_puzzle, program_id, seeds, d_puzzle.bump)).at("account `puzzle`")?;
     rt::check_distinct(&a_author, &a_puzzle).at("accounts `author` and `puzzle`")?;
     'body: {
-        // require(puzzle.author == author.key, "wrong author")
-        rt::require(d_puzzle.author == *a_author.address(), 6007, "sudoku.py:105: wrong author")?;
-        // require(puzzle.solver is not None or now() >= puzzle.ends_at, "still open")
-        rt::require(!d_puzzle.solver.is_none() || (rt::now().at("sudoku.py:106")? >= d_puzzle.ends_at), 6008, "sudoku.py:106: still open")?;
-        // close_account(puzzle, author)
-        rt::close(&mut a_puzzle, &mut a_author).at("sudoku.py:107")?;
+        // require(condition=puzzle.author == author.key, message="wrong author")
+        rt::require(d_puzzle.author == *a_author.address(), 6007, "sudoku.py:106: wrong author")?;
+        // require(condition=puzzle.solver is not None or now() >= puzzle.ends_at, message="still open")
+        rt::require(!d_puzzle.solver.is_none() || (rt::now().at("sudoku.py:107")? >= d_puzzle.ends_at), 6008, "sudoku.py:107: still open")?;
+        // close_account(account=puzzle, target=author)
+        rt::close(&mut a_puzzle, &mut a_author).at("sudoku.py:108")?;
     }
     if a_puzzle.data_len() != 0 { // not closed
         rt::store(&mut a_puzzle, &types::Puzzle::DISCRIMINATOR, d_puzzle)?;

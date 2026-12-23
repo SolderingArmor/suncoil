@@ -18,7 +18,7 @@ EXAMPLES = sorted((ROOT / "examples").glob("*.py"))
 PROGRAMS = EXAMPLES + sorted((ROOT / "tests/backend/programs").glob("*.py"))
 
 
-@pytest.mark.parametrize("path", PROGRAMS, ids=[p.stem for p in PROGRAMS])
+@pytest.mark.parametrize(argnames="path", argvalues=PROGRAMS, ids=[p.stem for p in PROGRAMS])
 def test_example_imports(path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.syspath_prepend(path.parent)  # as if it was run from its folder
     runpy.run_path(str(path))
@@ -34,7 +34,7 @@ def test_seeds_run_in_cpython() -> None:
 
 def test_examples_pass_mypy_strict() -> None:
     r = subprocess.run(
-        [sys.executable, "-m", "mypy", "--strict", *map(str, PROGRAMS)],
+        args=[sys.executable, "-m", "mypy", "--strict", *map(str, PROGRAMS)],
         capture_output=True, text=True, cwd=ROOT,
         env={**os.environ, "MYPYPATH": str(ROOT / "tests/backend/programs")},
     )

@@ -78,16 +78,17 @@ _TOO_DEEP_HINT = "split long expressions with variables, and long `if`/`elif` ch
 def compile_source(source: str, path: str = "<program>") -> ir.Program:
     """Compile Suncoil source to IR. Raises ``CompileError`` on any error."""
     try:
-        return Frontend(source, path).run()
+        return Frontend(source=source, path=path).run()
     except RecursionError:
         name = Path(path).name
-        too_deep = Diagnostic("SC0101", _TOO_DEEP, Span(1, 0, 1, 1, name), _TOO_DEEP_HINT)
-        raise CompileError([too_deep], {name: source}) from None
+        too_deep = Diagnostic(code="SC0101", message=_TOO_DEEP,
+                              span=Span(line=1, col=0, end_line=1, end_col=1, file=name), hint=_TOO_DEEP_HINT)
+        raise CompileError(diagnostics=[too_deep], sources={name: source}) from None
 
 
 def compile_file(path: str | Path) -> ir.Program:
     p = Path(path)
-    return compile_source(read_source(p), str(p))
+    return compile_source(source=read_source(p), path=str(p))
 
 
 @dataclass
@@ -181,9 +182,9 @@ class Frontend:
     # ---- the whole program ----
 
     def run(self) -> ir.Program:
-        self.load(self.source, self.path.name)
+        self.load(source=self.source, file=self.path.name)
         if self.diag:
-            raise CompileError(self.diag.items, self.sources)
+            raise CompileError(diagnostics=self.diag.items, sources=self.sources)
 
         accounts: list[tuple[ast.ClassDef, Module]] = []
         methods: list[tuple[ir.AccountDef, ast.FunctionDef, Module]] = []
@@ -216,8 +217,8 @@ class Frontend:
             methods += [(acct, node, self.module_of(node)) for node in nodes if not self.is_only_for_values(node)]
         for cls, module in events:
             with self.inside(module):
-                fields = [ir.DataParam(n, t, Span.of(node)) for n, t, node in self.plain_fields(cls)]
-                self.events[cls.name] = ir.EventDef(cls.name, fields, Span.of(cls))
+                fields = [ir.DataParam(name=n, type=t, span=Span.of(node)) for n, t, node in self.plain_fields(cls)]
+                self.events[cls.name] = ir.EventDef(name=cls.name, fields=fields, span=Span.of(cls))
 
         instructions: list[tuple[ast.FunctionDef, Module]] = []
         for module in self.modules.values():
@@ -230,10 +231,10 @@ class Frontend:
                     elif kind == "context manager":
                         self.context_managers[fn.name] = fn
                     else:
-                        self.functions[fn.name] = self.signature(fn, None)
+                        self.functions[fn.name] = self.signature(fn=fn, owner=None)
         for acct, method, module in methods:
             with self.inside(module):
-                info = self.signature(method, acct)
+                info = self.signature(fn=method, owner=acct)
             if info.is_static:
                 self.struct_methods[acct.name, method.name] = info
             else:
@@ -242,9 +243,10 @@ class Frontend:
                     acct.methods.append(info.function)
         for owner, method, module in self.pending_methods:
             with self.inside(module):
-                self.struct_methods[owner, method.name] = self.signature(method, self.structs.get(owner) or self.enums[owner])
+                self.struct_methods[owner, method.name] = self.signature(
+                    fn=method, owner=self.structs.get(owner) or self.enums[owner])
         for owner, name in self.defaults:
-            self.default_value(owner, name)
+            self.default_value(owner=owner, name=name)
         for info in [*self.functions.values(), *self.methods.values(), *self.struct_methods.values()]:
             self.check_all(info)
 
@@ -255,10 +257,11 @@ class Frontend:
         self.check_discriminators(checked)
         self.complete_instruction_calls(checked)
         if not checked and not self.diag:
-            self.diag.error("SC0401", "the program has no instructions", Span(1, 0, 1, 1, self.path.name),
+            self.diag.error(code="SC0401", message="the program has no instructions",
+                            node=Span(line=1, col=0, end_line=1, end_col=1, file=self.path.name),
                             hint="add a function decorated with @instruction")
         if self.diag:
-            raise CompileError(self.diag.items, self.sources)
+            raise CompileError(diagnostics=self.diag.items, sources=self.sources)
         return ir.Program(
             name=self.path.stem,
             accounts=list(self.accounts.values()),
@@ -282,7 +285,8 @@ class Frontend:
         for i, a in enumerate(instructions):
             for b in instructions[i + 1:]:
                 if a.discriminator.startswith(b.discriminator) or b.discriminator.startswith(a.discriminator):
-                    self.diag.error("SC0421", f"`{b.name}` and `{a.name}` have overlapping discriminators", b.span)
+                    self.diag.error(code="SC0421", message=f"`{b.name}` and `{a.name}` have overlapping discriminators",
+                                    node=b.span)
 
     def complete_instruction_calls(self, instructions: list[ir.Instruction]) -> None:
         """Find what ``instruction.calls(function, name=address)`` looks for."""
@@ -295,8 +299,8 @@ class Frontend:
                 if name in names:
                     call.positions.append(names.index(name))
                     continue
-                self.diag.error("SC0409", f"`{call.function}` has no account `{name}`", keyword.value,
-                                hint=suggest(name, names) or f"accounts: {', '.join(names) or 'none'}")
+                self.diag.error(code="SC0409", message=f"`{call.function}` has no account `{name}`", node=keyword.value,
+                                hint=suggest(name=name, known=names) or f"accounts: {', '.join(names) or 'none'}")
 
     @contextmanager
     def inside(self, module: Module) -> Iterator[None]:
@@ -311,14 +315,15 @@ class Frontend:
         """Parse one file, and the program's files it imports."""
         self.sources[file] = source
         try:
-            tree = ast.parse(source, filename=file)
+            tree = ast.parse(source=source, filename=file)
         except SyntaxError as e:
             line = e.lineno or 1
             col = (e.offset or 1) - 1
-            self.diag.error("SC0100", f"invalid Python syntax: {e.msg}", Span(line, col, line, col + 1, file))
+            self.diag.error(code="SC0100", message=f"invalid Python syntax: {e.msg}",
+                            node=Span(line=line, col=col, end_line=line, end_col=col + 1, file=file))
             return
         _QuotedTypes().visit(tree)
-        tree = with_plain_names(tree, self.module_names(tree))
+        tree = with_plain_names(tree=tree, modules=self.module_names(tree))
         for node in ast.walk(tree):
             node.suncoil_file = file  # type: ignore[attr-defined]  # read by Span.of
         if not self.check_tree(tree):
@@ -329,7 +334,7 @@ class Frontend:
         with self.inside(module):
             for i, stmt in enumerate(tree.body):
                 if not (i == 0 and is_docstring(stmt)):
-                    self.top_level(stmt, module)
+                    self.top_level(stmt=stmt, module=module)
             self.definitions(module)
         self.modules[file] = module
 
@@ -344,10 +349,11 @@ class Frontend:
         while nodes:
             node, depth = nodes.pop()
             if depth > MAX_DEPTH:
-                self.diag.error("SC0101", _TOO_DEEP, node, hint=_TOO_DEEP_HINT)
+                self.diag.error(code="SC0101", message=_TOO_DEEP, node=node, hint=_TOO_DEEP_HINT)
                 return False
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and not _is_unicode(node.value):
-                self.diag.error("SC0306", "this text contains half of a character, which UTF-8 cannot store", node,
+                self.diag.error(code="SC0306",
+                                message="this text contains half of a character, which UTF-8 cannot store", node=node,
                                 hint="for bytes, write b\"...\"")
                 return False
             nodes += [(child, depth + 1) for child in ast.iter_child_nodes(node)]
@@ -359,7 +365,7 @@ class Frontend:
         elif isinstance(stmt, ast.Import):
             for alias in stmt.names:
                 if alias.name not in STANDARD_NAMES:
-                    self.diag.error("SC0202", f"cannot import `{alias.name}`", alias,
+                    self.diag.error(code="SC0202", message=f"cannot import `{alias.name}`", node=alias,
                                     hint=f"programs can import {', '.join(sorted(STANDARD_NAMES))}, and with "
                                          "`from file import name` their own files")
         elif isinstance(stmt, ast.ClassDef):
@@ -367,15 +373,16 @@ class Frontend:
         elif isinstance(stmt, ast.FunctionDef):
             module.functions.append(stmt)
         elif isinstance(stmt, ast.AsyncFunctionDef):
-            self.diag.error("SC0101", "async functions are not supported", stmt)
+            self.diag.error(code="SC0101", message="async functions are not supported", node=stmt)
         elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.value is not None:
             module.constants.append(stmt)
         elif isinstance(stmt, ast.Assign) and member_name(stmt) is not None:
             module.constants.append(stmt)
         elif isinstance(stmt, ast.Assign):
-            self.diag.error("SC0101", "a constant is one name and its value", stmt, hint="for example: FEE: u64 = 5")
+            self.diag.error(code="SC0101", message="a constant is one name and its value", node=stmt,
+                            hint="for example: FEE: u64 = 5")
         else:
-            self.diag.error("SC0101", f"{describe(stmt)} is not allowed at module level", stmt,
+            self.diag.error(code="SC0101", message=f"{describe(stmt)} is not allowed at module level", node=stmt,
                             hint="a program contains imports, constants, classes and functions")
 
     def is_alias(self, stmt: ast.stmt) -> TypeGuard[ast.Assign]:
@@ -419,12 +426,12 @@ class Frontend:
         for name, node in nodes:
             other = next((m.file for m in self.modules.values() if name in self.own_names(m)), None)
             if name in module.names and other is None:
-                self.diag.error("SC0203", f"`{name}` is defined more than once", node)
+                self.diag.error(code="SC0203", message=f"`{name}` is defined more than once", node=node)
             elif other is not None:
-                self.diag.error("SC0203", f"`{name}` is already defined in {other}", node,
+                self.diag.error(code="SC0203", message=f"`{name}` is already defined in {other}", node=node,
                                 hint="names must be unique in the whole program")
             elif name in module.imports:
-                self.diag.error("SC0203", f"`{name}` shadows an imported name", node)
+                self.diag.error(code="SC0203", message=f"`{name}` shadows an imported name", node=node)
             module.names.add(name)
 
     @staticmethod
@@ -440,30 +447,31 @@ class Frontend:
                 if alias.name in known:
                     self.module.imports[alias.asname or alias.name] = alias.name
                 elif module_name == "suncoil" and alias.name == "*":
-                    self.diag.error("SC0202", "`from suncoil import *` is not allowed", stmt,
+                    self.diag.error(code="SC0202", message="`from suncoil import *` is not allowed", node=stmt,
                                     hint="import the names you use explicitly")
                 else:
-                    self.diag.error("SC0201", f"`{module_name}` has no `{alias.name}`" if module_name == "suncoil"
-                                    else f"`{alias.name}` from `{module_name}` is not supported", alias,
-                                    hint=suggest(alias.name, known))
+                    self.diag.error(code="SC0201",
+                                    message=f"`{module_name}` has no `{alias.name}`" if module_name == "suncoil"
+                                    else f"`{alias.name}` from `{module_name}` is not supported", node=alias,
+                                    hint=suggest(name=alias.name, known=known))
             return
         file = self.path.parent / f"{module_name}.py"
         if stmt.level > 1 or "." in module_name or module_name == "__future__" or not file.is_file():
             if module_name == "__future__":
                 return
-            self.diag.error("SC0202", f"cannot import from `{'.' * stmt.level}{module_name}`", stmt,
+            self.diag.error(code="SC0202", message=f"cannot import from `{'.' * stmt.level}{module_name}`", node=stmt,
                             hint="programs can import from `suncoil`, and from other files in the same folder")
             return
         if file.name not in self.modules and file.name not in self.sources:
-            self.load(read_source(file), file.name)
+            self.load(source=read_source(file), file=file.name)
         source_module = self.modules.get(file.name)
         for alias in stmt.names:
             if alias.asname is not None and alias.asname != alias.name:
-                self.diag.error("SC0202", f"`{alias.name}` cannot be renamed", alias,
+                self.diag.error(code="SC0202", message=f"`{alias.name}` cannot be renamed", node=alias,
                                 hint="only names from `suncoil` can be imported with `as`")
             elif source_module is not None and alias.name not in source_module.names:
-                self.diag.error("SC0201", f"`{module_name}` has no `{alias.name}`", alias,
-                                hint=suggest(alias.name, source_module.names))
+                self.diag.error(code="SC0201", message=f"`{module_name}` has no `{alias.name}`", node=alias,
+                                hint=suggest(name=alias.name, known=source_module.names))
             else:
                 self.module.names.add(alias.name)
 
@@ -492,7 +500,7 @@ class Frontend:
             return False
         if name in self.class_nodes and self.visible(name):
             bases = self.class_nodes[name][0].bases
-            return any(isinstance(b, ast.Name) and self.is_exception(b.id, seen | {name}) for b in bases)
+            return any(isinstance(b, ast.Name) and self.is_exception(name=b.id, seen=seen | {name}) for b in bases)
         found = getattr(builtins, name, None)
         return isinstance(found, type) and issubclass(found, Exception) and not self.is_global(name)
 
@@ -501,7 +509,8 @@ class Frontend:
         for i, stmt in enumerate(cls.body):
             is_ellipsis = isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and stmt.value.value is Ellipsis
             if not (i == 0 and is_docstring(stmt)) and not isinstance(stmt, ast.Pass) and not is_ellipsis:
-                self.diag.error("SC0404", f"{describe(stmt)} is not allowed in an exception class", stmt,
+                self.diag.error(code="SC0404", message=f"{describe(stmt)} is not allowed in an exception class",
+                                node=stmt,
                                 hint="it can have a docstring, which is the message of `raise` without one")
         self.exceptions[cls.name] = " ".join((ast.get_docstring(cls) or cls.name).split())
 
@@ -517,45 +526,50 @@ class Frontend:
         if kind in ("account", "event", "struct"):
             flat = with_full_names(cls)
             with self.inside(module):
-                base = self.base_of(cls, kind) if cls.bases or cls.keywords else None
+                base = self.base_of(cls=cls, kind=kind) if cls.bases or cls.keywords else None
             if base is not None:
-                flat = inherited(flat, self.flat_class(base))
+                flat = inherited(cls=flat, base=self.flat_class(base))
         self.flat_classes[name] = flat
         return flat
 
     def inherits(self, name: str, base: str) -> bool:
         """True if ``base`` is a base class of ``name``, directly or not."""
         bases = self.class_nodes[name][0].bases if name in self.class_nodes else []
-        return any(isinstance(b, ast.Name) and (b.id == base or self.inherits(b.id, base)) for b in bases)
+        return any(isinstance(b, ast.Name) and (b.id == base or self.inherits(name=b.id, base=base)) for b in bases)
 
     def base_of(self, cls: ast.ClassDef, kind: str) -> str | None:
         """The class that ``cls`` inherits from. None after an error."""
         base = cls.bases[0] if len(cls.bases) == 1 and not cls.keywords else None
         if base is None:
-            self.diag.error("SC0101", f"`{cls.name}` can inherit from one class", cls.bases[0] if cls.bases else cls,
+            self.diag.error(code="SC0101", message=f"`{cls.name}` can inherit from one class",
+                            node=cls.bases[0] if cls.bases else cls,
                             hint="put the values of the others into fields")
             return None
         name = base.id if isinstance(base, ast.Name) and self.visible(base.id) else ""
         if name not in self.kinds:
-            self.diag.error("SC0101", f"{kind} classes can only inherit from classes of the program", base)
+            self.diag.error(code="SC0101", message=f"{kind} classes can only inherit from classes of the program",
+                            node=base)
             return None
         if self.kinds[name] is None:
             return None  # reported already
         if self.kinds[name] not in (kind, "struct"):
-            self.diag.error("SC0101", f"{'an' if kind[0] in 'ae' else 'a'} @{kind} class cannot inherit from `{name}`", base,
+            self.diag.error(code="SC0101",
+                            message=f"{'an' if kind[0] in 'ae' else 'a'} @{kind} class cannot inherit from `{name}`",
+                            node=base,
                             hint=f"the base must be a @struct{f' or @{kind}' if kind != 'struct' else ''} class")
             return None
         other = self.class_nodes[name][0]
         is_later = Span.of(other).file == Span.of(cls).file and other.lineno >= cls.lineno
         if is_later or (name in self.flat_classes and self.flat_classes[name] is None):
-            self.diag.error("SC0201", f"`{name}` is defined after `{cls.name}`", base, hint="put the base class first")
+            self.diag.error(code="SC0201", message=f"`{name}` is defined after `{cls.name}`", node=base,
+                            hint="put the base class first")
             return None
         return name
 
     def class_kind(self, cls: ast.ClassDef) -> str | None:
         if any(self.resolve(b) == "Enum" for b in cls.bases):
             if cls.decorator_list:
-                self.diag.error("SC0402", "an Enum class takes no decorator", cls.decorator_list[0])
+                self.diag.error(code="SC0402", message="an Enum class takes no decorator", node=cls.decorator_list[0])
             return "enum"
         names = [self.resolve(d) for d in cls.decorator_list]
         if len(names) == 1 and names[0] in ("account", "event", "struct"):
@@ -567,7 +581,7 @@ class Frontend:
             self.broken_types.add(cls.name)
             hint = "use @account for data stored in an account, @struct for a group of values, " \
                    "or @event for something the program logs"
-            self.diag.error("SC0402", f"class `{cls.name}` has no Suncoil decorator", cls, hint=hint)
+            self.diag.error(code="SC0402", message=f"class `{cls.name}` has no Suncoil decorator", node=cls, hint=hint)
         else:
             self.decorator_error(cls)
         return None
@@ -591,7 +605,8 @@ class Frontend:
         name = decorator.id if isinstance(decorator, ast.Name) else ""
         hint = f"add `from suncoil import {name}`" if name in DECORATORS else (
             "supported: @account, @struct, @event for classes; @instruction, @rust(\"file.rs\") for functions")
-        self.diag.error("SC0402", f"`{node.name}` must have exactly one Suncoil decorator", decorator, hint=hint)
+        self.diag.error(code="SC0402", message=f"`{node.name}` must have exactly one Suncoil decorator", node=decorator,
+                        hint=hint)
 
     # ---- classes ----
 
@@ -607,34 +622,41 @@ class Frontend:
             is_variant = (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1
                           and isinstance(stmt.targets[0], ast.Name))
             if not is_variant or not isinstance(stmt, ast.Assign) or not isinstance(stmt.targets[0], ast.Name):
-                self.diag.error("SC0404", f"{describe(stmt)} is not allowed in an Enum class", stmt,
+                self.diag.error(code="SC0404", message=f"{describe(stmt)} is not allowed in an Enum class", node=stmt,
                                 hint="an Enum lists its variants, e.g. `OPEN = 0`")
                 continue
             name = stmt.targets[0].id
-            number = self.enum_number(stmt.value, numbers)
+            number = self.enum_number(node=stmt.value, before=numbers)
             if number is None and isinstance(stmt.value, ast.Call) and self.resolve(stmt.value.func) == "auto":
-                self.diag.error("SC0404", "`auto()` after a smaller number depends on the version of Python", stmt.value,
+                self.diag.error(code="SC0404",
+                                message="`auto()` after a smaller number depends on the version of Python",
+                                node=stmt.value,
                                 hint=f"write the number, e.g. `{name} = {max(numbers) + 1}`")
                 number = max(numbers) + 1
             elif number is None:
-                self.diag.error("SC0404", "the value of an Enum variant must be an integer", stmt.value,
+                self.diag.error(code="SC0404", message="the value of an Enum variant must be an integer",
+                                node=stmt.value,
                                 hint=f"write e.g. `{name} = {len(variants)}`, or `{name} = auto()`")
                 number = max(numbers, default=-1) + 1
             elif number in numbers:
-                self.diag.error("SC0404", f"`{variants[numbers.index(number)]}` has the value {number} already", stmt.value,
+                self.diag.error(code="SC0404",
+                                message=f"`{variants[numbers.index(number)]}` has the value {number} already",
+                                node=stmt.value,
                                 hint="in Python they would be two names of one variant")
             if name in variants:
-                self.diag.error("SC0203", f"`{name}` is defined more than once", stmt)
+                self.diag.error(code="SC0203", message=f"`{name}` is defined more than once", node=stmt)
             variants.append(name)
             numbers.append(number)
         is_counting = numbers == list(range(len(numbers)))
-        enum = EnumType(cls.name, tuple(variants), () if is_counting else tuple(numbers))
+        enum = EnumType(name=cls.name, variants=tuple(variants), numbers=() if is_counting else tuple(numbers))
         if not 1 <= len(variants) <= (256 if is_counting else 255):
-            self.diag.error("SC0404", f"`{cls.name}` needs between 1 and {256 if is_counting else 255} variants", cls)
+            self.diag.error(code="SC0404",
+                            message=f"`{cls.name}` needs between 1 and {256 if is_counting else 255} variants",
+                            node=cls)
         if not all(enum.value_type.fits(number) for number in numbers):
-            self.diag.error("SC0306", f"the values of `{cls.name}` do not fit in u64 or i64", cls)
+            self.diag.error(code="SC0306", message=f"the values of `{cls.name}` do not fit in u64 or i64", node=cls)
         methods = [method for owner, method, _ in self.pending_methods if owner == cls.name]
-        self.check_method_names(methods, {*variants, "value", "name"})
+        self.check_method_names(methods=methods, taken={*variants, "value", "name"})
         self.enums[cls.name] = enum
 
     def enum_number(self, node: ast.expr, before: list[int]) -> int | None:
@@ -652,7 +674,7 @@ class Frontend:
         """No method may have the name of another one, or of a field."""
         for method in methods:
             if method.name in taken:
-                self.diag.error("SC0203", f"`{method.name}` is defined more than once", method)
+                self.diag.error(code="SC0203", message=f"`{method.name}` is defined more than once", node=method)
             taken = taken | {method.name}
 
     def struct_type(self, name: str) -> StructType | None:
@@ -660,27 +682,28 @@ class Frontend:
         if name in self.structs:
             return self.structs[name]
         cls, module = self.pending_structs[name]
-        placeholder = StructType(name, ())
+        placeholder = StructType(name=name, fields=())
         self.structs[name] = placeholder
         with self.inside(module):
             fields = tuple((n, t) for n, t, _ in self.struct_fields(cls))
-        if any(_contains(t, placeholder) for _, t in fields):
-            self.diag.error("SC0404", f"`{name}` cannot contain itself", cls)
+        if any(_contains(t=t, wanted=placeholder) for _, t in fields):
+            self.diag.error(code="SC0404", message=f"`{name}` cannot contain itself", node=cls)
         del self.structs[name]  # keep definition order: inner structs first
-        self.structs[name] = StructType(name, fields)
+        self.structs[name] = StructType(name=name, fields=fields)
         return self.structs[name]
 
     def plain_fields(self, cls: ast.ClassDef) -> list[tuple[str, ValueType, ast.AST]]:
         """The fields of a class that only declares fields."""
-        fields, methods = self.class_fields(cls, MAX_VALUE_SIZE)
+        fields, methods = self.class_fields(cls=cls, limit=MAX_VALUE_SIZE)
         for node in methods:
-            self.diag.error("SC0101", "an event cannot have methods", node, hint="write a function instead")
+            self.diag.error(code="SC0101", message="an event cannot have methods", node=node,
+                            hint="write a function instead")
         return fields
 
     def struct_fields(self, cls: ast.ClassDef) -> list[tuple[str, ValueType, ast.AST]]:
         """The fields of a @struct class. Its methods are checked later."""
-        fields, methods = self.class_fields(cls, MAX_VALUE_SIZE, has_defaults=True)
-        self.check_method_names(methods, {name for name, _, _ in fields})
+        fields, methods = self.class_fields(cls=cls, limit=MAX_VALUE_SIZE, has_defaults=True)
+        self.check_method_names(methods=methods, taken={name for name, _, _ in fields})
         self.pending_methods += [(cls.name, method, self.module_of(method)) for method in methods]
         return fields
 
@@ -699,34 +722,38 @@ class Frontend:
             if is_constant(stmt):
                 continue  # see ``class_constants``
             if not (isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name)):
-                self.diag.error("SC0404", f"{describe(stmt)} is not allowed in this class", stmt,
+                self.diag.error(code="SC0404", message=f"{describe(stmt)} is not allowed in this class", node=stmt,
                                 hint="declare fields with their type, e.g. `count: u64`")
                 continue
             name = stmt.target.id
             if stmt.value is not None and not has_defaults:
-                self.diag.error("SC0404", f"field `{name}` cannot have a default value", stmt.value,
+                self.diag.error(code="SC0404", message=f"field `{name}` cannot have a default value", node=stmt.value,
                                 hint="account fields start as zero and are set by instructions; for a constant, "
                                      f"write `{name}: ClassVar[{ast.unparse(stmt.annotation)}] = ...`")
             elif stmt.value is None and any((cls.name, other) in self.defaults for other in seen):
-                self.diag.error("SC0404", f"field `{name}` needs a default value, because one before it has one", stmt)
+                self.diag.error(code="SC0404",
+                                message=f"field `{name}` needs a default value, because one before it has one",
+                                node=stmt)
             if name in RESERVED_FIELDS and not has_defaults:
-                self.diag.error("SC0404", f"`{name}` is reserved and cannot be a field name", stmt.target)
+                self.diag.error(code="SC0404", message=f"`{name}` is reserved and cannot be a field name",
+                                node=stmt.target)
             elif name in seen:
-                self.diag.error("SC0203", f"field `{name}` is defined more than once", stmt.target)
+                self.diag.error(code="SC0203", message=f"field `{name}` is defined more than once", node=stmt.target)
             else:
                 seen.add(name)
                 module = self.module_of(stmt)
                 with self.inside(module):
-                    t = self.stored_type(self.value_type(stmt.annotation), stmt.annotation)
+                    t = self.stored_type(t=self.value_type(stmt.annotation), node=stmt.annotation)
                 if t is not None:
                     fields.append((name, t, stmt))
                     if stmt.value is not None:
-                        self.defaults[cls.name, name] = Default(stmt.value, t, module)
+                        self.defaults[cls.name, name] = Default(node=stmt.value, type=t, module=module)
                 else:
                     self.broken_fields.add((cls.name, name))
         size = sum(t.size for _, t, _ in fields)
         if size > limit:
-            self.diag.error("SC0404", f"`{cls.name}` needs {size} bytes; at most {limit} are supported", cls,
+            self.diag.error(code="SC0404", message=f"`{cls.name}` needs {size} bytes; at most {limit} are supported",
+                            node=cls,
                             hint="split it into several accounts, or keep large data in an `AnyAccount` "
                                  "and use read(...) and write(...)")
         return fields, methods
@@ -734,23 +761,24 @@ class Frontend:
     def account_class(self, cls: ast.ClassDef) -> tuple[ir.AccountDef, list[ast.FunctionDef]]:
         """The account type, and its methods except ``seeds``."""
         has_bump = any(isinstance(s, ast.FunctionDef) and s.name == "seeds" for s in cls.body)
-        plain, methods = self.class_fields(cls, MAX_ACCOUNT_SIZE - ir.DISCRIMINATOR_SIZE - has_bump)
-        fields = [ir.Field(name, t, Span.of(node)) for name, t, node in plain]
-        acct = ir.AccountDef(cls.name, fields, Span.of(cls))
+        plain, methods = self.class_fields(cls=cls, limit=MAX_ACCOUNT_SIZE - ir.DISCRIMINATOR_SIZE - has_bump)
+        fields = [ir.Field(name=name, type=t, span=Span.of(node)) for name, t, node in plain]
+        acct = ir.AccountDef(name=cls.name, fields=fields, span=Span.of(cls))
         for i, method in enumerate(methods):
             if any(m.name == method.name for m in methods[:i]) or acct.field(method.name) is not None:
-                self.diag.error("SC0203", f"`{method.name}` is defined more than once", method)
+                self.diag.error(code="SC0203", message=f"`{method.name}` is defined more than once", node=method)
         seeds_fn = next((m for m in methods if m.name == "seeds"), None)
         if seeds_fn is None:
             return acct, methods
         with self.inside(self.module_of(seeds_fn)):
-            acct.seeds = self.seeds(cls.name, seeds_fn, fields)
+            acct.seeds = self.seeds(cls=cls.name, fn=seeds_fn, fields=fields)
         bump = acct.field(ir.AccountDef.BUMP)
         if bump is not None:
-            self.diag.error("SC0404", f"`{ir.AccountDef.BUMP}` is reserved in a PDA account class", bump.span,
+            self.diag.error(code="SC0404", message=f"`{ir.AccountDef.BUMP}` is reserved in a PDA account class",
+                            node=bump.span,
                             hint="the bump of a PDA is stored automatically in a field named `bump`")
         else:
-            fields.append(ir.Field(ir.AccountDef.BUMP, U8, Span.of(seeds_fn), implicit=True))
+            fields.append(ir.Field(name=ir.AccountDef.BUMP, type=U8, span=Span.of(seeds_fn), implicit=True))
         return acct, [m for m in methods if m.name != "seeds"]
 
     def seeds(self, cls: str, fn: ast.FunctionDef, fields: list[ir.Field]) -> list[ir.Seed]:
@@ -758,51 +786,57 @@ class Frontend:
         a = fn.args
         if (fn.decorator_list or [x.arg for x in a.args] != ["self"] or a.posonlyargs or a.kwonlyargs
                 or a.vararg or a.kwarg):
-            self.diag.error("SC0413", "`seeds` must be a plain method `def seeds(self) -> tuple[Seed, ...]`", fn)
+            self.diag.error(code="SC0413",
+                            message="`seeds` must be a plain method `def seeds(self) -> tuple[Seed, ...]`", node=fn)
         ret = fn.returns
         if not (isinstance(ret, ast.Subscript) and isinstance(ret.value, ast.Name) and ret.value.id == "tuple"
                 and isinstance(ret.slice, ast.Tuple) and len(ret.slice.elts) == 2
                 and self.resolve(ret.slice.elts[0]) == "Seed"
                 and isinstance(ret.slice.elts[1], ast.Constant) and ret.slice.elts[1].value is Ellipsis):
-            self.diag.error("SC0413", "`seeds` must be annotated `-> tuple[Seed, ...]`", ret or fn,
+            self.diag.error(code="SC0413", message="`seeds` must be annotated `-> tuple[Seed, ...]`", node=ret or fn,
                             hint="import `Seed` from suncoil")
         body = fn.body[1:] if fn.body and is_docstring(fn.body[0]) else fn.body
         if len(body) != 1 or not isinstance(body[0], ast.Return) or not isinstance(body[0].value, ast.Tuple):
-            self.diag.error("SC0413", "`seeds` must contain a single `return (...)` of a tuple",
-                            body[0] if body else fn, hint='for example: return ("vault", self.owner)')
+            self.diag.error(code="SC0413", message="`seeds` must contain a single `return (...)` of a tuple",
+                            node=body[0] if body else fn, hint='for example: return ("vault", self.owner)')
             return []
         elements = body[0].value.elts
         if len(elements) > ir.MAX_SEEDS:
-            self.diag.error("SC0413", f"too many seeds: {len(elements)} (at most {ir.MAX_SEEDS})", body[0].value,
+            self.diag.error(code="SC0413", message=f"too many seeds: {len(elements)} (at most {ir.MAX_SEEDS})",
+                            node=body[0].value,
                             hint="Solana allows 16 seeds per address, and the bump is one of them")
         by_name = {f.name: f for f in fields}
-        seeds = [self.seed(cls, e, by_name) for e in elements]
+        seeds = [self.seed(cls=cls, e=e, fields=by_name) for e in elements]
         return [s for s in seeds if s is not None]
 
     def seed(self, cls: str, e: ast.expr, fields: dict[str, ir.Field]) -> ir.Seed | None:
         span = Span.of(e)
         if isinstance(e, ast.Attribute) and isinstance(e.value, ast.Name) and e.value.id == "self":
             f = fields.get(e.attr)
-            constant = placed(ast.Attribute(ast.Name(cls, ast.Load()), e.attr, ast.Load()), e)
+            constant = placed(new=ast.Attribute(value=ast.Name(id=cls, ctx=ast.Load()), attr=e.attr, ctx=ast.Load()),
+                              like=e)
             if f is None and self.class_constant(constant) is not None:
-                return self.seed(cls, constant, fields)
+                return self.seed(cls=cls, e=constant, fields=fields)
             if f is None and (cls, e.attr) in self.broken_fields:
                 return None
             if f is None:
                 names = ", ".join(fields) or "none"
-                self.diag.error("SC0303", f"`{cls}` has no field `{e.attr}`", e, hint=f"fields: {names}")
+                self.diag.error(code="SC0303", message=f"`{cls}` has no field `{e.attr}`", node=e,
+                                hint=f"fields: {names}")
                 return None
             size = ir.seed_size(f.type)
             if size is None:
-                self.diag.error("SC0413", f"a {f.type} cannot be a seed", e)
+                self.diag.error(code="SC0413", message=f"a {f.type} cannot be a seed", node=e)
                 return None
             if size > ir.MAX_SEED_LEN:
-                self.diag.error("SC0413", f"a seed can be at most {ir.MAX_SEED_LEN} bytes; this one is up to {size}", e)
+                self.diag.error(code="SC0413",
+                                message=f"a seed can be at most {ir.MAX_SEED_LEN} bytes; this one is up to {size}",
+                                node=e)
                 return None
-            return ir.SeedField(f, span)
-        checker = BodyChecker(self, [], [])
+            return ir.SeedField(field=f, span=span)
+        checker = BodyChecker(fe=self, accounts=[], args=[])
         value = checker.constant_seed(e)
-        return ir.SeedBytes(value, span) if value is not None else None
+        return ir.SeedBytes(value=value, span=span) if value is not None else None
 
     # ---- constants and types ----
 
@@ -818,14 +852,14 @@ class Frontend:
                 if not owner and self.is_alias(node):
                     self.alias(node)
                 else:
-                    self.constant(owner, node)
+                    self.constant(owner=owner, node=node)
 
     def constant(self, owner: str, node: ast.stmt) -> None:
         """``FEE: u64 = 5``, or ``FEE = 5``, which fits any type of integer.
         ``owner`` is ``Class.`` for one in a class."""
         assert isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None
         name = f"{owner}{member_name(node)}"
-        checker = BodyChecker(self, [], [])
+        checker = BodyChecker(fe=self, accounts=[], args=[])
         value: Typed | None = None
         if isinstance(node, ast.Assign):
             value = checker.expr(node.value)
@@ -833,22 +867,23 @@ class Frontend:
             annotation = node.annotation
             if owner and isinstance(annotation, ast.Subscript):
                 if self.resolve(annotation.value) != "ClassVar":
-                    self.diag.error("SC0201", "`ClassVar` is not imported", annotation, hint="add `from typing import ClassVar`")
+                    self.diag.error(code="SC0201", message="`ClassVar` is not imported", node=annotation,
+                                    hint="add `from typing import ClassVar`")
                 annotation = annotation.slice
             t = self.value_type(annotation)
-            value = checker.expect(node.value, t) if t is not None else None
-        if value is None or not self.store_constant(name, value, node.value):
+            value = checker.expect(node=node.value, t=t) if t is not None else None
+        if value is None or not self.store_constant(name=name, value=value, node=node.value):
             self.broken_constants.add(name)
 
     def class_constant(self, node: ast.Attribute) -> Typed | None:
         """``Vault.LIMIT``, if there is such a constant."""
         name = f"{node.value.id}.{node.attr}" if isinstance(node.value, ast.Name) else ""
-        return self.constant_value(name, Span.of(node))
+        return self.constant_value(name=name, span=Span.of(node))
 
     def constant_value(self, name: str, span: Span) -> Typed | None:
         """The constant ``NAME`` or ``Class.NAME``, used at ``span``."""
         if name in self.constant_lists:
-            return ir.ConstantList(name, self.constant_lists[name].type, span)
+            return ir.ConstantList(name=name, type=self.constant_lists[name].type, span=span)
         return replace(self.constants[name], span=span) if name in self.constants else None
 
     def store_constant(self, name: str, value: Typed, node: ast.expr) -> bool:
@@ -858,10 +893,10 @@ class Frontend:
             return True
         constant_kinds = (ir.IntConst, ir.BoolConst, ir.AddressConst, ir.EnumConst, ir.TextConst, ir.BytesConst)
         if isinstance(value, (ir.ListNew, ir.CollectionNew, ir.StructNew, ir.ConstantList)):
-            return self.constant_list(name, value, node)
+            return self.constant_list(name=name, value=value, node=node)
         is_optional = isinstance(value, ir.NoneConst) or (isinstance(value, ir.Some) and isinstance(value.value, constant_kinds))
         if not isinstance(value, constant_kinds) and not is_optional:
-            self.diag.error("SC0404", f"`{name}` must be a constant value", node,
+            self.diag.error(code="SC0404", message=f"`{name}` must be a constant value", node=node,
                             hint="numbers, True/False, text, bytes, Address(\"...\"), Enum variants, None, lists, "
                                  "structs, and arithmetic on them")
             return False
@@ -870,7 +905,7 @@ class Frontend:
 
     def constant_list(self, name: str, value: ir.Expr, node: ast.expr) -> bool:
         if isinstance(value.type, ListType):
-            self.diag.error("SC0404", f"`{name}` needs `Exactly(...)` instead of `Max(...)`", node,
+            self.diag.error(code="SC0404", message=f"`{name}` needs `Exactly(...)` instead of `Max(...)`", node=node,
                             hint="the size of a constant list never changes")
             return False
         errors = len(self.diag.items)
@@ -878,7 +913,7 @@ class Frontend:
         if plain is None and len(self.diag.items) > errors:
             return False
         if plain is None:
-            self.diag.error("SC0404", f"`{name}` must be a constant value", node,
+            self.diag.error(code="SC0404", message=f"`{name}` must be a constant value", node=node,
                             hint="a constant list can have numbers, True/False, text, bytes, addresses, Enum variants, "
                                  "None, and structs and lists of them")
             return False
@@ -911,10 +946,11 @@ class Frontend:
 
     def are_different(self, keys: list[ir.Expr]) -> bool:
         """False, with an error, if a constant dict or set has a key twice."""
-        shown = [replace(key, span=Span(1, 0, 1, 1)) for key in keys]
+        shown = [replace(key, span=Span(line=1, col=0, end_line=1, end_col=1)) for key in keys]
         twice = next((key for i, key in enumerate(keys) if shown[i] in shown[:i]), None)
         if twice is not None:
-            self.diag.error("SC0404", "this key is there twice", twice.span, hint="remove one of them")
+            self.diag.error(code="SC0404", message="this key is there twice", node=twice.span,
+                            hint="remove one of them")
         return twice is None
 
     def value_type(self, node: ast.expr) -> ValueType | None:
@@ -926,7 +962,8 @@ class Frontend:
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
             if isinstance(node.right, ast.Constant) and node.right.value is None:
                 if self.names_account(node.left):
-                    self.diag.error("SC0301", f"`{ast.unparse(node)}` is an optional account, not a value", node,
+                    self.diag.error(code="SC0301", message=f"`{ast.unparse(node)}` is an optional account, not a value",
+                                    node=node,
                                     hint="write it as the type of a parameter of an instruction, or store an `Address | None`")
                     return None
                 item = self.value_type(node.left)
@@ -936,7 +973,7 @@ class Frontend:
         if isinstance(node, ast.Subscript) and self.is_tuple(node):
             return self.tuple_of(node)
         if self.resolve(node) == "Self" and self.own_class:
-            return self.value_type(placed(ast.Name(self.own_class, ast.Load()), node))
+            return self.value_type(placed(new=ast.Name(id=self.own_class, ctx=ast.Load()), like=node))
         if isinstance(node, ast.Name):
             name = self.resolve(node)
             if node.id == "bool":
@@ -951,11 +988,11 @@ class Frontend:
                 if node.id in self.pending_structs:
                     return self.struct_type(node.id)
             if node.id == "int":
-                self.diag.error("SC0301", "`int` has no fixed size", node,
+                self.diag.error(code="SC0301", message="`int` has no fixed size", node=node,
                                 hint="use a sized integer type such as u64 (unsigned) or i64 (signed)")
                 return None
             if node.id in ("float", "complex"):
-                self.diag.error("SC0303", "floating-point numbers are not supported", node,
+                self.diag.error(code="SC0303", message="floating-point numbers are not supported", node=node,
                                 hint="use integers, e.g. amounts in the smallest unit")
                 return None
             if node.id in self.broken_types:
@@ -964,14 +1001,14 @@ class Frontend:
                 example = {"str": "Annotated[str, Max(32)]", "bytes": "Annotated[bytes, Max(64)]",
                            "list": "Annotated[list[u64], Max(10)]", "dict": "Annotated[dict[Address, u64], Max(10)]",
                            "set": "Annotated[set[Address], Max(10)]"}[node.id]
-                self.diag.error("SC0301", f"`{node.id}` needs a maximum size", node,
+                self.diag.error(code="SC0301", message=f"`{node.id}` needs a maximum size", node=node,
                                 hint=f"accounts have a fixed space; write e.g. `{example}`")
                 return None
             if node.id in SUNCOIL_NAMES and name is None:
-                self.diag.error("SC0201", f"`{node.id}` is not imported", node,
+                self.diag.error(code="SC0201", message=f"`{node.id}` is not imported", node=node,
                                 hint=f"add `from suncoil import {node.id}`")
                 return None
-        self.diag.error("SC0301", f"`{ast.unparse(node)}` is not a supported value type", node,
+        self.diag.error(code="SC0301", message=f"`{ast.unparse(node)}` is not a supported value type", node=node,
                         hint="supported: u8…u128, i8…i128, bool, Address, Enum and @struct classes, `T | None`, "
                              "and str, bytes, list, dict and set with a size, e.g. `Annotated[str, Max(32)]`")
         return None
@@ -980,7 +1017,7 @@ class Frontend:
         """``t``, or None with an error if clients could not name its parts."""
         if t is None or not _has_tuple(t):
             return t
-        self.diag.error("SC0301", "a tuple cannot be stored, or passed to an instruction", node,
+        self.diag.error(code="SC0301", message="a tuple cannot be stored, or passed to an instruction", node=node,
                         hint="define a @struct class, so that clients see the names of the values")
         return None
 
@@ -992,10 +1029,11 @@ class Frontend:
         kind = self.resolve(limit.func) if isinstance(limit, ast.Call) else None
         written = limit.func.id if isinstance(limit, ast.Call) and isinstance(limit.func, ast.Name) else ""
         if limit is not None and kind is None and written in ("Max", "Exactly"):
-            self.diag.error("SC0201", f"`{written}` is not imported", limit, hint=f"add `from suncoil import {written}`")
+            self.diag.error(code="SC0201", message=f"`{written}` is not imported", node=limit,
+                            hint=f"add `from suncoil import {written}`")
             return None
         if not isinstance(limit, ast.Call) or kind not in ("Max", "Exactly") or len(limit.args) != 1:
-            self.diag.error("SC0301", "expected a type and its size", node,
+            self.diag.error(code="SC0301", message="expected a type and its size", node=node,
                             hint="for example: Annotated[str, Max(32)] or Annotated[list[u64], Exactly(4)]")
             return None
         count = self.constant_int(limit.args[0])
@@ -1004,15 +1042,17 @@ class Frontend:
         base = parts[0]
         if isinstance(base, ast.Name) and base.id == "str":
             if kind == "Exactly":
-                self.diag.error("SC0301", "text has a maximum size, not an exact one", limit, hint="use Max(...)")
+                self.diag.error(code="SC0301", message="text has a maximum size, not an exact one", node=limit,
+                                hint="use Max(...)")
                 return None
             return TextType(count)
         name = base.value.id if isinstance(base, ast.Subscript) and isinstance(base.value, ast.Name) else ""
         if name in ("dict", "set") and isinstance(base, ast.Subscript):
             if kind == "Exactly":
-                self.diag.error("SC0301", f"a {name} has a maximum size, not an exact one", limit, hint="use Max(...)")
+                self.diag.error(code="SC0301", message=f"a {name} has a maximum size, not an exact one", node=limit,
+                                hint="use Max(...)")
                 return None
-            return self.collection_type(base, name, count)
+            return self.collection_type(node=base, name=name, count=count)
         item: ValueType | None = None
         if isinstance(base, ast.Name) and base.id == "bytes":
             item = U8
@@ -1021,18 +1061,19 @@ class Frontend:
             if item is None:
                 return None
         if item is None:
-            self.diag.error("SC0301", f"`{ast.unparse(base)}` cannot have a size", base,
+            self.diag.error(code="SC0301", message=f"`{ast.unparse(base)}` cannot have a size", node=base,
                             hint="only str, bytes, list[...], dict[...] and set[...] take Max(...)")
             return None
         is_bytes = isinstance(base, ast.Name)
-        return ListType(item, count, is_bytes) if kind == "Max" else ArrayType(item, count, is_bytes)
+        return (ListType(item=item, max=count, is_bytes=is_bytes) if kind == "Max"
+                else ArrayType(item=item, count=count, is_bytes=is_bytes))
 
     def collection_type(self, node: ast.Subscript, name: str, count: int) -> ValueType | None:
         """``dict[K, V]`` or ``set[T]`` with room for ``count`` keys"""
         parts = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
         if len(parts) != (2 if name == "dict" else 1):
-            self.diag.error("SC0301", f"`{ast.unparse(node)}` needs "
-                            + ("a type of keys and one of values" if name == "dict" else "one type"), node,
+            self.diag.error(code="SC0301", message=f"`{ast.unparse(node)}` needs "
+                            + ("a type of keys and one of values" if name == "dict" else "one type"), node=node,
                             hint="for example: dict[Address, u64]" if name == "dict" else "for example: set[Address]")
             return None
         types = [self.value_type(part) for part in parts]
@@ -1040,13 +1081,15 @@ class Frontend:
         if key is None or any(t is None for t in types):
             return None
         if not is_hashable(key):
-            self.diag.error("SC0301", f"{key} cannot be {'a key of a dict' if name == 'dict' else 'in a set'}", parts[0],
+            self.diag.error(code="SC0301",
+                            message=f"{key} cannot be {'a key of a dict' if name == 'dict' else 'in a set'}",
+                            node=parts[0],
                             hint="Python needs a value that never changes: a number, text, bytes, an Address, an Enum")
             return None
         if name == "set":
-            return SetType(key, count)
+            return SetType(item=key, max=count)
         assert types[1] is not None
-        return DictType(key, types[1], count)
+        return DictType(key=key, value=types[1], max=count)
 
     def constant_int(self, node: ast.expr) -> int | None:
         value = self.constants.get(node.id) if isinstance(node, ast.Name) and self.visible(node.id) else None
@@ -1056,7 +1099,7 @@ class Frontend:
             return value.value
         if isinstance(node, ast.Constant) and type(node.value) is int and node.value > 0:
             return node.value
-        self.diag.error("SC0301", "a size must be a positive number or an integer constant", node)
+        self.diag.error(code="SC0301", message="a size must be a positive number or an integer constant", node=node)
         return None
 
     # ---- functions ----
@@ -1072,7 +1115,8 @@ class Frontend:
         hint = "methods can have @property, @staticmethod or @classmethod"
         if isinstance(decorator, ast.Attribute) and decorator.attr == "setter":
             hint = "write a method that changes the account, e.g. `def set_limit(self, limit: u64) -> None`"
-        self.diag.error("SC0402", f"a method cannot have the decorator `@{ast.unparse(decorator)}`", decorator, hint=hint)
+        self.diag.error(code="SC0402", message=f"a method cannot have the decorator `@{ast.unparse(decorator)}`",
+                        node=decorator, hint=hint)
         return "method"
 
     def is_only_for_values(self, fn: ast.FunctionDef) -> bool:
@@ -1095,63 +1139,68 @@ class Frontend:
         is_static = kind in ("staticmethod", "classmethod")
         if owner is not None and kind == "classmethod":
             if not fn.args.args:
-                self.diag.error("SC0405", "the first parameter of a class method is `cls`", fn)
+                self.diag.error(code="SC0405", message="the first parameter of a class method is `cls`", node=fn)
             else:
-                fn = class_method(fn, owner.name)
+                fn = class_method(fn=fn, cls=owner.name)
         if owner is not None:
             # The class may be one of another file, which inherits the method.
             self.own_class = owner.name
             self.module = replace(self.module, names=self.module.names | {owner.name})
-        arguments = self.plain_arguments(fn, has_defaults=True)
+        arguments = self.plain_arguments(fn=fn, has_defaults=True)
         if owner is not None and not is_static:
             if not arguments or arguments[0].arg != "self":
-                self.diag.error("SC0405", "the first parameter of a method is `self`", fn,
+                self.diag.error(code="SC0405", message="the first parameter of a method is `self`", node=fn,
                                 hint="or write `@staticmethod` above it")
             if kind == "property" and len(arguments) > 1:
-                self.diag.error("SC0405", "a property has no parameters besides `self`", arguments[1])
+                self.diag.error(code="SC0405", message="a property has no parameters besides `self`", node=arguments[1])
             if kind == "property" and _returns_nothing(fn):
-                self.diag.error("SC0406", "a property must return a value", fn)
+                self.diag.error(code="SC0406", message="a property must return a value", node=fn)
             if not isinstance(owner, ir.AccountDef) and fn.name.startswith("__"):
-                self.diag.error("SC0405", f"`{fn.name}` is a special method, which programs cannot define", fn,
+                self.diag.error(code="SC0405", message=f"`{fn.name}` is a special method, which programs cannot define",
+                                node=fn,
                                 hint="use another name, and call the method")
             arguments = arguments[1:]
         params: list[ir.AccountParam | ir.DataParam] = []
         if isinstance(owner, (StructType, EnumType)) and not is_static:
-            params.append(ir.DataParam("self", owner, Span.of(fn)))
+            params.append(ir.DataParam(name="self", type=owner, span=Span.of(fn)))
         elif isinstance(owner, ir.AccountDef) and not is_static:
-            self_ = ir.AccountParam("self", ir.AccountKind.PROGRAM_ACCOUNT, owner, Span.of(fn), is_self=True)
+            self_ = ir.AccountParam(name="self", kind=ir.AccountKind.PROGRAM_ACCOUNT, account=owner, span=Span.of(fn),
+                                    is_self=True)
         keyword_only = frozenset(arg.arg for arg in fn.args.kwonlyargs)
         if vararg is not None and room is not None:
             t = self.value_type(vararg.annotation) if vararg.annotation is not None else None
             if vararg.annotation is None:
-                self.diag.error("SC0301", f"parameter `{vararg.arg}` needs a type annotation", vararg)
-            rest = [ir.DataParam(vararg.arg, ListType(t, room), Span.of(vararg), is_fixed=True)] if t is not None else []
+                self.diag.error(code="SC0301", message=f"parameter `{vararg.arg}` needs a type annotation", node=vararg)
+            rest = ([ir.DataParam(name=vararg.arg, type=ListType(item=t, max=room), span=Span.of(vararg),
+                                  is_fixed=True)] if t is not None else [])
         for arg in arguments:
             if vararg is not None and room is not None and arg.arg in keyword_only:
                 params, rest = [*params, *rest], []
             p = self.param(arg)
             if isinstance(p, ir.RestParam) or (isinstance(p, ir.AccountParam) and p.init):
-                self.diag.error("SC0405", "only instructions can take new accounts or a list of accounts", arg)
+                self.diag.error(code="SC0405", message="only instructions can take new accounts or a list of accounts",
+                                node=arg)
             elif isinstance(p, ir.AccountParam) and p.optional:
-                self.diag.error("SC0405", "only instructions can take an optional account", arg,
+                self.diag.error(code="SC0405", message="only instructions can take an optional account", node=arg,
                                 hint="check for None before the call, and pass an account that is there")
             elif p is not None:
                 params.append(p)
         if vararg is not None and room is not None:
             params += rest
         returns = self.function_return_type(fn)
-        function = ir.Function(fn.name, params, returns, [], Span.of(fn), self_,
+        function = ir.Function(name=fn.name, params=params, returns=returns, body=[], span=Span.of(fn), self_=self_,
                                owner=owner.name if owner is not None and self_ is None else None)
         function.number = room or 0
         if outer:
             self.nested_count += 1
             function.outer, function.number = outer, self.nested_count
-        self.parameter_defaults(function, fn)
-        info = FunctionInfo(function, fn, self.module, is_property=kind == "property", is_static=is_static)
+        self.parameter_defaults(function=function, fn=fn)
+        info = FunctionInfo(function=function, node=fn, module=self.module, is_property=kind == "property",
+                            is_static=is_static)
         info.keyword_only, info.source = keyword_only, source
         info.variadic = vararg.arg if vararg is not None else ""
         if owner is None and fn.decorator_list:
-            self.native_function(info, fn.decorator_list[0])
+            self.native_function(info=info, decorator=fn.decorator_list[0])
         self.own_class = ""
         return info
 
@@ -1162,7 +1211,7 @@ class Frontend:
             assert info.source is not None
             fn, owner = info.source
             with self.inside(info.module):
-                new = self.signature(fn, owner, room, info.function.outer)
+                new = self.signature(fn=fn, owner=owner, room=room, outer=info.function.outer)
             new.captured, new.functions = info.captured, info.functions
             new.function.params += [p for p in info.function.params if p.name in info.captured]
             info.versions[room] = new
@@ -1175,7 +1224,7 @@ class Frontend:
         if not info.variadic:
             self.check_function(info)
             return
-        for version in list(info.versions.values()) or [self.version(info, 1)]:
+        for version in list(info.versions.values()) or [self.version(info=info, room=1)]:
             self.check_function(version)
 
     def native_function(self, info: FunctionInfo, decorator: ast.expr) -> None:
@@ -1183,15 +1232,17 @@ class Frontend:
         info.state = "done"
         path = decorator.args[0] if isinstance(decorator, ast.Call) and len(decorator.args) == 1 else None
         if not (isinstance(path, ast.Constant) and isinstance(path.value, str)):
-            self.diag.error("SC0402", "@rust takes the name of a Rust file", decorator, hint='for example: @rust("math.rs")')
+            self.diag.error(code="SC0402", message="@rust takes the name of a Rust file", node=decorator,
+                            hint='for example: @rust("math.rs")')
             return
         file = self.path.parent / path.value
         if file.suffix != ".rs" or not file.stem.isidentifier() or not file.is_file():
-            self.diag.error("SC0402", f"there is no Rust file `{path.value}` next to the program", path)
+            self.diag.error(code="SC0402", message=f"there is no Rust file `{path.value}` next to the program",
+                            node=path)
             return
         for p in info.function.params:
             if isinstance(p, ir.AccountParam):
-                self.diag.error("SC0405", "Rust functions take values, not accounts", p.span)
+                self.diag.error(code="SC0405", message="Rust functions take values, not accounts", node=p.span)
         self.native[file.stem] = read_source(file)
         info.function.native = file.stem
 
@@ -1208,9 +1259,10 @@ class Frontend:
             values = [p for p in function.params if isinstance(p, ir.DataParam)]
             if function.self_ is not None:
                 accounts.append(function.self_)
-            checker = BodyChecker(self, accounts, values, returns=function.returns, title=function.title)
+            checker = BodyChecker(fe=self, accounts=accounts, args=values, returns=function.returns,
+                                  title=function.title)
             checker.know_functions(info.functions)
-            checker.broken = _missing_parameters(info.node, [*accounts, *values])
+            checker.broken = _missing_parameters(node=info.node, found=[*accounts, *values])
             checker.has_broken_return_type = self.has_broken_return_type(info)
             function.body = checker.whole_body(info.node)
         function.programs = sorted(checker.programs, key=lambda kind: kind.value)
@@ -1226,7 +1278,7 @@ class Frontend:
         function.returns_fresh = checker.returns_fresh
         function.returned = checker.returned
         if info.is_property and function.has_effect:
-            self.diag.error("SC0405", f"the property `{function.name}` changes something", info.node,
+            self.diag.error(code="SC0405", message=f"the property `{function.name}` changes something", node=info.node,
                             hint="write a method, so that callers see that something happens: remove `@property`")
         if is_inherited(info.node):
             known = {(error.code, error.span) for error in self.diag.items[:errors_before]}
@@ -1243,9 +1295,9 @@ class Frontend:
         for arg, node in pairs:
             param = next((p for p in function.params if p.name == arg.arg), None)
             if isinstance(param, ir.DataParam):
-                self.defaults[function.key, arg.arg] = Default(node, param.type, self.module)
+                self.defaults[function.key, arg.arg] = Default(node=node, type=param.type, module=self.module)
             elif param is not None:
-                self.diag.error("SC0405", "an account cannot have a default value", node)
+                self.diag.error(code="SC0405", message="an account cannot have a default value", node=node)
 
     def default_value(self, owner: str, name: str) -> ir.Expr | None:
         """The default value of a parameter or field. None after an error."""
@@ -1254,10 +1306,11 @@ class Frontend:
             return default.value
         default.is_checked = True
         with self.inside(default.module):
-            value = BodyChecker(self, [], []).expect(default.node, default.type)
+            value = BodyChecker(fe=self, accounts=[], args=[]).expect(node=default.node, t=default.type)
         constant = self.without_names(value) if value is not None else None
         if value is not None and (constant is None or is_mutable(default.type)):
-            self.diag.error("SC0404", f"the default value of `{name}` must be a constant", default.node,
+            self.diag.error(code="SC0404", message=f"the default value of `{name}` must be a constant",
+                            node=default.node,
                             hint="Python shares a list or struct between all calls; give it where the function is called"
                             if is_mutable(default.type) else "numbers, True/False, text, bytes, Enum variants or None")
             return None
@@ -1284,7 +1337,7 @@ class Frontend:
         """The type ``tuple[A, B]``"""
         parts = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
         if any(isinstance(part, ast.Constant) and part.value is Ellipsis for part in parts):
-            self.diag.error("SC0301", "the size of a tuple must be known", node,
+            self.diag.error(code="SC0301", message="the size of a tuple must be known", node=node,
                             hint="write the type of each value, or use a list: `Annotated[list[u64], Max(10)]`")
             return None
         items = [self.value_type(part) for part in parts]
@@ -1296,31 +1349,33 @@ class Frontend:
             number = len(self.tuples) + 1
             while f"Tuple_{number}" in self.structs or any(f"Tuple_{number}" in m.names for m in self.modules.values()):
                 number += len(self.tuples) + 1
-            self.tuples[types] = TupleType(f"Tuple_{number}", tuple((f"item_{i}", t) for i, t in enumerate(types)))
+            self.tuples[types] = TupleType(name=f"Tuple_{number}",
+                                           fields=tuple((f"item_{i}", t) for i, t in enumerate(types)))
         return self.tuples[types]
 
     def return_type(self, fn: ast.FunctionDef) -> ValueType | None:
         if fn.returns is None:
-            self.diag.error("SC0406", "the function must be annotated `-> None` or with the type it returns", fn,
+            self.diag.error(code="SC0406",
+                            message="the function must be annotated `-> None` or with the type it returns", node=fn,
                             hint="for example: def run(owner: Signer) -> None:")
             return None
         if _returns_nothing(fn):
             return None
         if isinstance(fn.returns, ast.Subscript) and isinstance(fn.returns.value, ast.Name) and fn.returns.value.id == "tuple":
-            self.diag.error("SC0301", "an instruction cannot return a tuple", fn.returns,
+            self.diag.error(code="SC0301", message="an instruction cannot return a tuple", node=fn.returns,
                             hint="define a @struct class, so that clients see the names of the values")
             return None
-        return self.stored_type(self.value_type(fn.returns), fn.returns)
+        return self.stored_type(t=self.value_type(fn.returns), node=fn.returns)
 
     def plain_arguments(self, fn: ast.FunctionDef, has_defaults: bool = False) -> list[ast.arg]:
         """Its parameters. ``has_defaults``: it is no instruction."""
         a = fn.args
         extra = [*([a.vararg] if a.vararg else []), *([a.kwarg] if a.kwarg else [])]
         for arg in extra:
-            self.diag.error("SC0405", "only plain parameters are supported", arg,
+            self.diag.error(code="SC0405", message="only plain parameters are supported", node=arg,
                             hint="write each parameter with its type; for many values, take a list")
         for d in [*a.defaults, *(d for d in a.kw_defaults if d is not None)] if not has_defaults else []:
-            self.diag.error("SC0405", "parameters of an instruction cannot have default values", d,
+            self.diag.error(code="SC0405", message="parameters of an instruction cannot have default values", node=d,
                             hint="clients always send all arguments; take `T | None` for one that may be missing")
         return [*a.posonlyargs, *a.args, *a.kwonlyargs]
 
@@ -1335,27 +1390,29 @@ class Frontend:
             if isinstance(p, ir.AccountParam):
                 accounts.append(p)
             elif isinstance(p, ir.DataParam):
-                if self.stored_type(p.type, arg) is not None:
+                if self.stored_type(t=p.type, node=arg) is not None:
                     args.append(p)
             elif isinstance(p, ir.RestParam):
                 if rest is not None:
-                    self.diag.error("SC0405", "an instruction can take only one list of accounts", arg)
+                    self.diag.error(code="SC0405", message="an instruction can take only one list of accounts",
+                                    node=arg)
                 rest = p
         inits = [p for p in accounts if p.init]
         if inits:
-            self.check_payer(accounts, inits)
-        self.check_sizes(fn, accounts, args, rest)
+            self.check_payer(accounts=accounts, inits=inits)
+        self.check_sizes(fn=fn, accounts=accounts, args=args, rest=rest)
         returns = self.return_type(fn)
         if returns is not None and returns.size > MAX_RETURN_SIZE:
-            self.diag.error("SC0404", f"the value `{fn.name}` returns can need {returns.size} bytes; "
-                                      f"at most {MAX_RETURN_SIZE} are supported", fn.returns or fn,
+            self.diag.error(code="SC0404", message=f"the value `{fn.name}` returns can need {returns.size} bytes; "
+                                                   f"at most {MAX_RETURN_SIZE} are supported", node=fn.returns or fn,
                             hint="use an @event or an account for more data")
-        checker = BodyChecker(self, accounts, args, returns=returns, rest=rest, is_instruction=True, title=fn.name)
-        checker.broken = _missing_parameters(fn, [*accounts, *args, *([rest] if rest is not None else [])])
+        checker = BodyChecker(fe=self, accounts=accounts, args=args, returns=returns, rest=rest, is_instruction=True,
+                              title=fn.name)
+        checker.broken = _missing_parameters(node=fn, found=[*accounts, *args, *([rest] if rest is not None else [])])
         checker.has_broken_return_type = returns is None and not _returns_nothing(fn)
         optional = [p.name for p in accounts if p.optional]
         if optional:
-            self.check_presence(optional, fn)
+            self.check_presence(optional=optional, fn=fn)
         reported, start = {d.span.line for d in self.diag.items if d.code == "SC0423"}, len(self.diag.items)
         body = checker.whole_body(fn)
         # What else is wrong in the same line follows from that.
@@ -1366,29 +1423,30 @@ class Frontend:
         for kind, name in _IMPLICIT.items():
             if kind in programs:
                 if any(p.name == name for p in accounts):
-                    self.diag.error("SC0203", f"the parameter `{name}` is added automatically", fn,
+                    self.diag.error(code="SC0203", message=f"the parameter `{name}` is added automatically", node=fn,
                                     hint="remove it from the parameters")
-                accounts.append(ir.AccountParam(name, kind, None, Span.of(fn), implicit=True))
+                accounts.append(ir.AccountParam(name=name, kind=kind, account=None, span=Span.of(fn), implicit=True))
         creates_later = any(p.account is not None and p.account.pda for p in inits)
         settles = creates_later and checker.withdraws
-        return ir.Instruction(fn.name, self.discriminator(fn), accounts, args, returns, body, Span.of(fn), rest,
-                              ast.get_docstring(fn) or "", settles)
+        return ir.Instruction(name=fn.name, discriminator=self.discriminator(fn), accounts=accounts, args=args,
+                              returns=returns, body=body, span=Span.of(fn), rest=rest,
+                              doc=ast.get_docstring(fn) or "", settles=settles)
 
     def check_presence(self, optional: list[str], fn: ast.FunctionDef) -> None:
         """Every use of an optional account comes after a check."""
         def is_require(function: ast.expr) -> bool:
             return self.resolve(function) == "require"
 
-        Presence(optional, self.diag, is_require).block(fn.body, frozenset())
+        Presence(optional=optional, diag=self.diag, is_require=is_require).block(statements=fn.body, known=frozenset())
 
     def check_payer(self, accounts: list[ir.AccountParam], inits: list[ir.AccountParam]) -> None:
         payers = [p for p in accounts if p.payer]
         if not payers:
-            self.diag.error("SC0407", f"`{inits[0].name}` is created here, but no `Payer` pays for it",
-                            inits[0].span, hint="add a parameter such as `payer: Payer`")
+            self.diag.error(code="SC0407", message=f"`{inits[0].name}` is created here, but no `Payer` pays for it",
+                            node=inits[0].span, hint="add a parameter such as `payer: Payer`")
         for extra in payers[1:]:
-            self.diag.error("SC0407", "an instruction that creates accounts has exactly one `Payer`",
-                            extra.span, hint=f"`{payers[0].name}` already pays; declare this one as `Signer`")
+            self.diag.error(code="SC0407", message="an instruction that creates accounts has exactly one `Payer`",
+                            node=extra.span, hint=f"`{payers[0].name}` already pays; declare this one as `Signer`")
 
     def check_sizes(self, fn: ast.FunctionDef, accounts: list[ir.AccountParam], args: list[ir.DataParam],
                     rest: ir.RestParam | None) -> None:
@@ -1396,13 +1454,13 @@ class Frontend:
         classes += [rest.account] if rest is not None and rest.account is not None else []
         held = sum(_held_size(c) for c in classes)
         if held > MAX_HELD_SIZE:
-            self.diag.error("SC0404", f"the accounts of `{fn.name}` need {held} bytes of memory together; "
-                                      f"at most {MAX_HELD_SIZE} are supported", fn,
+            self.diag.error(code="SC0404", message=f"the accounts of `{fn.name}` need {held} bytes of memory together; "
+                                                   f"at most {MAX_HELD_SIZE} are supported", node=fn,
                             hint="use fewer or smaller accounts in one instruction")
         size = sum(a.type.size for a in args)
         if size > MAX_VALUE_SIZE:
-            self.diag.error("SC0404", f"the arguments of `{fn.name}` can need {size} bytes together; "
-                                      f"at most {MAX_VALUE_SIZE} are supported", fn,
+            self.diag.error(code="SC0404", message=f"the arguments of `{fn.name}` can need {size} bytes together; "
+                                                   f"at most {MAX_VALUE_SIZE} are supported", node=fn,
                             hint="a transaction has at most 1232 bytes; send large data in parts")
 
     def discriminator(self, fn: ast.FunctionDef) -> bytes:
@@ -1414,7 +1472,7 @@ class Frontend:
             value = keyword.value if keyword is not None and keyword.arg == "discriminator" else None
             if isinstance(value, ast.Constant) and isinstance(value.value, bytes) and value.value:
                 return value.value
-            self.diag.error("SC0402", "@instruction takes only `discriminator=b\"...\"`", decorator)
+            self.diag.error(code="SC0402", message="@instruction takes only `discriminator=b\"...\"`", node=decorator)
         return hashlib.sha256(f"global:{fn.name}".encode()).digest()[:ir.DISCRIMINATOR_SIZE]
 
     # ---- parameters ----
@@ -1423,12 +1481,12 @@ class Frontend:
         span = Span.of(arg)
         ann = arg.annotation
         if ann is None:
-            self.diag.error("SC0301", f"parameter `{arg.arg}` needs a type annotation", arg)
+            self.diag.error(code="SC0301", message=f"parameter `{arg.arg}` needs a type annotation", node=arg)
             return None
         present = without_none_type(ann)
         if present is not None and self.names_account(present):
-            return self.optional_param(arg, present)
-        rest = self.rest_param(arg.arg, ann, span)
+            return self.optional_param(arg=arg, ann=present)
+        rest = self.rest_param(name=arg.arg, ann=ann, span=span)
         if rest is not None:
             return rest
 
@@ -1439,9 +1497,10 @@ class Frontend:
             inner = ann.slice
         alias = self.alias_of(inner)
         if alias is None:
-            return self.typed_param(arg, ann, wrapper, inner)
+            return self.typed_param(arg=arg, ann=ann, wrapper=wrapper, inner=inner)
         with self.inside(alias[1]):
-            return self.typed_param(arg, ann if wrapper is not None else alias[0], wrapper, alias[0])
+            return self.typed_param(arg=arg, ann=ann if wrapper is not None else alias[0], wrapper=wrapper,
+                                    inner=alias[0])
 
     def names_account(self, node: ast.expr) -> bool:
         """True for the type of an account parameter, also behind an alias."""
@@ -1459,12 +1518,12 @@ class Frontend:
 
     def optional_param(self, arg: ast.arg, ann: ast.expr) -> ir.AccountParam | None:
         """``referrer: Profile | None``"""
-        p = self.param(placed(ast.arg(arg.arg, ann), arg))
+        p = self.param(placed(new=ast.arg(arg=arg.arg, annotation=ann), like=arg))
         if not isinstance(p, ir.AccountParam):
             return None
         if p.payer or p.kind is ir.AccountKind.TRANSACTION:
             what = "the payer" if p.payer else "`Transaction`"
-            self.diag.error("SC0408", f"{what} cannot be optional", ann, hint="remove `| None`")
+            self.diag.error(code="SC0408", message=f"{what} cannot be optional", node=ann, hint="remove `| None`")
             return None
         p.optional = True
         return p
@@ -1487,19 +1546,22 @@ class Frontend:
             if wrapper in ("Init", "InitIfNeeded"):
                 hints = {"TokenAccount": "take `Mut[AnyAccount]` and call create_token_account(...)",
                          "Mint": "take `Mut[AnyAccount]` or `Mut[Signer]` and call create_mint(...)"}
-                self.diag.error("SC0408", f"`{wrapper}[{library_name}]` is not supported", ann,
+                self.diag.error(code="SC0408", message=f"`{wrapper}[{library_name}]` is not supported", node=ann,
                                 hint=hints.get(library_name, "`Init` creates accounts of this program's @account types"))
                 return None
             if wrapper == "Mut" and is_payer:
-                self.diag.error("SC0408", "`Mut[Payer]` is not supported", ann, hint="a `Payer` is always writable")
+                self.diag.error(code="SC0408", message="`Mut[Payer]` is not supported", node=ann,
+                                hint="a `Payer` is always writable")
                 return None
             if kind is ir.AccountKind.TRANSACTION:
                 if wrapper is not None or address is not None:
-                    self.diag.error("SC0408", "`Transaction` can only be read, and has one address", ann,
+                    self.diag.error(code="SC0408", message="`Transaction` can only be read, and has one address",
+                                    node=ann,
                                     hint=f"write `{arg.arg}: Transaction`")
                     return None
                 address = bytes(INSTRUCTIONS_SYSVAR)
-            return ir.AccountParam(arg.arg, kind, None, span, signer=kind is ir.AccountKind.SIGNER,
+            return ir.AccountParam(name=arg.arg, kind=kind, account=None, span=span,
+                                   signer=kind is ir.AccountKind.SIGNER,
                                    writable=is_payer or wrapper == "Mut", payer=is_payer, address=address)
 
         if isinstance(inner, ast.Name) and inner.id in self.accounts and self.visible(inner.id):
@@ -1507,36 +1569,40 @@ class Frontend:
             init = wrapper in ("Init", "InitIfNeeded")
             may_exist = wrapper == "InitIfNeeded"
             if may_exist and not acct.pda:
-                self.diag.error("SC0408", f"`InitIfNeeded[{inner.id}]` needs an account class with `seeds()`", ann,
+                self.diag.error(code="SC0408",
+                                message=f"`InitIfNeeded[{inner.id}]` needs an account class with `seeds()`", node=ann,
                                 hint="an account without seeds is always new: use `Init[...]`")
                 return None
             if init and address is not None:
-                self.diag.error("SC0408", "a new account cannot have a fixed address with `At(...)`", ann,
+                self.diag.error(code="SC0408", message="a new account cannot have a fixed address with `At(...)`",
+                                node=ann,
                                 hint="give the class constant `seeds()`, e.g. `return (\"config\",)`")
                 return None
             # A new keypair account signs its creation; a PDA is signed for by the program.
-            return ir.AccountParam(arg.arg, ir.AccountKind.PROGRAM_ACCOUNT, acct, span, signer=init and not acct.pda,
+            return ir.AccountParam(name=arg.arg, kind=ir.AccountKind.PROGRAM_ACCOUNT, account=acct, span=span,
+                                   signer=init and not acct.pda,
                                    writable=wrapper is not None, init=init, may_exist=may_exist,
                                    address=address)
 
         if wrapper is not None:
-            self.diag.error("SC0408", f"`{ast.unparse(inner)}` is not an account type", inner,
+            self.diag.error(code="SC0408", message=f"`{ast.unparse(inner)}` is not an account type", node=inner,
                             hint=f"for example: {wrapper}[Counter], where Counter is an @account class")
             return None
         t = self.value_type(ann)
-        return ir.DataParam(arg.arg, t, span) if t is not None else None
+        return ir.DataParam(name=arg.arg, type=t, span=span) if t is not None else None
 
     def rest_param(self, name: str, ann: ast.expr, span: Span) -> ir.RestParam | None:
         """``list[...]`` of accounts: any number of them."""
         if not (isinstance(ann, ast.Subscript) and isinstance(ann.value, ast.Name) and ann.value.id == "list"):
             return None
-        item = _without_mut(self, ann.slice)
+        item = _without_mut(frontend=self, node=ann.slice)
         writable = item is not ann.slice
         library_name = self.resolve(item)
         if library_name in _LISTED_ACCOUNTS:
-            return ir.RestParam(name, writable, span, _LIBRARY_ACCOUNTS[library_name])
+            return ir.RestParam(name=name, writable=writable, span=span, kind=_LIBRARY_ACCOUNTS[library_name])
         if isinstance(item, ast.Name) and item.id in self.accounts and self.visible(item.id):
-            return ir.RestParam(name, writable, span, ir.AccountKind.PROGRAM_ACCOUNT, self.accounts[item.id])
+            return ir.RestParam(name=name, writable=writable, span=span, kind=ir.AccountKind.PROGRAM_ACCOUNT,
+                                account=self.accounts[item.id])
         return None
 
     def fixed_address(self, node: ast.Subscript) -> tuple[ast.expr, bytes] | None:
@@ -1545,17 +1611,17 @@ class Frontend:
         limit = parts[1] if len(parts) == 2 else None
         if not isinstance(limit, ast.Call) or self.resolve(limit.func) != "At" or len(limit.args) != 1:
             return None
-        value = BodyChecker(self, [], []).expect(limit.args[0], ADDRESS)
+        value = BodyChecker(fe=self, accounts=[], args=[]).expect(node=limit.args[0], t=ADDRESS)
         if value is None:
             return parts[0], bytes(32)  # already reported
         if not isinstance(value, ir.AddressConst):
-            self.diag.error("SC0404", "At(...) takes a constant address", limit)
+            self.diag.error(code="SC0404", message="At(...) takes a constant address", node=limit)
             return None
         return parts[0], value.value
 
     def error_for(self, message: str) -> ir.ErrorDef:
         if message not in self.errors:
-            self.errors[message] = ir.ErrorDef(FIRST_USER_ERROR + len(self.errors), message)
+            self.errors[message] = ir.ErrorDef(code=FIRST_USER_ERROR + len(self.errors), message=message)
         return self.errors[message]
 
 
@@ -1588,7 +1654,7 @@ def _is_unicode(text: str) -> bool:
 
 def _held_size(account: ir.AccountDef) -> int:
     """The memory for one account, at most; see ``hold`` in ``memory.rs``."""
-    size, align = memory_layout(StructType(account.name, tuple((f.name, f.type) for f in account.fields)))
+    size, align = memory_layout(StructType(name=account.name, fields=tuple((f.name, f.type) for f in account.fields)))
     return size + max(align, 8) - 1
 
 
@@ -1626,7 +1692,7 @@ class _PlainNames(ast.NodeTransformer):
         written = ast.unparse(node.value) if isinstance(node.value, (ast.Name, ast.Attribute)) else ""
         known = STANDARD_NAMES.get(self.modules.get(written, ""), frozenset())
         if node.attr in known:
-            return ast.copy_location(ast.Name(f"{written}.{node.attr}", node.ctx), node)
+            return ast.copy_location(new_node=ast.Name(id=f"{written}.{node.attr}", ctx=node.ctx), old_node=node)
         self.generic_visit(node)
         return node
 
@@ -1654,11 +1720,11 @@ class _QuotedTypes(ast.NodeTransformer):
         stays, and gives an error later."""
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             try:
-                inner = ast.parse(node.value.strip(), mode="eval").body
+                inner = ast.parse(source=node.value.strip(), mode="eval").body
             except SyntaxError:
                 return node
             for part in ast.walk(inner):
-                ast.copy_location(part, node)
+                ast.copy_location(new_node=part, old_node=node)
             return self.unquoted(inner)
         if isinstance(node, ast.Subscript):
             node.slice = self.unquoted(node.slice)
@@ -1677,4 +1743,4 @@ def with_plain_names(tree: ast.Module, modules: dict[str, str]) -> ast.Module:
 
 
 def _contains(t: ValueType, wanted: StructType) -> bool:
-    return t == wanted or any(_contains(part, wanted) for part in parts_of(t))
+    return t == wanted or any(_contains(t=part, wanted=wanted) for part in parts_of(t))

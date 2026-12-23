@@ -79,13 +79,13 @@ class Pool:
         result have a meaning, so all of this may wrap around."""
         below = self.ticks[lower]
         above = self.ticks[upper]
-        below_a = below.fees_a if lower < self.below else wrapping_sub(self.fees_a, below.fees_a)
-        below_b = below.fees_b if lower < self.below else wrapping_sub(self.fees_b, below.fees_b)
-        above_a = above.fees_a if upper >= self.below else wrapping_sub(self.fees_a, above.fees_a)
-        above_b = above.fees_b if upper >= self.below else wrapping_sub(self.fees_b, above.fees_b)
+        below_a = below.fees_a if lower < self.below else wrapping_sub(a=self.fees_a, b=below.fees_a)
+        below_b = below.fees_b if lower < self.below else wrapping_sub(a=self.fees_b, b=below.fees_b)
+        above_a = above.fees_a if upper >= self.below else wrapping_sub(a=self.fees_a, b=above.fees_a)
+        above_b = above.fees_b if upper >= self.below else wrapping_sub(a=self.fees_b, b=above.fees_b)
         return Fees(
-            a=wrapping_sub(wrapping_sub(self.fees_a, below_a), above_a),
-            b=wrapping_sub(wrapping_sub(self.fees_b, below_b), above_b),
+            a=wrapping_sub(a=wrapping_sub(a=self.fees_a, b=below_a), b=above_a),
+            b=wrapping_sub(a=wrapping_sub(a=self.fees_b, b=below_b), b=above_b),
         )
 
     def drop_unused(self, position: u64) -> None:
@@ -97,8 +97,8 @@ class Pool:
     def cross(self, position: u64, is_up: bool) -> None:
         """The price moves over a tick: positions start and end."""
         net = self.ticks[position].net
-        self.ticks[position].fees_a = wrapping_sub(self.fees_a, self.ticks[position].fees_a)
-        self.ticks[position].fees_b = wrapping_sub(self.fees_b, self.ticks[position].fees_b)
+        self.ticks[position].fees_a = wrapping_sub(a=self.fees_a, b=self.ticks[position].fees_a)
+        self.ticks[position].fees_b = wrapping_sub(a=self.fees_b, b=self.ticks[position].fees_b)
         if is_up:
             self.liquidity = u64(i128(self.liquidity) + net)
             self.below += 1
@@ -123,8 +123,8 @@ class Position:
         return ("position", self.pool, self.owner, self.lower, self.upper)
 
     def collect(self, fees: Fees) -> None:
-        self.owed_a += u64(mul_div(wrapping_sub(fees.a, self.seen_a), u128(self.liquidity), ONE))
-        self.owed_b += u64(mul_div(wrapping_sub(fees.b, self.seen_b), u128(self.liquidity), ONE))
+        self.owed_a += u64(mul_div(a=wrapping_sub(a=fees.a, b=self.seen_a), b=u128(self.liquidity), divisor=ONE))
+        self.owed_b += u64(mul_div(a=wrapping_sub(a=fees.b, b=self.seen_b), b=u128(self.liquidity), divisor=ONE))
         self.seen_a = fees.a
         self.seen_b = fees.b
 
@@ -136,10 +136,10 @@ def root_price_of(index: i32) -> u128:
     exponent = abs(index)
     while exponent > 0:
         if exponent % 2 == 1:
-            price = mul_div(price, factor, ONE)
+            price = mul_div(a=price, b=factor, divisor=ONE)
         exponent //= 2
         if exponent > 0:
-            factor = mul_div(factor, factor, ONE)
+            factor = mul_div(a=factor, b=factor, divisor=ONE)
     return price if index >= 0 else HIGHEST // price
 
 
@@ -148,14 +148,14 @@ def amount_a(liquidity: u64, low: u128, high: u128, is_paid_in: bool) -> u128:
     what they get is rounded down. The way to a far price can need more tokens
     than exist, so this is a u128."""
     if is_paid_in:
-        return mul_div_up(mul_div_up(u128(liquidity) * ONE, high - low, high), 1, low)
-    return mul_div(u128(liquidity) * ONE, high - low, high) // low
+        return mul_div_up(a=mul_div_up(a=u128(liquidity) * ONE, b=high - low, divisor=high), b=1, divisor=low)
+    return mul_div(a=u128(liquidity) * ONE, b=high - low, divisor=high) // low
 
 
 def amount_b(liquidity: u64, low: u128, high: u128, is_paid_in: bool) -> u128:
     if is_paid_in:
-        return mul_div_up(u128(liquidity), high - low, ONE)
-    return mul_div(u128(liquidity), high - low, ONE)
+        return mul_div_up(a=u128(liquidity), b=high - low, divisor=ONE)
+    return mul_div(a=u128(liquidity), b=high - low, divisor=ONE)
 
 
 def amounts(pool: Pool, lower: i32, upper: i32, liquidity: u64, is_paid_in: bool) -> Amounts:
@@ -165,8 +165,8 @@ def amounts(pool: Pool, lower: i32, upper: i32, liquidity: u64, is_paid_in: bool
     high = root_price_of(upper)
     middle = min(max(pool.root_price, low), high)
     return Amounts(
-        a=u64(amount_a(liquidity, middle, high, is_paid_in)),
-        b=u64(amount_b(liquidity, low, middle, is_paid_in)),
+        a=u64(amount_a(liquidity=liquidity, low=middle, high=high, is_paid_in=is_paid_in)),
+        b=u64(amount_b(liquidity=liquidity, low=low, high=middle, is_paid_in=is_paid_in)),
     )
 
 
@@ -175,16 +175,16 @@ def create_pool(
     payer: Payer, pool: Init[Pool], mint_a: Mint, mint_b: Mint, vault_a: Mut[AnyAccount], vault_b: Mut[AnyAccount],
     fee: u32, first_tick: i32,
 ) -> None:
-    require(mint_a.key < mint_b.key, "pass the mint with the smaller address first")
-    require(fee < 100_000 and abs(first_tick) < FARTHEST, "wrong settings")
+    require(condition=mint_a.key < mint_b.key, message="pass the mint with the smaller address first")
+    require(condition=fee < 100_000 and abs(first_tick) < FARTHEST, message="wrong settings")
     pool.mint_a = mint_a.key
     pool.mint_b = mint_b.key
     pool.vault_a = vault_a.key
     pool.vault_b = vault_b.key
     pool.fee = fee
     pool.root_price = root_price_of(first_tick)
-    create_token_account(payer, vault_a, pool, mint_a)
-    create_token_account(payer, vault_b, pool, mint_b)
+    create_token_account(payer=payer, account=vault_a, owner=pool, mint=mint_a)
+    create_token_account(payer=payer, account=vault_b, owner=pool, mint=mint_b)
 
 
 @instruction
@@ -194,9 +194,9 @@ def add(
     liquidity: u64, most_a: u64, most_b: u64,
 ) -> Amounts:
     """Returns what the owner paid."""
-    require(vault_a.key == pool.vault_a and vault_b.key == pool.vault_b, "wrong vaults")
-    require(-FARTHEST <= lower < upper <= FARTHEST, "wrong range")
-    require(liquidity > 0, "nothing to add")
+    require(condition=vault_a.key == pool.vault_a and vault_b.key == pool.vault_b, message="wrong vaults")
+    require(condition=-FARTHEST <= lower < upper <= FARTHEST, message="wrong range")
+    require(condition=liquidity > 0, message="nothing to add")
     position.pool = address_of(pool)
     position.owner = owner.key
     position.lower = lower
@@ -204,7 +204,7 @@ def add(
 
     low = pool.use_tick(lower)
     high = pool.use_tick(upper)
-    position.collect(pool.fees_between(low, high))
+    position.collect(pool.fees_between(lower=low, upper=high))
     position.liquidity += liquidity
     pool.ticks[low].positions += u128(liquidity)
     pool.ticks[low].net += i128(liquidity)
@@ -213,10 +213,10 @@ def add(
     if low < pool.below <= high:
         pool.liquidity += liquidity
 
-    paid = amounts(pool, lower, upper, liquidity, True)
-    require(paid.a <= most_a and paid.b <= most_b, "the price has changed")
-    transfer_tokens(user_a, vault_a, owner, paid.a)
-    transfer_tokens(user_b, vault_b, owner, paid.b)
+    paid = amounts(pool=pool, lower=lower, upper=upper, liquidity=liquidity, is_paid_in=True)
+    require(condition=paid.a <= most_a and paid.b <= most_b, message="the price has changed")
+    transfer_tokens(source=user_a, target=vault_a, authority=owner, amount=paid.a)
+    transfer_tokens(source=user_b, target=vault_b, authority=owner, amount=paid.b)
     return paid
 
 
@@ -227,13 +227,13 @@ def remove(
 ) -> Amounts:
     """Returns what the owner gets, with all fees. ``liquidity`` can be 0, to
     get only the fees."""
-    require(position.owner == owner.key and position.pool == address_of(pool), "not your position")
-    require(vault_a.key == pool.vault_a and vault_b.key == pool.vault_b, "wrong vaults")
-    require(0 < position.liquidity and liquidity <= position.liquidity, "not enough")
+    require(condition=position.owner == owner.key and position.pool == address_of(pool), message="not your position")
+    require(condition=vault_a.key == pool.vault_a and vault_b.key == pool.vault_b, message="wrong vaults")
+    require(condition=0 < position.liquidity and liquidity <= position.liquidity, message="not enough")
 
     low = pool.use_tick(position.lower)
     high = pool.use_tick(position.upper)
-    position.collect(pool.fees_between(low, high))
+    position.collect(pool.fees_between(lower=low, upper=high))
     position.liquidity -= liquidity
     if low < pool.below <= high:
         pool.liquidity -= liquidity
@@ -244,14 +244,14 @@ def remove(
     pool.drop_unused(high)  # first, as it moves nothing before it
     pool.drop_unused(low)
 
-    paid = amounts(pool, position.lower, position.upper, liquidity, False)
-    require(paid.a >= least_a and paid.b >= least_b, "the price has changed")
+    paid = amounts(pool=pool, lower=position.lower, upper=position.upper, liquidity=liquidity, is_paid_in=False)
+    require(condition=paid.a >= least_a and paid.b >= least_b, message="the price has changed")
     paid.a += position.owed_a
     paid.b += position.owed_b
     position.owed_a = 0
     position.owed_b = 0
-    transfer_tokens(vault_a, user_a, pool, paid.a)
-    transfer_tokens(vault_b, user_b, pool, paid.b)
+    transfer_tokens(source=vault_a, target=user_a, authority=pool, amount=paid.a)
+    transfer_tokens(source=vault_b, target=user_b, authority=pool, amount=paid.b)
     return paid
 
 
@@ -262,48 +262,50 @@ def swap(
 ) -> u64:
     is_up = vault_in.key == pool.vault_b  # b comes in, so a gets more expensive
     if is_up:
-        require(vault_out.key == pool.vault_a, "wrong vaults")
+        require(condition=vault_out.key == pool.vault_a, message="wrong vaults")
     else:
-        require(vault_in.key == pool.vault_a and vault_out.key == pool.vault_b, "wrong vaults")
+        require(condition=vault_in.key == pool.vault_a and vault_out.key == pool.vault_b, message="wrong vaults")
 
     left = amount
     received: u64 = 0
     while left > 0:
         # Up to the next tick, the liquidity stays the same.
-        require(pool.below < len(pool.ticks) if is_up else pool.below > 0, "not enough liquidity")
+        require(condition=pool.below < len(pool.ticks) if is_up else pool.below > 0, message="not enough liquidity")
         next_tick = pool.below if is_up else pool.below - 1
         end = root_price_of(pool.ticks[next_tick].index)
         start = pool.root_price
         liquidity = pool.liquidity
-        needed = amount_b(liquidity, start, end, True) if is_up else amount_a(liquidity, end, start, True)
-        after_fee = mul_div(left, u64(1_000_000 - pool.fee), 1_000_000)
+        needed = (amount_b(liquidity=liquidity, low=start, high=end, is_paid_in=True) if is_up
+                  else amount_a(liquidity=liquidity, low=end, high=start, is_paid_in=True))
+        after_fee = mul_div(a=left, b=u64(1_000_000 - pool.fee), divisor=1_000_000)
         fee: u64 = 0
         if u128(after_fee) >= needed:
             paid = u64(needed)
-            fee = min(mul_div_up(paid, u64(pool.fee), u64(1_000_000 - pool.fee)), left - paid)
+            fee = min(mul_div_up(a=paid, b=u64(pool.fee), divisor=u64(1_000_000 - pool.fee)), left - paid)
             left -= paid + fee
             pool.root_price = end
         else:
             fee = left - after_fee
             left = 0
             if is_up:
-                pool.root_price = start + mul_div(u128(after_fee), ONE, u128(liquidity))
+                pool.root_price = start + mul_div(a=u128(after_fee), b=ONE, divisor=u128(liquidity))
             else:
                 virtual = u128(liquidity) * ONE
-                pool.root_price = max(mul_div_up(virtual, 1, virtual // start + u128(after_fee)), end)
+                pool.root_price = max(mul_div_up(a=virtual, b=1, divisor=virtual // start + u128(after_fee)), end)
         reached = pool.root_price
-        given = amount_a(liquidity, start, reached, False) if is_up else amount_b(liquidity, reached, start, False)
+        given = (amount_a(liquidity=liquidity, low=start, high=reached, is_paid_in=False) if is_up
+                 else amount_b(liquidity=liquidity, low=reached, high=start, is_paid_in=False))
         received += u64(given)
         if liquidity > 0:
-            growth = mul_div(u128(fee), ONE, u128(liquidity))
+            growth = mul_div(a=u128(fee), b=ONE, divisor=u128(liquidity))
             if is_up:
-                pool.fees_b = wrapping_add(pool.fees_b, growth)
+                pool.fees_b = wrapping_add(a=pool.fees_b, b=growth)
             else:
-                pool.fees_a = wrapping_add(pool.fees_a, growth)
+                pool.fees_a = wrapping_add(a=pool.fees_a, b=growth)
         if reached == end:
-            pool.cross(next_tick, is_up)
+            pool.cross(position=next_tick, is_up=is_up)
 
-    require(received > 0 and received >= at_least, "the price has changed")
-    transfer_tokens(source, vault_in, user, amount)
-    transfer_tokens(vault_out, target, pool, received)
+    require(condition=received > 0 and received >= at_least, message="the price has changed")
+    transfer_tokens(source=source, target=vault_in, authority=user, amount=amount)
+    transfer_tokens(source=vault_out, target=target, authority=pool, amount=received)
     return received

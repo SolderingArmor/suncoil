@@ -34,8 +34,8 @@ class Pledge:
 
 @instruction
 def start(creator: Payer, campaign: Init[Campaign], id: u64, goal: u64, ends_at: i64) -> None:
-    require(goal > 0, "the goal must be positive")
-    require(ends_at > now(), "the end is in the past")
+    require(condition=goal > 0, message="the goal must be positive")
+    require(condition=ends_at > now(), message="the end is in the past")
     campaign.creator = creator.key
     campaign.id = id
     campaign.goal = goal
@@ -45,30 +45,31 @@ def start(creator: Payer, campaign: Init[Campaign], id: u64, goal: u64, ends_at:
 @instruction
 def back(backer: Payer, campaign: Mut[Campaign], pledge: InitIfNeeded[Pledge], amount: u64) -> None:
     """Backers can give several times: the pledge is created the first time."""
-    require(now() < campaign.ends_at, "the campaign has ended")
+    require(condition=now() < campaign.ends_at, message="the campaign has ended")
     pledge.campaign = address_of(campaign)
     pledge.backer = backer.key
     pledge.amount += amount
     campaign.raised += amount
-    transfer_lamports(backer, campaign, amount)
+    transfer_lamports(source=backer, target=campaign, amount=amount)
 
 
 @instruction
 def collect(creator: Mut[Signer], campaign: Mut[Campaign]) -> None:
-    require(campaign.creator == creator.key, "not your campaign")
-    require(now() >= campaign.ends_at, "the campaign is still running")
-    require(campaign.raised >= campaign.goal, "the goal was not reached")
-    require(not campaign.collected, "already collected")
+    require(condition=campaign.creator == creator.key, message="not your campaign")
+    require(condition=now() >= campaign.ends_at, message="the campaign is still running")
+    require(condition=campaign.raised >= campaign.goal, message="the goal was not reached")
+    require(condition=not campaign.collected, message="already collected")
     campaign.collected = True
-    transfer_lamports(campaign, creator, campaign.raised)
+    transfer_lamports(source=campaign, target=creator, amount=campaign.raised)
 
 
 @instruction
 def leave(backer: Mut[Signer], campaign: Mut[Campaign], pledge: Mut[Pledge]) -> None:
     """After the end. Pays the pledge back if the goal was missed, and always
     returns the deposit for the pledge's account."""
-    require(pledge.campaign == address_of(campaign) and pledge.backer == backer.key, "not your pledge")
-    require(now() >= campaign.ends_at, "the campaign is still running")
+    require(condition=pledge.campaign == address_of(campaign) and pledge.backer == backer.key,
+            message="not your pledge")
+    require(condition=now() >= campaign.ends_at, message="the campaign is still running")
     if campaign.raised < campaign.goal:
-        transfer_lamports(campaign, backer, pledge.amount)
-    close_account(pledge, backer)
+        transfer_lamports(source=campaign, target=backer, amount=pledge.amount)
+    close_account(account=pledge, target=backer)

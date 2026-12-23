@@ -163,7 +163,7 @@ fn ix_add_friend(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     let d_trip = rt::load::<types::Trip>(&a_trip, program_id, &types::Trip::DISCRIMINATOR).at("account `trip`")?;
     d_trip.with_seeds(|seeds| rt::check_pda(&a_trip, program_id, seeds, d_trip.bump)).at("account `trip`")?;
     'body: {
-        // require(trip.host == host.key, "only the host")
+        // require(condition=trip.host == host.key, message="only the host")
         rt::require(d_trip.host == *a_host.address(), 6001, "shared_expenses.py:67: only the host")?;
         // trip.balances.setdefault(friend, 0)
         let _ = {
@@ -200,7 +200,7 @@ fn ix_spend(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     let d_trip = rt::load::<types::Trip>(&a_trip, program_id, &types::Trip::DISCRIMINATOR).at("account `trip`")?;
     d_trip.with_seeds(|seeds| rt::check_pda(&a_trip, program_id, seeds, d_trip.bump)).at("account `trip`")?;
     'body: {
-        // require(amount > 0 and len(friends) > 0, "nothing to share")
+        // require(condition=amount > 0 and len(friends) > 0, message="nothing to share")
         rt::require((arg_amount > 0u64) && ((arg_friends.as_slice().len() as u64) > 0u64), 6002, "shared_expenses.py:75: nothing to share")?;
         // share, rest = divmod(i64(amount), i64(len(friends)))
         let mut l_1_divided: i64 = rt::convert::<_, i64>(arg_amount).at("shared_expenses.py:76")?;
@@ -216,7 +216,7 @@ fn ix_spend(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
             let mut l_friend = *item;
             let mut l_i = position as u64;
             position += 1;
-            // trip.move(share + (rest if i == 0 else 0), giver=payer.key, taker=friend)
+            // trip.move(amount=share + (rest if i == 0 else 0), giver=payer.key, taker=friend)
             { let value_0 = l_share.py_add(if l_i == 0u64 { l_rest } else { 0i64 }).at("shared_expenses.py:79")?; let value_1 = *a_payer.address(); m_Trip_move(program_id, &mut *d_trip, value_0, value_1, l_friend)? };
         }
         // if sum(trip.balances.values()) != 0:
@@ -313,7 +313,7 @@ fn ix_next_payment(program_id: &Address, accounts: &mut [AccountView], data: &[u
             }
             *rt::item(l_9_items.as_slice(), rt::not_empty(l_12_place).at("shared_expenses.py:88")?).at("shared_expenses.py:88")?
         };
-        // return Transfer(debtor, creditor, u64(min(-trip.balances[debtor], trip.balances[creditor])))
+        // return Transfer(debtor=debtor, creditor=creditor, amount=u64(min(-trip.balances[debtor], trip.balances[creditor])))
         break 'body types::Transfer { debtor: l_debtor, creditor: l_creditor, amount: rt::convert::<_, u64>((*d_trip.balances.at(&l_debtor).at("shared_expenses.py:89")?).py_neg().at("shared_expenses.py:89")?.min(*d_trip.balances.at(&l_creditor).at("shared_expenses.py:89")?)).at("shared_expenses.py:89")? };
     };
     rt::return_value(rt::Buffer::<72>::new().value(returned).as_slice());
@@ -349,12 +349,12 @@ fn ix_settle(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         let mut l_owed: i64 = ({ let value_0 = *a_debtor.address(); d_trip.balances.get_or(value_0, 0i64) }).py_neg().at("shared_expenses.py:94")?;
         // due = trip.balances.get(creditor.key, 0)
         let mut l_due: i64 = { let value_0 = *a_creditor.address(); d_trip.balances.get_or(value_0, 0i64) };
-        // require(0 < i64(amount) <= min(owed, due), "more than is owed")
+        // require(condition=0 < i64(amount) <= min(owed, due), message="more than is owed")
         rt::require({
             let mut l_1_compared: i64 = rt::convert::<_, i64>(arg_amount).at("shared_expenses.py:96")?;
             (0i64 < l_1_compared) && (l_1_compared <= l_owed.min(l_due))
         }, 6004, "shared_expenses.py:96: more than is owed")?;
-        // trip.move(i64(amount), giver=debtor.key, taker=creditor.key)
+        // trip.move(amount=i64(amount), giver=debtor.key, taker=creditor.key)
         { let value_0 = rt::convert::<_, i64>(arg_amount).at("shared_expenses.py:98")?; let value_1 = *a_debtor.address(); let value_2 = *a_creditor.address(); m_Trip_move(program_id, &mut *d_trip, value_0, value_1, value_2)? };
         // if sum(trip.balances.values()) != 0:
         if ({
@@ -371,7 +371,7 @@ fn ix_settle(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
             // raise ArithmeticError("the balances do not add up")
             return Err(rt::fail(rt::err(6003), "shared_expenses.py:55: the balances do not add up"));
         }
-        // transfer_lamports(debtor, creditor, amount)
+        // transfer_lamports(source=debtor, target=creditor, amount=amount)
         rt::transfer(&a_debtor, &a_creditor, arg_amount, &[]).at("shared_expenses.py:99")?;
     }
     rt::store(&mut a_trip, &types::Trip::DISCRIMINATOR, d_trip)?;
@@ -397,9 +397,9 @@ fn ix_end(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     d_trip.with_seeds(|seeds| rt::check_pda(&a_trip, program_id, seeds, d_trip.bump)).at("account `trip`")?;
     rt::check_distinct(&a_host, &a_trip).at("accounts `host` and `trip`")?;
     'body: {
-        // require(trip.host == host.key, "only the host")
+        // require(condition=trip.host == host.key, message="only the host")
         rt::require(d_trip.host == *a_host.address(), 6001, "shared_expenses.py:104: only the host")?;
-        // require(all(balance == 0 for balance in trip.balances.values()), "somebody still owes money")
+        // require(condition=all(balance == 0 for balance in trip.balances.values()), message="somebody still owes money")
         rt::require({
             let mut l_1_all: bool = true;
             let mut position = 0usize;
@@ -414,7 +414,7 @@ fn ix_end(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
             }
             l_1_all
         }, 6005, "shared_expenses.py:105: somebody still owes money")?;
-        // close_account(trip, host)
+        // close_account(account=trip, target=host)
         rt::close(&mut a_trip, &mut a_host).at("shared_expenses.py:106")?;
     }
     if a_trip.data_len() != 0 { // not closed
@@ -426,7 +426,7 @@ fn ix_end(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
 // ---- def move(self, amount: i64, *, giver: Address, taker: Address) -> None: ----
 
 fn m_Trip_move(program_id: &Address, d_self: &mut types::Trip, arg_amount: i64, arg_giver: Address, arg_taker: Address) -> ProgramResult {
-    // require(giver in self.balances and taker in self.balances, "not on this trip")
+    // require(condition=giver in self.balances and taker in self.balances, message="not on this trip")
     rt::require(d_self.balances.has(&arg_giver) && d_self.balances.has(&arg_taker), 6000, "shared_expenses.py:31: not on this trip")?;
     // self.balances[giver] += amount
     let value = (*d_self.balances.at(&arg_giver).at("shared_expenses.py:32")?).py_add(arg_amount).at("shared_expenses.py:32")?;

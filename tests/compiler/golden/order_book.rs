@@ -153,9 +153,9 @@ fn ix_create_market(program_id: &Address, accounts: &mut [AccountView], data: &[
     rt::check_distinct(&a_market, &a_quote_vault).at("accounts `market` and `quote_vault`")?;
     let prefunded_market = a_market.lamports();
     'body: {
-        // require(base.key != quote.key, "a market needs two different tokens")
+        // require(condition=base.key != quote.key, message="a market needs two different tokens")
         rt::require(*a_base.address() != *a_quote.address(), 6002, "order_book.py:133: a market needs two different tokens")?;
-        // require(lot > 0, "a lot cannot be empty")
+        // require(condition=lot > 0, message="a lot cannot be empty")
         rt::require(arg_lot > 0u64, 6003, "order_book.py:134: a lot cannot be empty")?;
         // market.admin = admin.key
         d_market.admin = *a_admin.address();
@@ -169,9 +169,9 @@ fn ix_create_market(program_id: &Address, accounts: &mut [AccountView], data: &[
         d_market.quote_vault = *a_quote_vault.address();
         // market.lot = lot
         d_market.lot = arg_lot;
-        // create_token_account(admin, base_vault, market, base)
+        // create_token_account(payer=admin, account=base_vault, owner=market, mint=base)
         rt::token::create_account(&a_admin, &a_base_vault, &a_market, &a_base, &p_system_program, &p_token_program, &p_token_2022_program).at("order_book.py:141")?;
-        // create_token_account(admin, quote_vault, market, quote)
+        // create_token_account(payer=admin, account=quote_vault, owner=market, mint=quote)
         rt::token::create_account(&a_admin, &a_quote_vault, &a_market, &a_quote, &p_system_program, &p_token_program, &p_token_2022_program).at("order_book.py:142")?;
     }
     // market: created at the PDA of `Market.seeds()`
@@ -198,14 +198,14 @@ fn ix_add_seat(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
     let d_market = rt::load::<types::Market>(&a_market, program_id, &types::Market::DISCRIMINATOR).at("account `market`")?;
     d_market.with_seeds(|seeds| rt::check_pda(&a_market, program_id, seeds, d_market.bump)).at("account `market`")?;
     'body: {
-        // require(market.admin == admin.key, "only the admin")
+        // require(condition=market.admin == admin.key, message="only the admin")
         rt::require(d_market.admin == *a_admin.address(), 6004, "order_book.py:148: only the admin")?;
         // for seat in market.seats:
         let mut position = 0usize;
         while let Some(item) = d_market.seats.as_slice().get(position) {
             let mut l_seat = *item;
             position += 1;
-            // require(seat.trader != trader, "has a seat already")
+            // require(condition=seat.trader != trader, message="has a seat already")
             rt::require(l_seat.trader != arg_trader, 6005, "order_book.py:150: has a seat already")?;
         }
         // market.seats.append(Seat(trader=trader, base=0, quote=0))
@@ -251,12 +251,12 @@ fn ix_deposit(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
             // market.seats[seat].base += amount
             rt::item_mut(d_market.seats.as_mut_slice(), l_seat).at("order_book.py:158")?.base = rt::item(d_market.seats.as_slice(), l_seat).at("order_book.py:158")?.base.py_add(arg_amount).at("order_book.py:158")?;
         } else {
-            // require(vault.key == market.quote_vault, "wrong vault")
+            // require(condition=vault.key == market.quote_vault, message="wrong vault")
             rt::require(*a_vault.address() == d_market.quote_vault, 6006, "order_book.py:160: wrong vault")?;
             // market.seats[seat].quote += amount
             rt::item_mut(d_market.seats.as_mut_slice(), l_seat).at("order_book.py:161")?.quote = rt::item(d_market.seats.as_slice(), l_seat).at("order_book.py:161")?.quote.py_add(arg_amount).at("order_book.py:161")?;
         }
-        // transfer_tokens(source, vault, trader, amount)
+        // transfer_tokens(source=source, target=vault, authority=trader, amount=amount)
         rt::token::transfer(&a_source, &a_vault, &a_trader, arg_amount, &[]).at("order_book.py:162")?;
     }
     rt::store(&mut a_market, &types::Market::DISCRIMINATOR, d_market)?;
@@ -295,19 +295,19 @@ fn ix_withdraw(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
         let mut l_seat: u64 = { let value_0 = *a_trader.address(); m_Market_seat_of(program_id, &mut *d_market, value_0)? };
         // if vault.key == market.base_vault:
         if *a_vault.address() == d_market.base_vault {
-            // require(market.seats[seat].base >= amount, "not enough")
+            // require(condition=market.seats[seat].base >= amount, message="not enough")
             rt::require(rt::item(d_market.seats.as_slice(), l_seat).at("order_book.py:169")?.base >= arg_amount, 6007, "order_book.py:169: not enough")?;
             // market.seats[seat].base -= amount
             rt::item_mut(d_market.seats.as_mut_slice(), l_seat).at("order_book.py:170")?.base = rt::item(d_market.seats.as_slice(), l_seat).at("order_book.py:170")?.base.py_sub(arg_amount).at("order_book.py:170")?;
         } else {
-            // require(vault.key == market.quote_vault, "wrong vault")
+            // require(condition=vault.key == market.quote_vault, message="wrong vault")
             rt::require(*a_vault.address() == d_market.quote_vault, 6006, "order_book.py:172: wrong vault")?;
-            // require(market.seats[seat].quote >= amount, "not enough")
+            // require(condition=market.seats[seat].quote >= amount, message="not enough")
             rt::require(rt::item(d_market.seats.as_slice(), l_seat).at("order_book.py:173")?.quote >= arg_amount, 6007, "order_book.py:173: not enough")?;
             // market.seats[seat].quote -= amount
             rt::item_mut(d_market.seats.as_mut_slice(), l_seat).at("order_book.py:174")?.quote = rt::item(d_market.seats.as_slice(), l_seat).at("order_book.py:174")?.quote.py_sub(arg_amount).at("order_book.py:174")?;
         }
-        // transfer_tokens(vault, target, market, amount)
+        // transfer_tokens(source=vault, target=target, authority=market, amount=amount)
         d_market.with_seeds(|seeds| rt::with_pda_signer(seeds, d_market.bump, |signers| rt::token::transfer(&a_vault, &a_target, &a_market, arg_amount, signers))).at("order_book.py:175")?;
     }
     rt::store(&mut a_market, &types::Market::DISCRIMINATOR, d_market)?;
@@ -334,19 +334,19 @@ fn ix_place(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     let d_market = rt::load::<types::Market>(&a_market, program_id, &types::Market::DISCRIMINATOR).at("account `market`")?;
     d_market.with_seeds(|seeds| rt::check_pda(&a_market, program_id, seeds, d_market.bump)).at("account `market`")?;
     let returned: Option<u64> = 'body: {
-        // require(price > 0 and lots > 0, "empty order")
+        // require(condition=price > 0 and lots > 0, message="empty order")
         rt::require((arg_price > 0u64) && (arg_lots > 0u64), 6008, "order_book.py:181: empty order")?;
         // seat = market.seat_of(trader.key)
         let mut l_seat: u64 = { let value_0 = *a_trader.address(); m_Market_seat_of(program_id, &mut *d_market, value_0)? };
         // if side == Side.BUY:
         if arg_side == types::Side::BUY {
-            // require(market.seats[seat].quote >= price * lots, "not enough")
+            // require(condition=market.seats[seat].quote >= price * lots, message="not enough")
             rt::require(rt::item(d_market.seats.as_slice(), l_seat).at("order_book.py:184")?.quote >= arg_price.py_mul(arg_lots).at("order_book.py:184")?, 6007, "order_book.py:184: not enough")?;
         } else {
-            // require(market.seats[seat].base >= lots * market.lot, "not enough")
+            // require(condition=market.seats[seat].base >= lots * market.lot, message="not enough")
             rt::require(rt::item(d_market.seats.as_slice(), l_seat).at("order_book.py:186")?.base >= arg_lots.py_mul(d_market.lot).at("order_book.py:186")?, 6007, "order_book.py:186: not enough")?;
         }
-        // left = market.match_buy(seat, price, lots) if side == Side.BUY else market.match_sell(seat, price, lots)
+        // left = (market.match_buy(seat=seat, price=price, lots=lots) if side == Side.BUY
         let mut l_left: u64 = if arg_side == types::Side::BUY { m_Market_match_buy(program_id, &mut *d_market, l_seat, arg_price, arg_lots)? } else { m_Market_match_sell(program_id, &mut *d_market, l_seat, arg_price, arg_lots)? };
         // if left == 0:
         if l_left == 0u64 {
@@ -354,7 +354,7 @@ fn ix_place(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
             break 'body None;
         }
         // market.next_id += 1
-        d_market.next_id = d_market.next_id.py_add(1u64).at("order_book.py:190")?;
+        d_market.next_id = d_market.next_id.py_add(1u64).at("order_book.py:191")?;
         // order = Order(id=market.next_id, seat=seat, price=price, lots=left)
         let mut l_order: types::Order = types::Order { id: d_market.next_id, seat: l_seat, price: arg_price, lots: l_left };
         // if side == Side.BUY:
@@ -404,24 +404,24 @@ fn ix_cancel(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
             position += 1;
             // if order.id == order_id:
             if l_order.id == arg_order_id {
-                // require(order.seat == seat, "not your order")
-                rt::require(l_order.seat == l_seat, 6009, "order_book.py:205: not your order")?;
-                // market.give_back(order, side)
+                // require(condition=order.seat == seat, message="not your order")
+                rt::require(l_order.seat == l_seat, 6009, "order_book.py:206: not your order")?;
+                // market.give_back(order=order, side=side)
                 m_Market_give_back(program_id, &mut *d_market, l_order, arg_side)?;
                 // if side == Side.BUY:
                 if arg_side == types::Side::BUY {
                     // del market.buys[i]
-                    d_market.buys.pop_at(l_i).at("order_book.py:208")?;
+                    d_market.buys.pop_at(l_i).at("order_book.py:209")?;
                 } else {
                     // del market.sells[i]
-                    d_market.sells.pop_at(l_i).at("order_book.py:210")?;
+                    d_market.sells.pop_at(l_i).at("order_book.py:211")?;
                 }
                 // return
                 break 'body;
             }
         }
         // raise LookupError("no such order")
-        return Err(rt::fail(rt::err(6010), "order_book.py:212: no such order"));
+        return Err(rt::fail(rt::err(6010), "order_book.py:213: no such order"));
     }
     rt::store(&mut a_market, &types::Market::DISCRIMINATOR, d_market)?;
     Ok(())
@@ -521,9 +521,9 @@ fn m_Market_match_sell(program_id: &Address, d_self: &mut types::Market, arg_sea
 fn m_Market_add_buy(program_id: &Address, d_self: &mut types::Market, arg_order: types::Order) -> ProgramResult {
     // if len(self.buys) == u64(MAX_ORDERS):
     if (d_self.buys.as_slice().len() as u64) == 64u64 {
-        // require(self.buys[-1].price < order.price, "the book is full of better orders")
+        // require(condition=self.buys[-1].price < order.price, message="the book is full of better orders")
         rt::require(rt::item(d_self.buys.as_slice(), rt::FromEnd(1)).at("order_book.py:95")?.price < arg_order.price, 6001, "order_book.py:95: the book is full of better orders")?;
-        // self.give_back(self.buys.pop(), Side.BUY)
+        // self.give_back(order=self.buys.pop(), side=Side.BUY)
         { let value_0 = d_self.buys.pop().at("order_book.py:96")?; m_Market_give_back(program_id, &mut *d_self, value_0, types::Side::BUY)? };
     }
     // self.seats[order.seat].quote -= order.lots * order.price
@@ -546,9 +546,9 @@ fn m_Market_add_buy(program_id: &Address, d_self: &mut types::Market, arg_order:
 fn m_Market_add_sell(program_id: &Address, d_self: &mut types::Market, arg_order: types::Order) -> ProgramResult {
     // if len(self.sells) == u64(MAX_ORDERS):
     if (d_self.sells.as_slice().len() as u64) == 64u64 {
-        // require(self.sells[-1].price > order.price, "the book is full of better orders")
+        // require(condition=self.sells[-1].price > order.price, message="the book is full of better orders")
         rt::require(rt::item(d_self.sells.as_slice(), rt::FromEnd(1)).at("order_book.py:105")?.price > arg_order.price, 6001, "order_book.py:105: the book is full of better orders")?;
-        // self.give_back(self.sells.pop(), Side.SELL)
+        // self.give_back(order=self.sells.pop(), side=Side.SELL)
         { let value_0 = d_self.sells.pop().at("order_book.py:106")?; m_Market_give_back(program_id, &mut *d_self, value_0, types::Side::SELL)? };
     }
     // self.seats[order.seat].base -= order.lots * self.lot

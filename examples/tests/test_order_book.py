@@ -21,16 +21,16 @@ class Exchange:
         self.base, self.quote = chain.create_mint(self.admin), chain.create_mint(self.admin)
         self.market = self.program.Market.address(admin=self.admin, base=self.base, quote=self.quote)
         self.program.create_market(admin=self.admin, market=self.market, base=self.base, quote=self.quote,
-                                   base_vault=token_address(self.market, self.base),
-                                   quote_vault=token_address(self.market, self.quote), lot=LOT)
+                                   base_vault=token_address(owner=self.market, mint=self.base),
+                                   quote_vault=token_address(owner=self.market, mint=self.quote), lot=LOT)
         self.traders = [self.trader() for _ in range(traders)]
 
     def trader(self, base: int = 10**6, quote: int = 10**6) -> Keypair:
         trader = self.chain.wallet()
         self.program.add_seat(admin=self.admin, market=self.market, trader=trader.address)
         for mint, amount in ((self.base, base), (self.quote, quote)):
-            source = self.chain.mint_tokens(mint, trader, self.admin, amount)
-            self.program.deposit(trader=trader, market=self.market, vault=token_address(self.market, mint),
+            source = self.chain.mint_tokens(mint=mint, owner=trader, authority=self.admin, amount=amount)
+            self.program.deposit(trader=trader, market=self.market, vault=token_address(owner=self.market, mint=mint),
                                  source=source, amount=amount)
         return trader
 
@@ -91,7 +91,7 @@ class Model:
         self.orders = [o for o in self.orders if o.lots]
         if lots:
             self.next_id += 1
-            self.orders.append(Order(self.next_id, seat, is_buy, price, lots))
+            self.orders.append(Order(id=self.next_id, seat=seat, is_buy=is_buy, price=price, lots=lots))
             if is_buy:
                 self.quote[seat] -= lots * price
             else:
@@ -110,7 +110,7 @@ def exchange(chain: LocalChain) -> Exchange:
     return Exchange(chain)
 
 
-@pytest.mark.parametrize("seed", range(4))
+@pytest.mark.parametrize(argnames="seed", argvalues=range(4))
 def test_like_the_model(exchange: Exchange, seed: int) -> None:
     rng = random.Random(seed)
     model = Model(3)
@@ -118,48 +118,50 @@ def test_like_the_model(exchange: Exchange, seed: int) -> None:
         exchange.chain.advance(slots=1)
         if model.orders and rng.random() < 0.25:
             order = rng.choice(model.orders)
-            exchange.cancel(exchange.traders[order.seat], "BUY" if order.is_buy else "SELL", order.id)
+            exchange.cancel(trader=exchange.traders[order.seat], side="BUY" if order.is_buy else "SELL", order=order.id)
             model.cancel(order)
         else:
             seat, is_buy = rng.randrange(3), rng.random() < 0.5
-            price, lots = rng.randrange(90, 111), rng.randrange(1, 200)
-            if not model.can_place(seat, is_buy, price, lots):
-                with pytest.raises(TransactionFailed, match="not enough"):
-                    exchange.place(exchange.traders[seat], "BUY" if is_buy else "SELL", price, lots)
+            price, lots = rng.randrange(start=90, stop=111), rng.randrange(start=1, stop=200)
+            if not model.can_place(seat=seat, is_buy=is_buy, price=price, lots=lots):
+                with pytest.raises(expected_exception=TransactionFailed, match="not enough"):
+                    exchange.place(trader=exchange.traders[seat], side="BUY" if is_buy else "SELL", price=price,
+                                   lots=lots)
                 continue
-            exchange.place(exchange.traders[seat], "BUY" if is_buy else "SELL", price, lots)
-            model.place(seat, is_buy, price, lots)
-        assert exchange.book("BUY") == [(o.id, o.price, o.lots) for o in model.side(True)]
-        assert exchange.book("SELL") == [(o.id, o.price, o.lots) for o in model.side(False)]
+            exchange.place(trader=exchange.traders[seat], side="BUY" if is_buy else "SELL", price=price, lots=lots)
+            model.place(seat=seat, is_buy=is_buy, price=price, lots=lots)
+        assert exchange.book("BUY") == [(o.id, o.price, o.lots) for o in model.side(is_buy=True)]
+        assert exchange.book("SELL") == [(o.id, o.price, o.lots) for o in model.side(is_buy=False)]
         assert exchange.money() == list(zip(model.base, model.quote))
 
 
 def test_everybody_can_leave(exchange: Exchange) -> None:
     """After all trades, the vaults hold exactly what the seats say."""
     alice, bob, _ = exchange.traders
-    exchange.place(alice, "SELL", 100, 50)
-    exchange.place(bob, "BUY", 105, 30)  # pays 100, the price of the order that waited
+    exchange.place(trader=alice, side="SELL", price=100, lots=50)
+    exchange.place(trader=bob, side="BUY", price=105, lots=30)  # pays 100, the price of the order that waited
     waiting = exchange.book("SELL")[0][0]
-    exchange.cancel(alice, "SELL", waiting)
+    exchange.cancel(trader=alice, side="SELL", order=waiting)
     for trader, (base, quote) in zip(exchange.traders, exchange.money()):
         for mint, amount in ((exchange.base, base), (exchange.quote, quote)):
-            exchange.program.withdraw(trader=trader, market=exchange.market, vault=token_address(exchange.market, mint),
-                                      target=token_address(trader, mint), amount=amount)
-    assert exchange.chain.token_balance(exchange.base, bob) == 10**6 + 30 * LOT
-    assert exchange.chain.token_balance(exchange.quote, bob) == 10**6 - 30 * 100
-    assert exchange.chain.token_balance(exchange.base, exchange.market) == 0
-    assert exchange.chain.token_balance(exchange.quote, exchange.market) == 0
+            exchange.program.withdraw(trader=trader, market=exchange.market,
+                                      vault=token_address(owner=exchange.market, mint=mint),
+                                      target=token_address(owner=trader, mint=mint), amount=amount)
+    assert exchange.chain.token_balance(mint=exchange.base, owner=bob) == 10**6 + 30 * LOT
+    assert exchange.chain.token_balance(mint=exchange.quote, owner=bob) == 10**6 - 30 * 100
+    assert exchange.chain.token_balance(mint=exchange.base, owner=exchange.market) == 0
+    assert exchange.chain.token_balance(mint=exchange.quote, owner=exchange.market) == 0
 
 
 def test_a_full_book_drops_the_worst_order(exchange: Exchange) -> None:
     alice, bob, _ = exchange.traders
     for i in range(64):
         exchange.chain.advance(slots=1)
-        exchange.place(alice, "BUY", 100 + i % 8, 1)
+        exchange.place(trader=alice, side="BUY", price=100 + i % 8, lots=1)
     before = exchange.money()[0][1]
-    with pytest.raises(TransactionFailed, match="full of better orders"):
-        exchange.place(bob, "BUY", 100, 1)
-    exchange.place(bob, "BUY", 101, 1)
+    with pytest.raises(expected_exception=TransactionFailed, match="full of better orders"):
+        exchange.place(trader=bob, side="BUY", price=100, lots=1)
+    exchange.place(trader=bob, side="BUY", price=101, lots=1)
     book = exchange.book("BUY")
     assert len(book) == 64 and sum(price == 100 for _, price, _ in book) == 7
     assert exchange.money()[0][1] == before + 100  # Alice has the money of the dropped order
@@ -171,22 +173,24 @@ def test_a_full_book_drops_the_worst_order(exchange: Exchange) -> None:
 def test_wrong_people(exchange: Exchange) -> None:
     alice, bob, _ = exchange.traders
     mallory = exchange.chain.wallet()
-    order = exchange.place(alice, "SELL", 100, 1)
+    order = exchange.place(trader=alice, side="SELL", price=100, lots=1)
     assert order is not None
-    with pytest.raises(TransactionFailed, match="not your order"):
-        exchange.cancel(bob, "SELL", order)
-    with pytest.raises(TransactionFailed, match="no such order"):
-        exchange.cancel(alice, "BUY", order)
-    with pytest.raises(TransactionFailed, match="no seat"):
-        exchange.place(mallory, "BUY", 100, 1)
-    with pytest.raises(TransactionFailed, match="only the admin"):
+    with pytest.raises(expected_exception=TransactionFailed, match="not your order"):
+        exchange.cancel(trader=bob, side="SELL", order=order)
+    with pytest.raises(expected_exception=TransactionFailed, match="no such order"):
+        exchange.cancel(trader=alice, side="BUY", order=order)
+    with pytest.raises(expected_exception=TransactionFailed, match="no seat"):
+        exchange.place(trader=mallory, side="BUY", price=100, lots=1)
+    with pytest.raises(expected_exception=TransactionFailed, match="only the admin"):
         exchange.program.add_seat(admin=mallory, market=exchange.market, trader=mallory.address)
-    with pytest.raises(TransactionFailed, match="not enough"):
-        exchange.program.withdraw(trader=alice, market=exchange.market, vault=token_address(exchange.market, exchange.base),
-                                  target=token_address(alice, exchange.base), amount=10**6)
-    with pytest.raises(TransactionFailed, match="wrong vault"):
-        exchange.program.deposit(trader=alice, market=exchange.market, vault=token_address(bob, exchange.base),
-                                 source=token_address(alice, exchange.base), amount=0)
+    with pytest.raises(expected_exception=TransactionFailed, match="not enough"):
+        exchange.program.withdraw(trader=alice, market=exchange.market,
+                                  vault=token_address(owner=exchange.market, mint=exchange.base),
+                                  target=token_address(owner=alice, mint=exchange.base), amount=10**6)
+    with pytest.raises(expected_exception=TransactionFailed, match="wrong vault"):
+        exchange.program.deposit(trader=alice, market=exchange.market,
+                                 vault=token_address(owner=bob, mint=exchange.base),
+                                 source=token_address(owner=alice, mint=exchange.base), amount=0)
 
 
 def test_a_full_book_drops_the_most_expensive_sell_order(exchange: Exchange) -> None:
@@ -195,7 +199,7 @@ def test_a_full_book_drops_the_most_expensive_sell_order(exchange: Exchange) -> 
         exchange.chain.advance(slots=1)
         exchange.place(trader=alice, side="SELL", price=100 + i % 8, lots=1)
     before = exchange.money()[0][0]
-    with pytest.raises(TransactionFailed, match="full of better orders"):
+    with pytest.raises(expected_exception=TransactionFailed, match="full of better orders"):
         exchange.place(trader=bob, side="SELL", price=107, lots=1)
     exchange.place(trader=bob, side="SELL", price=106, lots=1)
     book = exchange.book("SELL")
@@ -211,16 +215,16 @@ def test_wrong_markets(exchange: Exchange) -> None:
                                        quote_vault=token_address(owner=market, mint=quote))
 
     admin = exchange.chain.wallet()
-    with pytest.raises(TransactionFailed, match="two different tokens"):
+    with pytest.raises(expected_exception=TransactionFailed, match="two different tokens"):
         create(quote=exchange.base, lot=LOT)
-    with pytest.raises(TransactionFailed, match="a lot cannot be empty"):
+    with pytest.raises(expected_exception=TransactionFailed, match="a lot cannot be empty"):
         create(quote=exchange.quote, lot=0)
     create(quote=exchange.quote, lot=1)
 
 
 def test_one_seat_for_each_trader(exchange: Exchange) -> None:
     for trader in exchange.traders:
-        with pytest.raises(TransactionFailed, match="has a seat already"):
+        with pytest.raises(expected_exception=TransactionFailed, match="has a seat already"):
             exchange.program.add_seat(admin=exchange.admin, market=exchange.market, trader=trader.address)
 
 
@@ -228,17 +232,17 @@ def test_nobody_spends_more_than_they_have(exchange: Exchange) -> None:
     alice, bob, carol = exchange.traders
     for price, lots in ((0, 1), (1, 0)):
         for side in ("BUY", "SELL"):
-            with pytest.raises(TransactionFailed, match="empty order"):
+            with pytest.raises(expected_exception=TransactionFailed, match="empty order"):
                 exchange.place(trader=alice, side=side, price=price, lots=lots)
 
     # Everybody has 1,000,000 of each token: 10,000 lots, or their price.
     for trader, side, price in ((alice, "BUY", 100), (bob, "SELL", 101)):
-        with pytest.raises(TransactionFailed, match="not enough"):
+        with pytest.raises(expected_exception=TransactionFailed, match="not enough"):
             exchange.place(trader=trader, side=side, price=price, lots=10_001)
         exchange.place(trader=trader, side=side, price=price, lots=10_000)
 
     accounts = {"market": exchange.market, "vault": token_address(owner=exchange.market, mint=exchange.quote),
                 "target": token_address(owner=carol, mint=exchange.quote)}
-    with pytest.raises(TransactionFailed, match="not enough"):  # Alice's money is in the vault too
+    with pytest.raises(expected_exception=TransactionFailed, match="not enough"):  # Alice's money is in the vault too
         exchange.program.withdraw(trader=carol, amount=10**6 + 1, **accounts)
     exchange.program.withdraw(trader=carol, amount=10**6, **accounts)

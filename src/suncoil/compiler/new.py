@@ -72,7 +72,7 @@ def source_setting() -> str:
     repository = _PACKAGE.parents[1]
     if not (repository / "pyproject.toml").is_file() or (_PACKAGE / "templates").is_dir():
         return ""
-    return SOURCE.format(path=json.dumps(str(repository), ensure_ascii=False))
+    return SOURCE.format(path=json.dumps(obj=str(repository), ensure_ascii=False))
 
 
 def template_names() -> list[str]:
@@ -82,7 +82,7 @@ def template_names() -> list[str]:
 def create(name: str, template: str, parent: Path) -> Path:
     """Create the folder ``name`` in ``parent``; returns it."""
     module = name.replace("-", "_")
-    if not re.fullmatch(r"[a-z][a-z0-9_]*", module) or keyword.iskeyword(module):
+    if not re.fullmatch(pattern=r"[a-z][a-z0-9_]*", string=module) or keyword.iskeyword(module):
         raise ProjectError(f"`{name}` cannot be a project name: use lower-case letters, digits, `-` and `_`")
     if module in ("suncoil", "tests"):
         raise ProjectError(f"`{name}` is already the name of something else")
@@ -104,5 +104,5 @@ def create(name: str, template: str, parent: Path) -> Path:
     for path, content in files.items():
         target = folder / path
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
+        target.write_text(data=content, encoding="utf-8")
     return folder

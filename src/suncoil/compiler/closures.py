@@ -47,7 +47,7 @@ class _Replaced(ast.NodeTransformer):
             return node
         if isinstance(node.ctx, ast.Load):
             return deepcopy(value)
-        return placed(ast.Name(value.id, node.ctx), node) if isinstance(value, ast.Name) else node
+        return placed(new=ast.Name(id=value.id, ctx=node.ctx), like=node) if isinstance(value, ast.Name) else node
 
     def without(self, names: set[str]) -> _Replaced:
         """The same inside of a function that has these names itself."""
@@ -85,8 +85,8 @@ class _AfterBody(ast.NodeTransformer):
 
     def visit_With(self, node: ast.With) -> ast.stmt:
         """Its own part after ``yield`` comes first, so it has to add ours."""
-        inner = placed(_With(node.items, node.body), node)
-        old = node if isinstance(node, _With) else _With([], [])
+        inner = placed(new=_With(items=node.items, body=node.body), like=node)
+        old = node if isinstance(node, _With) else _With(items=[], body=[])
         inner.before_return = [*old.before_return, *self.before_return]
         inner.before_break = [*old.before_break, *self.before_break]
         return inner
@@ -95,8 +95,8 @@ class _AfterBody(ast.NodeTransformer):
         after = [deepcopy(stmt) for stmt in self.before_return]
         if node.value is None or isinstance(node.value, ast.Constant):
             return [*after, node]
-        kept = placed(ReturnValue(self.result, node.value), node)
-        return [kept, *after, placed(ast.Return(ast.Name(self.result, ast.Load())), node)]
+        kept = placed(new=ReturnValue(name=self.result, value=node.value), like=node)
+        return [kept, *after, placed(new=ast.Return(ast.Name(id=self.result, ctx=ast.Load())), like=node)]
 
     def visit_Break(self, node: ast.Break) -> list[ast.stmt]:
         return [*(deepcopy(stmt) for stmt in self.before_break), node]
@@ -112,7 +112,7 @@ class _AfterBody(ast.NodeTransformer):
 
     def loop(self, node: ast.For | ast.While) -> ast.stmt:
         """``break`` in a loop inside of the body stays in the body."""
-        inner = _AfterBody(self.before_return, (), self.result)
+        inner = _AfterBody(before_return=self.before_return, before_break=(), result=self.result)
         node.body = [new for stmt in node.body for new in _statements(inner.visit(stmt))]
         node.orelse = [new for stmt in node.orelse for new in _statements(self.visit(stmt))]
         return node
@@ -179,15 +179,18 @@ class Closures:
         """The value of ``f = lambda a: a + 1``. None after an error."""
         args = node.args
         if args.vararg or args.kwarg or args.kwonlyargs or args.posonlyargs:
-            self.diag.error("SC0405", "a lambda can only have plain parameters", node, hint="write a function")
+            self.diag.error(code="SC0405", message="a lambda can only have plain parameters", node=node,
+                            hint="write a function")
             return None
         changing = next((n for n in ast.walk(node.body) if isinstance(n, ast.NamedExpr)), None)
         not_constant = next((d for d in args.defaults if not self.checker.is_fixed_value(d)), None)
         if changing is not None:
-            self.diag.error("SC0102", "`:=` does not work in a lambda", changing, hint="write a function")
+            self.diag.error(code="SC0102", message="`:=` does not work in a lambda", node=changing,
+                            hint="write a function")
             return None
         if not_constant is not None:
-            self.diag.error("SC0404", "the default value of a parameter must be a constant", not_constant,
+            self.diag.error(code="SC0404", message="the default value of a parameter must be a constant",
+                            node=not_constant,
                             hint="a lambda can use the variables around it directly")
             return None
         if annotation is None:
@@ -196,18 +199,18 @@ class Closures:
         parts = annotation.slice.elts if isinstance(annotation, ast.Subscript) and isinstance(annotation.slice, ast.Tuple) \
             and fe.resolve(annotation.value) == "Callable" else []
         if len(parts) != 2 or not isinstance(parts[0], ast.List) or len(parts[0].elts) != len(args.args):
-            self.diag.error("SC0301", "this is not the type of the lambda", annotation,
+            self.diag.error(code="SC0301", message="this is not the type of the lambda", node=annotation,
                             hint="for example: Callable[[u64], u64], from typing")
             return None
         found = [fe.value_type(part) for part in [*parts[0].elts, parts[1]]]
         types = [t for t in found if t is not None]
-        return LocalFunction(node, types[:-1], types[-1]) if len(types) == len(found) else None
+        return LocalFunction(node=node, parameters=types[:-1], result=types[-1]) if len(types) == len(found) else None
 
     def apply(self, function: ast.expr, args: list[ast.expr], node: ast.expr) -> Typed | None:
         """``function(*args)``, for ``key=...`` and calls of lambdas."""
         local = self.lambda_of(function)
-        call = placed(ast.Call(function, args, []), node)
-        return self.checker.expr(call) if local is None else self.call_lambda(local, call)
+        call = placed(new=ast.Call(func=function, args=args, keywords=[]), like=node)
+        return self.checker.expr(call) if local is None else self.call_lambda(function=local, call=call)
 
     def call_lambda(self, function: LocalFunction, call: ast.Call) -> Typed | None:
         """The value of the lambda, with the arguments in the place of its
@@ -215,13 +218,13 @@ class Closures:
         node = function.node
         assert isinstance(node, ast.Lambda)
         if node in self.active:
-            self.diag.error("SC0419", f"`{ast.unparse(call.func)}` calls itself", call,
+            self.diag.error(code="SC0419", message=f"`{ast.unparse(call.func)}` calls itself", node=call,
                             hint="recursion is not supported, because Solana's call stack is small; use a loop")
             return None
         names = [arg.arg for arg in node.args.args]
         first_default = len(names) - len(node.args.defaults)
         what = ast.unparse(call.func) if isinstance(call.func, ast.Name) else "lambda"
-        bound = self.checker.bind(call, what, names[:first_default], names[first_default:])
+        bound = self.checker.bind(call=call, what=what, params=names[:first_default], optional=names[first_default:])
         if bound is None:
             return None
         bound = dict(zip(names[first_default:], node.args.defaults)) | bound
@@ -230,28 +233,31 @@ class Closures:
         for i, name in enumerate(names):
             argument = bound[name]
             t = function.parameters[i] if function.parameters is not None else None
-            if t is None and self.can_replace(name, argument, node.body, list(bound.values())):
+            if t is None and self.can_replace(name=name, argument=argument, body=node.body, args=list(bound.values())):
                 values[name] = argument
                 continue
             variable = self.checker.idioms.temporary(name)
-            step = self.checker.assign(placed(ast.Name(variable, ast.Store()), argument), argument, t, Span.of(argument))
+            step = self.checker.assign(target=placed(new=ast.Name(id=variable, ctx=ast.Store()), like=argument),
+                                       value=argument, ann=t, span=Span.of(argument))
             if step is None:
                 return None
             steps.append(step)
-            values[name] = placed(ast.Name(variable, ast.Load()), argument)
+            values[name] = placed(new=ast.Name(id=variable, ctx=ast.Load()), like=argument)
         body = _Replaced(values).visit(deepcopy(node.body))
         self.active.append(node)
-        result = self.checker.expect(body, function.result) if function.result is not None else self.checker.expr(body)
+        result = (self.checker.expect(node=body, t=function.result) if function.result is not None
+                  else self.checker.expr(body))
         self.active.pop()
         if result is None or not steps:
             return result
         if isinstance(result, Literal):
             return self.checker.value(body)  # it needs a type, which the error says
         if is_mutable(result.type) and not self.checker.is_fresh(result):
-            self.diag.error("SC0411", f"`{what}` returns an object that is also stored elsewhere", call,
+            self.diag.error(code="SC0411", message=f"`{what}` returns an object that is also stored elsewhere",
+                            node=call,
                             hint=f"return a copy: `deepcopy({ast.unparse(node.body)})`")
             return None
-        return ir.Compute(steps, result, result.type, Span.of(call))
+        return ir.Compute(stmts=steps, result=result, type=result.type, span=Span.of(call))
 
     def can_replace(self, name: str, argument: ast.expr, body: ast.expr, args: list[ast.expr]) -> bool:
         """True if ``argument`` can stand in the body for ``name``, where it
@@ -278,10 +284,10 @@ class Closures:
         """``def`` inside of a function."""
         from .body import Variable
         if node.decorator_list:
-            self.diag.error("SC0402", "a nested function takes no decorator", node.decorator_list[0])
-        if self.checker.check_new_name(node.name, node):
+            self.diag.error(code="SC0402", message="a nested function takes no decorator", node=node.decorator_list[0])
+        if self.checker.check_new_name(name=node.name, target=node):
             unused = self.checker.placeholder
-            self.checker.scopes[-1][node.name] = Variable(unused, function=LocalFunction(node))
+            self.checker.scopes[-1][node.name] = Variable(type=unused, function=LocalFunction(node))
 
     def info_of(self, function: LocalFunction, call: ast.AST) -> FunctionInfo | None:
         """The nested function as a function of the program."""
@@ -290,19 +296,21 @@ class Closures:
         fe = self.checker.fe
         captured: dict[str, ir.AccountParam | ir.DataParam] = {}
         functions: dict[str, LocalFunction] = {}
-        if not self.capture(node, call, captured, functions):
+        if not self.capture(node=node, call=call, captured=captured, functions=functions):
             return None
         types = {name: p.type if isinstance(p, ir.DataParam) else p.account or p.kind for name, p in captured.items()}
         known = {name: p.type if isinstance(p, ir.DataParam) else p.account or p.kind for name, p in function.captured.items()}
         if function.info is None:
-            info = fe.signature(node, None, outer=self.checker.title)
+            info = fe.signature(fn=node, owner=None, outer=self.checker.title)
             function.info, function.captured = info, captured
             info.function.params += captured.values()
             info.captured = tuple(captured)
             info.functions = functions
             fe.local_functions.append(info)
         elif types != known:
-            self.diag.error("SC0305", f"`{node.name}` uses variables that have other types here than in an earlier call", call,
+            self.diag.error(code="SC0305",
+                            message=f"`{node.name}` uses variables that have other types here than in an earlier call",
+                            node=call,
                             hint="pass them as arguments")
             return None
         return function.info
@@ -321,12 +329,14 @@ class Closures:
                 continue
             if variable is not None and variable.function is not None:
                 functions[name] = variable.function
-                if variable.function.node is not node and not self.capture(variable.function.node, call, captured, functions):
+                if (variable.function.node is not node
+                    and not self.capture(node=variable.function.node, call=call, captured=captured,
+                                         functions=functions)):
                     return False
             elif variable is not None and variable.transaction is not None:
                 problem = "an instruction of the transaction"
             elif variable is not None:
-                captured[name] = ir.DataParam(name, variable.type, Span.of(node))
+                captured[name] = ir.DataParam(name=name, type=variable.type, span=Span.of(node))
             elif name in checker.args:
                 captured[name] = replace(checker.args[name])
             elif account is not None and account.is_self:
@@ -336,7 +346,8 @@ class Closures:
             elif checker.rest is not None and name == checker.rest.name:
                 problem = "a list of accounts"
             if problem is not None:
-                self.diag.error("SC0102", f"a nested function cannot use {problem} from outside: `{name}`", call,
+                self.diag.error(code="SC0102", message=f"a nested function cannot use {problem} from outside: `{name}`",
+                                node=call,
                                 hint="write a function of the program, or a method, and pass what it needs")
                 return False
         return True
@@ -347,7 +358,7 @@ class Closures:
         for variable in list(scope.values()):
             function = variable.function if isinstance(variable, Variable) else None
             if function is not None and isinstance(function.node, ast.FunctionDef) and function.info is None:
-                info = self.info_of(function, function.node)
+                info = self.info_of(function=function, call=function.node)
                 if info is not None:
                     self.checker.fe.check_all(info)
 
@@ -358,58 +369,62 @@ class Closures:
         item, *others = s.items
         body = s.body
         if others:
-            body = [placed(ast.With(others, body), s)]  # what leaves it is added below
+            body = [placed(new=ast.With(items=others, body=body), like=s)]  # what leaves it is added below
         call = item.context_expr
         name = call.func.id if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) else ""
         fe = self.checker.fe
         node = fe.context_managers.get(name) if fe.visible(name) else None
         if node is None or not isinstance(call, ast.Call):
-            self.diag.error("SC0102", "`with` works with the program's own functions that have `@contextmanager`", s,
+            self.diag.error(code="SC0102",
+                            message="`with` works with the program's own functions that have `@contextmanager`", node=s,
                             hint="there are no files or locks to clean up; a failure undoes the whole transaction")
             return
         if node in self.active:
-            self.diag.error("SC0419", f"`{name}` uses itself", call)
+            self.diag.error(code="SC0419", message=f"`{name}` uses itself", node=call)
             return
         parts = self.around_yield(node)
         if parts is None or Span.of(node).file != Span.of(s).file:
             if parts is not None:
-                self.diag.error("SC0102", f"`{name}` is defined in another file", call,
+                self.diag.error(code="SC0102", message=f"`{name}` is defined in another file", node=call,
                                 hint="`with` needs its function in the same file")
             return
         before, yielded, after = parts
         args = node.args.args
         first_default = len(args) - len(node.args.defaults)
         names = [arg.arg for arg in args]
-        bound = self.checker.bind(call, name, names[:first_default], names[first_default:])
+        bound = self.checker.bind(call=call, what=name, params=names[:first_default], optional=names[first_default:])
         if bound is None:
             return
         bound = dict(zip(names[first_default:], node.args.defaults)) | bound
         values: dict[str, ast.expr] = {}
         for local in sorted(own_names(without_functions(node)) - set(names)):
-            values[local] = ast.Name(self.checker.idioms.temporary(local), ast.Load())
+            values[local] = ast.Name(id=self.checker.idioms.temporary(local), ctx=ast.Load())
         for arg in args:
             argument = bound[arg.arg]
             if isinstance(argument, ast.Name) and argument.id in self.checker.accounts:
                 values[arg.arg] = argument
                 continue
-            with_type = ast.AnnAssign(ast.Name(self.checker.idioms.temporary(arg.arg), ast.Store()),
-                                      arg.annotation or ast.Constant(None), argument, 1)
+            with_type = ast.AnnAssign(target=ast.Name(id=self.checker.idioms.temporary(arg.arg), ctx=ast.Store()),
+                                      annotation=arg.annotation or ast.Constant(value=None), value=argument, simple=1)
             assert isinstance(with_type.target, ast.Name)
-            yield placed(with_type, argument)
-            values[arg.arg] = ast.Name(with_type.target.id, ast.Load())
-        renamed = _Replaced({name: placed(value, call) for name, value in values.items()})
+            yield placed(new=with_type, like=argument)
+            values[arg.arg] = ast.Name(id=with_type.target.id, ctx=ast.Load())
+        renamed = _Replaced({name: placed(new=value, like=call) for name, value in values.items()})
         self.active.append(node)
         for stmt in before:
             yield from self.checker.idioms.statements(renamed.visit(deepcopy(stmt)))
         after = [renamed.visit(deepcopy(stmt)) for stmt in after]
         if item.optional_vars is not None:
             if yielded is None:
-                self.diag.error("SC0409", f"`{name}` yields no value", item.optional_vars, hint=f"write `with {ast.unparse(call)}:`")
+                self.diag.error(code="SC0409", message=f"`{name}` yields no value", node=item.optional_vars,
+                                hint=f"write `with {ast.unparse(call)}:`")
                 return
             value = renamed.visit(deepcopy(yielded))
-            yield from self.checker.idioms.statements(placed(ast.Assign([item.optional_vars], value), s))
-        outer = s if isinstance(s, _With) else _With([], [])
-        leaving = _AfterBody([*after, *outer.before_return], [*after, *outer.before_break], self.checker.idioms.temporary("result"))
+            yield from self.checker.idioms.statements(placed(new=ast.Assign(targets=[item.optional_vars], value=value),
+                                                             like=s))
+        outer = s if isinstance(s, _With) else _With(items=[], body=[])
+        leaving = _AfterBody(before_return=[*after, *outer.before_return], before_break=[*after, *outer.before_break],
+                             result=self.checker.idioms.temporary("result"))
         self.active.pop()
         for stmt in body:
             for new in _statements(leaving.visit(deepcopy(stmt))):
@@ -440,7 +455,8 @@ class Closures:
             if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and not before:
                 continue  # the docstring
             before.append(stmt)
-        self.diag.error("SC0102", f"`{node.name}` needs exactly one `yield`, as a statement of its own", node,
+        self.diag.error(code="SC0102", message=f"`{node.name}` needs exactly one `yield`, as a statement of its own",
+                        node=node,
                         hint="the part before `yield` runs before the body of `with`, and the part after it, after")
         return None
 
@@ -464,7 +480,8 @@ def without_functions(fn: ast.FunctionDef) -> ast.FunctionDef:
     new = deepcopy(fn)
     for part in ast.walk(new):
         if isinstance(part, ast.FunctionDef) and part is not new:
-            part.args, part.body = ast.arguments([], [], None, [], [], None, []), []
+            part.args, part.body = (ast.arguments(posonlyargs=[], args=[], vararg=None, kwonlyargs=[], kw_defaults=[],
+                                                  kwarg=None, defaults=[]), [])
     return new
 
 

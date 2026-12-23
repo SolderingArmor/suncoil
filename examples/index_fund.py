@@ -35,7 +35,7 @@ class Fund:
 
 @instruction
 def create_fund(manager: Payer, fund: Init[Fund], share: Mut[Signer], id: u64) -> None:
-    create_mint(manager, share, address_of(fund), 6)
+    create_mint(payer=manager, mint=share, authority=address_of(fund), decimals=6)
     fund.manager = manager.key
     fund.id = id
     fund.share = share.key
@@ -43,18 +43,18 @@ def create_fund(manager: Payer, fund: Init[Fund], share: Mut[Signer], id: u64) -
 
 @instruction
 def add_token(manager: Payer, fund: Mut[Fund], mint: Mint, safe: Mut[AnyAccount], amount: u64) -> None:
-    require(fund.manager == manager.key, "only the manager")
-    require(not fund.is_open, "the basket never changes after opening")
-    require(mint.key not in fund.basket and mint.key != fund.share, "this token is in the basket")
-    require(amount > 0, "how much of it?")
-    create_token_account(manager, safe, fund, mint)
-    fund.basket[mint.key] = Part(safe.key, amount)
+    require(condition=fund.manager == manager.key, message="only the manager")
+    require(condition=not fund.is_open, message="the basket never changes after opening")
+    require(condition=mint.key not in fund.basket and mint.key != fund.share, message="this token is in the basket")
+    require(condition=amount > 0, message="how much of it?")
+    create_token_account(payer=manager, account=safe, owner=fund, mint=mint)
+    fund.basket[mint.key] = Part(safe=safe.key, amount=amount)
 
 
 @instruction
 def open_fund(manager: Signer, fund: Mut[Fund]) -> None:
-    require(fund.manager == manager.key, "only the manager")
-    require(len(fund.basket) >= 2, "a basket needs two tokens")
+    require(condition=fund.manager == manager.key, message="only the manager")
+    require(condition=len(fund.basket) >= 2, message="a basket needs two tokens")
     fund.is_open = True
 
 
@@ -65,20 +65,21 @@ def buy(
 ) -> None:
     """``accounts`` are the user's account and the fund's safe, for each
     token of the basket."""
-    require(fund.is_open and share.key == fund.share, "wrong share, or not open yet")
-    require(shares > 0, "buy something")
-    require(len(accounts) == 2 * len(fund.basket), "pass two accounts for each token")
+    require(condition=fund.is_open and share.key == fund.share, message="wrong share, or not open yet")
+    require(condition=shares > 0, message="buy something")
+    require(condition=len(accounts) == 2 * len(fund.basket), message="pass two accounts for each token")
     missing = set(fund.basket)
     for i in range(0, len(accounts), 2):
         source = accounts[i]
         safe = accounts[i + 1]
         missing.remove(safe.mint)  # fails if a token comes twice
         part = fund.basket[safe.mint]
-        require(safe.key == part.safe, "wrong safe")
+        require(condition=safe.key == part.safe, message="wrong safe")
         # Rounded up: the fund always has enough for all shares.
-        transfer_tokens(source, safe, user, mul_div_up(part.amount, shares, SHARE))
-    require(not missing, "a token is missing")
-    mint_tokens(share, shares_to, fund, shares)
+        transfer_tokens(source=source, target=safe, authority=user,
+                        amount=mul_div_up(a=part.amount, b=shares, divisor=SHARE))
+    require(condition=not missing, message="a token is missing")
+    mint_tokens(mint=share, target=shares_to, authority=fund, amount=shares)
 
 
 @instruction
@@ -89,15 +90,17 @@ def sell(
     """``accounts`` are the fund's safe and the user's account, for each
     token. Tokens may be left out on purpose, for example if one is frozen;
     the user then loses them."""
-    require(share.key == fund.share, "wrong share")
-    require(shares > 0 and len(accounts) % 2 == 0, "pass two accounts for each token")
-    burn_tokens(shares_from, share, user, shares)
+    require(condition=share.key == fund.share, message="wrong share")
+    require(condition=shares > 0 and len(accounts) % 2 == 0, message="pass two accounts for each token")
+    burn_tokens(source=shares_from, mint=share, authority=user, amount=shares)
     paid: Annotated[set[Address], Max(MAX_PARTS)] = set()
     for i in range(0, len(accounts), 2):
         safe = accounts[i]
         target = accounts[i + 1]
-        require(safe.mint in fund.basket and safe.mint not in paid, "not in the basket, or there twice")
+        require(condition=safe.mint in fund.basket and safe.mint not in paid,
+                message="not in the basket, or there twice")
         paid.add(safe.mint)
         part = fund.basket[safe.mint]
-        require(safe.key == part.safe, "wrong safe")
-        transfer_tokens(safe, target, fund, mul_div(part.amount, shares, SHARE))
+        require(condition=safe.key == part.safe, message="wrong safe")
+        transfer_tokens(source=safe, target=target, authority=fund,
+                        amount=mul_div(a=part.amount, b=shares, divisor=SHARE))

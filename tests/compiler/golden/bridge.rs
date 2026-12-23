@@ -140,16 +140,16 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_distinct(&a_bridge, &a_token).at("accounts `bridge` and `token`")?;
     let prefunded_bridge = a_bridge.lamports();
     'body: {
-        // create_mint(admin, token, address_of(bridge), 8)
+        // create_mint(payer=admin, mint=token, authority=address_of(bridge), decimals=8)
         let authority = *a_bridge.address();
-        rt::token::create_mint(&a_admin, &a_token, authority, 8u8, None, &p_token_program, &[]).at("bridge.py:72")?;
+        rt::token::create_mint(&a_admin, &a_token, authority, 8u8, None, &p_token_program, &[]).at("bridge.py:74")?;
         // bridge.admin = admin.key
         d_bridge.admin = *a_admin.address();
         // bridge.token = token.key
         d_bridge.token = *a_token.address();
         // bridge.daily_limit = daily_limit
         d_bridge.daily_limit = arg_daily_limit;
-        // bridge.set_guardians(guardians, needed)
+        // bridge.set_guardians(guardians=guardians, needed=needed)
         m_Bridge_set_guardians(program_id, &mut *d_bridge, arg_guardians, arg_needed)?;
     }
     // bridge: created at the PDA of `Bridge.seeds()`
@@ -179,13 +179,13 @@ fn ix_change(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     let d_bridge = rt::load::<types::Bridge>(&a_bridge, program_id, &types::Bridge::DISCRIMINATOR).at("account `bridge`")?;
     d_bridge.with_seeds(|seeds| rt::check_pda(&a_bridge, program_id, seeds, d_bridge.bump)).at("account `bridge`")?;
     'body: {
-        // require(bridge.admin == admin.key, "only the admin")
-        rt::require(d_bridge.admin == *a_admin.address(), 6003, "bridge.py:81: only the admin")?;
+        // require(condition=bridge.admin == admin.key, message="only the admin")
+        rt::require(d_bridge.admin == *a_admin.address(), 6003, "bridge.py:83: only the admin")?;
         // bridge.daily_limit = daily_limit
         d_bridge.daily_limit = arg_daily_limit;
         // bridge.is_paused = is_paused
         d_bridge.is_paused = arg_is_paused;
-        // bridge.set_guardians(guardians, needed)
+        // bridge.set_guardians(guardians=guardians, needed=needed)
         m_Bridge_set_guardians(program_id, &mut *d_bridge, arg_guardians, arg_needed)?;
     }
     rt::store(&mut a_bridge, &types::Bridge::DISCRIMINATOR, d_bridge)?;
@@ -235,30 +235,30 @@ fn ix_claim(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::check_distinct(&a_bridge, &a_claimed).at("accounts `bridge` and `claimed`")?;
     let prefunded_claimed = a_claimed.lamports();
     'body: {
-        // require(not bridge.is_paused, "the bridge is paused")
-        rt::require(!d_bridge.is_paused, 6004, "bridge.py:94: the bridge is paused")?;
-        // require(token.key == bridge.token, "wrong token")
-        rt::require(*a_token.address() == d_bridge.token, 6005, "bridge.py:95: wrong token")?;
-        // require(len(signers) >= u64(bridge.needed), "not enough signatures")
-        rt::require((arg_signers.as_slice().len() as u64) >= rt::convert::<_, u64>(d_bridge.needed).at("bridge.py:96")?, 6006, "bridge.py:96: not enough signatures")?;
-        // require(len(signers) <= transaction.current_index, "the signature checks are missing")
-        rt::require((arg_signers.as_slice().len() as u64) <= rt::transaction::current_index(&a_transaction).at("bridge.py:97")?, 6007, "bridge.py:97: the signature checks are missing")?;
+        // require(condition=not bridge.is_paused, message="the bridge is paused")
+        rt::require(!d_bridge.is_paused, 6004, "bridge.py:96: the bridge is paused")?;
+        // require(condition=token.key == bridge.token, message="wrong token")
+        rt::require(*a_token.address() == d_bridge.token, 6005, "bridge.py:97: wrong token")?;
+        // require(condition=len(signers) >= u64(bridge.needed), message="not enough signatures")
+        rt::require((arg_signers.as_slice().len() as u64) >= rt::convert::<_, u64>(d_bridge.needed).at("bridge.py:98")?, 6006, "bridge.py:98: not enough signatures")?;
+        // require(condition=len(signers) <= transaction.current_index, message="the signature checks are missing")
+        rt::require((arg_signers.as_slice().len() as u64) <= rt::transaction::current_index(&a_transaction).at("bridge.py:99")?, 6007, "bridge.py:99: the signature checks are missing")?;
         // first = transaction.current_index - len(signers)
-        let mut l_first: u64 = rt::transaction::current_index(&a_transaction).at("bridge.py:98")?.py_sub(arg_signers.as_slice().len() as u64).at("bridge.py:98")?;
+        let mut l_first: u64 = rt::transaction::current_index(&a_transaction).at("bridge.py:100")?.py_sub(arg_signers.as_slice().len() as u64).at("bridge.py:100")?;
         // for i, signer in enumerate(signers):
         let mut position = 0usize;
         while let Some(item) = arg_signers.as_slice().get(position) {
             let mut l_signer = *item;
             let mut l_i = position as u64;
             position += 1;
-            // require(i == 0 or signers[i - 1] < signer, "signers must be in order")
-            rt::require((l_i == 0u64) || (*rt::item(arg_signers.as_slice(), l_i.py_sub(1u64).at("bridge.py:101")?).at("bridge.py:101")? < l_signer), 6008, "bridge.py:101: signers must be in order")?;
+            // require(condition=i == 0 or signers[i - 1] < signer, message="signers must be in order")
+            rt::require((l_i == 0u64) || (*rt::item(arg_signers.as_slice(), l_i.py_sub(1u64).at("bridge.py:103")?).at("bridge.py:103")? < l_signer), 6008, "bridge.py:103: signers must be in order")?;
             // check = transaction.instructions[first + i]
-            let mut l_check: u64 = rt::transaction::at(&a_transaction, l_first.py_add(l_i).at("bridge.py:102")?).at("bridge.py:102")?;
+            let mut l_check: u64 = rt::transaction::at(&a_transaction, l_first.py_add(l_i).at("bridge.py:104")?).at("bridge.py:104")?;
             // is_signed = check.verifies(
-            let mut l_is_signed: bool = rt::transaction::verifies(&a_transaction, l_check, &(*rt::item(d_bridge.guardians.as_slice(), l_signer).at("bridge.py:105")?), rt::Buffer::<81>::new().content(1u8).content(*a_bridge.address()).content(arg_number).content(*a_target.address()).content(arg_amount).as_slice()).at("bridge.py:104")?;
-            // require(is_signed, "a guardian did not sign this")
-            rt::require(l_is_signed, 6009, "bridge.py:106: a guardian did not sign this")?;
+            let mut l_is_signed: bool = rt::transaction::verifies(&a_transaction, l_check, &(*rt::item(d_bridge.guardians.as_slice(), l_signer).at("bridge.py:107")?), rt::Buffer::<81>::new().content(1u8).content(*a_bridge.address()).content(arg_number).content(*a_target.address()).content(arg_amount).as_slice()).at("bridge.py:106")?;
+            // require(condition=is_signed, message="a guardian did not sign this")
+            rt::require(l_is_signed, 6009, "bridge.py:108: a guardian did not sign this")?;
         }
         // claimed.bridge = address_of(bridge)
         d_claimed.bridge = *a_bridge.address();
@@ -266,8 +266,8 @@ fn ix_claim(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
         d_claimed.number = arg_number;
         // bridge.count_minted(amount)
         m_Bridge_count_minted(program_id, &mut *d_bridge, arg_amount)?;
-        // mint_tokens(token, target, bridge, amount)
-        d_bridge.with_seeds(|seeds| rt::with_pda_signer(seeds, d_bridge.bump, |signers| rt::token::mint(&a_token, &a_target, &a_bridge, arg_amount, signers))).at("bridge.py:110")?;
+        // mint_tokens(mint=token, target=target, authority=bridge, amount=amount)
+        d_bridge.with_seeds(|seeds| rt::with_pda_signer(seeds, d_bridge.bump, |signers| rt::token::mint(&a_token, &a_target, &a_bridge, arg_amount, signers))).at("bridge.py:112")?;
     }
     // claimed: created at the PDA of `Claimed.seeds()`
     d_claimed.bump = d_claimed.with_seeds(|seeds| rt::create_pda(&a_payer, &a_claimed, prefunded_claimed, 8 + types::Claimed::SIZE, program_id, seeds)).at("account `claimed`")?;
@@ -305,18 +305,18 @@ fn ix_burn(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     'body: {
-        // require(not bridge.is_paused, "the bridge is paused")
-        rt::require(!d_bridge.is_paused, 6004, "bridge.py:118: the bridge is paused")?;
-        // require(token.key == bridge.token, "wrong token")
-        rt::require(*a_token.address() == d_bridge.token, 6005, "bridge.py:119: wrong token")?;
-        // require(amount > 0, "nothing to burn")
-        rt::require(arg_amount > 0u64, 6010, "bridge.py:120: nothing to burn")?;
-        // emit(Burned(address_of(bridge), bridge.burned, amount, receiver))
+        // require(condition=not bridge.is_paused, message="the bridge is paused")
+        rt::require(!d_bridge.is_paused, 6004, "bridge.py:120: the bridge is paused")?;
+        // require(condition=token.key == bridge.token, message="wrong token")
+        rt::require(*a_token.address() == d_bridge.token, 6005, "bridge.py:121: wrong token")?;
+        // require(condition=amount > 0, message="nothing to burn")
+        rt::require(arg_amount > 0u64, 6010, "bridge.py:122: nothing to burn")?;
+        // emit(Burned(bridge=address_of(bridge), number=bridge.burned, amount=amount, receiver=receiver))
         rt::emit(rt::Buffer::<88>::new().value(events::Burned).value(*a_bridge.address()).value(d_bridge.burned).value(arg_amount).value(arg_receiver).as_slice());
         // bridge.burned += 1
-        d_bridge.burned = d_bridge.burned.py_add(1u64).at("bridge.py:122")?;
-        // burn_tokens(source, token, owner, amount)
-        rt::token::burn(&a_source, &a_token, &a_owner, arg_amount, &[]).at("bridge.py:123")?;
+        d_bridge.burned = d_bridge.burned.py_add(1u64).at("bridge.py:124")?;
+        // burn_tokens(source=source, mint=token, authority=owner, amount=amount)
+        rt::token::burn(&a_source, &a_token, &a_owner, arg_amount, &[]).at("bridge.py:125")?;
     }
     rt::store(&mut a_bridge, &types::Bridge::DISCRIMINATOR, d_bridge)?;
     Ok(())
@@ -325,7 +325,7 @@ fn ix_burn(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
 // ---- def set_guardians(self, guardians: Guardians, needed: u8) -> None: ----
 
 fn m_Bridge_set_guardians(program_id: &Address, d_self: &mut types::Bridge, arg_guardians: rt::List<Address, 7>, arg_needed: u8) -> ProgramResult {
-    // require(all(guardians.count(guardian) == 1 for guardian in guardians), "a guardian is there twice")
+    // require(condition=all(guardians.count(guardian) == 1 for guardian in guardians),
     rt::require({
         let mut l_1_all: bool = true;
         let mut position = 0usize;
@@ -339,12 +339,12 @@ fn m_Bridge_set_guardians(program_id: &Address, d_self: &mut types::Bridge, arg_
         }
         l_1_all
     }, 6000, "bridge.py:36: a guardian is there twice")?;
-    // require(len(guardians) // 2 < u64(needed) <= len(guardians), "more than half of the guardians must sign")
+    // require(condition=len(guardians) // 2 < u64(needed) <= len(guardians),
     rt::require({
-        let mut l_2_compared: u64 = (arg_guardians.as_slice().len() as u64).py_floordiv(2u64).at("bridge.py:37")?;
-        let mut l_3_compared: u64 = rt::convert::<_, u64>(arg_needed).at("bridge.py:37")?;
+        let mut l_2_compared: u64 = (arg_guardians.as_slice().len() as u64).py_floordiv(2u64).at("bridge.py:38")?;
+        let mut l_3_compared: u64 = rt::convert::<_, u64>(arg_needed).at("bridge.py:38")?;
         (l_2_compared < l_3_compared) && (l_3_compared <= (arg_guardians.as_slice().len() as u64))
-    }, 6001, "bridge.py:37: more than half of the guardians must sign")?;
+    }, 6001, "bridge.py:38: more than half of the guardians must sign")?;
     // self.guardians = guardians
     d_self.guardians = arg_guardians;
     // self.needed = needed
@@ -356,7 +356,7 @@ fn m_Bridge_set_guardians(program_id: &Address, d_self: &mut types::Bridge, arg_
 
 fn m_Bridge_count_minted(program_id: &Address, d_self: &mut types::Bridge, arg_amount: u64) -> ProgramResult {
     // today = now() // DAY
-    let mut l_today: i64 = rt::now().at("bridge.py:42")?.py_floordiv(86400i64).at("bridge.py:42")?;
+    let mut l_today: i64 = rt::now().at("bridge.py:44")?.py_floordiv(86400i64).at("bridge.py:44")?;
     // if self.day != today:
     if d_self.day != l_today {
         // self.day, self.minted_today = today, 0
@@ -367,8 +367,8 @@ fn m_Bridge_count_minted(program_id: &Address, d_self: &mut types::Bridge, arg_a
         d_self.minted_today = 0u64;
     }
     // self.minted_today += amount
-    d_self.minted_today = d_self.minted_today.py_add(arg_amount).at("bridge.py:45")?;
-    // require(self.minted_today <= self.daily_limit, "the limit for today is reached")
-    rt::require(d_self.minted_today <= d_self.daily_limit, 6002, "bridge.py:46: the limit for today is reached")?;
+    d_self.minted_today = d_self.minted_today.py_add(arg_amount).at("bridge.py:47")?;
+    // require(condition=self.minted_today <= self.daily_limit, message="the limit for today is reached")
+    rt::require(d_self.minted_today <= d_self.daily_limit, 6002, "bridge.py:48: the limit for today is reached")?;
     Ok(())
 }

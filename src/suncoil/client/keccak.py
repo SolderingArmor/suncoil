@@ -38,10 +38,10 @@ def _permute(state: list[int]) -> None:
     for constant in _CONSTANTS:
         parities = [state[x] ^ state[x + 5] ^ state[x + 10] ^ state[x + 15] ^ state[x + 20] for x in range(5)]
         for i in range(_LANES):
-            state[i] ^= parities[(i + 4) % 5] ^ _rotated(parities[(i + 1) % 5], 1)
+            state[i] ^= parities[(i + 4) % 5] ^ _rotated(lane=parities[(i + 1) % 5], count=1)
         moving = state[1]
         for position, count in zip(_ORDER, _ROTATIONS):
-            state[position], moving = _rotated(moving, count), state[position]
+            state[position], moving = _rotated(lane=moving, count=count), state[position]
         for y in range(0, _LANES, 5):
             row = state[y:y + 5]
             for x in range(5):
@@ -61,6 +61,6 @@ def keccak256(*parts: bytes) -> bytes:
     for start in range(0, len(message), _BLOCK):
         for i in range(_BLOCK // 8):
             place = start + i * 8
-            state[i] ^= int.from_bytes(message[place:place + 8], "little")
+            state[i] ^= int.from_bytes(bytes=message[place:place + 8], byteorder="little")
         _permute(state)
-    return b"".join(lane.to_bytes(8, "little") for lane in state[:4])
+    return b"".join(lane.to_bytes(length=8, byteorder="little") for lane in state[:4])

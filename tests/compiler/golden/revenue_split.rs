@@ -145,7 +145,7 @@ fn ix_change_shares(program_id: &Address, accounts: &mut [AccountView], data: &[
     let d_split = rt::load::<types::Split>(&a_split, program_id, &types::Split::DISCRIMINATOR).at("account `split`")?;
     d_split.with_seeds(|seeds| rt::check_pda(&a_split, program_id, seeds, d_split.bump)).at("account `split`")?;
     'body: {
-        // require(split.manager == manager.key, "only the manager")
+        // require(condition=split.manager == manager.key, message="only the manager")
         rt::require(d_split.manager == *a_manager.address(), 6003, "revenue_split.py:56: only the manager")?;
         // check_shares(shares)
         f_check_shares(program_id, arg_shares)?;
@@ -201,9 +201,9 @@ fn ix_take(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
             let mut l_2_default: u64 = 0u64;
             if d_split.owed.has(&l_1_key) { { let key = l_1_key; d_split.owed.remove(&key).at("revenue_split.py:68")? } } else { l_2_default }
         };
-        // require(amount > 0, "nothing to take")
+        // require(condition=amount > 0, message="nothing to take")
         rt::require(l_amount > 0u64, 6004, "revenue_split.py:69: nothing to take")?;
-        // transfer_lamports(split, member, amount)
+        // transfer_lamports(source=split, target=member, amount=amount)
         rt::withdraw(&mut a_split, &mut a_member, l_amount).at("revenue_split.py:70")?;
         // return amount
         break 'body l_amount;
@@ -258,7 +258,7 @@ fn ix_take_all(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
                 };
                 l_amount
             }) > 0u64 {
-                // transfer_lamports(split, member, amount)
+                // transfer_lamports(source=split, target=member, amount=amount)
                 rt::withdraw(&mut a_split, &mut a_member, l_amount).at("revenue_split.py:80")?;
             }
         }
@@ -314,7 +314,7 @@ fn ix_balance_of(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
             }
             l_1_sum
         }).at("revenue_split.py:90")?;
-        // return waiting + mul_div(new_income(split), u64(split.shares[member]), total)
+        // return waiting + mul_div(a=new_income(split), b=u64(split.shares[member]), divisor=total)
         break 'body l_waiting.py_add(rt::mul_div(f_new_income(program_id, a_split, &mut *d_split)?, rt::convert::<_, u64>(*d_split.shares.at(&arg_member).at("revenue_split.py:91")?).at("revenue_split.py:91")?, rt::divisor(l_total)).at("revenue_split.py:91")?).at("revenue_split.py:91")?;
     };
     rt::return_value(rt::Buffer::<8>::new().value(returned).as_slice());
@@ -348,7 +348,7 @@ fn m_Split_share_income(program_id: &Address, d_self: &mut types::Split, arg_inc
         let mut l_member: Address = l_4_item.item_0;
         // for member, share in self.shares.items():
         let mut l_share: u16 = l_4_item.item_1;
-        // part = mul_div(income, u64(share), total)
+        // part = mul_div(a=income, b=u64(share), divisor=total)
         let mut l_part: u64 = rt::mul_div(arg_income, rt::convert::<_, u64>(l_share).at("revenue_split.py:29")?, rt::divisor(l_total)).at("revenue_split.py:29")?;
         // self.owed[member] = self.owed.get(member, 0) + part
         let value = d_self.owed.get_or(l_member, 0u64).py_add(l_part).at("revenue_split.py:30")?;
@@ -379,9 +379,9 @@ fn f_new_income(program_id: &Address, mut a_split: AccountView, d_split: &mut ty
 // ---- def check_shares(shares: Shares) -> None: ----
 
 fn f_check_shares(program_id: &Address, arg_shares: rt::Dict<Address, u16, 10>) -> ProgramResult {
-    // require(len(shares) > 0, "somebody has to get the money")
+    // require(condition=len(shares) > 0, message="somebody has to get the money")
     rt::require((arg_shares.as_slice().len() as u64) > 0u64, 6000, "revenue_split.py:41: somebody has to get the money")?;
-    // require(all(share > 0 for share in shares.values()), "a share cannot be zero")
+    // require(condition=all(share > 0 for share in shares.values()), message="a share cannot be zero")
     rt::require({
         let mut l_1_all: bool = true;
         let mut position = 0usize;
@@ -396,7 +396,7 @@ fn f_check_shares(program_id: &Address, arg_shares: rt::Dict<Address, u16, 10>) 
         }
         l_1_all
     }, 6001, "revenue_split.py:42: a share cannot be zero")?;
-    // require(sum(u64(share) for share in shares.values()) <= 10_000, "too many shares")
+    // require(condition=sum(u64(share) for share in shares.values()) <= 10_000, message="too many shares")
     rt::require(({
         let mut l_3_sum: u64 = 0u64;
         let mut position = 0usize;

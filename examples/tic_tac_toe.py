@@ -61,27 +61,27 @@ def open_game(host: Payer, game: Init[Game], id: u64, stake: u64) -> None:
     game.host = host.key
     game.id = id
     game.stake = stake
-    transfer_lamports(host, game, stake)
+    transfer_lamports(source=host, target=game, amount=stake)
 
 
 @instruction
 def join(guest: Mut[Signer], game: Mut[Game]) -> None:
-    require(game.result is Result.WAITING, "somebody is playing already")
-    require(guest.key != game.host, "find somebody else to play with")
+    require(condition=game.result is Result.WAITING, message="somebody is playing already")
+    require(condition=guest.key != game.host, message="find somebody else to play with")
     game.guest = guest.key
     game.result = Result.RUNNING
     game.move_until = now() + TIME_TO_MOVE
-    transfer_lamports(guest, game, game.stake)
+    transfer_lamports(source=guest, target=game, amount=game.stake)
 
 
 @instruction
 def play(player: Signer, game: Mut[Game], position: u8) -> None:
-    require(game.result is Result.RUNNING, "this game is not running")
-    require(now() <= game.move_until, "too late")
+    require(condition=game.result is Result.RUNNING, message="this game is not running")
+    require(condition=now() <= game.move_until, message="too late")
     mark = game.turn()
-    require(player.key == (game.host if mark is Mark.X else game.guest), "not your turn")
-    require(position < 9, "the board has 9 fields")
-    require(game.board[u64(position)] is Mark.NONE, "this field is taken")
+    require(condition=player.key == (game.host if mark is Mark.X else game.guest), message="not your turn")
+    require(condition=position < 9, message="the board has 9 fields")
+    require(condition=game.board[u64(position)] is Mark.NONE, message="this field is taken")
     game.board[u64(position)] = mark
     game.moves += 1
     game.move_until = now() + TIME_TO_MOVE
@@ -94,29 +94,29 @@ def play(player: Signer, game: Mut[Game], position: u8) -> None:
 @instruction
 def call_time(game: Mut[Game]) -> None:
     """Anybody can end a game whose player does not move."""
-    require(game.result is Result.RUNNING, "this game is not running")
-    require(now() > game.move_until, "there is still time")
+    require(condition=game.result is Result.RUNNING, message="this game is not running")
+    require(condition=now() > game.move_until, message="there is still time")
     game.result = Result.O_WON if game.turn() is Mark.X else Result.X_WON
 
 
 @instruction
 def pay_out(game: Mut[Game], host: Mut[AnyAccount], guest: Mut[AnyAccount]) -> None:
     """Anybody can send this after the end. The rent goes back to the host."""
-    require(host.key == game.host and guest.key == game.guest, "wrong players")
+    require(condition=host.key == game.host and guest.key == game.guest, message="wrong players")
     if game.result is Result.X_WON:
-        transfer_lamports(game, host, 2 * game.stake)
+        transfer_lamports(source=game, target=host, amount=2 * game.stake)
     elif game.result is Result.O_WON:
-        transfer_lamports(game, guest, 2 * game.stake)
+        transfer_lamports(source=game, target=guest, amount=2 * game.stake)
     elif game.result is Result.DRAW:
-        transfer_lamports(game, host, game.stake)
-        transfer_lamports(game, guest, game.stake)
+        transfer_lamports(source=game, target=host, amount=game.stake)
+        transfer_lamports(source=game, target=guest, amount=game.stake)
     else:
         raise ValueError("the game is not over")
-    close_account(game, host)
+    close_account(account=game, target=host)
 
 
 @instruction
 def cancel(host: Mut[Signer], game: Mut[Game]) -> None:
-    require(game.host == host.key, "not your game")
-    require(game.result is Result.WAITING, "the game has begun")
-    close_account(game, host)
+    require(condition=game.host == host.key, message="not your game")
+    require(condition=game.result is Result.WAITING, message="the game has begun")
+    close_account(account=game, target=host)

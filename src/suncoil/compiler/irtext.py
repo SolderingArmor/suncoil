@@ -24,9 +24,9 @@ def format_program(p: ir.Program) -> str:
         out += _account(a)
     for a in p.accounts:
         for method in a.methods:
-            out += _function(f"method {a.name}.{method.name}", method)
+            out += _function(title=f"method {a.name}.{method.name}", f=method)
     for f in p.functions:
-        out += _function(f"{'method' if f.owner is not None else 'function'} {f.title}", f)
+        out += _function(title=f"{'method' if f.owner is not None else 'function'} {f.title}", f=f)
     for i in p.instructions:
         out.append(f"\ninstruction {i.name}  # {i.discriminator.hex()}")
         out += [f"  account {_param(acc)}" for acc in i.accounts]
@@ -37,7 +37,7 @@ def format_program(p: ir.Program) -> str:
         out += [f"  arg {arg.name}: {arg.type}" for arg in i.args]
         if i.returns is not None:
             out.append(f"  returns {i.returns}")
-        out += _block(i.body, "  ")
+        out += _block(stmts=i.body, ind="  ")
     if p.errors:
         out.append("\nerrors")
         out += [f"  {e.code}: {e.message!r}" for e in p.errors]
@@ -71,7 +71,7 @@ def _function(title: str, f: ir.Function) -> list[str]:
         out.append(f"  returns {f.returns}")
     if f.native is not None:
         out.append(f"  native {f.native}.rs")
-    return out + _block(f.body, "  ")
+    return out + _block(stmts=f.body, ind="  ")
 
 
 def _param(a: ir.AccountParam) -> str:
@@ -89,13 +89,13 @@ def _block(stmts: list[ir.Stmt], ind: str) -> list[str]:
             case ir.If():
                 out += [f"{ind}declare {name}: {t}" for name, t in s.defines]
                 out.append(f"{ind}if {_expr(s.cond)}:")
-                out += _block(s.then, ind + "  ") or [f"{ind}  pass"]
+                out += _block(stmts=s.then, ind=ind + "  ") or [f"{ind}  pass"]
                 if s.else_:
                     out.append(f"{ind}else:")
-                    out += _block(s.else_, ind + "  ")
+                    out += _block(stmts=s.else_, ind=ind + "  ")
             case ir.While() | ir.ForRange() | ir.ForEach() | ir.ForAccounts():
                 out.append(f"{ind}{_loop(s)}:")
-                out += _block(s.body, ind + "  ") or [f"{ind}  pass"]
+                out += _block(stmts=s.body, ind=ind + "  ") or [f"{ind}  pass"]
             case _:
                 out.append(ind + _stmt(s))
     return out
@@ -143,9 +143,9 @@ def _stmt(s: ir.Stmt) -> str:
         case ir.Print():
             return f"print({', '.join(repr(p) if isinstance(p, str) else _expr(p) for p in s.parts)})"
         case ir.SetAuthority():
-            return _node(s, f"set_authority_{s.kind.lower()}", skip=("kind",))
+            return _node(node=s, name=f"set_authority_{s.kind.lower()}", skip=("kind",))
         case ir.TokenCall():
-            return _node(s, f"{s.name}_tokens", skip=("name",))
+            return _node(node=s, name=f"{s.name}_tokens", skip=("name",))
     return _node(s)
 
 
@@ -210,7 +210,7 @@ def _expr(e: ir.Expr) -> str:
         case ir.FromBytes():
             return f"{e.type}.from_bytes({_expr(e.data)}, {'big' if e.is_big else 'little'})"
         case ir.Compute():
-            steps = "; ".join(line.strip() for line in _block(e.stmts, ""))
+            steps = "; ".join(line.strip() for line in _block(stmts=e.stmts, ind=""))
             return f"({steps}; {_expr(e.result)})"
         case ir.ListNew():
             return f"[{', '.join(_expr(i) for i in e.items)}]"
@@ -252,7 +252,7 @@ def _expr(e: ir.Expr) -> str:
         case ir.IfExpr():
             return f"({_expr(e.then)} if {_expr(e.cond)} else {_expr(e.else_)})"
     if isinstance(e, ir.ViewCall):
-        return _node(e, skip=tuple(name for name in ("is_text", "numbers") if not getattr(e, name)))
+        return _node(node=e, skip=tuple(name for name in ("is_text", "numbers") if not getattr(e, name)))
     return _node(e)
 
 

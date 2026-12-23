@@ -160,30 +160,30 @@ class Fight:
 def challenge(first: Payer, fight: Init[Fight], id: u64, bet: u64, code: Code) -> None:
     """The code is public, so the second player can prepare for it. Only
     challenge with a program that is good against many others."""
-    require(len(code) > 0, "a program is missing")
+    require(condition=len(code) > 0, message="a program is missing")
     fight.first = first.key
     fight.id = id
     fight.bet = bet
     fight.first_code = code
-    transfer_lamports(first, fight, bet)
+    transfer_lamports(source=first, target=fight, amount=bet)
 
 
 @instruction
 def join(second: Mut[Signer], fight: Mut[Fight], bet: u64, code: Code) -> None:
-    require(fight.second is None, "there are two players already")
-    require(fight.bet == bet, "another bet")
-    require(len(code) > 0, "a program is missing")
+    require(condition=fight.second is None, message="there are two players already")
+    require(condition=fight.bet == bet, message="another bet")
+    require(condition=len(code) > 0, message="a program is missing")
     fight.second = second.key
     fight.second_code = code
-    fight.robots = [Robot(2, 2, []), Robot(FIELD - 3, FIELD - 3, [])]
-    transfer_lamports(second, fight, bet)
+    fight.robots = [Robot(x=2, y=2, stack=[]), Robot(x=FIELD - 3, y=FIELD - 3, stack=[])]
+    transfer_lamports(source=second, target=fight, amount=bet)
 
 
 @instruction
 def run(fight: Mut[Fight], first: Mut[AnyAccount], second: Mut[AnyAccount]) -> bool:
     """Runs the next commands. Anybody can send this. Returns True, and pays,
     when the fight is over."""
-    require(first.key == fight.first and second.key == fight.second, "wrong players")
+    require(condition=first.key == fight.first and second.key == fight.second, message="wrong players")
     is_over = False
     for _ in range(STEPS):
         fight.step(0)
@@ -199,19 +199,19 @@ def run(fight: Mut[Fight], first: Mut[AnyAccount], second: Mut[AnyAccount]) -> b
 
     winner = fight.winner
     if winner is None:
-        transfer_lamports(fight, first, fight.bet)
-        transfer_lamports(fight, second, fight.bet)
+        transfer_lamports(source=fight, target=first, amount=fight.bet)
+        transfer_lamports(source=fight, target=second, amount=fight.bet)
     elif winner == first.key:
-        transfer_lamports(fight, first, 2 * fight.bet)
+        transfer_lamports(source=fight, target=first, amount=2 * fight.bet)
     else:
-        transfer_lamports(fight, second, 2 * fight.bet)
-    close_account(fight, first)
+        transfer_lamports(source=fight, target=second, amount=2 * fight.bet)
+    close_account(account=fight, target=first)
     return True
 
 
 @instruction
 def cancel(first: Mut[Signer], fight: Mut[Fight]) -> None:
     """While nobody has joined."""
-    require(fight.first == first.key, "not your fight")
-    require(fight.second is None, "the fight has begun")
-    close_account(fight, first)
+    require(condition=fight.first == first.key, message="not your fight")
+    require(condition=fight.second is None, message="the fight has begun")
+    close_account(account=fight, target=first)

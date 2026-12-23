@@ -46,7 +46,7 @@ class Mine:
         harder or easier at once."""
         expected = i64(BLOCKS_PER_PERIOD) * SECONDS_PER_BLOCK
         took = max(expected // 4, min(expected * 4, now() - self.period_started_at))
-        self.target = min(EASIEST, mul_div(self.target, u128(took), u128(expected)))
+        self.target = min(EASIEST, mul_div(a=self.target, b=u128(took), divisor=u128(expected)))
         self.period_started_at = now()
 
 
@@ -54,8 +54,8 @@ class Mine:
 def create(creator: Payer, mine: Init[Mine], coin: Mut[Signer], zero_bits: u64) -> None:
     """``coin`` is a new keypair. ``zero_bits`` is the difficulty to begin
     with: how many bits of a hash have to be zero."""
-    require(2 <= zero_bits <= 64, "too easy, or too hard")
-    create_mint(creator, coin, address_of(mine), 6)
+    require(condition=2 <= zero_bits <= 64, message="too easy, or too hard")
+    create_mint(payer=creator, mint=coin, authority=address_of(mine), decimals=6)
     mine.coin = coin.key
     mine.last_hash = keccak256("the first block", coin.key)
     mine.target = EASIEST >> (zero_bits - 2)
@@ -66,15 +66,15 @@ def create(creator: Payer, mine: Init[Mine], coin: Mut[Signer], zero_bits: u64) 
 def submit(miner: Signer, mine: Mut[Mine], coin: Mut[Mint], coins_to: Mut[TokenAccount], number: u64) -> u64:
     """The hash contains the miner, so nobody can steal a number that was
     found, and the last hash, so nobody can search in advance."""
-    require(coin.key == mine.coin, "wrong coin")
+    require(condition=coin.key == mine.coin, message="wrong coin")
     hash = keccak256(mine.last_hash, miner.key, number)
-    require(u128.from_bytes(hash[:16], "big") < mine.target, "the hash is too large")
+    require(condition=u128.from_bytes(bytes=hash[:16], byteorder="big") < mine.target, message="the hash is too large")
     reward = mine.reward
     mine.blocks += 1
     mine.last_hash = hash
     if mine.blocks % BLOCKS_PER_PERIOD == 0:
         mine.change_difficulty()
-    emit(Found(mine.blocks, miner.key, reward))
+    emit(Found(number=mine.blocks, miner=miner.key, reward=reward))
     if reward > 0:
-        mint_tokens(coin, coins_to, mine, reward)
+        mint_tokens(mint=coin, target=coins_to, authority=mine, amount=reward)
     return reward

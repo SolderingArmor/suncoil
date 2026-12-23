@@ -30,7 +30,7 @@ def open_vault(owner: Payer, vault: Init[Vault], id: u64) -> None:
 
 @instruction
 def deposit(owner: Signer, vault: Mut[Vault], amount: u64) -> None:
-    require(vault.owner == owner.key, "not your vault")
+    require(condition=vault.owner == owner.key, message="not your vault")
     vault.balance += amount
 
 
@@ -60,4 +60,4 @@ class Stats:
 def visit(payer: Payer, stats: InitIfNeeded[Stats], user: Address, gift: u64) -> None:
     stats.user = user
     stats.visits += 1
-    transfer_lamports(payer, stats, gift)
+    transfer_lamports(source=payer, target=stats, amount=gift)

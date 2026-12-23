@@ -47,9 +47,9 @@ def wall(chain: LocalChain) -> Wall:
         sizes.append(program.grow(payer=chain.wallet(), canvas=canvas, pixels=pixels).returned)
         chain.advance(slots=1)
     assert sizes == [20_480, 30_720, 32_768]
-    with pytest.raises(TransactionFailed, match="full size"):
+    with pytest.raises(expected_exception=TransactionFailed, match="full size"):
         program.grow(payer=owner, canvas=canvas, pixels=pixels)
-    return Wall(chain, program, owner, canvas, pixels)
+    return Wall(chain=chain, program=program, owner=owner, canvas=canvas, pixels=pixels)
 
 
 def test_random_pixels(wall: Wall) -> None:
@@ -60,10 +60,10 @@ def test_random_pixels(wall: Wall) -> None:
     for number in range(60):
         x, y = corners[number] if number < 4 else (rng.randrange(256), rng.randrange(4) * 80)
         color = rng.randrange(16)
-        assert wall.paint(people[number % 3], x, y, color, pays=True) == model[y][x]
+        assert wall.paint(person=people[number % 3], x=x, y=y, color=color, pays=True) == model[y][x]
         model[y][x] = color
     colors = [rng.choice([*range(16), 255]) for _ in range(21 * 9)]
-    wall.stamp(100, 240 - 9, 21, colors)
+    wall.stamp(x=100, y=240 - 9, width=21, colors=colors)
     for i, color in enumerate(colors):
         if color != 255:
             model[231 + i // 21][100 + i % 21] = color
@@ -77,40 +77,40 @@ def test_random_pixels(wall: Wall) -> None:
 
 def test_waiting_and_paying(wall: Wall) -> None:
     person = wall.chain.wallet()
-    wall.paint(person, 1, 1, 5)
-    with pytest.raises(TransactionFailed, match="wait a moment"):
-        wall.paint(person, 2, 1, 5)
-    wall.paint(person, 2, 1, 5, pays=True)
-    wall.paint(wall.chain.wallet(), 3, 1, 5)
+    wall.paint(person=person, x=1, y=1, color=5)
+    with pytest.raises(expected_exception=TransactionFailed, match="wait a moment"):
+        wall.paint(person=person, x=2, y=1, color=5)
+    wall.paint(person=person, x=2, y=1, color=5, pays=True)
+    wall.paint(person=wall.chain.wallet(), x=3, y=1, color=5)
     wall.chain.advance(seconds=60)
-    wall.paint(person, 4, 1, 5)
+    wall.paint(person=person, x=4, y=1, color=5)
     painter = wall.program.Painter.get(canvas=wall.canvas, person=person)
     assert painter.painted == 3 and wall.program.Canvas.at(wall.canvas).painted == 4
     with pytest.raises(TransactionFailed):  # more than there is
         wall.program.withdraw(owner=wall.owner, canvas=wall.canvas, amount=sol(0.1) + 1)
     wall.program.withdraw(owner=wall.owner, canvas=wall.canvas, amount=sol(0.1))
-    with pytest.raises(TransactionFailed, match="not your picture"):
+    with pytest.raises(expected_exception=TransactionFailed, match="not your picture"):
         wall.program.withdraw(owner=person, canvas=wall.canvas, amount=0)
 
 
 def test_refused(wall: Wall) -> None:
     person = wall.chain.wallet()
-    with pytest.raises(TransactionFailed, match="16 colors"):
-        wall.paint(person, 0, 0, 16)
-    with pytest.raises(TransactionFailed, match="not your picture"):
-        wall.stamp(0, 0, 1, [1], owner=person)
-    with pytest.raises(TransactionFailed, match="same length"):
-        wall.stamp(0, 0, 2, [1, 2, 3])
+    with pytest.raises(expected_exception=TransactionFailed, match="16 colors"):
+        wall.paint(person=person, x=0, y=0, color=16)
+    with pytest.raises(expected_exception=TransactionFailed, match="not your picture"):
+        wall.stamp(x=0, y=0, width=1, colors=[1], owner=person)
+    with pytest.raises(expected_exception=TransactionFailed, match="same length"):
+        wall.stamp(x=0, y=0, width=2, colors=[1, 2, 3])
     with pytest.raises(TransactionFailed):  # over the edge
-        wall.stamp(255, 0, 2, [1, 2])
+        wall.stamp(x=255, y=0, width=2, colors=[1, 2])
     other = wall.program.Canvas.address(title="other")
     wall.program.create(owner=person, canvas=other, pixels=Address.derive(wall.program.address, "pixels", bytes(other)),
                         title="other", wait=0, price=0)
-    with pytest.raises(TransactionFailed, match="not your picture"):
+    with pytest.raises(expected_exception=TransactionFailed, match="not your picture"):
         wall.program.stamp(owner=person, canvas=other, pixels=wall.pixels, x=0, y=0, width=1, colors=[1])
     wall.program.freeze(owner=wall.owner, canvas=wall.canvas)
-    with pytest.raises(TransactionFailed, match="finished"):
-        wall.paint(person, 0, 0, 1)
+    with pytest.raises(expected_exception=TransactionFailed, match="finished"):
+        wall.paint(person=person, x=0, y=0, color=1)
 
 
 def test_two_pictures(wall: Wall) -> None:
@@ -119,33 +119,33 @@ def test_two_pictures(wall: Wall) -> None:
     canvas = program.Canvas.address(title="free")
     pixels = Address.derive(program.address, "pixels", bytes(canvas))
     program.create(owner=mallory, canvas=canvas, pixels=pixels, title="free", wait=1, price=0)
-    own = Wall(wall.chain, program, mallory, canvas, pixels)
-    mixed = Wall(wall.chain, program, mallory, canvas, wall.pixels)
-    with pytest.raises(TransactionFailed, match="another picture"):
-        mixed.paint(mallory, 0, 0, 1)
-    with pytest.raises(TransactionFailed, match="another picture"):
+    own = Wall(chain=wall.chain, program=program, owner=mallory, canvas=canvas, pixels=pixels)
+    mixed = Wall(chain=wall.chain, program=program, owner=mallory, canvas=canvas, pixels=wall.pixels)
+    with pytest.raises(expected_exception=TransactionFailed, match="another picture"):
+        mixed.paint(person=mallory, x=0, y=0, color=1)
+    with pytest.raises(expected_exception=TransactionFailed, match="another picture"):
         program.grow(payer=mallory, canvas=canvas, pixels=wall.pixels)
-    with pytest.raises(TransactionFailed, match="here everybody has to wait"):
-        own.paint(mallory, 0, 0, 1, pays=True)
+    with pytest.raises(expected_exception=TransactionFailed, match="here everybody has to wait"):
+        own.paint(person=mallory, x=0, y=0, color=1, pays=True)
     program.freeze(owner=mallory, canvas=canvas)
-    with pytest.raises(TransactionFailed, match="this picture is finished"):
-        own.paint(mallory, 0, 0, 1)
+    with pytest.raises(expected_exception=TransactionFailed, match="this picture is finished"):
+        own.paint(person=mallory, x=0, y=0, color=1)
 
 
 def test_wrong_canvases(wall: Wall) -> None:
     for title, wait in (("", 0), ("new", -1)):
         canvas = wall.program.Canvas.address(title=title)
         pixels = Address.derive(wall.program.address, "pixels", bytes(canvas))
-        with pytest.raises(TransactionFailed, match="a title, and a time to wait"):
+        with pytest.raises(expected_exception=TransactionFailed, match="a title, and a time to wait"):
             wall.program.create(owner=wall.owner, canvas=canvas, pixels=pixels, title=title, wait=wait, price=0)
 
 
 def test_refused_stamps(wall: Wall) -> None:
     for color in (16, 254):
-        with pytest.raises(TransactionFailed, match="there are 16 colors"):
+        with pytest.raises(expected_exception=TransactionFailed, match="there are 16 colors"):
             wall.stamp(x=0, y=0, width=2, colors=[15, color])
     wall.stamp(x=0, y=0, width=2, colors=[15, 255])
     wall.program.freeze(owner=wall.owner, canvas=wall.canvas)
-    with pytest.raises(TransactionFailed, match="this picture is finished"):
+    with pytest.raises(expected_exception=TransactionFailed, match="this picture is finished"):
         wall.stamp(x=0, y=0, width=1, colors=[1])
     assert wall.picture()[0][:2] == [15, 0]

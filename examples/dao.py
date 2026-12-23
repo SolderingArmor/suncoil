@@ -72,7 +72,7 @@ def create_dao(
     creator: Payer, dao: Init[Dao], mint: Mint, safe: Mut[AnyAccount], id: u64, voting_time: i64, delay: i64,
     quorum: u64, needed_to_propose: u64,
 ) -> None:
-    require(voting_time > 0 and delay >= 0 and quorum > 0, "wrong rules")
+    require(condition=voting_time > 0 and delay >= 0 and quorum > 0, message="wrong rules")
     dao.creator = creator.key
     dao.id = id
     dao.mint = mint.key
@@ -81,7 +81,7 @@ def create_dao(
     dao.delay = delay
     dao.quorum = quorum
     dao.needed_to_propose = needed_to_propose
-    create_token_account(creator, safe, dao, mint)
+    create_token_account(payer=creator, account=safe, owner=dao, mint=mint)
 
 
 @instruction
@@ -89,22 +89,22 @@ def join(
     owner: Payer, dao: Dao, member: InitIfNeeded[Member], safe: Mut[TokenAccount], source: Mut[TokenAccount],
     amount: u64,
 ) -> None:
-    require(safe.key == dao.safe, "wrong safe")
+    require(condition=safe.key == dao.safe, message="wrong safe")
     member.dao = address_of(dao)
     member.owner = owner.key
     member.tokens += amount
-    transfer_tokens(source, safe, owner, amount)
+    transfer_tokens(source=source, target=safe, authority=owner, amount=amount)
 
 
 @instruction
 def leave(
     owner: Signer, dao: Dao, member: Mut[Member], safe: Mut[TokenAccount], target: Mut[TokenAccount], amount: u64,
 ) -> None:
-    require(member.dao == address_of(dao) and member.owner == owner.key, "not your membership")
-    require(safe.key == dao.safe, "wrong safe")
-    require(now() >= member.locked_until, "your tokens vote until then")
+    require(condition=member.dao == address_of(dao) and member.owner == owner.key, message="not your membership")
+    require(condition=safe.key == dao.safe, message="wrong safe")
+    require(condition=now() >= member.locked_until, message="your tokens vote until then")
     member.tokens -= amount
-    transfer_tokens(safe, target, dao, amount)
+    transfer_tokens(source=safe, target=target, authority=dao, amount=amount)
 
 
 @instruction
@@ -112,8 +112,8 @@ def propose(
     owner: Payer, dao: Mut[Dao], member: Member, proposal: Init[Proposal], link: Annotated[str, Max(100)],
     program: Address, accounts: Annotated[list[Address], Max(16)], data: Annotated[bytes, Max(400)],
 ) -> None:
-    require(member.dao == address_of(dao) and member.owner == owner.key, "not your membership")
-    require(member.tokens >= dao.needed_to_propose, "not enough tokens")
+    require(condition=member.dao == address_of(dao) and member.owner == owner.key, message="not your membership")
+    require(condition=member.tokens >= dao.needed_to_propose, message="not enough tokens")
     proposal.dao = address_of(dao)
     proposal.number = dao.proposals
     proposal.link = link
@@ -126,9 +126,9 @@ def propose(
 
 @instruction
 def vote(owner: Payer, member: Mut[Member], proposal: Mut[Proposal], ballot: Init[Ballot], is_yes: bool) -> None:
-    require(member.owner == owner.key, "not your membership")
-    require(proposal.dao == member.dao, "proposal of another DAO")
-    require(now() < proposal.ends_at, "the vote is over")
+    require(condition=member.owner == owner.key, message="not your membership")
+    require(condition=proposal.dao == member.dao, message="proposal of another DAO")
+    require(condition=now() < proposal.ends_at, message="the vote is over")
     ballot.proposal = address_of(proposal)
     ballot.member = address_of(member)
     if is_yes:
@@ -143,15 +143,15 @@ def execute(
     dao: Dao, proposal: Mut[Proposal], treasury: Wallet, program: Program, accounts: list[AnyAccount],
 ) -> None:
     """Runs a decision; anybody may send this."""
-    require(proposal.dao == address_of(dao), "proposal of another DAO")
-    require(not proposal.is_done, "done already")
-    require(now() >= proposal.ends_at + dao.delay, "too early")
-    require(proposal.yes > proposal.no and proposal.yes >= dao.quorum, "not accepted")
-    require(program.key == proposal.program, "wrong program")
-    require(len(accounts) == len(proposal.accounts), "wrong number of accounts")
+    require(condition=proposal.dao == address_of(dao), message="proposal of another DAO")
+    require(condition=not proposal.is_done, message="done already")
+    require(condition=now() >= proposal.ends_at + dao.delay, message="too early")
+    require(condition=proposal.yes > proposal.no and proposal.yes >= dao.quorum, message="not accepted")
+    require(condition=program.key == proposal.program, message="wrong program")
+    require(condition=len(accounts) == len(proposal.accounts), message="wrong number of accounts")
     for i in range(len(accounts)):
         given = accounts[i]
-        require(given.key == proposal.accounts[i], "wrong account")
+        require(condition=given.key == proposal.accounts[i], message="wrong account")
     proposal.is_done = True
-    invoke(program, accounts=[*accounts], data=raw(proposal.data), authority=treasury,
+    invoke(program=program, accounts=[*accounts], data=raw(proposal.data), authority=treasury,
            seeds=("treasury", address_of(dao)))

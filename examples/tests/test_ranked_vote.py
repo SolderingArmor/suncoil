@@ -42,58 +42,58 @@ def program(chain: LocalChain) -> Program:
 
 
 def test_second_choices_count(chain: LocalChain, program: Program) -> None:
-    election = Election(chain, program, 9)
+    election = Election(chain=chain, program=program, voters=9)
     for voter, ranking in zip(election.voters, [[0]] * 4 + [[1, 2]] * 3 + [[2, 1]] * 2):
-        election.vote(voter, ranking)
+        election.vote(voter=voter, ranking=ranking)
     assert election.result() == ("Bob", 5, 2), "Ann was first in the first round, but most prefer the others"
 
 
 def test_more_than_half_wins_at_once(chain: LocalChain, program: Program) -> None:
-    election = Election(chain, program, 5)
+    election = Election(chain=chain, program=program, voters=5)
     for voter, ranking in zip(election.voters, [[2]] * 3 + [[0, 1]] * 2):
-        election.vote(voter, ranking)
+        election.vote(voter=voter, ranking=ranking)
     assert election.result() == ("Carol", 3, 1)
 
 
 def test_a_ballot_can_change(chain: LocalChain, program: Program) -> None:
-    election = Election(chain, program, 1)
-    election.vote(election.voters[0], [0, 1, 2])
-    election.vote(election.voters[0], [1])
+    election = Election(chain=chain, program=program, voters=1)
+    election.vote(voter=election.voters[0], ranking=[0, 1, 2])
+    election.vote(voter=election.voters[0], ranking=[1])
     assert [list(ballot) for ballot in program.Election.at(election.address).ballots.values()] == [[1]]
     assert election.result() == ("Bob", 1, 1)
 
 
 def test_wrong_ballots(chain: LocalChain, program: Program) -> None:
-    election = Election(chain, program, 2)
+    election = Election(chain=chain, program=program, voters=2)
     voter = election.voters[0]
     for ranking, message in [([], "name each candidate once"), ([0, 0], "name each candidate once"), ([3], "no such candidate")]:
-        with pytest.raises(TransactionFailed, match=message):
-            election.vote(voter, ranking)
-    with pytest.raises(TransactionFailed, match="you cannot vote here"):
-        election.vote(chain.wallet(), [0])
-    with pytest.raises(TransactionFailed, match="only the host"):
-        election.allow([chain.wallet()], host=voter)
-    with pytest.raises(TransactionFailed, match="still running"):
+        with pytest.raises(expected_exception=TransactionFailed, match=message):
+            election.vote(voter=voter, ranking=ranking)
+    with pytest.raises(expected_exception=TransactionFailed, match="you cannot vote here"):
+        election.vote(voter=chain.wallet(), ranking=[0])
+    with pytest.raises(expected_exception=TransactionFailed, match="only the host"):
+        election.allow(voters=[chain.wallet()], host=voter)
+    with pytest.raises(expected_exception=TransactionFailed, match="still running"):
         program.result(election=election.address)
-    with pytest.raises(TransactionFailed, match="nobody has voted"):
+    with pytest.raises(expected_exception=TransactionFailed, match="nobody has voted"):
         election.result()
-    with pytest.raises(TransactionFailed, match="the election is over"):
-        election.vote(voter, [0])
-    with pytest.raises(TransactionFailed, match="the election is over"):
+    with pytest.raises(expected_exception=TransactionFailed, match="the election is over"):
+        election.vote(voter=voter, ranking=[0])
+    with pytest.raises(expected_exception=TransactionFailed, match="the election is over"):
         election.allow([chain.wallet()])
 
 
-@pytest.mark.parametrize("candidates, message", [
+@pytest.mark.parametrize(argnames="candidates, message", argvalues=[
     (["Ann"], "name two"), (["Ann", " "], "name two"), (["Ann", "Bob", "Ann"], "the same name"),
 ])
 def test_wrong_candidates(chain: LocalChain, program: Program, candidates: list[str], message: str) -> None:
-    with pytest.raises(TransactionFailed, match=message):
+    with pytest.raises(expected_exception=TransactionFailed, match=message):
         program.create(host=chain.wallet(), question="?", ends_at=NOW + DAY, candidates=candidates)
 
 
 def test_the_end_is_in_the_future(chain: LocalChain, program: Program) -> None:
     host = chain.wallet()
-    with pytest.raises(TransactionFailed, match="this is in the past"):
+    with pytest.raises(expected_exception=TransactionFailed, match="this is in the past"):
         program.create(host=host, question="?", ends_at=NOW, candidates=NAMES)
     program.create(host=host, question="?", ends_at=NOW + 1, candidates=NAMES)
 
@@ -110,12 +110,12 @@ def winner_of(ballots: list[list[int]], candidates: int) -> tuple[str, int, int]
         rounds += 1
 
 
-@pytest.mark.parametrize("seed", range(12))
+@pytest.mark.parametrize(argnames="seed", argvalues=range(12))
 def test_random_elections(chain: LocalChain, program: Program, seed: int) -> None:
     rng = random.Random(seed)
-    candidates, voters = rng.randint(2, 6), 40 if seed == 0 else rng.randint(1, 15)
-    election = Election(chain, program, voters, candidates)
-    ballots = [rng.sample(range(candidates), rng.randint(1, candidates)) for _ in range(voters)]
+    candidates, voters = rng.randint(a=2, b=6), 40 if seed == 0 else rng.randint(a=1, b=15)
+    election = Election(chain=chain, program=program, voters=voters, candidates=candidates)
+    ballots = [rng.sample(population=range(candidates), k=rng.randint(a=1, b=candidates)) for _ in range(voters)]
     for voter, ballot in zip(election.voters, ballots):
-        election.vote(voter, ballot)
-    assert election.result() == winner_of(ballots, candidates)
+        election.vote(voter=voter, ranking=ballot)
+    assert election.result() == winner_of(ballots=ballots, candidates=candidates)

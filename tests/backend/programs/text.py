@@ -44,7 +44,7 @@ def change(page: Mut[Page], what: u8, text: Short, other: Annotated[str, Max(6)]
         words: Annotated[list[Short], Max(12)] = text.split()
         result = "|".join(words)
     elif what == 9:
-        first: Annotated[list[Short], Max(3)] = text.split(other, 2)
+        first: Annotated[list[Short], Max(3)] = text.split(sep=other, maxsplit=2)
         result = "|".join(first)
     elif what == 10:
         result = text[i]

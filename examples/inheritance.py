@@ -39,8 +39,8 @@ class Will:
 
     def check_owner(self, owner: Address) -> None:
         """Every use counts as a sign of life."""
-        require(self.owner == owner, "not your will")
-        require(not self.is_open, "the heirs have it already")
+        require(condition=self.owner == owner, message="not your will")
+        require(condition=not self.is_open, message="the heirs have it already")
         self.seen_at = now()
 
     def share_of(self, person: Address) -> u64:
@@ -69,8 +69,8 @@ class Token:
 
 
 def check_heirs(heirs: Annotated[list[Heir], Max(MAX_HEIRS)]) -> None:
-    require(sum(u64(heir.share) for heir in heirs) == ALL, "all shares together must be 10000")
-    require(len({heir.person for heir in heirs}) == len(heirs), "a person is there twice")
+    require(condition=sum(u64(heir.share) for heir in heirs) == ALL, message="all shares together must be 10000")
+    require(condition=len({heir.person for heir in heirs}) == len(heirs), message="a person is there twice")
 
 
 @instruction
@@ -78,7 +78,7 @@ def write_will(
     owner: Payer, will: Init[Will], days: u16, heirs: Annotated[list[Heir], Max(MAX_HEIRS)],
     last_words: Annotated[str, Max(200)],
 ) -> None:
-    require(days >= 30, "at least 30 days, so holidays are not a problem")
+    require(condition=days >= 30, message="at least 30 days, so holidays are not a problem")
     check_heirs(heirs)
     will.owner = owner.key
     will.silence = i64(days) * DAY
@@ -107,7 +107,7 @@ def alive(owner: Signer, will: Mut[Will]) -> i64:
 @instruction
 def send(owner: Signer, will: Mut[Will], target: Mut[AnyAccount], amount: u64) -> None:
     will.check_owner(owner.key)
-    transfer_lamports(will, target, amount)
+    transfer_lamports(source=will, target=target, amount=amount)
 
 
 @instruction
@@ -117,20 +117,20 @@ def open_tokens(payer: Payer, will: Will, token: Init[Token], mint: Mint, safe: 
     token.will = address_of(will)
     token.mint = mint.key
     token.safe = safe.key
-    create_token_account(payer, safe, will, mint)
+    create_token_account(payer=payer, account=safe, owner=will, mint=mint)
 
 
 @instruction
 def send_tokens(owner: Signer, will: Mut[Will], safe: Mut[TokenAccount], target: Mut[TokenAccount], amount: u64) -> None:
     will.check_owner(owner.key)
-    transfer_tokens(safe, target, will, amount)
+    transfer_tokens(source=safe, target=target, authority=will, amount=amount)
 
 
 @instruction
 def open_will(will: Mut[Will]) -> None:
     """After the silence. Anybody can send this, for example an heir."""
-    require(not will.is_open, "it is open already")
-    require(now() > will.seen_at + will.silence, "the owner still has time to show up")
+    require(condition=not will.is_open, message="it is open already")
+    require(condition=now() > will.seen_at + will.silence, message="the owner still has time to show up")
     will.is_open = True
     will.sol = will.free_sol
     print(will.last_words)
@@ -139,13 +139,13 @@ def open_will(will: Mut[Will]) -> None:
 @instruction
 def inherit(will: Mut[Will], heir: Mut[AnyAccount]) -> u64:
     """Pays the SOL of an heir. The last one gets what remains."""
-    require(will.is_open, "open the will first")
-    require(heir.key not in will.paid, "paid already")
-    part = mul_div(will.sol, will.share_of(heir.key), ALL)
+    require(condition=will.is_open, message="open the will first")
+    require(condition=heir.key not in will.paid, message="paid already")
+    part = mul_div(a=will.sol, b=will.share_of(heir.key), divisor=ALL)
     will.paid.append(heir.key)
     if len(will.paid) == len(will.heirs):
         part = will.free_sol
-    transfer_lamports(will, heir, part)
+    transfer_lamports(source=will, target=heir, amount=part)
     return part
 
 
@@ -154,17 +154,17 @@ def inherit_tokens(
     will: Will, token: Mut[Token], safe: Mut[TokenAccount], heir: Address, target: Mut[TokenAccount],
 ) -> u64:
     """The same for a token. Anybody can send this."""
-    require(will.is_open, "open the will first")
-    require(token.will == address_of(will) and token.safe == safe.key, "not a safe of this will")
-    require(target.owner == heir, "not the tokens of this heir")
+    require(condition=will.is_open, message="open the will first")
+    require(condition=token.will == address_of(will) and token.safe == safe.key, message="not a safe of this will")
+    require(condition=target.owner == heir, message="not the tokens of this heir")
     if not token.paid:
         token.amount = safe.amount
-    require(heir not in token.paid, "paid already")
-    part = mul_div(token.amount, will.share_of(heir), ALL)
+    require(condition=heir not in token.paid, message="paid already")
+    part = mul_div(a=token.amount, b=will.share_of(heir), divisor=ALL)
     token.paid.append(heir)
     if len(token.paid) == len(will.heirs):
         part = safe.amount
-    transfer_tokens(safe, target, will, part)
+    transfer_tokens(source=safe, target=target, authority=will, amount=part)
     return part
 
 
@@ -172,4 +172,4 @@ def inherit_tokens(
 def tear_up(owner: Mut[Signer], will: Mut[Will]) -> None:
     """Ends it and returns all SOL. Send the tokens away before."""
     will.check_owner(owner.key)
-    close_account(will, owner)
+    close_account(account=will, target=owner)

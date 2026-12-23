@@ -32,16 +32,16 @@ def captures(board: Board, cell: int) -> list[tuple[int, int]]:
 
 def capture_paths(board: Board, cell: int) -> list[list[int]]:
     paths = []
-    for between, end in captures(board, cell):
+    for between, end in captures(board=board, cell=cell):
         after = board[:]
         after[end], after[cell], after[between] = board[cell], ".", "."
-        paths += [[cell, *path] for path in capture_paths(after, end) or [[end]]]
+        paths += [[cell, *path] for path in capture_paths(board=after, cell=end) or [[end]]]
     return paths
 
 
 def moves(board: Board, side: str) -> list[list[int]]:
     cells = [cell for cell, piece in enumerate(board) if piece.lower() == side]
-    if paths := [path for cell in cells for path in capture_paths(board, cell)]:
+    if paths := [path for cell in cells for path in capture_paths(board=board, cell=cell)]:
         return paths
     found = []
     for cell in cells:
@@ -86,8 +86,8 @@ class Game:
         assert account is not None
         data = account.data.replace("".join(self.board()).encode(), board.encode())
         end = data.index(board.encode()) + 64
-        data = data[:end] + bytes([turn == "BLACK"]) + quiet.to_bytes(2, "little") + data[end + 3:]
-        self.chain.set_account(self.address, replace(account, data=data))
+        data = data[:end] + bytes([turn == "BLACK"]) + quiet.to_bytes(length=2, byteorder="little") + data[end + 3:]
+        self.chain.set_account(address=self.address, account=replace(account, data=data))
         assert self.board() == list(board) and self.program.Game.at(self.address).quiet == quiet
 
     def board(self) -> Board:
@@ -100,32 +100,32 @@ class Game:
 @pytest.fixture
 def game(chain: LocalChain) -> Game:
     chain.set_time(1_800_000_000)
-    return Game(chain, chain.load(Path(__file__).parents[1] / "checkers.py"))
+    return Game(chain=chain, program=chain.load(Path(__file__).parents[1] / "checkers.py"))
 
 
-@pytest.mark.parametrize("seed", range(8))
+@pytest.mark.parametrize(argnames="seed", argvalues=range(8))
 def test_random_games(game: Game, seed: int) -> None:
     """Every move gives the same board as in the second implementation, and
     wrong ones are refused."""
     rng, board, side = random.Random(seed), START, "w"
     assert game.board() == START
     for _ in range(300):
-        possible = moves(board, side)
+        possible = moves(board=board, side=side)
         if not possible:
             break
-        wrong = [rng.randrange(64) for _ in range(rng.randint(1, 4))]
+        wrong = [rng.randrange(64) for _ in range(rng.randint(a=1, b=4))]
         if wrong not in possible:
             with pytest.raises(TransactionFailed):
-                game.move(side, wrong)
+                game.move(side=side, path=wrong)
         path = rng.choice(possible)
         other = "b" if side == "w" else "w"
         before = game.balance(side)
-        board = play(board, path)
-        is_over = game.move(side, path)
-        assert is_over == (not moves(board, other)) or is_over  # a draw is also an end
+        board = play(board=board, path=path)
+        is_over = game.move(side=side, path=path)
+        assert is_over == (not moves(board=board, side=other)) or is_over  # a draw is also an end
         if is_over:
             assert game.chain.account(game.address) is None
-            assert moves(board, other) or game.balance(side) >= before + sol(2)
+            assert moves(board=board, side=other) or game.balance(side) >= before + sol(2)
             return
         assert game.board() == board
         side = other
@@ -137,11 +137,11 @@ def test_captures(game: Game) -> None:
     for cell, piece in ((9, "w"), (18, "b"), (36, "b"), (63, "b"), (16, "w")):
         empty[cell] = piece
     game.set_board("".join(empty))
-    with pytest.raises(TransactionFailed, match="you have to capture"):
-        game.move("w", [16, 25])
-    with pytest.raises(TransactionFailed, match="there is more to capture"):
-        game.move("w", [9, 27])
-    game.move("w", [9, 27, 45])
+    with pytest.raises(expected_exception=TransactionFailed, match="you have to capture"):
+        game.move(side="w", path=[16, 25])
+    with pytest.raises(expected_exception=TransactionFailed, match="there is more to capture"):
+        game.move(side="w", path=[9, 27])
+    game.move(side="w", path=[9, 27, 45])
     assert [cell for cell, piece in enumerate(game.board()) if piece != "."] == [16, 45, 63]
 
 
@@ -149,20 +149,20 @@ def test_kings(game: Game) -> None:
     empty = ["."] * 64
     empty[49], empty[62] = "w", "b"
     game.set_board("".join(empty))
-    game.move("w", [49, 56])
+    game.move(side="w", path=[49, 56])
     assert game.board()[56] == "W"
     empty = ["."] * 64
     empty[56], empty[62] = "W", "b"
     game.set_board("".join(empty))
-    game.move("w", [56, 49])  # a king also goes back
+    game.move(side="w", path=[56, 49])  # a king also goes back
 
 
 def test_a_draw(game: Game) -> None:
     empty = ["."] * 64
     empty[0], empty[63] = "W", "B"
-    game.set_board("".join(empty), quiet=79)
+    game.set_board(board="".join(empty), quiet=79)
     before = game.balance("w"), game.balance("b")
-    assert game.move("w", [0, 9])
+    assert game.move(side="w", path=[0, 9])
     assert game.balance("b") == before[1] + sol(1)
     assert game.balance("w") > before[0] + sol(1), "and the rent"
 
@@ -175,24 +175,24 @@ def test_wrong_moves(game: Game) -> None:
         ("w", [17, 24, 33], "only one step"), ("w", [17], "a start and an end"), ("w", [17, 200], "a start and an end"),
         ("w", [23, 32], "not a move of this piece"),  # around the edge
     ):
-        with pytest.raises(TransactionFailed, match=message):
-            game.move(side, path)
-    with pytest.raises(TransactionFailed, match="not your turn"):
-        game.move("w", [17, 24], mallory)
+        with pytest.raises(expected_exception=TransactionFailed, match=message):
+            game.move(side=side, path=path)
+    with pytest.raises(expected_exception=TransactionFailed, match="not your turn"):
+        game.move(side="w", path=[17, 24], player=mallory)
     with pytest.raises(TransactionFailed):
-        game.move("w", [])
+        game.move(side="w", path=[])
 
 
 def test_time_and_giving_up(game: Game) -> None:
     program = game.program
-    with pytest.raises(TransactionFailed, match="there is still time"):
+    with pytest.raises(expected_exception=TransactionFailed, match="there is still time"):
         program.claim(**game.accounts())
-    with pytest.raises(TransactionFailed, match="not your game"):
+    with pytest.raises(expected_exception=TransactionFailed, match="not your game"):
         program.give_up(player=game.chain.wallet(), **game.accounts())
     game.chain.advance(seconds=DAY)
-    with pytest.raises(TransactionFailed, match="too late"):
-        game.move("w", [17, 24])
-    with pytest.raises(TransactionFailed, match="wrong players"):
+    with pytest.raises(expected_exception=TransactionFailed, match="too late"):
+        game.move(side="w", path=[17, 24])
+    with pytest.raises(expected_exception=TransactionFailed, match="wrong players"):
         program.claim(**{**game.accounts(), "guest": game.chain.wallet().address})
     before = game.balance("b")
     program.claim(**game.accounts())
@@ -204,7 +204,7 @@ def test_a_loser_cannot_block_the_winner(game: Game) -> None:
     host = game.players["w"]
     account = game.chain.account(host.address)
     assert account is not None
-    game.chain.set_account(host.address, replace(account, owner=game.program.address))
+    game.chain.set_account(address=host.address, account=replace(account, owner=game.program.address))
     game.chain.advance(seconds=DAY)
     before = game.balance("b")
     game.program.claim(**game.accounts())
@@ -215,16 +215,16 @@ def test_before_the_game(chain: LocalChain, game: Game) -> None:
     ann, bob, program = chain.wallet(), chain.wallet(), game.program
     program.create(host=ann, id=7, stake=5)
     waiting = program.Game.address(host=ann, id=7)
-    with pytest.raises(TransactionFailed, match="there is no guest yet"):
+    with pytest.raises(expected_exception=TransactionFailed, match="there is no guest yet"):
         program.move(player=ann, game=waiting, host=ann.address, guest=bob.address, path=[17, 24])
-    with pytest.raises(TransactionFailed, match="wrong players"):
+    with pytest.raises(expected_exception=TransactionFailed, match="wrong players"):
         program.give_up(player=ann, game=waiting, host=ann.address, guest=bob.address)
-    with pytest.raises(TransactionFailed, match="another stake"):
+    with pytest.raises(expected_exception=TransactionFailed, match="another stake"):
         program.join(guest=bob, game=waiting, stake=4)
-    with pytest.raises(TransactionFailed, match="not your game"):
+    with pytest.raises(expected_exception=TransactionFailed, match="not your game"):
         program.cancel(host=bob, game=waiting)
     program.cancel(host=ann, game=waiting)
-    with pytest.raises(TransactionFailed, match="the game has begun"):
+    with pytest.raises(expected_exception=TransactionFailed, match="the game has begun"):
         program.cancel(host=game.players["w"], game=game.address)
 
 
@@ -232,10 +232,10 @@ def test_who_can_join(chain: LocalChain, game: Game) -> None:
     host, guest, program = chain.wallet(), chain.wallet(), game.program
     program.create(host=host, id=7, stake=5)
     waiting: Address = program.Game.address(host=host, id=7)
-    with pytest.raises(TransactionFailed, match="play with somebody else"):
+    with pytest.raises(expected_exception=TransactionFailed, match="play with somebody else"):
         program.join(guest=host, game=waiting, stake=5)
     program.join(guest=guest, game=waiting, stake=5)
-    with pytest.raises(TransactionFailed, match="there is a guest already"):
+    with pytest.raises(expected_exception=TransactionFailed, match="there is a guest already"):
         program.join(guest=chain.wallet(), game=waiting, stake=5)
 
 
@@ -243,7 +243,7 @@ def test_nobody_wins_against_a_missing_guest(chain: LocalChain, game: Game) -> N
     host, program = chain.wallet(), game.program
     program.create(host=host, id=7, stake=5)
     waiting: Address = program.Game.address(host=host, id=7)
-    with pytest.raises(TransactionFailed, match="there is no guest yet"):
+    with pytest.raises(expected_exception=TransactionFailed, match="there is no guest yet"):
         program.claim(game=waiting, host=host.address, guest=host.address)
 
 
@@ -258,6 +258,6 @@ def test_wrong_captures(game: Game) -> None:
         ([36, 50], "there is nothing to capture"),  # over their own piece
         ([43, 57], "there is nothing to capture"),  # over an empty cell
     ):
-        with pytest.raises(TransactionFailed, match=message):
+        with pytest.raises(expected_exception=TransactionFailed, match=message):
             game.move(side="w", path=path)
     game.move(side="w", path=[36, 54])

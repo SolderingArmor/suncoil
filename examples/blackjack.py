@@ -60,9 +60,9 @@ class Table:
 
     def draw(self, link: Hash) -> u8:
         """The next card. The deck is endless: each card is equally likely."""
-        require(sha256(link) == self.link, "not the next link of the chain")
+        require(condition=sha256(link) == self.link, message="not the next link of the chain")
         self.link = link
-        return u8(u64.from_bytes(sha256(link, self.luck)[:8], "little") % 52)
+        return u8(u64.from_bytes(bytes=sha256(link, self.luck)[:8], byteorder="little") % 52)
 
     @property
     def must_deal_to_bank(self) -> bool:
@@ -94,30 +94,30 @@ def is_blackjack(cards: Cards) -> bool:
 @instruction
 def open_table(bank: Payer, table: Init[Table], id: u64, bet: u64, link: Hash) -> None:
     """The deposit is enough if the player doubles the bet and wins."""
-    require(bet >= 2, "a bet is missing")
+    require(condition=bet >= 2, message="a bet is missing")
     table.bank = bank.key
     table.id = id
     table.bet = bet
     table.link = link
-    transfer_lamports(bank, table, 2 * bet)
+    transfer_lamports(source=bank, target=table, amount=2 * bet)
 
 
 @instruction
 def sit_down(player: Mut[Signer], table: Mut[Table], bet: u64) -> None:
     """The number comes later: a bank that knew it now could look at all cards
     and take the place itself if the player would win."""
-    require(table.player is None, "this table is taken")
-    require(table.bet == bet, "another bet")
+    require(condition=table.player is None, message="this table is taken")
+    require(condition=table.bet == bet, message="another bet")
     table.player = player.key
     table.turn = Turn.LUCK
     table.moved_at = now()
-    transfer_lamports(player, table, bet)
+    transfer_lamports(source=player, target=table, amount=bet)
 
 
 @instruction
 def choose_luck(player: Signer, table: Mut[Table], luck: Hash) -> None:
     """Any 32 bytes. Now all cards are fixed, and only the bank knows them."""
-    require(table.player == player.key and table.turn == Turn.LUCK, "not your turn")
+    require(condition=table.player == player.key and table.turn == Turn.LUCK, message="not your turn")
     table.luck = luck
     table.turn = Turn.BANK
     table.moved_at = now()
@@ -126,8 +126,8 @@ def choose_luck(player: Signer, table: Mut[Table], luck: Hash) -> None:
 @instruction
 def deal(bank: Mut[Signer], table: Mut[Table], player: Mut[AnyAccount], link: Hash) -> Result | None:
     """Gives the next card. Returns the result if this ends the game."""
-    require(table.bank == bank.key and table.player == player.key, "wrong people")
-    require(table.turn == Turn.BANK, "wait for the player")
+    require(condition=table.bank == bank.key and table.player == player.key, message="wrong people")
+    require(condition=table.turn == Turn.BANK, message="wait for the player")
     card = table.draw(link)
     table.moved_at = now()
     if table.must_deal_to_bank:
@@ -158,9 +158,9 @@ def deal(bank: Mut[Signer], table: Mut[Table], player: Mut[AnyAccount], link: Ha
             payout = 2 * stake
         case Result.BLACKJACK:
             payout = 2 * stake + stake // 2
-    emit(Finished(player.key, result, payout))
-    transfer_lamports(table, player, payout)
-    close_account(table, bank)
+    emit(Finished(player=player.key, result=result, payout=payout))
+    transfer_lamports(source=table, target=player, amount=payout)
+    close_account(account=table, target=bank)
     return result
 
 
@@ -171,7 +171,7 @@ def show(cards: Cards) -> Annotated[str, Max(40)]:
 @instruction
 def hit(player: Signer, table: Mut[Table]) -> None:
     """Asks for a card."""
-    require(table.player == player.key and table.turn == Turn.PLAYER, "not your turn")
+    require(condition=table.player == player.key and table.turn == Turn.PLAYER, message="not your turn")
     table.turn = Turn.BANK
     table.moved_at = now()
 
@@ -179,7 +179,7 @@ def hit(player: Signer, table: Mut[Table]) -> None:
 @instruction
 def stand(player: Signer, table: Mut[Table]) -> None:
     """No more cards. Now the bank takes some until it has 17."""
-    require(table.player == player.key and table.turn == Turn.PLAYER, "not your turn")
+    require(condition=table.player == player.key and table.turn == Turn.PLAYER, message="not your turn")
     table.is_standing = True
     table.turn = Turn.BANK
     table.moved_at = now()
@@ -188,28 +188,28 @@ def stand(player: Signer, table: Mut[Table]) -> None:
 @instruction
 def double(player: Mut[Signer], table: Mut[Table]) -> None:
     """Twice the bet, for exactly one more card."""
-    require(table.player == player.key and table.turn == Turn.PLAYER, "not your turn")
-    require(len(table.cards) == 2, "only with two cards")
+    require(condition=table.player == player.key and table.turn == Turn.PLAYER, message="not your turn")
+    require(condition=len(table.cards) == 2, message="only with two cards")
     table.has_doubled = True
     table.turn = Turn.BANK
     table.moved_at = now()
-    transfer_lamports(player, table, table.bet)
+    transfer_lamports(source=player, target=table, amount=table.bet)
 
 
 @instruction
 def claim(table: Mut[Table], bank: Mut[AnyAccount], player: Mut[AnyAccount]) -> None:
     """Who does not act in time loses. A bank that stops dealing loses its
     whole deposit, so it never pays to hide a card."""
-    require(table.bank == bank.key and table.player == player.key, "wrong people")
-    require(now() >= table.moved_at + TIME_TO_ACT, "there is still time")
+    require(condition=table.bank == bank.key and table.player == player.key, message="wrong people")
+    require(condition=now() >= table.moved_at + TIME_TO_ACT, message="there is still time")
     if table.turn == Turn.BANK:
         stake = table.bet * (2 if table.has_doubled else 1)
-        transfer_lamports(table, player, 2 * table.bet + stake)
-    close_account(table, bank)
+        transfer_lamports(source=table, target=player, amount=2 * table.bet + stake)
+    close_account(account=table, target=bank)
 
 
 @instruction
 def close_table(bank: Mut[Signer], table: Mut[Table]) -> None:
-    require(table.bank == bank.key, "not your table")
-    require(table.player is None, "there is a player")
-    close_account(table, bank)
+    require(condition=table.bank == bank.key, message="not your table")
+    require(condition=table.player is None, message="there is a player")
+    close_account(account=table, target=bank)

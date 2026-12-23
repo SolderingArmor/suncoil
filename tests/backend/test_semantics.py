@@ -60,16 +60,16 @@ def expected(op: int, a: int, b: int, t: IntType) -> int | None:
 
 
 def check(env: Semantics, ix: str, field: str, t: IntType, op: int, a: int, b: int) -> None:
-    want = expected(op, a, b, t)
+    want = expected(op=op, a=a, b=b, t=t)
     if want is None:
-        with fails(None, "arithmetic overflow, or division by zero"):
-            env.run(ix, op=op, a=a, b=b)
+        with fails(code=None, message="arithmetic overflow, or division by zero"):
+            env.run(name=ix, op=op, a=a, b=b)
     else:
-        env.run(ix, op=op, a=a, b=b)
+        env.run(name=ix, op=op, a=a, b=b)
         assert env.get(field) == want, (ix, op, a, b)
 
 
-@pytest.mark.parametrize(("ix", "field", "type_name", "ops"), [
+@pytest.mark.parametrize(argnames=("ix", "field", "type_name", "ops"), argvalues=[
     ("calc_i8", "narrow", "i8", range(6)),
     ("calc_i64", "wide", "i64", range(6)),
     ("calc_u8", "small", "u8", range(5)),
@@ -77,7 +77,7 @@ def check(env: Semantics, ix: str, field: str, t: IntType, op: int, a: int, b: i
 def test_arithmetic_edges(env: Semantics, ix: str, field: str, type_name: str, ops: range) -> None:
     t = INT_TYPES[type_name]
     for op, a, b in itertools.product(ops, edges(t), edges(t)):
-        check(env, ix, field, t, op, a, b)
+        check(env=env, ix=ix, field=field, t=t, op=op, a=a, b=b)
 
 
 def test_arithmetic_random(env: Semantics) -> None:
@@ -85,50 +85,51 @@ def test_arithmetic_random(env: Semantics) -> None:
     for _ in range(300):
         t = INT_TYPES["i64"]
         bits = rng.choice([4, 16, 33, 63])
-        a, b = (rng.randint(-(1 << bits), (1 << bits) - 1) for _ in range(2))
-        check(env, "calc_i64", "wide", t, rng.randrange(6), a, b)
+        a, b = (rng.randint(a=-(1 << bits), b=(1 << bits) - 1) for _ in range(2))
+        check(env=env, ix="calc_i64", field="wide", t=t, op=rng.randrange(6), a=a, b=b)
 
 
-@pytest.mark.parametrize("v", [0, 1, 255, 256, -1, -(2**63), 2**63 - 1])
+@pytest.mark.parametrize(argnames="v", argvalues=[0, 1, 255, 256, -1, -(2**63), 2**63 - 1])
 def test_checked_conversion(env: Semantics, v: int) -> None:
     if 0 <= v <= 255:
-        env.run("convert", v=v)
+        env.run(name="convert", v=v)
         assert (env.get("small"), env.get("wide")) == (v, v * 2)
     else:
         with fails(4102):
-            env.run("convert", v=v)
+            env.run(name="convert", v=v)
 
 
-@pytest.mark.parametrize(("a", "b", "f"), list(itertools.product([0, 100, 101], [0, 101], [False, True])))
+@pytest.mark.parametrize(argnames=("a", "b", "f"),
+                         argvalues=list(itertools.product([0, 100, 101], [0, 101], [False, True])))
 def test_logic(env: Semantics, a: int, b: int, f: bool) -> None:
-    env.run("logic", a=a, b=b, f=f)
+    env.run(name="logic", a=a, b=b, f=f)
     total = a if f else b
     assert env.get("flag") == (total > 100 and not f or a == b)
     assert env.get("last") == total
 
 
-@pytest.mark.parametrize(("x", "stored"), [(5, 0), (10, 0), (11, 11)])
+@pytest.mark.parametrize(argnames=("x", "stored"), argvalues=[(5, 0), (10, 0), (11, 11)])
 def test_return_still_stores(env: Semantics, x: int, stored: int) -> None:
-    env.run("early_return", x=x)
+    env.run(name="early_return", x=x)
     assert env.get("last") == stored
 
 
 def test_require_user_error(env: Semantics) -> None:
-    env.run("early_return", x=20)
-    env.run("guarded", owner=env.owner)
+    env.run(name="early_return", x=20)
+    env.run(name="guarded", owner=env.owner)
     assert env.get("last") == 21
-    with fails(6000, "not the owner"):
-        env.run("guarded", owner=env.chain.wallet())
+    with fails(code=6000, message="not the owner"):
+        env.run(name="guarded", owner=env.chain.wallet())
     assert env.get("last") == 21
 
 
 def test_copy_between_accounts(env: Semantics) -> None:
     second = Keypair()
     env.program.create(owner=env.owner, results=second)
-    env.run("early_return", x=42)
+    env.run(name="early_return", x=42)
     env.program.copy(source=env.results, target=second)
     assert env.program.Results.at(second).last == 42
-    with fails(2040, "accounts `source` and `target`: the same account was passed twice"):
+    with fails(code=2040, message="accounts `source` and `target`: the same account was passed twice"):
         env.program.copy(source=second, target=second)
 
 
@@ -138,7 +139,8 @@ def test_invalid_bools(env: Semantics) -> None:
         env.chain.send(replace(instruction, data=instruction.data[:-1] + b"\x02"))
     fake = Keypair().address
     flag = 8 + 32 + 8 + 1 + 1
-    tamper(env.chain, env.results.address, lambda data: data[:flag] + b"\x02" + data[flag + 1:], target=fake)
+    tamper(chain=env.chain, address=env.results.address, change=lambda data: data[:flag] + b"\x02" + data[flag + 1:],
+           target=fake)
     with fails(3003):
         env.program.early_return(results=fake, x=1)
 
@@ -153,6 +155,6 @@ def test_division_stays_behind_its_condition(chain: LocalChain) -> None:
 
     program.scale(state=unused, x=0)
     assert program.State.at(unused).text == "1-False" * 4
-    with fails(None, "division by zero"):
+    with fails(code=None, message="division by zero"):
         program.scale(state=used, x=0)
     program.scale(state=used, x=3)

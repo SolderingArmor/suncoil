@@ -154,11 +154,11 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_distinct(&a_auction, &a_safe).at("accounts `auction` and `safe`")?;
     let prefunded_auction = a_auction.lamports();
     'body: {
-        // require(amount > 0 and lowest_price > 0, "an amount and a price are needed")
+        // require(condition=amount > 0 and lowest_price > 0, message="an amount and a price are needed")
         rt::require((arg_amount > 0u64) && (arg_lowest_price > 0u64), 6000, "sealed_auction.py:54: an amount and a price are needed")?;
-        // require(now() < bids_until < shown_until, "first bids, then the time to show them")
+        // require(condition=now() < bids_until < shown_until, message="first bids, then the time to show them")
         rt::require((rt::now().at("sealed_auction.py:55")? < arg_bids_until) && (arg_bids_until < arg_shown_until), 6001, "sealed_auction.py:55: first bids, then the time to show them")?;
-        // create_token_account(seller, safe, auction, mint)
+        // create_token_account(payer=seller, account=safe, owner=auction, mint=mint)
         rt::token::create_account(&a_seller, &a_safe, &a_auction, &a_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("sealed_auction.py:56")?;
         // auction.seller = seller.key
         d_auction.seller = *a_seller.address();
@@ -174,7 +174,7 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         d_auction.shown_until = arg_shown_until;
         // auction.price = lowest_price
         d_auction.price = arg_lowest_price;
-        // transfer_tokens(source, safe, seller, amount)
+        // transfer_tokens(source=source, target=safe, authority=seller, amount=amount)
         rt::token::transfer(&a_source, &a_safe, &a_seller, arg_amount, &[]).at("sealed_auction.py:64")?;
     }
     // auction: created at the PDA of `Auction.seeds()`
@@ -213,7 +213,7 @@ fn ix_place_bid(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     rt::check_distinct(&a_auction, &a_bid).at("accounts `auction` and `bid`")?;
     let prefunded_bid = a_bid.lamports();
     'body: {
-        // require(now() < auction.bids_until, "too late for a bid")
+        // require(condition=now() < auction.bids_until, message="too late for a bid")
         rt::require(rt::now().at("sealed_auction.py:71")? < d_auction.bids_until, 6002, "sealed_auction.py:71: too late for a bid")?;
         // bid.auction = address_of(auction)
         d_bid.auction = *a_auction.address();
@@ -225,7 +225,7 @@ fn ix_place_bid(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
         d_bid.deposit = arg_deposit;
         // auction.open_bids += 1
         d_auction.open_bids = d_auction.open_bids.py_add(1u64).at("sealed_auction.py:76")?;
-        // transfer_lamports(bidder, bid, deposit)
+        // transfer_lamports(source=bidder, target=bid, amount=deposit)
         rt::transfer(&a_bidder, &a_bid, arg_deposit, &[]).at("sealed_auction.py:77")?;
     }
     // bid: created at the PDA of `Bid.seeds()`
@@ -257,19 +257,19 @@ fn ix_show_bid(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
     d_bid.with_seeds(|seeds| rt::check_pda(&a_bid, program_id, seeds, d_bid.bump)).at("account `bid`")?;
     rt::check_distinct(&a_auction, &a_bid).at("accounts `auction` and `bid`")?;
     'body: {
-        // require(bid.auction == address_of(auction), "bid in another auction")
+        // require(condition=bid.auction == address_of(auction), message="bid in another auction")
         rt::require(d_bid.auction == *a_auction.address(), 6003, "sealed_auction.py:83: bid in another auction")?;
-        // require(auction.bids_until <= now() < auction.shown_until, "not the time to show bids")
+        // require(condition=auction.bids_until <= now() < auction.shown_until, message="not the time to show bids")
         rt::require({
             let mut l_1_compared: i64 = d_auction.bids_until;
             let mut l_2_compared: i64 = rt::now().at("sealed_auction.py:84")?;
             (l_1_compared <= l_2_compared) && (l_2_compared < d_auction.shown_until)
         }, 6004, "sealed_auction.py:84: not the time to show bids")?;
-        // require(not bid.is_shown, "shown already")
+        // require(condition=not bid.is_shown, message="shown already")
         rt::require(!d_bid.is_shown, 6005, "sealed_auction.py:85: shown already")?;
-        // require(sha256(bid.auction, bid.bidder, amount, salt) == bid.hash, "this is not what was bid")
+        // require(condition=sha256(bid.auction, bid.bidder, amount, salt) == bid.hash, message="this is not what was bid")
         rt::require(rt::sha256(rt::Buffer::<104>::new().content(d_bid.auction).content(d_bid.bidder).content(arg_amount).content(arg_salt).as_slice()) == d_bid.hash, 6006, "sealed_auction.py:86: this is not what was bid")?;
-        // require(amount <= bid.deposit, "the deposit does not cover this bid")
+        // require(condition=amount <= bid.deposit, message="the deposit does not cover this bid")
         rt::require(arg_amount <= d_bid.deposit, 6007, "sealed_auction.py:87: the deposit does not cover this bid")?;
         // bid.is_shown = True
         d_bid.is_shown = true;
@@ -326,24 +326,24 @@ fn ix_settle(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_distinct(&a_bidder, &a_bid).at("accounts `bidder` and `bid`")?;
     rt::check_distinct(&a_auction, &a_bid).at("accounts `auction` and `bid`")?;
     'body: {
-        // require(bid.auction == address_of(auction) and safe.key == auction.safe, "accounts of another auction")
+        // require(condition=bid.auction == address_of(auction) and safe.key == auction.safe,
         rt::require((d_bid.auction == *a_auction.address()) && (*a_safe.address() == d_auction.safe), 6008, "sealed_auction.py:103: accounts of another auction")?;
-        // require(now() >= auction.shown_until, "bids can still be shown")
-        rt::require(rt::now().at("sealed_auction.py:104")? >= d_auction.shown_until, 6009, "sealed_auction.py:104: bids can still be shown")?;
-        // require(auction.winner == bid.bidder and bidder.key == bid.bidder, "not the winner")
-        rt::require((d_auction.winner == Some(d_bid.bidder)) && (*a_bidder.address() == d_bid.bidder), 6010, "sealed_auction.py:105: not the winner")?;
-        // require(target.owner == bid.bidder, "the tokens belong to the winner")
-        rt::require(rt::token::account_owner(&a_target).at("sealed_auction.py:106")? == d_bid.bidder, 6011, "sealed_auction.py:106: the tokens belong to the winner")?;
+        // require(condition=now() >= auction.shown_until, message="bids can still be shown")
+        rt::require(rt::now().at("sealed_auction.py:105")? >= d_auction.shown_until, 6009, "sealed_auction.py:105: bids can still be shown")?;
+        // require(condition=auction.winner == bid.bidder and bidder.key == bid.bidder, message="not the winner")
+        rt::require((d_auction.winner == Some(d_bid.bidder)) && (*a_bidder.address() == d_bid.bidder), 6010, "sealed_auction.py:106: not the winner")?;
+        // require(condition=target.owner == bid.bidder, message="the tokens belong to the winner")
+        rt::require(rt::token::account_owner(&a_target).at("sealed_auction.py:107")? == d_bid.bidder, 6011, "sealed_auction.py:107: the tokens belong to the winner")?;
         // auction.open_bids -= 1
-        d_auction.open_bids = d_auction.open_bids.py_sub(1u64).at("sealed_auction.py:107")?;
-        // transfer_tokens(safe, target, auction, safe.amount)
-        let amount = rt::token::account_amount(&a_safe).at("sealed_auction.py:108")?;
-        d_auction.with_seeds(|seeds| rt::with_pda_signer(seeds, d_auction.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_auction, amount, signers))).at("sealed_auction.py:108")?;
-        // transfer_lamports(bid, auction, auction.price)
+        d_auction.open_bids = d_auction.open_bids.py_sub(1u64).at("sealed_auction.py:108")?;
+        // transfer_tokens(source=safe, target=target, authority=auction, amount=safe.amount)
+        let amount = rt::token::account_amount(&a_safe).at("sealed_auction.py:109")?;
+        d_auction.with_seeds(|seeds| rt::with_pda_signer(seeds, d_auction.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_auction, amount, signers))).at("sealed_auction.py:109")?;
+        // transfer_lamports(source=bid, target=auction, amount=auction.price)
         let amount = d_auction.price;
-        rt::withdraw(&mut a_bid, &mut a_auction, amount).at("sealed_auction.py:110")?;
-        // close_account(bid, bidder)
-        rt::close(&mut a_bid, &mut a_bidder).at("sealed_auction.py:111")?;
+        rt::withdraw(&mut a_bid, &mut a_auction, amount).at("sealed_auction.py:111")?;
+        // close_account(account=bid, target=bidder)
+        rt::close(&mut a_bid, &mut a_bidder).at("sealed_auction.py:112")?;
     }
     rt::store(&mut a_auction, &types::Auction::DISCRIMINATOR, d_auction)?;
     if a_bid.data_len() != 0 { // not closed
@@ -376,22 +376,22 @@ fn ix_refund(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_distinct(&a_bidder, &a_bid).at("accounts `bidder` and `bid`")?;
     rt::check_distinct(&a_auction, &a_bid).at("accounts `auction` and `bid`")?;
     'body: {
-        // require(bid.auction == address_of(auction) and bidder.key == bid.bidder, "not this bidder")
-        rt::require((d_bid.auction == *a_auction.address()) && (*a_bidder.address() == d_bid.bidder), 6012, "sealed_auction.py:117: not this bidder")?;
-        // require(now() >= auction.shown_until, "bids can still be shown")
-        rt::require(rt::now().at("sealed_auction.py:118")? >= d_auction.shown_until, 6009, "sealed_auction.py:118: bids can still be shown")?;
-        // require(auction.winner != bid.bidder, "this bid has won")
-        rt::require(d_auction.winner != Some(d_bid.bidder), 6013, "sealed_auction.py:119: this bid has won")?;
+        // require(condition=bid.auction == address_of(auction) and bidder.key == bid.bidder, message="not this bidder")
+        rt::require((d_bid.auction == *a_auction.address()) && (*a_bidder.address() == d_bid.bidder), 6012, "sealed_auction.py:118: not this bidder")?;
+        // require(condition=now() >= auction.shown_until, message="bids can still be shown")
+        rt::require(rt::now().at("sealed_auction.py:119")? >= d_auction.shown_until, 6009, "sealed_auction.py:119: bids can still be shown")?;
+        // require(condition=auction.winner != bid.bidder, message="this bid has won")
+        rt::require(d_auction.winner != Some(d_bid.bidder), 6013, "sealed_auction.py:120: this bid has won")?;
         // if not bid.is_shown:
         if !d_bid.is_shown {
-            // transfer_lamports(bid, auction, bid.deposit * PENALTY // 100)
-            let amount = d_bid.deposit.py_mul(10u64).at("sealed_auction.py:121")?.py_floordiv(100u64).at("sealed_auction.py:121")?;
-            rt::withdraw(&mut a_bid, &mut a_auction, amount).at("sealed_auction.py:121")?;
+            // transfer_lamports(source=bid, target=auction, amount=bid.deposit * PENALTY // 100)
+            let amount = d_bid.deposit.py_mul(10u64).at("sealed_auction.py:122")?.py_floordiv(100u64).at("sealed_auction.py:122")?;
+            rt::withdraw(&mut a_bid, &mut a_auction, amount).at("sealed_auction.py:122")?;
         }
         // auction.open_bids -= 1
-        d_auction.open_bids = d_auction.open_bids.py_sub(1u64).at("sealed_auction.py:122")?;
-        // close_account(bid, bidder)
-        rt::close(&mut a_bid, &mut a_bidder).at("sealed_auction.py:123")?;
+        d_auction.open_bids = d_auction.open_bids.py_sub(1u64).at("sealed_auction.py:123")?;
+        // close_account(account=bid, target=bidder)
+        rt::close(&mut a_bid, &mut a_bidder).at("sealed_auction.py:124")?;
     }
     rt::store(&mut a_auction, &types::Auction::DISCRIMINATOR, d_auction)?;
     if a_bid.data_len() != 0 { // not closed
@@ -429,22 +429,22 @@ fn ix_close(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_seller, &a_auction).at("accounts `seller` and `auction`")?;
     'body: {
-        // require(auction.seller == seller.key and safe.key == auction.safe, "not your auction")
-        rt::require((d_auction.seller == *a_seller.address()) && (*a_safe.address() == d_auction.safe), 6014, "sealed_auction.py:129: not your auction")?;
-        // require(now() >= auction.shown_until, "bids can still be shown")
-        rt::require(rt::now().at("sealed_auction.py:130")? >= d_auction.shown_until, 6009, "sealed_auction.py:130: bids can still be shown")?;
-        // require(auction.open_bids == 0, "send `settle` and `refund` for all bids first")
-        rt::require(d_auction.open_bids == 0u64, 6015, "sealed_auction.py:131: send `settle` and `refund` for all bids first")?;
+        // require(condition=auction.seller == seller.key and safe.key == auction.safe, message="not your auction")
+        rt::require((d_auction.seller == *a_seller.address()) && (*a_safe.address() == d_auction.safe), 6014, "sealed_auction.py:130: not your auction")?;
+        // require(condition=now() >= auction.shown_until, message="bids can still be shown")
+        rt::require(rt::now().at("sealed_auction.py:131")? >= d_auction.shown_until, 6009, "sealed_auction.py:131: bids can still be shown")?;
+        // require(condition=auction.open_bids == 0, message="send `settle` and `refund` for all bids first")
+        rt::require(d_auction.open_bids == 0u64, 6015, "sealed_auction.py:132: send `settle` and `refund` for all bids first")?;
         // if safe.amount > 0:
-        if rt::token::account_amount(&a_safe).at("sealed_auction.py:132")? > 0u64 {
-            // transfer_tokens(safe, target, auction, safe.amount)
-            let amount = rt::token::account_amount(&a_safe).at("sealed_auction.py:133")?;
-            d_auction.with_seeds(|seeds| rt::with_pda_signer(seeds, d_auction.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_auction, amount, signers))).at("sealed_auction.py:133")?;
+        if rt::token::account_amount(&a_safe).at("sealed_auction.py:133")? > 0u64 {
+            // transfer_tokens(source=safe, target=target, authority=auction, amount=safe.amount)
+            let amount = rt::token::account_amount(&a_safe).at("sealed_auction.py:134")?;
+            d_auction.with_seeds(|seeds| rt::with_pda_signer(seeds, d_auction.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_auction, amount, signers))).at("sealed_auction.py:134")?;
         }
-        // close_token_account(safe, seller, auction)
-        d_auction.with_seeds(|seeds| rt::with_pda_signer(seeds, d_auction.bump, |signers| rt::token::close(&a_safe, &a_seller, &a_auction, signers))).at("sealed_auction.py:134")?;
-        // close_account(auction, seller)
-        rt::close(&mut a_auction, &mut a_seller).at("sealed_auction.py:135")?;
+        // close_token_account(account=safe, target=seller, authority=auction)
+        d_auction.with_seeds(|seeds| rt::with_pda_signer(seeds, d_auction.bump, |signers| rt::token::close(&a_safe, &a_seller, &a_auction, signers))).at("sealed_auction.py:135")?;
+        // close_account(account=auction, target=seller)
+        rt::close(&mut a_auction, &mut a_seller).at("sealed_auction.py:136")?;
     }
     if a_auction.data_len() != 0 { // not closed
         rt::store(&mut a_auction, &types::Auction::DISCRIMINATOR, d_auction)?;

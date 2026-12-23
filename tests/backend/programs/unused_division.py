@@ -27,6 +27,6 @@ def scale(state: Mut[State], x: u64) -> None:
     while rounds < 4:
         rounds += 1
         if state.flag:
-            state.count *= mul_div(u64(2), u64(2), x)
+            state.count *= mul_div(a=u64(2), b=u64(2), divisor=x)
         else:
             state.text += f"{state.numbers[0]}-{state.flag}"

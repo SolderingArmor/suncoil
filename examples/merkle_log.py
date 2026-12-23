@@ -33,7 +33,7 @@ class Log:
         return ("log", self.creator, self.name)
 
     def add(self, entry: Hash) -> None:
-        require(self.count < 1 << DEPTH, "this log is full")
+        require(condition=self.count < 1 << DEPTH, message="this log is full")
         node, place = entry, self.count
         for level in range(DEPTH):
             if place % 2 == 0:
@@ -75,8 +75,8 @@ def create(creator: Payer, log: Init[Log], name: Annotated[str, Max(32)]) -> Non
 def add(author: Signer, log: Mut[Log], document: Hash) -> u64:
     """``document`` is the hash of a file. Returns the number of the entry."""
     number = log.count
-    log.add(entry_of(document, author.key, now()))
-    emit(Added(address_of(log), number, document, author.key, now()))
+    log.add(entry_of(document=document, author=author.key, time=now()))
+    emit(Added(log=address_of(log), number=number, document=document, author=author.key, time=now()))
     return number
 
 
@@ -86,9 +86,9 @@ def check(
 ) -> None:
     """Fails unless ``author`` has added ``document`` at ``time``. Other
     programs can call this."""
-    require(number < log.count, "there is no such entry")
-    node, place = entry_of(document, author, time), number
+    require(condition=number < log.count, message="there is no such entry")
+    node, place = entry_of(document=document, author=author, time=time), number
     for other in proof:
         node = sha256(NODE, node, other) if place % 2 == 0 else sha256(NODE, other, node)
         place //= 2
-    require(node in log.roots, "this is not in the log")
+    require(condition=node in log.roots, message="this is not in the log")

@@ -34,7 +34,7 @@ or in the writer."""
 
 
 def seeds() -> range:
-    first, _, last = os.environ.get("SUNCOIL_FUZZ", "0-2").partition("-")
+    first, _, last = os.environ.get(key="SUNCOIL_FUZZ", default="0-2").partition("-")
     return range(int(first), int(last or first) + 1)
 
 
@@ -49,8 +49,8 @@ def accepted(source: str) -> tuple[str, Counter[str]]:
             return text, rejected
         except CompileError as error:
             unexpected = [d for d in error.diagnostics if d.code not in EXPECTED]
-            assert not unexpected, "\n\n".join(d.render("program.py", text) for d in unexpected[:5])
-            starts = [i for i, line in enumerate(text.splitlines(), 1) if line.startswith("def run_")]
+            assert not unexpected, "\n\n".join(d.render(path="program.py", source=text) for d in unexpected[:5])
+            starts = [i for i, line in enumerate(text.splitlines(), start=1) if line.startswith("def run_")]
             broken = {sum(start <= d.span.line for start in starts) - 1 for d in error.diagnostics}
             rejected.update({d.code for d in error.diagnostics})
             functions = [function for i, function in enumerate(functions) if i not in broken]
@@ -58,14 +58,14 @@ def accepted(source: str) -> tuple[str, Counter[str]]:
 
 def argument(rng: random.Random, type_name: str) -> int:
     low, high = RANGES[type_name]
-    return rng.choice([low, high, 0, 1, 2, 3, 5, 9, 200, rng.randrange(low, high + 1)])
+    return rng.choice([low, high, 0, 1, 2, 3, 5, 9, 200, rng.randrange(start=low, stop=high + 1)])
 
 
-@pytest.mark.parametrize("seed", seeds())
+@pytest.mark.parametrize(argnames="seed", argvalues=seeds())
 def test_like_python(chain: LocalChain, tmp_path: Path, seed: int) -> None:
     source, _ = accepted(Writer(seed).program(FUNCTIONS))
     path = tmp_path / f"random_{seed}.py"
-    path.write_text(source, encoding="utf-8")
+    path.write_text(data=source, encoding="utf-8")
     program, model, state = chain.load(path), Model(source), Keypair()
     program.create(payer=chain.wallet(), state=state)
     names = [line.removeprefix("def ").partition("(")[0] for line in source.splitlines() if line.startswith("def run_")]
@@ -73,8 +73,8 @@ def test_like_python(chain: LocalChain, tmp_path: Path, seed: int) -> None:
     results = Counter[str]()
     calls = [name for i, name in enumerate(names * CALLS) for name in (["fill", name] if i % 4 == 0 else [name])]
     for name in calls:
-        x, y, z = (argument(rng, t) for t in ("u64", "i64", "u8"))
-        expected = model.run(name, x, y, z)
+        x, y, z = (argument(rng=rng, type_name=t) for t in ("u64", "i64", "u8"))
+        expected = model.run(name=name, x=x, y=y, z=z)
         reason = "worked"
         try:
             found = getattr(program, name)(state=state, x=x, y=y, z=z).returned
@@ -105,16 +105,16 @@ class Bank:
         for number in range(2):
             self.program.create(payer=chain.wallet(), number=number)
         minter = chain.wallet()
-        mint = chain.create_mint(minter, freeze_authority=minter, token_program=token_program)
+        mint = chain.create_mint(authority=minter, freeze_authority=minter, token_program=token_program)
         owners: dict[str, Address] = {
             "user": self.user.address, "friend": chain.wallet().address, "safe": safes[0], "other": safes[1]}
         self.names = {address: name for name, address in owners.items()}
         self.addresses = {**owners, "mint": mint}
         for name, owner in (("mine", "user"), ("theirs", "friend"), ("held", "safe"), ("kept", "other")):
-            self.addresses[name] = chain.mint_tokens(mint, owners[owner], minter, 500)
+            self.addresses[name] = chain.mint_tokens(mint=mint, owner=owners[owner], authority=minter, amount=500)
         self.program.take_over(minter=minter, mint=mint, safe=safes[0])
         self.owner_of = {"mine": "user", "theirs": "friend", "held": "safe", "kept": "other"}
-        self.model = MoneyModel(source, self.holders())
+        self.model = MoneyModel(source=source, holders=self.holders())
 
     def lamports(self, name: str) -> int:
         account = self.chain.account(self.addresses[name])
@@ -123,12 +123,12 @@ class Bank:
     def holders(self) -> dict[str, Holder]:
         found: dict[str, Holder] = {}
         for name in ("user", "friend"):
-            found[name] = Holder(name, self.lamports(name))
+            found[name] = Holder(key=name, lamports=self.lamports(name))
         for name in ("safe", "other"):
-            found[name] = Vault(name, self.lamports(name), self.lamports(name))
-        found["mint"] = Coin("mint", self.lamports("mint"), supply=2000)
+            found[name] = Vault(key=name, lamports=self.lamports(name), rent=self.lamports(name))
+        found["mint"] = Coin(key="mint", lamports=self.lamports("mint"), supply=2000)
         for name, owner in self.owner_of.items():
-            found[name] = Tokens(name, self.lamports(name), owner=owner, amount=500)
+            found[name] = Tokens(key=name, lamports=self.lamports(name), owner=owner, amount=500)
         return found
 
     def state(self) -> dict[str, dict[str, object]]:
@@ -156,16 +156,17 @@ class Bank:
             holder = self.model.holders[name]
             assert isinstance(holder, Tokens)
             if holder.is_closed:
-                self.chain.create_token_account(self.chain.wallet(), self.addresses[owner], self.addresses["mint"])
-                self.model.holders[name] = Tokens(name, self.lamports(name), owner=owner)
+                self.chain.create_token_account(payer=self.chain.wallet(), owner=self.addresses[owner],
+                                                mint=self.addresses["mint"])
+                self.model.holders[name] = Tokens(key=name, lamports=self.lamports(name), owner=owner)
 
 
-@pytest.mark.parametrize("seed", seeds())
+@pytest.mark.parametrize(argnames="seed", argvalues=seeds())
 def test_money_like_the_model(chain: LocalChain, tmp_path: Path, seed: int) -> None:
     source, _ = accepted(MoneyWriter(seed).program(FUNCTIONS))
     path = tmp_path / f"money_{seed}.py"
-    path.write_text(source, encoding="utf-8")
-    bank = Bank(chain, path, source, TOKEN_2022_PROGRAM if seed % 2 else TOKEN_PROGRAM)
+    path.write_text(data=source, encoding="utf-8")
+    bank = Bank(chain=chain, path=path, source=source, token_program=TOKEN_2022_PROGRAM if seed % 2 else TOKEN_PROGRAM)
     names = [line.removeprefix("def ").partition("(")[0] for line in source.splitlines() if line.startswith("def run_")]
     parameters = ["user", "friend", "safe", "other", "mint", "mine", "theirs", "held", "kept"]
     rng = random.Random(seed)
@@ -174,14 +175,15 @@ def test_money_like_the_model(chain: LocalChain, tmp_path: Path, seed: int) -> N
         if i % 2 == 0:
             same = {parameter: parameter for parameter in parameters if parameter != "friend"}
             others = {parameter: bank.addresses[parameter] for parameter in same if parameter != "user"}
-            assert bank.model.run("refresh", same) == bank.program.refresh(user=bank.user, **others).returned
+            assert bank.model.run(name="refresh", accounts=same) == bank.program.refresh(
+                user=bank.user, **others).returned
         accounts = {parameter: parameter for parameter in parameters}
         if rng.random() < 0.15:
             accounts["friend"] = "user"
         if rng.random() < 0.15:
             accounts[rng.choice(["theirs", "held"])] = "mine"
         x, y = (rng.choice([0, 1, 3, 20, 400, 10**6, rng.randrange(2**64)]) for _ in range(2))
-        expected = bank.model.run(name, accounts, x=x, y=y)
+        expected = bank.model.run(name=name, accounts=accounts, x=x, y=y)
         reason = "worked"
         given = {parameter: bank.addresses[account] for parameter, account in accounts.items() if parameter != "user"}
         try:

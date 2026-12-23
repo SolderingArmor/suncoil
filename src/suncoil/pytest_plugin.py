@@ -40,27 +40,27 @@ def chain(request: pytest.FixtureRequest) -> LocalChain:
     if request.config.getoption("--attack"):
         from .client.attacks import Attacker, Report
 
-        report = request.config.stash.setdefault(REPORT, Report())
-        new.attacker = Attacker(new, report)
+        report = request.config.stash.setdefault(key=REPORT, default=Report())
+        new.attacker = Attacker(chain=new, report=report)
     return new
 
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     """Problems, and what is not known, make the run fail."""
-    report = session.config.stash.get(REPORT, None)
+    report = session.config.stash.get(key=REPORT, default=None)
     if report is None or exitstatus != 0:
         return
     file: Path | None = session.config.getoption("--attack-known")
     if file is not None and file.exists():
         report.known = set(file.read_text(encoding="utf-8").splitlines())
     elif file is not None:
-        file.write_text("".join(f"{line}\n" for line in sorted(report.worked)), encoding="utf-8")
+        file.write_text(data="".join(f"{line}\n" for line in sorted(report.worked)), encoding="utf-8")
     if report.problems or report.new:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
 def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter, config: pytest.Config) -> None:
-    report = config.stash.get(REPORT, None)
+    report = config.stash.get(key=REPORT, default=None)
     if report is None:
         return
     terminalreporter.section("attacks")

@@ -40,10 +40,11 @@ def create(
 ) -> None:
     """``highest_price`` protects the owner: whoever starts a purchase could
     move the price of the pool just before."""
-    require(amount > 0 and purchases > 0 and highest_price > 0, "amount, purchases and price must be more than 0")
-    require(period >= 60, "at least a minute between two purchases")
-    require(bought_to.owner == owner.key, "not your token account")
-    create_token_account(owner, safe, plan, money)
+    require(condition=amount > 0 and purchases > 0 and highest_price > 0,
+            message="amount, purchases and price must be more than 0")
+    require(condition=period >= 60, message="at least a minute between two purchases")
+    require(condition=bought_to.owner == owner.key, message="not your token account")
+    create_token_account(payer=owner, account=safe, owner=plan, mint=money)
     plan.owner = owner.key
     plan.number = number
     plan.pool = pool.key
@@ -54,8 +55,8 @@ def create(
     plan.period = period
     plan.next_at = now()
     plan.fee = fee
-    transfer_tokens(source, safe, owner, amount * purchases)
-    transfer_lamports(owner, plan, fee * purchases)
+    transfer_tokens(source=source, target=safe, authority=owner, amount=amount * purchases)
+    transfer_lamports(source=owner, target=plan, amount=fee * purchases)
 
 
 @instruction
@@ -64,34 +65,34 @@ def buy(
     vault_in: Mut[TokenAccount], vault_out: Mut[TokenAccount], token_program: Program, token_2022_program: Annotated[Program, At(TOKEN_2022_PROGRAM)],
     exchange: Annotated[Program, At(EXCHANGE)],
 ) -> u64:
-    require(pool.key == plan.pool, "wrong pool")
-    require(safe.key == plan.safe and bought_to.key == plan.bought_to, "wrong token accounts")
-    require(now() >= plan.next_at, "not due yet")
+    require(condition=pool.key == plan.pool, message="wrong pool")
+    require(condition=safe.key == plan.safe and bought_to.key == plan.bought_to, message="wrong token accounts")
+    require(condition=now() >= plan.next_at, message="not due yet")
     # From now on: after a break, missed purchases do not all happen at once.
     plan.next_at = now() + plan.period
     amount = min(plan.amount, safe.amount)
-    require(amount > 0, "nothing is left")
-    at_least = mul_div_up(amount, ONE, plan.highest_price)
+    require(condition=amount > 0, message="nothing is left")
+    at_least = mul_div_up(a=amount, b=ONE, divisor=plan.highest_price)
     invoke(
-        exchange,
+        program=exchange,
         accounts=[plan, pool, vault_in, vault_out, safe, bought_to, token_program, token_2022_program],
         data=(discriminator("global:swap"), amount, at_least), authority=plan,
     )
-    transfer_lamports(plan, keeper, plan.fee)
-    return returned_value(exchange, u64)
+    transfer_lamports(source=plan, target=keeper, amount=plan.fee)
+    return returned_value(program=exchange, type=u64)
 
 
 @instruction
 def change_price(owner: Signer, plan: Mut[Plan], highest_price: u64) -> None:
-    require(plan.owner == owner.key, "not your plan")
-    require(highest_price > 0, "the price must be more than 0")
+    require(condition=plan.owner == owner.key, message="not your plan")
+    require(condition=highest_price > 0, message="the price must be more than 0")
     plan.highest_price = highest_price
 
 
 @instruction
 def cancel(owner: Mut[Signer], plan: Mut[Plan], safe: Mut[TokenAccount], target: Mut[TokenAccount]) -> None:
     """Returns the money and the fees that are left."""
-    require(plan.owner == owner.key and safe.key == plan.safe, "not your plan")
-    transfer_tokens(safe, target, plan, safe.amount)
-    close_token_account(safe, owner, plan)
-    close_account(plan, owner)
+    require(condition=plan.owner == owner.key and safe.key == plan.safe, message="not your plan")
+    transfer_tokens(source=safe, target=target, authority=plan, amount=safe.amount)
+    close_token_account(account=safe, target=owner, authority=plan)
+    close_account(account=plan, target=owner)

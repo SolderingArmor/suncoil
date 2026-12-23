@@ -21,7 +21,7 @@ CHARACTER = TextType(4)
 MAX_TEXT = 1024
 """Bytes of a text or list whose size only follows from other sizes."""
 MAX_WIDTH = 200
-_SPEC = re.compile(r"(?:(.)?([<>=^]))?([-+ ])?(#)?(0)?(\d+)?([,_])?(?:\.(\d+))?([a-zA-Z%])?", re.DOTALL)
+_SPEC = re.compile(pattern=r"(?:(.)?([<>=^]))?([-+ ])?(#)?(0)?(\d+)?([,_])?(?:\.(\d+))?([a-zA-Z%])?", flags=re.DOTALL)
 _BASES = {"b": 2, "o": 8, "d": 10, "x": 16, "X": 16}
 _METHODS: dict[str, tuple[list[str], list[str]]] = {
     "upper": ([], []), "lower": ([], []), "strip": ([], ["chars"]), "lstrip": ([], ["chars"]), "rstrip": ([], ["chars"]),
@@ -88,35 +88,38 @@ class Texts:
         given = checker.value(node.func.value)
         required, optional = _METHODS[name]
         if name in _POSITIONAL and node.keywords:
-            self.diag.error("SC0409", f"`{name}` takes its arguments without a name", node.keywords[0])
+            self.diag.error(code="SC0409", message=f"`{name}` takes its arguments without a name",
+                            node=node.keywords[0])
             return None
-        bound = checker.bind(node, name, required, optional)
+        bound = checker.bind(call=node, what=name, params=required, optional=optional)
         if given is None or bound is None:
             return None
         text = self.plain_text(given)
         assert text is not None
         if name == "split":
-            return self.split(text, bound, t, count, span)
+            return self.split(text=text, bound=bound, t=t, count=count, span=span)
         if name == "join":
-            return self.join(text, bound["iterable"], span)
+            return self.join(text=text, parts=bound["iterable"], span=span)
         parts = [self.argument(part) for part in bound.values()]
         checked = [part for part in parts if part is not None]
         if len(checked) != len(parts):
             return None
         if name in _TESTS:
-            return ir.ViewCall(_TESTS[name], [text], BOOL, span, can_fail=True, is_text=True)
+            return ir.ViewCall(name=_TESTS[name], args=[text], type=BOOL, span=span, can_fail=True, is_text=True)
         size = self.size_of(text)
         if name in ("count", "find", "index"):
             function, result = {"count": ("count_text", U64), "find": ("find", I64), "index": ("index_of", U64)}[name]
-            return ir.ViewCall(function, [text, *checked], result, span, can_fail=name == "index", is_text=True)
+            return ir.ViewCall(name=function, args=[text, *checked], type=result, span=span, can_fail=name == "index",
+                               is_text=True)
         if name == "replace":
-            size = self.size_after_replace(text, checked[0], checked[1])
+            size = self.size_after_replace(text=text, old=checked[0], new=checked[1])
         function, generics = name, str(size)
         if name.endswith("strip"):
             function = "strip_all" if checked else "strip"
             generics = f"{size}, {str(name != 'rstrip').lower()}, {str(name != 'lstrip').lower()}"
         function = "replace_text" if name == "replace" else function
-        return ir.ViewCall(function, [text, *checked], TextType(size), span, generics, can_fail=True, is_text=True)
+        return ir.ViewCall(name=function, args=[text, *checked], type=TextType(size), span=span, generics=generics,
+                           can_fail=True, is_text=True)
 
     def plain_text(self, value: ir.Expr) -> ir.Expr | None:
         plain = self.checker.plain(value)
@@ -128,7 +131,7 @@ class Texts:
         text = self.plain_text(value) if value is not None and not isinstance(value, Literal) else None
         if value is not None and text is None:
             found = "an integer" if isinstance(value, Literal) else str(value.type)
-            self.diag.error("SC0305", f"expected text, found {found}", node)
+            self.diag.error(code="SC0305", message=f"expected text, found {found}", node=node)
         return text
 
     @staticmethod
@@ -154,7 +157,8 @@ class Texts:
         if "maxsplit" in bound:
             limit = self.checker.constant_number(bound["maxsplit"])
             if limit is None or separator is None:
-                self.diag.error("SC0409", "`maxsplit` must be a constant, and needs a separator", bound["maxsplit"],
+                self.diag.error(code="SC0409", message="`maxsplit` must be a constant, and needs a separator",
+                                node=bound["maxsplit"],
                                 hint='for example: text.split(":", 1)')
                 return None
             limit = None if limit < 0 else limit
@@ -162,43 +166,48 @@ class Texts:
         if separator is not None and by is None:
             return None
         if isinstance(by, ir.TextConst) and not by.value and separator is not None:
-            self.diag.error("SC0306", "the separator is empty", separator, hint="`list(text)` gives the characters")
+            self.diag.error(code="SC0306", message="the separator is empty", node=separator,
+                            hint="`list(text)` gives the characters")
             return None
         least = len(by.value.encode()) if isinstance(by, ir.TextConst) else 1
         most = size // least + 1 if by is not None else (size + 1) // 2
         most = min(most, limit + 1) if limit is not None else most
         if not (isinstance(t, ListType) and isinstance(t.item, TextType)):
-            t = ListType(TextType(size), min(most, count) if count is not None else most)
+            t = ListType(item=TextType(size), max=min(most, count) if count is not None else most)
             if t.size > MAX_TEXT and count is None:
-                self.diag.error("SC0307", f"up to {most} parts with {size} bytes each need too much memory", span,
+                self.diag.error(code="SC0307",
+                                message=f"up to {most} parts with {size} bytes each need too much memory", node=span,
                                 hint="say how many there can be, and how long they are: "
                                      "`parts: Annotated[list[Annotated[str, Max(16)]], Max(4)] = text.split(\",\")`")
                 return None
         assert isinstance(t.item, TextType)
         if by is None:
-            return ir.ViewCall("split_words", [text], t, span, f"{t.max}, {t.item.max}", can_fail=True, is_text=True)
+            return ir.ViewCall(name="split_words", args=[text], type=t, span=span, generics=f"{t.max}, {t.item.max}",
+                               can_fail=True, is_text=True)
         splits = str(limit) if limit is not None else "{ usize::MAX }"
-        return ir.ViewCall("split", [text, by], t, span, f"{t.max}, {t.item.max}, {splits}", can_fail=True, is_text=True)
+        return ir.ViewCall(name="split", args=[text, by], type=t, span=span,
+                           generics=f"{t.max}, {t.item.max}, {splits}", can_fail=True, is_text=True)
 
     def join(self, text: ir.Expr, parts: ast.expr, span: Span) -> ir.Expr | None:
         """``", ".join(parts)``"""
         if isinstance(parts, ast.GeneratorExp):
-            parts = placed(ast.ListComp(parts.elt, parts.generators), parts)
+            parts = placed(new=ast.ListComp(elt=parts.elt, generators=parts.generators), like=parts)
         if isinstance(parts, (ast.List, ast.Tuple)):
-            return self.join_values(text, parts, span)
+            return self.join_values(text=text, parts=parts, span=span)
         items = self.checker.value(self.checker.dicts.as_list(parts))
         if items is None:
             return None
         if isinstance(items.type, TextType):
-            items = self.checker.value(placed(ast.Call(ast.Name("list", ast.Load()), [parts], []), parts))
+            items = self.checker.value(placed(new=ast.Call(func=ast.Name(id="list", ctx=ast.Load()), args=[parts],
+                                                           keywords=[]), like=parts))
         if items is None or not isinstance(items.type, (ListType, ArrayType)) or not isinstance(items.type.item, TextType):
             found = items.type if items is not None else ""
-            self.diag.error("SC0305", f"join(...) needs a list of text, not {found}", parts,
+            self.diag.error(code="SC0305", message=f"join(...) needs a list of text, not {found}", node=parts,
                             hint='for example: ", ".join(str(n) for n in numbers)')
             return None
         count = items.type.max if isinstance(items.type, ListType) else items.type.count
         size = min(count * items.type.item.max + max(count - 1, 0) * self.size_of(text), MAX_TEXT)
-        return ir.Join(text, items, TextType(max(size, 1)), span)
+        return ir.Join(separator=text, parts=items, type=TextType(max(size, 1)), span=span)
 
     def join_values(self, text: ir.Expr, parts: ast.List | ast.Tuple, span: Span) -> ir.Expr | None:
         """``"-".join([a, b])``, whose values may have different sizes."""
@@ -207,11 +216,14 @@ class Texts:
         if len(checked) != len(found):
             return None
         if not checked:
-            return ir.TextConst("", TextType(0), span)
+            return ir.TextConst(value="", type=TextType(0), span=span)
         most = max(self.size_of(part) for part in checked)
-        items = [part if self.size_of(part) == most else ir.Format([part], TextType(most), part.span) for part in checked]
+        items = [part if self.size_of(part) == most else ir.Format(parts=[part], type=TextType(most), span=part.span)
+                 for part in checked]
         size = min(len(items) * (most + self.size_of(text)), MAX_TEXT)
-        return ir.Join(text, ir.ListNew(ArrayType(TextType(most), len(items)), items, span), TextType(size), span)
+        return ir.Join(separator=text,
+                       parts=ir.ListNew(type=ArrayType(item=TextType(most), count=len(items)), items=items, span=span),
+                       type=TextType(size), span=span)
 
     # ---- characters --------------------------------------------------------
 
@@ -221,18 +233,20 @@ class Texts:
         if not isinstance(node.slice, ast.Slice):
             index = checker.expr(node.slice)
             if isinstance(index, Literal):
-                index = checker.coerce(index, I64, node.slice)
+                index = checker.coerce(typed=index, t=I64, node=node.slice)
             if index is None:
                 return None
             index = checker.plain(index)
             assert not isinstance(index, Literal)
             if not isinstance(index.type, IntType):
-                self.diag.error("SC0305", f"an index must be an integer, not {index.type}", node.slice)
+                self.diag.error(code="SC0305", message=f"an index must be an integer, not {index.type}",
+                                node=node.slice)
                 return None
-            return ir.ViewCall("character_at", [text], CHARACTER, span, can_fail=True, is_text=True, numbers=[index])
+            return ir.ViewCall(name="character_at", args=[text], type=CHARACTER, span=span, can_fail=True, is_text=True,
+                               numbers=[index])
         step = checker.constant_number(node.slice.step) if node.slice.step is not None else 1
         if not step:
-            self.diag.error("SC0102", "the step of a slice must be a constant, and not 0", node)
+            self.diag.error(code="SC0102", message="the step of a slice must be a constant, and not 0", node=node)
             return None
         bounds = checker.slice_bounds(node.slice)
         if bounds is None:
@@ -243,26 +257,28 @@ class Texts:
         if is_known and all(constant is None or constant >= 0 for constant in constants) and step > 0:
             count = len(range(size)[constants[0]:constants[1]:step])
             size = max(min(size, 4 * count), 1)
-        return ir.Slice(text, bounds[0], bounds[1], TextType(size), span, step)
+        return ir.Slice(value=text, start=bounds[0], stop=bounds[1], type=TextType(size), span=span, step=step)
 
     def character_call(self, node: ast.Call, name: str) -> ir.Expr | None:
         """``ord(text)`` and ``chr(number)``"""
-        bound = self.checker.bind(node, name, ["c" if name == "ord" else "i"])
+        bound = self.checker.bind(call=node, what=name, params=["c" if name == "ord" else "i"])
         if bound is None:
             return None
         argument = next(iter(bound.values()))
         if name == "ord":
             text = self.argument(argument)
-            return ir.ViewCall("ord", [text], U64, Span.of(node), can_fail=True, is_text=True) if text is not None else None
+            return (ir.ViewCall(name="ord", args=[text], type=U64, span=Span.of(node), can_fail=True, is_text=True)
+                    if text is not None else None)
         number = self.checker.expr(argument)
         if isinstance(number, Literal):
-            number = self.checker.coerce(number, I64, argument)
+            number = self.checker.coerce(typed=number, t=I64, node=argument)
         if number is None:
             return None
         if not isinstance(number.type, IntType):
-            self.diag.error("SC0305", f"chr(...) needs an integer, not {number.type}", argument)
+            self.diag.error(code="SC0305", message=f"chr(...) needs an integer, not {number.type}", node=argument)
             return None
-        return ir.ViewCall("chr", [], CHARACTER, Span.of(node), can_fail=True, is_text=True, numbers=[number])
+        return ir.ViewCall(name="chr", args=[], type=CHARACTER, span=Span.of(node), can_fail=True, is_text=True,
+                           numbers=[number])
 
     def repeated(self, node: ast.BinOp) -> ir.Expr | None:
         """``"-" * 20``"""
@@ -274,14 +290,16 @@ class Texts:
         if text is None:
             return None
         if times is None:
-            self.diag.error("SC0302", "text can only be repeated a constant number of times", node,
+            self.diag.error(code="SC0302", message="text can only be repeated a constant number of times", node=node,
                             hint="use a loop with `text += ...`")
             return None
         if is_simple(text_node):
-            return checker.joined_text([text] * max(times, 0), node)
+            return checker.joined_text(parts=[text] * max(times, 0), node=node)
         name = checker.idioms.temporary("text")
-        result = checker.joined_text([ir.Local(name, text.type, text.span)] * max(times, 0), node)
-        return ir.Compute([ir.Let(name, text.type, text, text.span)], result, result.type, result.span) if result is not None else None
+        result = checker.joined_text(parts=[ir.Local(name=name, type=text.type, span=text.span)] * max(times, 0),
+                                     node=node)
+        return (ir.Compute(stmts=[ir.Let(name=name, type=text.type, value=text, span=text.span)], result=result,
+                           type=result.type, span=result.span) if result is not None else None)
 
     # ---- formats -----------------------------------------------------------
 
@@ -295,7 +313,7 @@ class Texts:
             try:
                 return format(value.value, spec)
             except ValueError:
-                self.bad_layout(spec, "numbers", piece)
+                self.bad_layout(spec=spec, what="numbers", node=piece)
                 return None
         plain = self.checker.plain(value)
         assert not isinstance(plain, Literal)
@@ -304,23 +322,23 @@ class Texts:
             is_fine = layout is not None and layout.kind in _BASES and layout.precision is None \
                 and not (layout.separator == "," and layout.kind != "d")
             if layout is not None and is_fine:
-                return self.number(plain, layout, piece)
-            self.bad_layout(spec, "integers", piece)
+                return self.number(value=plain, layout=layout, node=piece)
+            self.bad_layout(spec=spec, what="integers", node=piece)
             return None
         if isinstance(plain.type, TextType):
             is_fine = layout is not None and layout.kind in ("s", "d") and not layout.separator and not layout.has_prefix \
                 and not layout.sign and layout.align != "=" and not spec.endswith("d")
             if layout is not None and is_fine:
-                return self.text(plain, layout, piece)
-            self.bad_layout(spec, "text", piece)
+                return self.text(value=plain, layout=layout, node=piece)
+            self.bad_layout(spec=spec, what="text", node=piece)
             return None
-        self.diag.error("SC0305", f"a format needs a number or text, not {plain.type}", piece,
+        self.diag.error(code="SC0305", message=f"a format needs a number or text, not {plain.type}", node=piece,
                         hint=f"write `{{str({ast.unparse(piece.value)}):{spec}}}`" if not isinstance(plain.type, BoolType)
                         else "in Python, a bool with a format is 0 or 1; write `str(...)` around it for its name")
         return None
 
     def bad_layout(self, spec: str, what: str, node: ast.AST) -> None:
-        self.diag.error("SC0102", f"the format `{spec}` does not work with {what}", node,
+        self.diag.error(code="SC0102", message=f"the format `{spec}` does not work with {what}", node=node,
                         hint="for example: `{x:>8}`, `{x:08}`, `{x:,}`, `{x:#x}`, `{x:+}`" if what != "text" else
                         "for example: `{name:<10}`, `{name:^10}`, `{name:.3}`")
 
@@ -333,7 +351,7 @@ class Texts:
                 continue
             number = self.checker.constant_number(part.value) if isinstance(part, ast.FormattedValue) else None
             if number is None:
-                self.diag.error("SC0102", "a format must be a constant", part)
+                self.diag.error(code="SC0102", message="a format must be a constant", node=part)
                 return None
             text += str(number)
         return text
@@ -349,8 +367,10 @@ class Texts:
         if int(width or 0) > MAX_WIDTH:
             return None
         fill = fill or ("0" if zero else " ")
-        return Layout(fill, align or "", zero is not None, sign or "", prefix is not None, int(width or 0),
-                      separator or "", int(precision) if precision is not None else None, kind or "d")
+        return Layout(fill=fill, align=align or "", is_zero_padded=zero is not None, sign=sign or "",
+                      has_prefix=prefix is not None, width=int(width or 0),
+                      separator=separator or "", precision=int(precision) if precision is not None else None,
+                      kind=kind or "d")
 
     def number(self, value: ir.Expr, layout: Layout, node: ast.AST) -> ir.Expr | None:
         """An integer with a format."""
@@ -367,14 +387,16 @@ class Texts:
             f"fill: {_character(layout.fill)}", f"align: {_byte(layout.align or ('=' if layout.is_zero_padded else '>'))}", f"sign: {_byte(layout.sign or '-')}",
             f"base: {base}", f"is_upper: {str(layout.kind == 'X').lower()}", f'prefix: "{prefix}"', f"width: {layout.width}",
             f"separator: {_byte(layout.separator) if layout.separator else 0}"]
-        return ir.Padded("format_number", value, f"&rt::Layout {{ {', '.join(parts)} }}", TextType(size), Span.of(node))
+        return ir.Padded(name="format_number", value=value, options=f"&rt::Layout {{ {', '.join(parts)} }}",
+                         type=TextType(size), span=Span.of(node))
 
     def text(self, value: ir.Expr, layout: Layout, node: ast.AST) -> ir.Expr | None:
         """Text with a format."""
         width = layout.width * len(layout.fill.encode())
         most = str(layout.precision) if layout.precision is not None else "usize::MAX"
         options = f"{_character(layout.fill)}, {_byte(layout.align or '<')}, {layout.width}, {most}"
-        return ir.Padded("format_text", value, options, TextType(self.size_of(value) + width), Span.of(node))
+        return ir.Padded(name="format_text", value=value, options=options, type=TextType(self.size_of(value) + width),
+                         span=Span.of(node))
 
 
 def _character(text: str) -> str:

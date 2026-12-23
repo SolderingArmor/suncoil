@@ -199,7 +199,7 @@ ValueType = (
 )
 
 INT_TYPES: dict[str, IntType] = {
-    name: IntType(name, bits, name.startswith("i"))
+    name: IntType(name=name, bits=bits, signed=name.startswith("i"))
     for name, bits in [
         ("u8", 8), ("u16", 16), ("u32", 32), ("u64", 64), ("u128", 128),
         ("i8", 8), ("i16", 16), ("i32", 32), ("i64", 64), ("i128", 128),
@@ -210,7 +210,7 @@ U64 = INT_TYPES["u64"]
 I64 = INT_TYPES["i64"]
 BOOL = BoolType()
 ADDRESS = AddressType()
-HASH = ArrayType(U8, 32, is_bytes=True)
+HASH = ArrayType(item=U8, count=32, is_bytes=True)
 
 
 def memory_layout(t: ValueType) -> tuple[int, int]:

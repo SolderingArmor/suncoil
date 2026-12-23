@@ -25,8 +25,8 @@ def root_and_proof(entries: list[bytes], number: int) -> tuple[bytes, list[bytes
     for _ in range(DEPTH):
         level = level if len(level) % 2 == 0 else [*level, empty]
         proof.append(level[number ^ 1])
-        level = [node_of(level[i], level[i + 1]) for i in range(0, len(level), 2)]
-        empty, number = node_of(empty, empty), number // 2
+        level = [node_of(left=level[i], right=level[i + 1]) for i in range(0, len(level), 2)]
+        empty, number = node_of(left=empty, right=empty), number // 2
     return level[0], proof
 
 
@@ -59,38 +59,39 @@ def check(program: Program, log: Address, added: Record, proof: list[bytes], **c
 
 def test_every_entry(chain: LocalChain, program: Program, log: Address) -> None:
     people = [chain.wallet(), chain.wallet()]
-    added = [add(chain, program, log, people[i % 2], f"document {i}") for i in range(20)]
+    added = [add(chain=chain, program=program, log=log, author=people[i % 2], text=f"document {i}") for i in range(20)]
     entries = [entry_of(a) for a in added]
     state = program.Log.at(log)
     assert state.count == 20 and len(state.roots) == 16
     for size in (5, 6, 19, 20):  # the roots of the last 16 entries
-        assert state.roots[size - 21] == root_and_proof(entries[:size], 0)[0]
+        assert state.roots[size - 21] == root_and_proof(entries=entries[:size], number=0)[0]
     for i, a in enumerate(added):
-        check(program, log, a, root_and_proof(entries, i)[1])
+        check(program=program, log=log, added=a, proof=root_and_proof(entries=entries, number=i)[1])
     # A proof from before the last entries is still valid, but not forever.
-    check(program, log, added[2], root_and_proof(entries[:5], 2)[1])
-    with pytest.raises(TransactionFailed, match="this is not in the log"):
-        check(program, log, added[2], root_and_proof(entries[:4], 2)[1])
+    check(program=program, log=log, added=added[2], proof=root_and_proof(entries=entries[:5], number=2)[1])
+    with pytest.raises(expected_exception=TransactionFailed, match="this is not in the log"):
+        check(program=program, log=log, added=added[2], proof=root_and_proof(entries=entries[:4], number=2)[1])
 
 
 def test_lies(chain: LocalChain, program: Program, log: Address) -> None:
     alice, mallory = chain.wallet(), chain.wallet()
-    added = [add(chain, program, log, alice, text) for text in ("a", "b", "c")]
+    added = [add(chain=chain, program=program, log=log, author=alice, text=text) for text in ("a", "b", "c")]
     entries = [entry_of(a) for a in added]
-    proof = root_and_proof(entries, 1)[1]
-    check(program, log, added[1], proof)
+    proof = root_and_proof(entries=entries, number=1)[1]
+    check(program=program, log=log, added=added[1], proof=proof)
     lies: list[dict[str, object]] = [
         {"author": mallory.address}, {"time": NOW}, {"document": added[0].document}, {"number": 0}, {"number": 2},
     ]
     for lie in lies:
-        with pytest.raises(TransactionFailed, match="this is not in the log"):
-            check(program, log, added[1], proof, **lie)
-    with pytest.raises(TransactionFailed, match="there is no such entry"):
-        check(program, log, added[1], proof, number=3)
-    with pytest.raises(TransactionFailed, match="there is no such entry"):  # the same bits above the tree
-        check(program, log, added[1], proof, number=1 + 2**DEPTH)
+        with pytest.raises(expected_exception=TransactionFailed, match="this is not in the log"):
+            check(program=program, log=log, added=added[1], proof=proof, **lie)
+    with pytest.raises(expected_exception=TransactionFailed, match="there is no such entry"):
+        check(program=program, log=log, added=added[1], proof=proof, number=3)
+    with pytest.raises(expected_exception=TransactionFailed,
+                       match="there is no such entry"):  # the same bits above the tree
+        check(program=program, log=log, added=added[1], proof=proof, number=1 + 2**DEPTH)
     with pytest.raises(ValueError):  # the client wants a proof of the full length
-        check(program, log, added[1], proof[:-1])
+        check(program=program, log=log, added=added[1], proof=proof[:-1])
 
 
 def test_costs(chain: LocalChain, program: Program, log: Address) -> None:
@@ -108,6 +109,6 @@ def test_a_full_log(chain: LocalChain, program: Program, log: Address) -> None:
     data: bytes = program.Log.encode(**fields).ljust(len(account.data), b"\0")
     chain.set_account(address=log, account=replace(account, data=data))
     add(chain=chain, program=program, log=log, author=alice, text="the last one")
-    with pytest.raises(TransactionFailed, match="this log is full"):
+    with pytest.raises(expected_exception=TransactionFailed, match="this log is full"):
         add(chain=chain, program=program, log=log, author=alice, text="one too many")
     assert program.Log.at(log).count == 2**DEPTH

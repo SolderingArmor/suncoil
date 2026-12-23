@@ -35,21 +35,21 @@ def test_a_method_sends_lamports(chain: LocalChain, bank: Program, alice: Keypai
     bank.send(owner=alice, amount=sol(1))
     assert chain.balance(alice) == before + sol(1)
     assert bank.Vault.get(owner=alice).deposited == sol(1)
-    with fails(None, "arithmetic overflow"):
+    with fails(code=None, message="arithmetic overflow"):
         bank.send(owner=alice, amount=sol(1) + 1)
 
 
 def test_withdraw_too_much(bank: Program, alice: Keypair) -> None:
     bank.open(owner=alice, amount=5)
-    with fails(None, "arithmetic overflow"):
+    with fails(code=None, message="arithmetic overflow"):
         bank.withdraw(owner=alice, amount=6)
-    with fails(2005, "rent-exempt minimum"):
+    with fails(code=2005, message="rent-exempt minimum"):
         bank.drain(owner=alice)
 
 
 def test_strangers_cannot_withdraw(chain: LocalChain, bank: Program, alice: Keypair) -> None:
     bank.open(owner=alice, amount=5)
-    with fails(6000, "not your vault"):
+    with fails(code=6000, message="not your vault"):
         bank.withdraw(owner=chain.wallet(), vault=bank.Vault.address(owner=alice), amount=1)
 
 
@@ -71,7 +71,8 @@ def test_closed_account_cannot_be_revived(chain: LocalChain, bank: Program, alic
 
     bank.open(owner=alice, amount=5)
     vault = bank.Vault.address(owner=alice)
-    chain.send(bank.close.instruction(owner=alice, really=True), transfer(alice, vault, sol(1)), signers=[alice])
+    chain.send(bank.close.instruction(owner=alice, really=True), transfer(source=alice, target=vault, lamports=sol(1)),
+               signers=[alice])
     account = chain.account(vault)
     assert account is not None and account.data == b"" and account.owner == bytes(32)
     with fails(3007):
@@ -85,7 +86,7 @@ def test_pda_without_data(chain: LocalChain, bank: Program, alice: Keypair) -> N
     assert (chain.balance(pot), chain.balance(alice)) == (0, sol(100))
     thief = chain.wallet()
     bank.pot_in(player=alice, pot=pot, amount=sol(1))
-    with fails(2006, "account `pot`"):
+    with fails(code=2006, message="account `pot`"):
         bank.pot_out(player=thief, pot=pot, amount=sol(1))
 
 
@@ -97,7 +98,7 @@ def test_account_facts(bank: Program, alice: Keypair) -> None:
 def test_address_of_another_program(bank: Program) -> None:
     for _ in range(5):  # with different bumps
         owner, mint = Keypair().address, Keypair().address
-        assert bank.tokens_of(owner=owner, mint=mint).returned == token_address(owner, mint)
+        assert bank.tokens_of(owner=owner, mint=mint).returned == token_address(owner=owner, mint=mint)
 
 
 def test_accounts_without_a_class(chain: LocalChain, bank: Program, alice: Keypair) -> None:
@@ -106,25 +107,25 @@ def test_accounts_without_a_class(chain: LocalChain, bank: Program, alice: Keypa
     account = chain.account(new)
     assert account is not None
     assert (account.data, account.owner, account.lamports) == (bytes(100), bank.address, chain.minimum_balance(100))
-    with fails(3011, "the account already exists"):
+    with fails(code=3011, message="the account already exists"):
         bank.create_raw(payer=alice, data=new, size=200)
 
-    raw = Address.derive(bank.address, "raw", (7).to_bytes(8, "little"))
-    chain.airdrop(raw, 5)  # sent by somebody to block it
+    raw = Address.derive(bank.address, "raw", (7).to_bytes(length=8, byteorder="little"))
+    chain.airdrop(address=raw, lamports=5)  # sent by somebody to block it
     bank.create_raw_pda(payer=alice, data=raw, size=10_000, number=7)
     account = chain.account(raw)
     assert account is not None and account.lamports == chain.minimum_balance(10_000)
-    assert account.data == bytes(9992) + (7).to_bytes(8, "little")
-    with fails(3011, "the account already exists"):
+    assert account.data == bytes(9992) + (7).to_bytes(length=8, byteorder="little")
+    with fails(code=3011, message="the account already exists"):
         bank.create_raw_pda(payer=alice, data=raw, size=10_000, number=7)
     with fails(2006):  # another address than the one of the seeds
         bank.create_raw_pda(payer=alice, data=raw, size=10_000, number=8)
-    with fails(None):  # it needs more lamports for more bytes
+    with fails(code=None):  # it needs more lamports for more bytes
         bank.grow(data=raw, size=10_001)
-    chain.airdrop(raw, sol(1))
+    chain.airdrop(address=raw, lamports=sol(1))
     bank.grow(data=raw, size=20_000)
     chain.advance(slots=1)
-    with fails(None):  # at most 10 KB in one instruction
+    with fails(code=None):  # at most 10 KB in one instruction
         bank.grow(data=raw, size=20_000 + 10_241)
     account = chain.account(raw)
     assert account is not None and account.data[10_000:] == bytes(10_000), "new bytes are zero"
@@ -134,7 +135,7 @@ def test_list_of_accounts(chain: LocalChain, bank: Program, alice: Keypair) -> N
     people = [chain.wallet(sol(1)).address for _ in range(5)]
     bank.share(source=alice, amount=5_000_003, targets=people)
     assert [chain.balance(p) - sol(1) for p in people] == [1_000_003, *[1_000_000] * 4]
-    with fails(None, "division by zero"):
+    with fails(code=None, message="division by zero"):
         bank.share(source=alice, amount=5, targets=[])
 
 

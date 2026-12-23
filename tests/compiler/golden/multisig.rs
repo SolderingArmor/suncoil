@@ -123,14 +123,14 @@ fn ix_create_group(program_id: &Address, accounts: &mut [AccountView], data: &[u
     rt::check_distinct(&a_creator, &a_group).at("accounts `creator` and `group`")?;
     let prefunded_group = a_group.lamports();
     'body: {
-        // require(threshold > 0 and u64(threshold) <= len(owners), "the threshold must be between 1 and the owners")
+        // require(condition=threshold > 0 and u64(threshold) <= len(owners),
         rt::require((arg_threshold > 0u8) && (rt::convert::<_, u64>(arg_threshold).at("multisig.py:42")? <= (arg_owners.as_slice().len() as u64)), 6000, "multisig.py:42: the threshold must be between 1 and the owners")?;
         // for i in range(len(owners)):
         for mut l_i in 0u64..(arg_owners.as_slice().len() as u64) {
             // for j in range(i):
             for mut l_j in 0u64..l_i {
-                // require(owners[i] != owners[j], "an owner is listed twice")
-                rt::require(*rt::item(arg_owners.as_slice(), l_i).at("multisig.py:45")? != *rt::item(arg_owners.as_slice(), l_j).at("multisig.py:45")?, 6001, "multisig.py:45: an owner is listed twice")?;
+                // require(condition=owners[i] != owners[j], message="an owner is listed twice")
+                rt::require(*rt::item(arg_owners.as_slice(), l_i).at("multisig.py:46")? != *rt::item(arg_owners.as_slice(), l_j).at("multisig.py:46")?, 6001, "multisig.py:46: an owner is listed twice")?;
             }
         }
         // group.creator = creator.key
@@ -179,8 +179,8 @@ fn ix_propose(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     rt::check_distinct(&a_group, &a_proposal).at("accounts `group` and `proposal`")?;
     let prefunded_proposal = a_proposal.lamports();
     'body: {
-        // require(owner.key in group.owners, "not an owner")
-        rt::require(d_group.owners.as_slice().contains(&(*a_owner.address())), 6002, "multisig.py:57: not an owner")?;
+        // require(condition=owner.key in group.owners, message="not an owner")
+        rt::require(d_group.owners.as_slice().contains(&(*a_owner.address())), 6002, "multisig.py:58: not an owner")?;
         // proposal.group = address_of(group)
         d_proposal.group = *a_group.address();
         // proposal.number = group.proposals
@@ -193,9 +193,9 @@ fn ix_propose(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
         d_proposal.data = arg_data;
         // proposal.approvals.append(owner.key)
         let value = *a_owner.address();
-        d_proposal.approvals.append(value).at("multisig.py:63")?;
+        d_proposal.approvals.append(value).at("multisig.py:64")?;
         // group.proposals += 1
-        d_group.proposals = d_group.proposals.py_add(1u64).at("multisig.py:64")?;
+        d_group.proposals = d_group.proposals.py_add(1u64).at("multisig.py:65")?;
     }
     // proposal: created at the PDA of `Proposal.seeds()`
     d_proposal.bump = d_proposal.with_seeds(|seeds| rt::create_pda(&a_owner, &a_proposal, prefunded_proposal, 8 + types::Proposal::SIZE, program_id, seeds)).at("account `proposal`")?;
@@ -225,15 +225,15 @@ fn ix_approve(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     d_proposal.with_seeds(|seeds| rt::check_pda(&a_proposal, program_id, seeds, d_proposal.bump)).at("account `proposal`")?;
     rt::check_distinct(&a_group, &a_proposal).at("accounts `group` and `proposal`")?;
     'body: {
-        // require(proposal.group == address_of(group), "proposal of another group")
-        rt::require(d_proposal.group == *a_group.address(), 6003, "multisig.py:69: proposal of another group")?;
-        // require(owner.key in group.owners, "not an owner")
-        rt::require(d_group.owners.as_slice().contains(&(*a_owner.address())), 6002, "multisig.py:70: not an owner")?;
-        // require(owner.key not in proposal.approvals, "already approved")
-        rt::require(!d_proposal.approvals.as_slice().contains(&(*a_owner.address())), 6004, "multisig.py:71: already approved")?;
+        // require(condition=proposal.group == address_of(group), message="proposal of another group")
+        rt::require(d_proposal.group == *a_group.address(), 6003, "multisig.py:70: proposal of another group")?;
+        // require(condition=owner.key in group.owners, message="not an owner")
+        rt::require(d_group.owners.as_slice().contains(&(*a_owner.address())), 6002, "multisig.py:71: not an owner")?;
+        // require(condition=owner.key not in proposal.approvals, message="already approved")
+        rt::require(!d_proposal.approvals.as_slice().contains(&(*a_owner.address())), 6004, "multisig.py:72: already approved")?;
         // proposal.approvals.append(owner.key)
         let value = *a_owner.address();
-        d_proposal.approvals.append(value).at("multisig.py:72")?;
+        d_proposal.approvals.append(value).at("multisig.py:73")?;
     }
     rt::store(&mut a_proposal, &types::Proposal::DISCRIMINATOR, d_proposal)?;
     Ok(())
@@ -265,36 +265,36 @@ fn ix_execute(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     rt::check_executable(&a_program).at("account `program`")?;
     rt::check_distinct(&a_group, &a_proposal).at("accounts `group` and `proposal`")?;
     'body: {
-        // require(proposal.group == address_of(group), "proposal of another group")
-        rt::require(d_proposal.group == *a_group.address(), 6003, "multisig.py:82: proposal of another group")?;
-        // require(len(proposal.approvals) >= u64(group.threshold), "not enough approvals")
-        rt::require((d_proposal.approvals.as_slice().len() as u64) >= rt::convert::<_, u64>(d_group.threshold).at("multisig.py:83")?, 6005, "multisig.py:83: not enough approvals")?;
-        // require(program.key == proposal.program, "wrong program")
-        rt::require(*a_program.address() == d_proposal.program, 6006, "multisig.py:84: wrong program")?;
-        // require(proposer.key == proposal.approvals[0], "the rent goes back to the proposer")
-        rt::require(*a_proposer.address() == *rt::item(d_proposal.approvals.as_slice(), 0u64).at("multisig.py:85")?, 6007, "multisig.py:85: the rent goes back to the proposer")?;
-        // require(len(accounts) == len(proposal.accounts), "wrong number of accounts")
-        rt::require((rest.len() as u64) == (d_proposal.accounts.as_slice().len() as u64), 6008, "multisig.py:86: wrong number of accounts")?;
+        // require(condition=proposal.group == address_of(group), message="proposal of another group")
+        rt::require(d_proposal.group == *a_group.address(), 6003, "multisig.py:83: proposal of another group")?;
+        // require(condition=len(proposal.approvals) >= u64(group.threshold), message="not enough approvals")
+        rt::require((d_proposal.approvals.as_slice().len() as u64) >= rt::convert::<_, u64>(d_group.threshold).at("multisig.py:84")?, 6005, "multisig.py:84: not enough approvals")?;
+        // require(condition=program.key == proposal.program, message="wrong program")
+        rt::require(*a_program.address() == d_proposal.program, 6006, "multisig.py:85: wrong program")?;
+        // require(condition=proposer.key == proposal.approvals[0], message="the rent goes back to the proposer")
+        rt::require(*a_proposer.address() == *rt::item(d_proposal.approvals.as_slice(), 0u64).at("multisig.py:86")?, 6007, "multisig.py:86: the rent goes back to the proposer")?;
+        // require(condition=len(accounts) == len(proposal.accounts), message="wrong number of accounts")
+        rt::require((rest.len() as u64) == (d_proposal.accounts.as_slice().len() as u64), 6008, "multisig.py:87: wrong number of accounts")?;
         // for i in range(len(accounts)):
         for mut l_i in 0u64..(rest.len() as u64) {
             // given = accounts[i]
-            let mut a_given = *rt::item(rest, l_i).at("multisig.py:88")?;
-            rt::check_distinct(&a_given, &a_proposal).at("multisig.py:88")?;
-            // require(given.key == proposal.accounts[i], "wrong account")
-            rt::require(*a_given.address() == *rt::item(d_proposal.accounts.as_slice(), l_i).at("multisig.py:89")?, 6009, "multisig.py:89: wrong account")?;
+            let mut a_given = *rt::item(rest, l_i).at("multisig.py:89")?;
+            rt::check_distinct(&a_given, &a_proposal).at("multisig.py:89")?;
+            // require(condition=given.key == proposal.accounts[i], message="wrong account")
+            rt::require(*a_given.address() == *rt::item(d_proposal.accounts.as_slice(), l_i).at("multisig.py:90")?, 6009, "multisig.py:90: wrong account")?;
         }
-        // invoke(program, accounts=[*accounts], data=raw(proposal.data), authority=wallet,
+        // invoke(program=program, accounts=[*accounts], data=raw(proposal.data), authority=wallet,
         let data = rt::Buffer::<516>::new().content(d_proposal.data);
-        rt::check_not_in(&a_proposal, rest).at("multisig.py:90, account `proposal` in `accounts`")?;
+        rt::check_not_in(&a_proposal, rest).at("multisig.py:91, account `proposal` in `accounts`")?;
         let seed_1 = *a_group.address();
         let seeds = [b"wallet".as_slice(), seed_1.as_ref()];
-        let bump = rt::find_bump(&a_wallet, program_id, &seeds).at("multisig.py:90, account `wallet`")?;
-        rt::with_pda_signer(&seeds, bump, |signers| rt::invoke_with_rest(&a_program, &[], rest, Some(&a_wallet), data.as_slice(), signers)).at("multisig.py:90")?;
+        let bump = rt::find_bump(&a_wallet, program_id, &seeds).at("multisig.py:91, account `wallet`")?;
+        rt::with_pda_signer(&seeds, bump, |signers| rt::invoke_with_rest(&a_program, &[], rest, Some(&a_wallet), data.as_slice(), signers)).at("multisig.py:91")?;
         if a_group.is_writable() {
-            rt::reload(&a_group, program_id, &types::Group::DISCRIMINATOR, d_group).at("multisig.py:90")?;
+            rt::reload(&a_group, program_id, &types::Group::DISCRIMINATOR, d_group).at("multisig.py:91")?;
         }
-        // close_account(proposal, proposer)
-        rt::close(&mut a_proposal, &mut a_proposer).at("multisig.py:92")?;
+        // close_account(account=proposal, target=proposer)
+        rt::close(&mut a_proposal, &mut a_proposer).at("multisig.py:93")?;
     }
     if a_proposal.data_len() != 0 { // not closed
         rt::store(&mut a_proposal, &types::Proposal::DISCRIMINATOR, d_proposal)?;

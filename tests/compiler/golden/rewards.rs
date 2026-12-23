@@ -137,7 +137,7 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         d_rewards.guardian = arg_guardian;
         // rewards.mint = mint.key
         d_rewards.mint = *a_mint.address();
-        // create_token_account(distributor, safe, rewards, mint)
+        // create_token_account(payer=distributor, account=safe, owner=rewards, mint=mint)
         rt::token::create_account(&a_distributor, &a_safe, &a_rewards, &a_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("rewards.py:55")?;
     }
     // rewards: created at the PDA of `Rewards.seeds()`
@@ -164,7 +164,7 @@ fn ix_propose(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     let d_rewards = rt::load::<types::Rewards>(&a_rewards, program_id, &types::Rewards::DISCRIMINATOR).at("account `rewards`")?;
     d_rewards.with_seeds(|seeds| rt::check_pda(&a_rewards, program_id, seeds, d_rewards.bump)).at("account `rewards`")?;
     'body: {
-        // require(rewards.distributor == distributor.key, "only the distributor")
+        // require(condition=rewards.distributor == distributor.key, message="only the distributor")
         rt::require(d_rewards.distributor == *a_distributor.address(), 6000, "rewards.py:60: only the distributor")?;
         // accept_waiting_root(rewards)
         f_accept_waiting_root(program_id, a_rewards, &mut *d_rewards)?;
@@ -196,7 +196,7 @@ fn ix_reject(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     let d_rewards = rt::load::<types::Rewards>(&a_rewards, program_id, &types::Rewards::DISCRIMINATOR).at("account `rewards`")?;
     d_rewards.with_seeds(|seeds| rt::check_pda(&a_rewards, program_id, seeds, d_rewards.bump)).at("account `rewards`")?;
     'body: {
-        // require(rewards.guardian == guardian.key, "only the guardian")
+        // require(condition=rewards.guardian == guardian.key, message="only the guardian")
         rt::require(d_rewards.guardian == *a_guardian.address(), 6001, "rewards.py:70: only the guardian")?;
         // accept_waiting_root(rewards)
         f_accept_waiting_root(program_id, a_rewards, &mut *d_rewards)?;
@@ -253,24 +253,24 @@ fn ix_claim(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     let returned: u64 = 'body: {
         // accept_waiting_root(rewards)
         f_accept_waiting_root(program_id, a_rewards, &mut *d_rewards)?;
-        // require(is_in_tree(rewards.root, person, address_of(rewards), earned, proof), "not in the tree")
+        // require(condition=is_in_tree(root=rewards.root, person=person, rewards=address_of(rewards), earned=earned,
         rt::require({ let value_0 = d_rewards.root; let value_2 = *a_rewards.address(); f_is_in_tree(program_id, value_0, arg_person, value_2, arg_earned, arg_proof)? }, 6002, "rewards.py:91: not in the tree")?;
-        // require(target.owner == person, "these are not the tokens of this person")
-        rt::require(rt::token::account_owner(&a_target).at("rewards.py:92")? == arg_person, 6003, "rewards.py:92: these are not the tokens of this person")?;
-        // require(safe.owner == address_of(rewards) and safe.mint == rewards.mint, "wrong safe")
-        rt::require((rt::token::account_owner(&a_safe).at("rewards.py:93")? == *a_rewards.address()) && (rt::token::account_mint(&a_safe).at("rewards.py:93")? == d_rewards.mint), 6004, "rewards.py:93: wrong safe")?;
+        // require(condition=target.owner == person, message="these are not the tokens of this person")
+        rt::require(rt::token::account_owner(&a_target).at("rewards.py:93")? == arg_person, 6003, "rewards.py:93: these are not the tokens of this person")?;
+        // require(condition=safe.owner == address_of(rewards) and safe.mint == rewards.mint, message="wrong safe")
+        rt::require((rt::token::account_owner(&a_safe).at("rewards.py:94")? == *a_rewards.address()) && (rt::token::account_mint(&a_safe).at("rewards.py:94")? == d_rewards.mint), 6004, "rewards.py:94: wrong safe")?;
         // claimed.rewards = address_of(rewards)
         d_claimed.rewards = *a_rewards.address();
         // claimed.person = person
         d_claimed.person = arg_person;
-        // require(earned > claimed.total, "nothing new")
-        rt::require(arg_earned > d_claimed.total, 6005, "rewards.py:97: nothing new")?;
+        // require(condition=earned > claimed.total, message="nothing new")
+        rt::require(arg_earned > d_claimed.total, 6005, "rewards.py:98: nothing new")?;
         // amount = earned - claimed.total
-        let mut l_amount: u64 = arg_earned.py_sub(d_claimed.total).at("rewards.py:98")?;
+        let mut l_amount: u64 = arg_earned.py_sub(d_claimed.total).at("rewards.py:99")?;
         // claimed.total = earned
         d_claimed.total = arg_earned;
-        // transfer_tokens(safe, target, rewards, amount)
-        d_rewards.with_seeds(|seeds| rt::with_pda_signer(seeds, d_rewards.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_rewards, l_amount, signers))).at("rewards.py:100")?;
+        // transfer_tokens(source=safe, target=target, authority=rewards, amount=amount)
+        d_rewards.with_seeds(|seeds| rt::with_pda_signer(seeds, d_rewards.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_rewards, l_amount, signers))).at("rewards.py:101")?;
         // return amount
         break 'body l_amount;
     };
@@ -311,7 +311,7 @@ fn f_is_in_tree(program_id: &Address, arg_root: [u8; 32], arg_person: Address, a
     while let Some(item) = arg_proof.as_slice().get(position) {
         let mut l_neighbour = *item;
         position += 1;
-        // if is_smaller(current, neighbour):
+        // if is_smaller(a=current, b=neighbour):
         if f_is_smaller(program_id, l_current, l_neighbour)? {
             // current = sha256("node", current, neighbour)
             l_current = rt::sha256(rt::Buffer::<72>::new().content(rt::Text::<4>::of("node")).content(l_current).content(l_neighbour).as_slice());
@@ -330,9 +330,9 @@ fn f_is_smaller(program_id: &Address, arg_a: [u8; 32], arg_b: [u8; 32]) -> Resul
     // for i in range(32):
     for mut l_i in 0u64..32u64 {
         // if a[i] != b[i]:
-        if *rt::item(arg_a.as_slice(), l_i).at("rewards.py:121")? != *rt::item(arg_b.as_slice(), l_i).at("rewards.py:121")? {
+        if *rt::item(arg_a.as_slice(), l_i).at("rewards.py:122")? != *rt::item(arg_b.as_slice(), l_i).at("rewards.py:122")? {
             // return a[i] < b[i]
-            return Ok(*rt::item(arg_a.as_slice(), l_i).at("rewards.py:122")? < *rt::item(arg_b.as_slice(), l_i).at("rewards.py:122")?);
+            return Ok(*rt::item(arg_a.as_slice(), l_i).at("rewards.py:123")? < *rt::item(arg_b.as_slice(), l_i).at("rewards.py:123")?);
         }
     }
     // return False

@@ -53,48 +53,50 @@ class Codec:
     def encode(self, t: IdlType, value: Any, what: str = "value") -> bytes:
         """``what`` names the value in error messages."""
         if isinstance(t, str):
-            return self._encode_simple(_ALIASES.get(t, t), value, what)
+            return self._encode_simple(t=_ALIASES.get(t, t), value=value, what=what)
         (kind, inner), = t.items()
         if kind == "option":
-            return b"\0" if value is None else b"\1" + self.encode(inner, value, what)
+            return b"\0" if value is None else b"\1" + self.encode(t=inner, value=value, what=what)
         if kind == "vec":
-            items = [self.encode(inner, v, f"{what}[{i}]") for i, v in enumerate(value)]
+            items = [self.encode(t=inner, value=v, what=f"{what}[{i}]") for i, v in enumerate(value)]
             return _length(len(items)) + b"".join(items)
         if kind == "dict":
-            _expect(isinstance(value, Mapping), what, "a dict", value)
-            pairs = [self.encode(inner[0], k, f"a key of {what}") + self.encode(inner[1], v, f"{what}[{k!r}]")
+            _expect(condition=isinstance(value, Mapping), what=what, wanted="a dict", value=value)
+            pairs = [self.encode(t=inner[0], value=k, what=f"a key of {what}")
+                     + self.encode(t=inner[1], value=v, what=f"{what}[{k!r}]")
                      for k, v in value.items()]
             return _length(len(pairs)) + b"".join(pairs)
         if kind == "set":
-            _expect(isinstance(value, (set, frozenset, list, tuple)), what, "a set", value)
-            members = sorted({self.encode(inner, v, f"an item of {what}") for v in value})
+            _expect(condition=isinstance(value, (set, frozenset, list, tuple)), what=what, wanted="a set", value=value)
+            members = sorted({self.encode(t=inner, value=v, what=f"an item of {what}") for v in value})
             return _length(len(members)) + b"".join(members)
         if kind == "array":
             item, count = inner
             if len(value) != count:
                 raise ValueError(f"{what} needs exactly {count} items, not {len(value)}")
-            return b"".join(self.encode(item, v, f"{what}[{i}]") for i, v in enumerate(value))
+            return b"".join(self.encode(t=item, value=v, what=f"{what}[{i}]") for i, v in enumerate(value))
         if kind == "defined":
-            return self._encode_defined(_defined_name(inner), value, what)
+            return self._encode_defined(name=_defined_name(inner), value=value, what=what)
         raise ValueError(f"unknown type {t}")
 
     def _encode_simple(self, t: str, value: Any, what: str) -> bytes:
         if t == "bool":
-            _expect(isinstance(value, bool), what, "True or False", value)
+            _expect(condition=isinstance(value, bool), what=what, wanted="True or False", value=value)
             return bytes([value])
         if t == "string":
-            _expect(isinstance(value, str), what, "text", value)
+            _expect(condition=isinstance(value, str), what=what, wanted="text", value=value)
             content = value.encode()
             return _length(len(content)) + bytes(content)
         if t == "bytes":
-            _expect(isinstance(value, (bytes, bytearray, list)), what, "bytes", value)
+            _expect(condition=isinstance(value, (bytes, bytearray, list)), what=what, wanted="bytes", value=value)
             return _length(len(value)) + bytes(value)
         if t == "pubkey":
-            return to_address(value, what)
+            return to_address(value=value, what=what)
         bits, signed = _integer(t)
-        _expect(isinstance(value, int) and not isinstance(value, bool), what, f"a number ({t})", value)
+        _expect(condition=isinstance(value, int) and not isinstance(value, bool), what=what, wanted=f"a number ({t})",
+                value=value)
         try:
-            return int(value).to_bytes(bits // 8, "little", signed=signed)
+            return int(value).to_bytes(length=bits // 8, byteorder="little", signed=signed)
         except OverflowError:
             raise ValueError(f"{what}: {value} does not fit in {t}") from None
 
@@ -108,7 +110,8 @@ class Codec:
             if unknown or missing:
                 raise ValueError(f"{what} ({name}): " + (f"unknown field {', '.join(sorted(unknown))}" if unknown
                                                          else f"missing field {', '.join(missing)}"))
-            return b"".join(self.encode(f["type"], values[f["name"]], f"{what}.{f['name']}") for f in fields)
+            return b"".join(self.encode(t=f["type"], value=values[f["name"]], what=f"{what}.{f['name']}")
+                            for f in fields)
         variant_name, content = _variant(value)
         names = [v["name"] for v in definition["variants"]]
         if variant_name not in names:
@@ -117,7 +120,7 @@ class Codec:
         encoded = bytes([index])
         for i, f in enumerate(definition["variants"][index].get("fields") or []):
             named = isinstance(f, dict) and "name" in f
-            encoded += self.encode(f["type"] if named else f, content[f["name"] if named else i], what)
+            encoded += self.encode(t=f["type"] if named else f, value=content[f["name"] if named else i], what=what)
         return encoded
 
     # ---- decoding ----
@@ -125,35 +128,35 @@ class Codec:
     def decode(self, t: IdlType, data: bytes, offset: int = 0) -> tuple[Any, int]:
         """The value at ``offset``, and the offset after it."""
         if isinstance(t, str):
-            return self._decode_simple(_ALIASES.get(t, t), data, offset)
+            return self._decode_simple(t=_ALIASES.get(t, t), data=data, offset=offset)
         (kind, inner), = t.items()
         if kind == "option":
-            return self.decode(inner, data, offset + 1) if data[offset] else (None, offset + 1)
+            return self.decode(t=inner, data=data, offset=offset + 1) if data[offset] else (None, offset + 1)
         if kind == "dict":
-            count, offset = _integer_at(data, offset, 4, False)
+            count, offset = _integer_at(data=data, offset=offset, size=4, signed=False)
             entries: dict[Any, Any] = {}
             for _ in range(count):
-                key, offset = self.decode(inner[0], data, offset)
-                entries[key], offset = self.decode(inner[1], data, offset)
+                key, offset = self.decode(t=inner[0], data=data, offset=offset)
+                entries[key], offset = self.decode(t=inner[1], data=data, offset=offset)
             return entries, offset
         if kind == "set":
-            count, offset = _integer_at(data, offset, 4, False)
+            count, offset = _integer_at(data=data, offset=offset, size=4, signed=False)
             members: set[Any] = set()
             for _ in range(count):
-                member, offset = self.decode(inner, data, offset)
+                member, offset = self.decode(t=inner, data=data, offset=offset)
                 members.add(member)
             return members, offset
         if kind in ("vec", "array"):
             item, count = inner if kind == "array" else (inner, 0)
             if kind == "vec":
-                count, offset = _integer_at(data, offset, 4, False)
+                count, offset = _integer_at(data=data, offset=offset, size=4, signed=False)
             items = []
             for _ in range(count):
-                value, offset = self.decode(item, data, offset)
+                value, offset = self.decode(t=item, data=data, offset=offset)
                 items.append(value)
             return (bytes(items) if item == "u8" else items), offset
         if kind == "defined":
-            return self._decode_defined(_defined_name(inner), data, offset)
+            return self._decode_defined(name=_defined_name(inner), data=data, offset=offset)
         raise ValueError(f"unknown type {t}")
 
     def _decode_simple(self, t: str, data: bytes, offset: int) -> tuple[Any, int]:
@@ -162,28 +165,28 @@ class Codec:
         if t == "pubkey":
             return Address(data[offset:offset + 32]), offset + 32
         if t in ("string", "bytes"):
-            length, offset = _integer_at(data, offset, 4, False)
+            length, offset = _integer_at(data=data, offset=offset, size=4, signed=False)
             content = data[offset:offset + length]
             return (content.decode() if t == "string" else content), offset + length
         bits, signed = _integer(t)
-        return _integer_at(data, offset, bits // 8, signed)
+        return _integer_at(data=data, offset=offset, size=bits // 8, signed=signed)
 
     def _decode_defined(self, name: str, data: bytes, offset: int) -> tuple[Any, int]:
         definition = self.types[name]
         if definition["kind"] == "struct":
-            return self._decode_fields(definition.get("fields") or [], data, offset)
+            return self._decode_fields(fields=definition.get("fields") or [], data=data, offset=offset)
         index = data[offset]
         if name in self.enums:
             return self.enums[name](index), offset + 1
         variant = definition["variants"][index]
-        content, offset = self._decode_fields(variant.get("fields") or [], data, offset + 1)
+        content, offset = self._decode_fields(fields=variant.get("fields") or [], data=data, offset=offset + 1)
         return Record({variant["name"]: content}), offset
 
     def _decode_fields(self, fields: Sequence[Any], data: bytes, offset: int) -> tuple[Record, int]:
         record = Record()
         for i, f in enumerate(fields):
             named = isinstance(f, dict) and "name" in f
-            value, offset = self.decode(f["type"] if named else f, data, offset)
+            value, offset = self.decode(t=f["type"] if named else f, data=data, offset=offset)
             record[f["name"] if named else str(i)] = value
         return record, offset
 
@@ -208,7 +211,7 @@ def _expect(condition: bool, what: str, wanted: str, value: Any) -> None:
 
 
 def _length(count: int) -> bytes:
-    return count.to_bytes(4, "little")
+    return count.to_bytes(length=4, byteorder="little")
 
 
 def _integer(t: str) -> tuple[int, bool]:
@@ -221,4 +224,4 @@ def _integer_at(data: bytes, offset: int, size: int, signed: bool) -> tuple[int,
     content = data[offset:offset + size]
     if len(content) != size:
         raise ValueError("the data ends too early for this type")
-    return int.from_bytes(content, "little", signed=signed), offset + size
+    return int.from_bytes(bytes=content, byteorder="little", signed=signed), offset + size

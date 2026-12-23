@@ -118,9 +118,9 @@ fn ix_open_lottery(program_id: &Address, accounts: &mut [AccountView], data: &[u
     rt::check_distinct(&a_operator, &a_lottery).at("accounts `operator` and `lottery`")?;
     let prefunded_lottery = a_lottery.lamports();
     'body: {
-        // require(price > 0, "tickets need a price")
+        // require(condition=price > 0, message="tickets need a price")
         rt::require(arg_price > 0u64, 6000, "lottery.py:42: tickets need a price")?;
-        // require(last_slot > current_slot(), "the sale must end in the future")
+        // require(condition=last_slot > current_slot(), message="the sale must end in the future")
         rt::require(arg_last_slot > rt::current_slot().at("lottery.py:43")?, 6001, "lottery.py:43: the sale must end in the future")?;
         // lottery.operator = operator.key
         d_lottery.operator = *a_operator.address();
@@ -134,7 +134,7 @@ fn ix_open_lottery(program_id: &Address, accounts: &mut [AccountView], data: &[u
         d_lottery.bond = arg_bond;
         // lottery.last_slot = last_slot
         d_lottery.last_slot = arg_last_slot;
-        // transfer_lamports(operator, lottery, bond)
+        // transfer_lamports(source=operator, target=lottery, amount=bond)
         rt::transfer(&a_operator, &a_lottery, arg_bond, &[]).at("lottery.py:50")?;
     }
     // lottery: created at the PDA of `Lottery.seeds()`
@@ -164,12 +164,12 @@ fn ix_buy(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     rt::check_system_program(&p_system_program).at("account `system_program`")?;
     rt::check_distinct(&a_player, &a_lottery).at("accounts `player` and `lottery`")?;
     'body: {
-        // require(current_slot() <= lottery.last_slot, "the sale is over")
+        // require(condition=current_slot() <= lottery.last_slot, message="the sale is over")
         rt::require(rt::current_slot().at("lottery.py:55")? <= d_lottery.last_slot, 6002, "lottery.py:55: the sale is over")?;
         // lottery.tickets.append(player.key)
         let value = *a_player.address();
         d_lottery.tickets.append(value).at("lottery.py:56")?;
-        // transfer_lamports(player, lottery, lottery.price)
+        // transfer_lamports(source=player, target=lottery, amount=lottery.price)
         let amount = d_lottery.price;
         rt::transfer(&a_player, &a_lottery, amount, &[]).at("lottery.py:57")?;
     }
@@ -195,9 +195,9 @@ fn ix_find_luck(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     rt::check_address(&a_slot_hashes, &ADDRESS_1).at("account `slot_hashes`")?;
     rt::check_distinct(&a_lottery, &a_slot_hashes).at("accounts `lottery` and `slot_hashes`")?;
     'body: {
-        // require(lottery.luck is None, "done already")
+        // require(condition=lottery.luck is None, message="done already")
         rt::require(d_lottery.luck.is_none(), 6003, "lottery.py:64: done already")?;
-        // count = read(slot_hashes, 0, u64)
+        // count = read(account=slot_hashes, offset=0, type=u64)
         let mut l_count: u64 = rt::read::<u64>(&a_slot_hashes, 0u64).at("lottery.py:65")?;
         // first: u64 = 0
         let mut l_first: u64 = 0u64;
@@ -207,7 +207,7 @@ fn ix_find_luck(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
         while l_first < l_end {
             // middle = (first + end) // 2
             let mut l_middle: u64 = l_first.py_add(l_end).at("lottery.py:70")?.py_floordiv(2u64).at("lottery.py:70")?;
-            // if read(slot_hashes, 8 + 40 * middle, u64) > lottery.last_slot:
+            // if read(account=slot_hashes, offset=8 + 40 * middle, type=u64) > lottery.last_slot:
             if rt::read::<u64>(&a_slot_hashes, 8u64.py_add(40u64.py_mul(l_middle).at("lottery.py:71")?).at("lottery.py:71")?).at("lottery.py:71")? > d_lottery.last_slot {
                 // first = middle + 1
                 l_first = l_middle.py_add(1u64).at("lottery.py:72")?;
@@ -216,11 +216,11 @@ fn ix_find_luck(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
                 l_end = l_middle;
             }
         }
-        // require(first > 0, "the sale is not over")
+        // require(condition=first > 0, message="the sale is not over")
         rt::require(l_first > 0u64, 6004, "lottery.py:75: the sale is not over")?;
-        // require(first < count, "too late: the block is not in the list any more")
+        // require(condition=first < count, message="too late: the block is not in the list any more")
         rt::require(l_first < l_count, 6005, "lottery.py:76: too late: the block is not in the list any more")?;
-        // lottery.luck = read(slot_hashes, 8 + 40 * (first - 1) + 8, Hash)
+        // lottery.luck = read(account=slot_hashes, offset=8 + 40 * (first - 1) + 8, type=Hash)
         d_lottery.luck = Some(rt::read::<[u8; 32]>(&a_slot_hashes, 8u64.py_add(40u64.py_mul(l_first.py_sub(1u64).at("lottery.py:77")?).at("lottery.py:77")?).at("lottery.py:77")?.py_add(8u64).at("lottery.py:77")?).at("lottery.py:77")?);
     }
     rt::store(&mut a_lottery, &types::Lottery::DISCRIMINATOR, d_lottery)?;
@@ -249,32 +249,32 @@ fn ix_draw(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_distinct(&a_lottery, &a_operator).at("accounts `lottery` and `operator`")?;
     rt::check_distinct(&a_lottery, &a_winner).at("accounts `lottery` and `winner`")?;
     'body: {
-        // require(operator.key == lottery.operator, "wrong operator")
+        // require(condition=operator.key == lottery.operator, message="wrong operator")
         rt::require(*a_operator.address() == d_lottery.operator, 6006, "lottery.py:83: wrong operator")?;
-        // require(sha256(secret) == lottery.secret_hash, "wrong secret")
+        // require(condition=sha256(secret) == lottery.secret_hash, message="wrong secret")
         rt::require(rt::sha256(rt::Buffer::<32>::new().content(arg_secret).as_slice()) == d_lottery.secret_hash, 6007, "lottery.py:84: wrong secret")?;
-        // require(current_slot() <= lottery.last_slot + PATIENCE, "too late, the players get their money back")
+        // require(condition=current_slot() <= lottery.last_slot + PATIENCE,
         rt::require(rt::current_slot().at("lottery.py:85")? <= d_lottery.last_slot.py_add(10000u64).at("lottery.py:85")?, 6008, "lottery.py:85: too late, the players get their money back")?;
         // count = len(lottery.tickets)
         let mut l_count: u64 = d_lottery.tickets.as_slice().len() as u64;
-        // require(count > 0, "no tickets were sold")
-        rt::require(l_count > 0u64, 6009, "lottery.py:87: no tickets were sold")?;
+        // require(condition=count > 0, message="no tickets were sold")
+        rt::require(l_count > 0u64, 6009, "lottery.py:88: no tickets were sold")?;
         // if lottery.luck is None:
         if d_lottery.luck.is_none() {
             // raise ValueError("send `find_luck` first")
-            return Err(rt::fail(rt::err(6010), "lottery.py:89: send `find_luck` first"));
+            return Err(rt::fail(rt::err(6010), "lottery.py:90: send `find_luck` first"));
         }
         // luck: Hash = lottery.luck
-        let mut l_luck: [u8; 32] = rt::some(d_lottery.luck).at("lottery.py:90")?;
-        // number = u64.from_bytes(sha256(secret, luck)[:8], "little") % count
-        let mut l_number: u64 = rt::from_bytes::<u64>(rt::slice_exactly::<u8, 8>(rt::sha256(rt::Buffer::<64>::new().content(arg_secret).content(l_luck).as_slice()).as_slice(), 0u64).as_slice(), false).at("lottery.py:91")?.py_mod(rt::divisor(l_count)).at("lottery.py:91")?;
-        // require(winner.key == lottery.tickets[number], "somebody else has won")
-        rt::require(*a_winner.address() == *rt::item(d_lottery.tickets.as_slice(), l_number).at("lottery.py:92")?, 6011, "lottery.py:92: somebody else has won")?;
-        // transfer_lamports(lottery, winner, lottery.price * count)
-        let amount = d_lottery.price.py_mul(l_count).at("lottery.py:93")?;
-        rt::withdraw(&mut a_lottery, &mut a_winner, amount).at("lottery.py:93")?;
-        // close_account(lottery, operator)
-        rt::close(&mut a_lottery, &mut a_operator).at("lottery.py:94")?;
+        let mut l_luck: [u8; 32] = rt::some(d_lottery.luck).at("lottery.py:91")?;
+        // number = u64.from_bytes(bytes=sha256(secret, luck)[:8], byteorder="little") % count
+        let mut l_number: u64 = rt::from_bytes::<u64>(rt::slice_exactly::<u8, 8>(rt::sha256(rt::Buffer::<64>::new().content(arg_secret).content(l_luck).as_slice()).as_slice(), 0u64).as_slice(), false).at("lottery.py:92")?.py_mod(rt::divisor(l_count)).at("lottery.py:92")?;
+        // require(condition=winner.key == lottery.tickets[number], message="somebody else has won")
+        rt::require(*a_winner.address() == *rt::item(d_lottery.tickets.as_slice(), l_number).at("lottery.py:93")?, 6011, "lottery.py:93: somebody else has won")?;
+        // transfer_lamports(source=lottery, target=winner, amount=lottery.price * count)
+        let amount = d_lottery.price.py_mul(l_count).at("lottery.py:94")?;
+        rt::withdraw(&mut a_lottery, &mut a_winner, amount).at("lottery.py:94")?;
+        // close_account(account=lottery, target=operator)
+        rt::close(&mut a_lottery, &mut a_operator).at("lottery.py:95")?;
     }
     if a_lottery.data_len() != 0 { // not closed
         rt::store(&mut a_lottery, &types::Lottery::DISCRIMINATOR, d_lottery)?;
@@ -300,17 +300,17 @@ fn ix_refund(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_writable(&a_player).at("account `player`")?;
     rt::check_distinct(&a_lottery, &a_player).at("accounts `lottery` and `player`")?;
     'body: {
-        // require(current_slot() > lottery.last_slot + PATIENCE, "the operator still has time")
-        rt::require(rt::current_slot().at("lottery.py:101")? > d_lottery.last_slot.py_add(10000u64).at("lottery.py:101")?, 6012, "lottery.py:101: the operator still has time")?;
+        // require(condition=current_slot() > lottery.last_slot + PATIENCE, message="the operator still has time")
+        rt::require(rt::current_slot().at("lottery.py:102")? > d_lottery.last_slot.py_add(10000u64).at("lottery.py:102")?, 6012, "lottery.py:102: the operator still has time")?;
         // part = lottery.bond // len(lottery.tickets)
-        let mut l_part: u64 = d_lottery.bond.py_floordiv(rt::divisor(d_lottery.tickets.as_slice().len() as u64)).at("lottery.py:102")?;
-        // require(player.key == lottery.tickets.pop(), "not the owner of the last ticket")
-        rt::require(*a_player.address() == d_lottery.tickets.pop().at("lottery.py:103")?, 6013, "lottery.py:103: not the owner of the last ticket")?;
+        let mut l_part: u64 = d_lottery.bond.py_floordiv(rt::divisor(d_lottery.tickets.as_slice().len() as u64)).at("lottery.py:103")?;
+        // require(condition=player.key == lottery.tickets.pop(), message="not the owner of the last ticket")
+        rt::require(*a_player.address() == d_lottery.tickets.pop().at("lottery.py:104")?, 6013, "lottery.py:104: not the owner of the last ticket")?;
         // lottery.bond -= part
-        d_lottery.bond = d_lottery.bond.py_sub(l_part).at("lottery.py:104")?;
-        // transfer_lamports(lottery, player, lottery.price + part)
-        let amount = d_lottery.price.py_add(l_part).at("lottery.py:105")?;
-        rt::withdraw(&mut a_lottery, &mut a_player, amount).at("lottery.py:105")?;
+        d_lottery.bond = d_lottery.bond.py_sub(l_part).at("lottery.py:105")?;
+        // transfer_lamports(source=lottery, target=player, amount=lottery.price + part)
+        let amount = d_lottery.price.py_add(l_part).at("lottery.py:106")?;
+        rt::withdraw(&mut a_lottery, &mut a_player, amount).at("lottery.py:106")?;
     }
     rt::store(&mut a_lottery, &types::Lottery::DISCRIMINATOR, d_lottery)?;
     Ok(())
@@ -335,12 +335,12 @@ fn ix_close(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     d_lottery.with_seeds(|seeds| rt::check_pda(&a_lottery, program_id, seeds, d_lottery.bump)).at("account `lottery`")?;
     rt::check_distinct(&a_operator, &a_lottery).at("accounts `operator` and `lottery`")?;
     'body: {
-        // require(lottery.operator == operator.key, "not your lottery")
-        rt::require(d_lottery.operator == *a_operator.address(), 6014, "lottery.py:111: not your lottery")?;
-        // require(current_slot() > lottery.last_slot and len(lottery.tickets) == 0, "there are tickets")
-        rt::require((rt::current_slot().at("lottery.py:112")? > d_lottery.last_slot) && ((d_lottery.tickets.as_slice().len() as u64) == 0u64), 6015, "lottery.py:112: there are tickets")?;
-        // close_account(lottery, operator)
-        rt::close(&mut a_lottery, &mut a_operator).at("lottery.py:113")?;
+        // require(condition=lottery.operator == operator.key, message="not your lottery")
+        rt::require(d_lottery.operator == *a_operator.address(), 6014, "lottery.py:112: not your lottery")?;
+        // require(condition=current_slot() > lottery.last_slot and len(lottery.tickets) == 0, message="there are tickets")
+        rt::require((rt::current_slot().at("lottery.py:113")? > d_lottery.last_slot) && ((d_lottery.tickets.as_slice().len() as u64) == 0u64), 6015, "lottery.py:113: there are tickets")?;
+        // close_account(account=lottery, target=operator)
+        rt::close(&mut a_lottery, &mut a_operator).at("lottery.py:114")?;
     }
     if a_lottery.data_len() != 0 { // not closed
         rt::store(&mut a_lottery, &types::Lottery::DISCRIMINATOR, d_lottery)?;

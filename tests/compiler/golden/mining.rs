@@ -96,9 +96,9 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_distinct(&a_mine, &a_coin).at("accounts `mine` and `coin`")?;
     let prefunded_mine = a_mine.lamports();
     'body: {
-        // require(2 <= zero_bits <= 64, "too easy, or too hard")
+        // require(condition=2 <= zero_bits <= 64, message="too easy, or too hard")
         rt::require((2u64 <= arg_zero_bits) && (arg_zero_bits <= 64u64), 6000, "mining.py:57: too easy, or too hard")?;
-        // create_mint(creator, coin, address_of(mine), 6)
+        // create_mint(payer=creator, mint=coin, authority=address_of(mine), decimals=6)
         let authority = *a_mine.address();
         rt::token::create_mint(&a_creator, &a_coin, authority, 6u8, None, &p_token_program, &[]).at("mining.py:58")?;
         // mine.coin = coin.key
@@ -144,11 +144,11 @@ fn ix_submit(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     let returned: u64 = 'body: {
-        // require(coin.key == mine.coin, "wrong coin")
+        // require(condition=coin.key == mine.coin, message="wrong coin")
         rt::require(*a_coin.address() == d_mine.coin, 6001, "mining.py:69: wrong coin")?;
         // hash = keccak256(mine.last_hash, miner.key, number)
         let mut l_hash: [u8; 32] = rt::keccak256(rt::Buffer::<72>::new().content(d_mine.last_hash).content(*a_miner.address()).content(arg_number).as_slice());
-        // require(u128.from_bytes(hash[:16], "big") < mine.target, "the hash is too large")
+        // require(condition=u128.from_bytes(bytes=hash[:16], byteorder="big") < mine.target, message="the hash is too large")
         rt::require(rt::from_bytes::<u128>(rt::slice_exactly::<u8, 16>(l_hash.as_slice(), 0u64).as_slice(), true).at("mining.py:71")? < d_mine.target, 6002, "mining.py:71: the hash is too large")?;
         // reward = mine.reward
         let mut l_reward: u64 = m_Mine_reward(program_id, &mut *d_mine)?;
@@ -161,11 +161,11 @@ fn ix_submit(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
             // mine.change_difficulty()
             m_Mine_change_difficulty(program_id, &mut *d_mine)?;
         }
-        // emit(Found(mine.blocks, miner.key, reward))
+        // emit(Found(number=mine.blocks, miner=miner.key, reward=reward))
         rt::emit(rt::Buffer::<56>::new().value(events::Found).value(d_mine.blocks).value(*a_miner.address()).value(l_reward).as_slice());
         // if reward > 0:
         if l_reward > 0u64 {
-            // mint_tokens(coin, coins_to, mine, reward)
+            // mint_tokens(mint=coin, target=coins_to, authority=mine, amount=reward)
             d_mine.with_seeds(|seeds| rt::with_pda_signer(seeds, d_mine.bump, |signers| rt::token::mint(&a_coin, &a_coins_to, &a_mine, l_reward, signers))).at("mining.py:79")?;
         }
         // return reward
@@ -192,7 +192,7 @@ fn m_Mine_change_difficulty(program_id: &Address, d_self: &mut types::Mine) -> P
     let mut l_expected: i64 = 1200i64;
     // took = max(expected // 4, min(expected * 4, now() - self.period_started_at))
     let mut l_took: i64 = l_expected.py_floordiv(4i64).at("mining.py:48")?.max(l_expected.py_mul(4i64).at("mining.py:48")?.min(rt::now().at("mining.py:48")?.py_sub(d_self.period_started_at).at("mining.py:48")?));
-    // self.target = min(EASIEST, mul_div(self.target, u128(took), u128(expected)))
+    // self.target = min(EASIEST, mul_div(a=self.target, b=u128(took), divisor=u128(expected)))
     d_self.target = 85070591730234615865843651857942052863u128.min(rt::mul_div(d_self.target, rt::convert::<_, u128>(l_took).at("mining.py:49")?, rt::divisor(rt::convert::<_, u128>(l_expected).at("mining.py:49")?)).at("mining.py:49")?);
     // self.period_started_at = now()
     d_self.period_started_at = rt::now().at("mining.py:50")?;

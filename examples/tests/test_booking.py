@@ -9,8 +9,8 @@ import pytest
 from suncoil.client import Address, Keypair, LocalChain, Program, TransactionFailed
 
 DAY = 24 * 3600
-TODAY = date(2027, 6, 30)
-EPOCH = date(1970, 1, 1)
+TODAY = date(year=2027, month=6, day=30)
+EPOCH = date(year=1970, month=1, day=1)
 PRICE, WEEKEND = 100_000_000, 150_000_001
 
 
@@ -51,65 +51,66 @@ class Flat:
 
 @pytest.fixture
 def flat(chain: LocalChain) -> Flat:
-    return Flat(chain, chain.load(Path(__file__).parents[1] / "booking.py"))
+    return Flat(chain=chain, program=chain.load(Path(__file__).parents[1] / "booking.py"))
 
 
 def test_a_holiday(flat: Flat) -> None:
     ann = flat.chain.wallet()
-    assert flat.book(ann, "2027-07-29", 5) == "2027-08-03"
-    assert flat.held() == price_of(date(2027, 7, 29), 5) == 3 * PRICE + 2 * WEEKEND
+    assert flat.book(guest=ann, first="2027-07-29", nights=5) == "2027-08-03"
+    assert flat.held() == price_of(first=date(year=2027, month=7, day=29), nights=5) == 3 * PRICE + 2 * WEEKEND
     assert flat.program.calendar(flat=flat.address, month="2027-07").returned == "." * 28 + "xxx"
     assert flat.program.calendar(flat=flat.address, month="2027-08").returned == "xx" + "." * 29
     assert flat.collect() == 0
-    flat.go_to(date(2027, 7, 29), 15)
-    with pytest.raises(TransactionFailed, match="too late"):
-        flat.cancel(ann, date(2027, 7, 29))
+    flat.go_to(day=date(year=2027, month=7, day=29), hour=15)
+    with pytest.raises(expected_exception=TransactionFailed, match="too late"):
+        flat.cancel(guest=ann, first=date(year=2027, month=7, day=29))
     assert flat.collect() == 3 * PRICE + 2 * WEEKEND
     assert flat.collect() == 0
     assert len(flat.program.Flat.at(flat.address).bookings) == 1, "still there"
-    flat.go_to(date(2027, 8, 3))
+    flat.go_to(date(year=2027, month=8, day=3))
     flat.collect()
     assert flat.program.Flat.at(flat.address).bookings == []
 
 
-@pytest.mark.parametrize("year", [1970, 1999, 2000, 2027, 2028, 2099, 2100, 2101, 2400, 9998])
+@pytest.mark.parametrize(argnames="year", argvalues=[1970, 1999, 2000, 2027, 2028, 2099, 2100, 2101, 2400, 9998])
 def test_every_kind_of_year(flat: Flat, year: int) -> None:
     rng, ann = random.Random(year), flat.chain.wallet()
-    for first in [date(year, 2, 27), date(year, 12, 30), date(year, 3, 1), date(year, 1, 1) + timedelta(rng.randrange(365))]:
+    for first in [date(year=year, month=2, day=27), date(year=year, month=12, day=30), date(year=year, month=3, day=1),
+                  date(year=year, month=1, day=1) + timedelta(rng.randrange(365))]:
         flat.go_to(first)
-        nights = rng.randint(1, 28)
-        assert flat.book(ann, first, nights) == str(first + timedelta(nights))
+        nights = rng.randint(a=1, b=28)
+        assert flat.book(guest=ann, first=first, nights=nights) == str(first + timedelta(nights))
         flat.program.refuse(owner=flat.owner, flat=flat.address, guest=ann.address, arrival=str(first))
 
 
 def test_wrong_dates(flat: Flat) -> None:
     ann = flat.chain.wallet()
     for wrong in ("2027-7-31", "27-07-31", "2027/07/31", "2027-07-3a", "", "2027-0731-", "-027-07-31", "20 7-07-31"):
-        with pytest.raises(TransactionFailed, match="write dates like"):
-            flat.book(ann, wrong, 1)
+        with pytest.raises(expected_exception=TransactionFailed, match="write dates like"):
+            flat.book(guest=ann, first=wrong, nights=1)
     for wrong in ("2027-02-29", "2027-13-01", "2027-00-10", "2027-07-00", "2027-09-31", "1969-12-31"):
-        with pytest.raises(TransactionFailed, match="there is no such day"):
-            flat.book(ann, wrong, 1)
+        with pytest.raises(expected_exception=TransactionFailed, match="there is no such day"):
+            flat.book(guest=ann, first=wrong, nights=1)
     for wrong in ("2027-06-29", "2028-07-01"):
-        with pytest.raises(TransactionFailed, match="in the past, or too far away"):
-            flat.book(ann, wrong, 1)
+        with pytest.raises(expected_exception=TransactionFailed, match="in the past, or too far away"):
+            flat.book(guest=ann, first=wrong, nights=1)
     for nights in (0, 29):
-        with pytest.raises(TransactionFailed, match="one night to four weeks"):
-            flat.book(ann, "2027-07-31", nights)
+        with pytest.raises(expected_exception=TransactionFailed, match="one night to four weeks"):
+            flat.book(guest=ann, first="2027-07-31", nights=nights)
 
 
 def test_cancelling(flat: Flat) -> None:
     ann, mallory = flat.chain.wallet(), flat.chain.wallet()
-    early, late = date(2027, 7, 7), date(2027, 7, 6)
-    flat.book(ann, early, 1)
-    flat.book(ann, late, 1)
-    with pytest.raises(TransactionFailed, match="not your booking"):
-        flat.cancel(mallory, early)
-    with pytest.raises(TransactionFailed, match="there is no such booking"):
-        flat.cancel(ann, date(2027, 7, 8))
+    early, late = date(year=2027, month=7, day=7), date(year=2027, month=7, day=6)
+    flat.book(guest=ann, first=early, nights=1)
+    flat.book(guest=ann, first=late, nights=1)
+    with pytest.raises(expected_exception=TransactionFailed, match="not your booking"):
+        flat.cancel(guest=mallory, first=early)
+    with pytest.raises(expected_exception=TransactionFailed, match="there is no such booking"):
+        flat.cancel(guest=ann, first=date(year=2027, month=7, day=8))
     before = flat.chain.balance(flat.owner)
-    assert flat.cancel(ann, early) == PRICE
-    assert flat.cancel(ann, late) == PRICE // 2
+    assert flat.cancel(guest=ann, first=early) == PRICE
+    assert flat.cancel(guest=ann, first=late) == PRICE // 2
     assert flat.chain.balance(flat.owner) == before + PRICE - PRICE // 2
     assert flat.held() == 0
 
@@ -117,22 +118,22 @@ def test_cancelling(flat: Flat) -> None:
 def test_rights_and_prices(flat: Flat) -> None:
     ann, mallory, program = flat.chain.wallet(), flat.chain.wallet(), flat.program
     program.change_price(owner=flat.owner, flat=flat.address, price=2 * PRICE, weekend_price=WEEKEND)
-    with pytest.raises(TransactionFailed, match="the price has changed"):
-        flat.book(ann, "2027-07-01", 1, at_most=PRICE)
-    flat.book(ann, "2027-07-01", 1)
-    with pytest.raises(TransactionFailed, match="not your flat"):
+    with pytest.raises(expected_exception=TransactionFailed, match="the price has changed"):
+        flat.book(guest=ann, first="2027-07-01", nights=1, at_most=PRICE)
+    flat.book(guest=ann, first="2027-07-01", nights=1)
+    with pytest.raises(expected_exception=TransactionFailed, match="not your flat"):
         program.change_price(owner=mallory, flat=flat.address, price=1, weekend_price=1)
-    with pytest.raises(TransactionFailed, match="not your flat"):
+    with pytest.raises(expected_exception=TransactionFailed, match="not your flat"):
         program.collect(owner=mallory, flat=flat.address)
-    with pytest.raises(TransactionFailed, match="not your flat"):
+    with pytest.raises(expected_exception=TransactionFailed, match="not your flat"):
         program.refuse(owner=mallory, flat=flat.address, guest=ann.address, arrival="2027-07-01")
-    with pytest.raises(TransactionFailed, match="another guest"):  # sends the money to a friend
+    with pytest.raises(expected_exception=TransactionFailed, match="another guest"):  # sends the money to a friend
         program.refuse(owner=flat.owner, flat=flat.address, guest=mallory.address, arrival="2027-07-01")
-    with pytest.raises(TransactionFailed, match="not your booking"):
+    with pytest.raises(expected_exception=TransactionFailed, match="not your booking"):
         program.cancel(guest=ann, flat=flat.address, owner=mallory.address, arrival="2027-07-01")
 
 
-@pytest.mark.parametrize("seed", range(5))
+@pytest.mark.parametrize(argnames="seed", argvalues=range(5))
 def test_random_guests(flat: Flat, seed: int) -> None:
     """The nights and the money always agree with a simple list of nights."""
     rng = random.Random(seed)
@@ -142,26 +143,26 @@ def test_random_guests(flat: Flat, seed: int) -> None:
     for _ in range(60):
         action, first, guest = rng.random(), day + timedelta(rng.randrange(40)), rng.choice(guests)
         if action < 0.6:
-            nights = rng.randint(1, 8)
+            nights = rng.randint(a=1, b=8)
             taken = {start + timedelta(i) for start, (_, count, _) in nights_of.items() for i in range(count)}
             is_free = not taken & {first + timedelta(i) for i in range(nights)}
             if is_free and len(nights_of) < 40:
-                assert flat.book(guest, first, nights) == str(first + timedelta(nights))
-                nights_of[first] = guest, nights, price_of(first, nights)
+                assert flat.book(guest=guest, first=first, nights=nights) == str(first + timedelta(nights))
+                nights_of[first] = guest, nights, price_of(first=first, nights=nights)
             else:
-                with pytest.raises(TransactionFailed, match="not free"):
-                    flat.book(guest, first, nights)
+                with pytest.raises(expected_exception=TransactionFailed, match="not free"):
+                    flat.book(guest=guest, first=first, nights=nights)
         elif action < 0.75 and nights_of:
             first = rng.choice(list(nights_of))
             guest, _, paid = nights_of[first]
             if first >= day:  # it is midnight
-                assert flat.cancel(guest, first) == (paid if (first - day).days >= 7 else paid // 2)
+                assert flat.cancel(guest=guest, first=first) == (paid if (first - day).days >= 7 else paid // 2)
                 del nights_of[first]
             else:
-                with pytest.raises(TransactionFailed, match="too late"):
-                    flat.cancel(guest, first)
+                with pytest.raises(expected_exception=TransactionFailed, match="too late"):
+                    flat.cancel(guest=guest, first=first)
         elif action < 0.9:
-            day += timedelta(rng.randint(1, 5))
+            day += timedelta(rng.randint(a=1, b=5))
             flat.go_to(day)
         else:
             assert flat.collect() == sum(paid for first, (_, _, paid) in nights_of.items() if first < day)
@@ -171,12 +172,12 @@ def test_random_guests(flat: Flat, seed: int) -> None:
 
 
 def test_the_owner_cannot_refuse_guests_who_have_arrived(flat: Flat) -> None:
-    ann, arrival = flat.chain.wallet(), date(2027, 7, 1)
+    ann, arrival = flat.chain.wallet(), date(year=2027, month=7, day=1)
     flat.book(guest=ann, first=arrival, nights=2)
     refusal = {"owner": flat.owner, "flat": flat.address, "guest": ann.address, "arrival": str(arrival)}
     check_in = (arrival - EPOCH).days * DAY + 15 * 3600
     flat.chain.set_time(check_in - 1)
     flat.program.refuse.simulate(**refusal)
     flat.chain.set_time(check_in)
-    with pytest.raises(TransactionFailed, match="too late"):
+    with pytest.raises(expected_exception=TransactionFailed, match="too late"):
         flat.program.refuse(**refusal)

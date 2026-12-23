@@ -24,9 +24,9 @@ class Ship:
     is_vertical: bool
 
     def cells(self, length: u8) -> Annotated[list[u8], Max(4)]:
-        require(self.row < SIZE and self.column < SIZE, "a ship leaves the sea")
+        require(condition=self.row < SIZE and self.column < SIZE, message="a ship leaves the sea")
         end = (self.row if self.is_vertical else self.column) + length
-        require(end <= SIZE, "a ship leaves the sea")
+        require(condition=end <= SIZE, message="a ship leaves the sea")
         start = self.row * SIZE + self.column
         return [start + i * (SIZE if self.is_vertical else 1) for i in range(length)]
 
@@ -75,7 +75,7 @@ def root_of(ships: u64, seed: Hash) -> Hash:
     """The root for a sea, where bit ``i`` of ``ships`` is cell ``i``."""
     nodes: Annotated[list[Hash], Max(7)] = []  # finished parts of the tree, which saves memory
     for cell in range(CELLS):
-        nodes.append(leaf(cell, ships >> cell & 1 == 1, sha256(seed, cell)))
+        nodes.append(leaf(cell=cell, is_ship=ships >> cell & 1 == 1, secret=sha256(seed, cell)))
         count = cell + 1
         while count % 2 == 0:
             right = nodes.pop()
@@ -88,28 +88,29 @@ def root_of(ships: u64, seed: Hash) -> Hash:
 def create(host: Payer, game: Init[Game], id: u64, stake: u64, sea: Hash) -> None:
     game.id = id
     game.stake = stake
-    game.players.append(Player(host.key, sea))
-    transfer_lamports(host, game, stake)
+    game.players.append(Player(address=host.key, sea=sea))
+    transfer_lamports(source=host, target=game, amount=stake)
 
 
 @instruction
 def join(guest: Mut[Signer], game: Mut[Game], stake: u64, sea: Hash) -> None:
-    require(len(game.players) == 1, "there are two players already")
-    require(game.stake == stake, "another stake")
+    require(condition=len(game.players) == 1, message="there are two players already")
+    require(condition=game.stake == stake, message="another stake")
     # Whoever copies a sea could copy its proofs, too.
-    require(guest.key != game.players[0].address and sea != game.players[0].sea, "play with somebody else")
-    game.players.append(Player(guest.key, sea))
+    require(condition=guest.key != game.players[0].address and sea != game.players[0].sea,
+            message="play with somebody else")
+    game.players.append(Player(address=guest.key, sea=sea))
     game.moved_at = now()
-    transfer_lamports(guest, game, stake)
+    transfer_lamports(source=guest, target=game, amount=stake)
 
 
 @instruction
 def shoot(player: Signer, game: Mut[Game], cell: u8) -> None:
-    require(len(game.players) == 2 and game.winner is None, "not now")
-    require(game.target is None and game.players[game.turn].address == player.key, "not your turn")
-    require(cell < CELLS, "outside the sea")
+    require(condition=len(game.players) == 2 and game.winner is None, message="not now")
+    require(condition=game.target is None and game.players[game.turn].address == player.key, message="not your turn")
+    require(condition=cell < CELLS, message="outside the sea")
     shooter = game.players[game.turn]
-    require(shooter.shots & (1 << cell) == 0, "you shot there before")
+    require(condition=shooter.shots & (1 << cell) == 0, message="you shot there before")
     shooter.shots |= 1 << cell
     game.target = cell
     game.moved_at = now()
@@ -122,13 +123,13 @@ def answer(player: Signer, game: Mut[Game], is_hit: bool, secret: Hash, proof: A
     if cell is None:
         raise ValueError("there was no shot")
     defender = game.players[1 - game.turn]
-    require(defender.address == player.key, "the other player answers")
-    node = leaf(cell, is_hit, secret)
+    require(condition=defender.address == player.key, message="the other player answers")
+    node = leaf(cell=cell, is_ship=is_hit, secret=secret)
     for level, other in enumerate(proof):
         is_right = cell >> level & 1 == 1
         left, right = (other, node) if is_right else (node, other)
         node = sha256(b"\x01", left, right)
-    require(node == defender.sea, "wrong answer")
+    require(condition=node == defender.sea, message="wrong answer")
     if is_hit:
         game.players[game.turn].hits += 1
     game.turn = 1 - game.turn
@@ -147,27 +148,30 @@ def show(
     cells: Annotated[set[u8], Max(11)] = set()
     for ship, length in zip(ships, FLEET):
         cells.update(ship.cells(length))
-    require(len(cells) == sum(FLEET), "two ships are in the same place")
-    require(root_of(sum(1 << cell for cell in cells), seed) == game.players[number].sea, "this is not what you hid")
-    pay(game, host, winner, number)
-    close_account(game, host)
+    require(condition=len(cells) == sum(FLEET), message="two ships are in the same place")
+    require(condition=root_of(ships=sum(1 << cell for cell in cells), seed=seed) == game.players[number].sea,
+            message="this is not what you hid")
+    pay(game=game, host=host, winner=winner, number=number)
+    close_account(account=game, target=host)
 
 
 @instruction
 def claim(game: Mut[Game], host: Mut[AnyAccount], winner: Mut[AnyAccount]) -> None:
     """The other player did not move in time. Anybody may call it."""
-    require(len(game.players) == 2, "the game has not begun")
-    require(now() >= game.moved_at + TIME_TO_MOVE, "there is still time")
-    pay(game, host, winner, 1 - game.awaited)
-    close_account(game, host)
+    require(condition=len(game.players) == 2, message="the game has not begun")
+    require(condition=now() >= game.moved_at + TIME_TO_MOVE, message="there is still time")
+    pay(game=game, host=host, winner=winner, number=1 - game.awaited)
+    close_account(account=game, target=host)
 
 
 @instruction
 def cancel(host: Mut[Signer], game: Mut[Game]) -> None:
-    require(len(game.players) == 1 and game.players[0].address == host.key, "not your game, or it has begun")
-    close_account(game, host)
+    require(condition=len(game.players) == 1 and game.players[0].address == host.key,
+            message="not your game, or it has begun")
+    close_account(account=game, target=host)
 
 
 def pay(game: Mut[Game], host: Mut[AnyAccount], winner: Mut[AnyAccount], number: u8) -> None:
-    require(host.key == game.players[0].address and winner.key == game.players[number].address, "wrong players")
-    transfer_lamports(game, winner, 2 * game.stake)
+    require(condition=host.key == game.players[0].address and winner.key == game.players[number].address,
+            message="wrong players")
+    transfer_lamports(source=game, target=winner, amount=2 * game.stake)

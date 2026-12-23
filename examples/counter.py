@@ -17,5 +17,5 @@ def initialize(authority: Payer, counter: Init[Counter]) -> None:
 
 @instruction
 def increment(authority: Signer, counter: Mut[Counter], amount: u64) -> None:
-    require(counter.authority == authority.key, "only the authority can increment")
+    require(condition=counter.authority == authority.key, message="only the authority can increment")
     counter.count += amount

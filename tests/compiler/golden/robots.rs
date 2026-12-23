@@ -136,7 +136,7 @@ fn ix_challenge(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     rt::check_distinct(&a_first, &a_fight).at("accounts `first` and `fight`")?;
     let prefunded_fight = a_fight.lamports();
     'body: {
-        // require(len(code) > 0, "a program is missing")
+        // require(condition=len(code) > 0, message="a program is missing")
         rt::require((arg_code.as_slice().len() as u64) > 0u64, 6001, "robots.py:163: a program is missing")?;
         // fight.first = first.key
         d_fight.first = *a_first.address();
@@ -146,7 +146,7 @@ fn ix_challenge(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
         d_fight.bet = arg_bet;
         // fight.first_code = code
         d_fight.first_code = arg_code;
-        // transfer_lamports(first, fight, bet)
+        // transfer_lamports(source=first, target=fight, amount=bet)
         rt::transfer(&a_first, &a_fight, arg_bet, &[]).at("robots.py:168")?;
     }
     // fight: created at the PDA of `Fight.seeds()`
@@ -178,19 +178,19 @@ fn ix_join(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_system_program(&p_system_program).at("account `system_program`")?;
     rt::check_distinct(&a_second, &a_fight).at("accounts `second` and `fight`")?;
     'body: {
-        // require(fight.second is None, "there are two players already")
+        // require(condition=fight.second is None, message="there are two players already")
         rt::require(d_fight.second.is_none(), 6002, "robots.py:173: there are two players already")?;
-        // require(fight.bet == bet, "another bet")
+        // require(condition=fight.bet == bet, message="another bet")
         rt::require(d_fight.bet == arg_bet, 6003, "robots.py:174: another bet")?;
-        // require(len(code) > 0, "a program is missing")
+        // require(condition=len(code) > 0, message="a program is missing")
         rt::require((arg_code.as_slice().len() as u64) > 0u64, 6001, "robots.py:175: a program is missing")?;
         // fight.second = second.key
         d_fight.second = Some(*a_second.address());
         // fight.second_code = code
         d_fight.second_code = arg_code;
-        // fight.robots = [Robot(2, 2, []), Robot(FIELD - 3, FIELD - 3, [])]
+        // fight.robots = [Robot(x=2, y=2, stack=[]), Robot(x=FIELD - 3, y=FIELD - 3, stack=[])]
         d_fight.robots = rt::List::<types::Robot, 2>::of(&[types::Robot { x: 2i64, y: 2i64, stack: rt::List::<i64, 8>::of(&[]), health: 10i64, energy: 10i64, place: 0u64 }, types::Robot { x: 13i64, y: 13i64, stack: rt::List::<i64, 8>::of(&[]), health: 10i64, energy: 10i64, place: 0u64 }]);
-        // transfer_lamports(second, fight, bet)
+        // transfer_lamports(source=second, target=fight, amount=bet)
         rt::transfer(&a_second, &a_fight, arg_bet, &[]).at("robots.py:179")?;
     }
     rt::store(&mut a_fight, &types::Fight::DISCRIMINATOR, d_fight)?;
@@ -218,7 +218,7 @@ fn ix_run(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     rt::check_distinct(&a_fight, &a_first).at("accounts `fight` and `first`")?;
     rt::check_distinct(&a_fight, &a_second).at("accounts `fight` and `second`")?;
     let returned: bool = 'body: {
-        // require(first.key == fight.first and second.key == fight.second, "wrong players")
+        // require(condition=first.key == fight.first and second.key == fight.second, message="wrong players")
         rt::require((*a_first.address() == d_fight.first) && (Some(*a_second.address()) == d_fight.second), 6004, "robots.py:186: wrong players")?;
         // is_over = False
         let mut l_is_over: bool = false;
@@ -270,23 +270,23 @@ fn ix_run(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
         let mut l_winner: Option<Address> = m_Fight_winner(program_id, &mut *d_fight)?;
         // if winner is None:
         if l_winner.is_none() {
-            // transfer_lamports(fight, first, fight.bet)
+            // transfer_lamports(source=fight, target=first, amount=fight.bet)
             let amount = d_fight.bet;
             rt::withdraw(&mut a_fight, &mut a_first, amount).at("robots.py:202")?;
-            // transfer_lamports(fight, second, fight.bet)
+            // transfer_lamports(source=fight, target=second, amount=fight.bet)
             let amount = d_fight.bet;
             rt::withdraw(&mut a_fight, &mut a_second, amount).at("robots.py:203")?;
             // elif winner == first.key:
         } else if l_winner == Some(*a_first.address()) {
-            // transfer_lamports(fight, first, 2 * fight.bet)
+            // transfer_lamports(source=fight, target=first, amount=2 * fight.bet)
             let amount = 2u64.py_mul(d_fight.bet).at("robots.py:205")?;
             rt::withdraw(&mut a_fight, &mut a_first, amount).at("robots.py:205")?;
         } else {
-            // transfer_lamports(fight, second, 2 * fight.bet)
+            // transfer_lamports(source=fight, target=second, amount=2 * fight.bet)
             let amount = 2u64.py_mul(d_fight.bet).at("robots.py:207")?;
             rt::withdraw(&mut a_fight, &mut a_second, amount).at("robots.py:207")?;
         }
-        // close_account(fight, first)
+        // close_account(account=fight, target=first)
         rt::close(&mut a_fight, &mut a_first).at("robots.py:208")?;
         // return True
         break 'body true;
@@ -317,11 +317,11 @@ fn ix_cancel(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     d_fight.with_seeds(|seeds| rt::check_pda(&a_fight, program_id, seeds, d_fight.bump)).at("account `fight`")?;
     rt::check_distinct(&a_first, &a_fight).at("accounts `first` and `fight`")?;
     'body: {
-        // require(fight.first == first.key, "not your fight")
+        // require(condition=fight.first == first.key, message="not your fight")
         rt::require(d_fight.first == *a_first.address(), 6005, "robots.py:215: not your fight")?;
-        // require(fight.second is None, "the fight has begun")
+        // require(condition=fight.second is None, message="the fight has begun")
         rt::require(d_fight.second.is_none(), 6006, "robots.py:216: the fight has begun")?;
-        // close_account(fight, first)
+        // close_account(account=fight, target=first)
         rt::close(&mut a_fight, &mut a_first).at("robots.py:217")?;
     }
     if a_fight.data_len() != 0 { // not closed

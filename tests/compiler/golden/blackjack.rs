@@ -144,7 +144,7 @@ fn ix_open_table(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     rt::check_distinct(&a_bank, &a_table).at("accounts `bank` and `table`")?;
     let prefunded_table = a_table.lamports();
     'body: {
-        // require(bet >= 2, "a bet is missing")
+        // require(condition=bet >= 2, message="a bet is missing")
         rt::require(arg_bet >= 2u64, 6001, "blackjack.py:97: a bet is missing")?;
         // table.bank = bank.key
         d_table.bank = *a_bank.address();
@@ -154,7 +154,7 @@ fn ix_open_table(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
         d_table.bet = arg_bet;
         // table.link = link
         d_table.link = arg_link;
-        // transfer_lamports(bank, table, 2 * bet)
+        // transfer_lamports(source=bank, target=table, amount=2 * bet)
         let amount = 2u64.py_mul(arg_bet).at("blackjack.py:102")?;
         rt::transfer(&a_bank, &a_table, amount, &[]).at("blackjack.py:102")?;
     }
@@ -186,9 +186,9 @@ fn ix_sit_down(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
     rt::check_system_program(&p_system_program).at("account `system_program`")?;
     rt::check_distinct(&a_player, &a_table).at("accounts `player` and `table`")?;
     'body: {
-        // require(table.player is None, "this table is taken")
+        // require(condition=table.player is None, message="this table is taken")
         rt::require(d_table.player.is_none(), 6002, "blackjack.py:109: this table is taken")?;
-        // require(table.bet == bet, "another bet")
+        // require(condition=table.bet == bet, message="another bet")
         rt::require(d_table.bet == arg_bet, 6003, "blackjack.py:110: another bet")?;
         // table.player = player.key
         d_table.player = Some(*a_player.address());
@@ -196,7 +196,7 @@ fn ix_sit_down(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
         d_table.turn = types::Turn::LUCK;
         // table.moved_at = now()
         d_table.moved_at = rt::now().at("blackjack.py:113")?;
-        // transfer_lamports(player, table, bet)
+        // transfer_lamports(source=player, target=table, amount=bet)
         rt::transfer(&a_player, &a_table, arg_bet, &[]).at("blackjack.py:114")?;
     }
     rt::store(&mut a_table, &types::Table::DISCRIMINATOR, d_table)?;
@@ -221,7 +221,7 @@ fn ix_choose_luck(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     let d_table = rt::load::<types::Table>(&a_table, program_id, &types::Table::DISCRIMINATOR).at("account `table`")?;
     d_table.with_seeds(|seeds| rt::check_pda(&a_table, program_id, seeds, d_table.bump)).at("account `table`")?;
     'body: {
-        // require(table.player == player.key and table.turn == Turn.LUCK, "not your turn")
+        // require(condition=table.player == player.key and table.turn == Turn.LUCK, message="not your turn")
         rt::require((d_table.player == Some(*a_player.address())) && (d_table.turn == types::Turn::LUCK), 6004, "blackjack.py:120: not your turn")?;
         // table.luck = luck
         d_table.luck = arg_luck;
@@ -257,9 +257,9 @@ fn ix_deal(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_distinct(&a_bank, &a_table).at("accounts `bank` and `table`")?;
     rt::check_distinct(&a_table, &a_player).at("accounts `table` and `player`")?;
     let returned: Option<types::Result_> = 'body: {
-        // require(table.bank == bank.key and table.player == player.key, "wrong people")
+        // require(condition=table.bank == bank.key and table.player == player.key, message="wrong people")
         rt::require((d_table.bank == *a_bank.address()) && (d_table.player == Some(*a_player.address())), 6005, "blackjack.py:129: wrong people")?;
-        // require(table.turn == Turn.BANK, "wait for the player")
+        // require(condition=table.turn == Turn.BANK, message="wait for the player")
         rt::require(d_table.turn == types::Turn::BANK, 6006, "blackjack.py:130: wait for the player")?;
         // card = table.draw(link)
         let mut l_card: u8 = m_Table_draw(program_id, &mut *d_table, arg_link)?;
@@ -320,11 +320,11 @@ fn ix_deal(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
             // payout = 2 * stake + stake // 2
             l_payout = 2u64.py_mul(l_stake).at("blackjack.py:160")?.py_add(l_stake.py_floordiv(2u64).at("blackjack.py:160")?).at("blackjack.py:160")?;
         }
-        // emit(Finished(player.key, result, payout))
+        // emit(Finished(player=player.key, result=result, payout=payout))
         rt::emit(rt::Buffer::<49>::new().value(events::Finished).value(*a_player.address()).value(l_result).value(l_payout).as_slice());
-        // transfer_lamports(table, player, payout)
+        // transfer_lamports(source=table, target=player, amount=payout)
         rt::withdraw(&mut a_table, &mut a_player, l_payout).at("blackjack.py:162")?;
-        // close_account(table, bank)
+        // close_account(account=table, target=bank)
         rt::close(&mut a_table, &mut a_bank).at("blackjack.py:163")?;
         // return result
         break 'body Some(l_result);
@@ -353,7 +353,7 @@ fn ix_hit(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     let d_table = rt::load::<types::Table>(&a_table, program_id, &types::Table::DISCRIMINATOR).at("account `table`")?;
     d_table.with_seeds(|seeds| rt::check_pda(&a_table, program_id, seeds, d_table.bump)).at("account `table`")?;
     'body: {
-        // require(table.player == player.key and table.turn == Turn.PLAYER, "not your turn")
+        // require(condition=table.player == player.key and table.turn == Turn.PLAYER, message="not your turn")
         rt::require((d_table.player == Some(*a_player.address())) && (d_table.turn == types::Turn::PLAYER), 6004, "blackjack.py:174: not your turn")?;
         // table.turn = Turn.BANK
         d_table.turn = types::Turn::BANK;
@@ -381,7 +381,7 @@ fn ix_stand(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     let d_table = rt::load::<types::Table>(&a_table, program_id, &types::Table::DISCRIMINATOR).at("account `table`")?;
     d_table.with_seeds(|seeds| rt::check_pda(&a_table, program_id, seeds, d_table.bump)).at("account `table`")?;
     'body: {
-        // require(table.player == player.key and table.turn == Turn.PLAYER, "not your turn")
+        // require(condition=table.player == player.key and table.turn == Turn.PLAYER, message="not your turn")
         rt::require((d_table.player == Some(*a_player.address())) && (d_table.turn == types::Turn::PLAYER), 6004, "blackjack.py:182: not your turn")?;
         // table.is_standing = True
         d_table.is_standing = true;
@@ -415,9 +415,9 @@ fn ix_double(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_system_program(&p_system_program).at("account `system_program`")?;
     rt::check_distinct(&a_player, &a_table).at("accounts `player` and `table`")?;
     'body: {
-        // require(table.player == player.key and table.turn == Turn.PLAYER, "not your turn")
+        // require(condition=table.player == player.key and table.turn == Turn.PLAYER, message="not your turn")
         rt::require((d_table.player == Some(*a_player.address())) && (d_table.turn == types::Turn::PLAYER), 6004, "blackjack.py:191: not your turn")?;
-        // require(len(table.cards) == 2, "only with two cards")
+        // require(condition=len(table.cards) == 2, message="only with two cards")
         rt::require((d_table.cards.as_slice().len() as u64) == 2u64, 6007, "blackjack.py:192: only with two cards")?;
         // table.has_doubled = True
         d_table.has_doubled = true;
@@ -425,7 +425,7 @@ fn ix_double(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         d_table.turn = types::Turn::BANK;
         // table.moved_at = now()
         d_table.moved_at = rt::now().at("blackjack.py:195")?;
-        // transfer_lamports(player, table, table.bet)
+        // transfer_lamports(source=player, target=table, amount=table.bet)
         let amount = d_table.bet;
         rt::transfer(&a_player, &a_table, amount, &[]).at("blackjack.py:196")?;
     }
@@ -454,19 +454,19 @@ fn ix_claim(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::check_distinct(&a_table, &a_bank).at("accounts `table` and `bank`")?;
     rt::check_distinct(&a_table, &a_player).at("accounts `table` and `player`")?;
     'body: {
-        // require(table.bank == bank.key and table.player == player.key, "wrong people")
+        // require(condition=table.bank == bank.key and table.player == player.key, message="wrong people")
         rt::require((d_table.bank == *a_bank.address()) && (d_table.player == Some(*a_player.address())), 6005, "blackjack.py:203: wrong people")?;
-        // require(now() >= table.moved_at + TIME_TO_ACT, "there is still time")
+        // require(condition=now() >= table.moved_at + TIME_TO_ACT, message="there is still time")
         rt::require(rt::now().at("blackjack.py:204")? >= d_table.moved_at.py_add(3600i64).at("blackjack.py:204")?, 6008, "blackjack.py:204: there is still time")?;
         // if table.turn == Turn.BANK:
         if d_table.turn == types::Turn::BANK {
             // stake = table.bet * (2 if table.has_doubled else 1)
             let mut l_stake: u64 = d_table.bet.py_mul(if d_table.has_doubled { 2u64 } else { 1u64 }).at("blackjack.py:206")?;
-            // transfer_lamports(table, player, 2 * table.bet + stake)
+            // transfer_lamports(source=table, target=player, amount=2 * table.bet + stake)
             let amount = 2u64.py_mul(d_table.bet).at("blackjack.py:207")?.py_add(l_stake).at("blackjack.py:207")?;
             rt::withdraw(&mut a_table, &mut a_player, amount).at("blackjack.py:207")?;
         }
-        // close_account(table, bank)
+        // close_account(account=table, target=bank)
         rt::close(&mut a_table, &mut a_bank).at("blackjack.py:208")?;
     }
     if a_table.data_len() != 0 { // not closed
@@ -494,11 +494,11 @@ fn ix_close_table(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     d_table.with_seeds(|seeds| rt::check_pda(&a_table, program_id, seeds, d_table.bump)).at("account `table`")?;
     rt::check_distinct(&a_bank, &a_table).at("accounts `bank` and `table`")?;
     'body: {
-        // require(table.bank == bank.key, "not your table")
+        // require(condition=table.bank == bank.key, message="not your table")
         rt::require(d_table.bank == *a_bank.address(), 6009, "blackjack.py:213: not your table")?;
-        // require(table.player is None, "there is a player")
+        // require(condition=table.player is None, message="there is a player")
         rt::require(d_table.player.is_none(), 6010, "blackjack.py:214: there is a player")?;
-        // close_account(table, bank)
+        // close_account(account=table, target=bank)
         rt::close(&mut a_table, &mut a_bank).at("blackjack.py:215")?;
     }
     if a_table.data_len() != 0 { // not closed
@@ -510,11 +510,11 @@ fn ix_close_table(program_id: &Address, accounts: &mut [AccountView], data: &[u8
 // ---- def draw(self, link: Hash) -> u8: ----
 
 fn m_Table_draw(program_id: &Address, d_self: &mut types::Table, arg_link: [u8; 32]) -> Result<u8, rt::ProgramError> {
-    // require(sha256(link) == self.link, "not the next link of the chain")
+    // require(condition=sha256(link) == self.link, message="not the next link of the chain")
     rt::require(rt::sha256(rt::Buffer::<32>::new().content(arg_link).as_slice()) == d_self.link, 6000, "blackjack.py:63: not the next link of the chain")?;
     // self.link = link
     d_self.link = arg_link;
-    // return u8(u64.from_bytes(sha256(link, self.luck)[:8], "little") % 52)
+    // return u8(u64.from_bytes(bytes=sha256(link, self.luck)[:8], byteorder="little") % 52)
     return Ok(rt::convert::<_, u8>(rt::from_bytes::<u64>(rt::slice_exactly::<u8, 8>(rt::sha256(rt::Buffer::<64>::new().content(arg_link).content(d_self.luck).as_slice()).as_slice(), 0u64).as_slice(), false).at("blackjack.py:65")?.py_mod(52u64).at("blackjack.py:65")?).at("blackjack.py:65")?);
 }
 

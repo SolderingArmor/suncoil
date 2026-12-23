@@ -57,7 +57,7 @@ def changed(what: int, text: str, other: str, i: int, j: int) -> str:
         case 8:
             return "|".join(text.split())
         case 9:
-            return "|".join(text.split(other, 2))
+            return "|".join(text.split(sep=other, maxsplit=2))
         case 10:
             return text[i]
         case 11:
@@ -86,33 +86,34 @@ def measured(what: int, text: str, other: str) -> int:
     return (other in text) + 2 * (text < other) + 4 * (text == other)
 
 
-@pytest.mark.parametrize("what", range(16))
+@pytest.mark.parametrize(argnames="what", argvalues=range(16))
 def test_changes(program: Program, page: Keypair, what: int) -> None:
     rng = random.Random(what)
     for _ in range(40):
-        text, other = random_text(rng, 24), random_text(rng, rng.choice([1, 2, 6]))
-        i, j = rng.randrange(-9, 9), rng.randrange(-9, 9)
+        text, other = random_text(rng=rng, size=24), random_text(rng=rng, size=rng.choice([1, 2, 6]))
+        i, j = rng.randrange(start=-9, stop=9), rng.randrange(start=-9, stop=9)
         try:
-            expected = changed(what, text, other, i, j)
+            expected = changed(what=what, text=text, other=other, i=i, j=j)
         except (IndexError, ValueError):
             with pytest.raises(TransactionFailed):
                 program.change(page=page, what=what, text=text, other=other, i=i, j=j)
             continue
         if what in (0, 1) and len(expected.encode()) > 24:  # `upper()` has the room of its text
-            with fails(5907, "the text is too long"):
+            with fails(code=5907, message="the text is too long"):
                 program.change(page=page, what=what, text=text, other=other, i=i, j=j)
             continue
         program.change(page=page, what=what, text=text, other=other, i=i, j=j)
         assert program.Page.at(page).result == expected, (text, other, i, j)
 
 
-@pytest.mark.parametrize("what", range(6))
+@pytest.mark.parametrize(argnames="what", argvalues=range(6))
 def test_numbers(program: Program, page: Keypair, what: int) -> None:
     rng = random.Random(what)
     for _ in range(40):
-        text, other = random_text(rng, rng.choice([1, 4, 24])), random_text(rng, rng.choice([1, 2, 6]))
+        text, other = (random_text(rng=rng, size=rng.choice([1, 4, 24])),
+                       random_text(rng=rng, size=rng.choice([1, 2, 6])))
         try:
-            expected = measured(what, text, other)
+            expected = measured(what=what, text=text, other=other)
         except (TypeError, ValueError):
             with fails(5908 if what == 3 else 5912):
                 program.measure(page=page, what=what, text=text, other=other)
@@ -122,18 +123,18 @@ def test_numbers(program: Program, page: Keypair, what: int) -> None:
 
 
 def test_errors(program: Program, page: Keypair) -> None:
-    with fails(5910, "does not support the letter"):
+    with fails(code=5910, message="does not support the letter"):
         program.change(page=page, what=1, text="ΟΔΟΣ", other="", i=0, j=0)
-    with fails(5911, "the separator is empty"):
+    with fails(code=5911, message="the separator is empty"):
         program.change(page=page, what=7, text="a", other="", i=0, j=0)
-    with fails(5900, "the index is out of range"):
+    with fails(code=5900, message="the index is out of range"):
         program.change(page=page, what=10, text="ab", other="", i=2, j=0)
     for number in (0xD800, 0x110000, 2**64 - 1):
-        with fails(5912, "not one character"):
+        with fails(code=5912, message="not one character"):
             program.character(page=page, number=number)
     program.character(page=page, number=0x1D11E)
     assert program.Page.at(page).result == "𝄞"
-    with fails(5907, "the text is too long"):
+    with fails(code=5907, message="the text is too long"):
         program.shorten(page=page, text=" 12345 ")
     program.shorten(page=page, text=" 1234 ")
     assert program.Page.at(page).result == "1234"
@@ -155,7 +156,7 @@ def random_format(rng: random.Random, is_text: bool) -> str:
         align = rng.choice(["", rng.choice("<>^=")])
         spec = (rng.choice(["", "*", "0", "é", " "]) if align else "") + align
         spec += "" if is_text else rng.choice(["", "", "+", "-", " "]) + rng.choice(["", "", "#"])
-        spec += rng.choice(["", "", "0"]) + rng.choice(["", str(rng.randrange(1, 32))])
+        spec += rng.choice(["", "", "0"]) + rng.choice(["", str(rng.randrange(start=1, stop=32))])
         spec += rng.choice(["", f".{rng.randrange(5)}", "s"]) if is_text else rng.choice(["", "", ",", "_"]) + rng.choice("dxXbo ")
         spec = spec.removesuffix(" ") if not is_text else spec
         try:
@@ -168,8 +169,8 @@ def random_format(rng: random.Random, is_text: bool) -> str:
 
 def test_random_formats(chain: LocalChain, tmp_path: Path) -> None:
     rng = random.Random(3)
-    numbers = [random_format(rng, is_text=False) for _ in range(40)]
-    texts = [random_format(rng, is_text=True) for _ in range(20)]
+    numbers = [random_format(rng=rng, is_text=False) for _ in range(40)]
+    texts = [random_format(rng=rng, is_text=True) for _ in range(20)]
     source = "from typing import Annotated\nfrom suncoil import Max, i64, instruction, u8, u64\n"
     for name, kind, formats in (("unsigned", "u64", numbers), ("signed", "i64", numbers),
                                 ("text", "Annotated[str, Max(24)]", texts)):
@@ -177,7 +178,7 @@ def test_random_formats(chain: LocalChain, tmp_path: Path) -> None:
         source += "".join(f"    if what == {i}:\n        return f\"{{value:{spec}}}\"\n" for i, spec in enumerate(formats))
         source += '    return ""\n'
     path = tmp_path / "formats.py"
-    path.write_text(source, encoding="utf-8")
+    path.write_text(data=source, encoding="utf-8")
     program = chain.load(path)
     for name, formats, values in (("unsigned", numbers, INTEGERS), ("signed", numbers, SIGNED), ("text", texts, NAMES)):
         for i, spec in enumerate(formats):

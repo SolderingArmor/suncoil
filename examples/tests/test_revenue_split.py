@@ -38,44 +38,44 @@ def program(chain: LocalChain) -> Program:
 
 def test_shares(chain: LocalChain, program: Program) -> None:
     ann, bob = chain.wallet().address, chain.wallet().address
-    split = Split(chain, program, {ann: 3, bob: 1})
-    chain.airdrop(split.address, sol(4))
+    split = Split(chain=chain, program=program, shares={ann: 3, bob: 1})
+    chain.airdrop(address=split.address, lamports=sol(4))
     before = chain.balance(ann)
     assert split.balance(ann) == sol(3)
     assert split.take(ann) == sol(3)
     assert chain.balance(ann) - before == sol(3)
-    with pytest.raises(TransactionFailed, match="nothing to take"):
+    with pytest.raises(expected_exception=TransactionFailed, match="nothing to take"):
         split.take(ann)
-    chain.airdrop(split.address, sol(4))
+    chain.airdrop(address=split.address, lamports=sol(4))
     assert (split.take(bob), split.take(ann)) == (sol(2), sol(3))
-    with pytest.raises(TransactionFailed, match="nothing to take"):
+    with pytest.raises(expected_exception=TransactionFailed, match="nothing to take"):
         split.take(chain.wallet().address)
 
 
 def test_new_shares_count_from_now_on(chain: LocalChain, program: Program) -> None:
     ann, bob, carol = (chain.wallet().address for _ in range(3))
-    split = Split(chain, program, {ann: 1, bob: 1})
-    chain.airdrop(split.address, sol(2))
-    with pytest.raises(TransactionFailed, match="only the manager"):
-        split.change({carol: 1}, manager=chain.wallet())
+    split = Split(chain=chain, program=program, shares={ann: 1, bob: 1})
+    chain.airdrop(address=split.address, lamports=sol(2))
+    with pytest.raises(expected_exception=TransactionFailed, match="only the manager"):
+        split.change(shares={carol: 1}, manager=chain.wallet())
     split.change({carol: 1})
-    chain.airdrop(split.address, sol(5))
+    chain.airdrop(address=split.address, lamports=sol(5))
     assert [split.balance(member) for member in (ann, bob, carol)] == [sol(1), sol(1), sol(5)]
     receipt = program.take_all(split=split.address, members=[ann, carol, bob, ann])
     assert receipt.returned == sol(7)
-    with pytest.raises(TransactionFailed, match="nothing to take"):
+    with pytest.raises(expected_exception=TransactionFailed, match="nothing to take"):
         split.take(ann)
 
 
 def test_wrong_shares(chain: LocalChain, program: Program) -> None:
     ann, bob = chain.wallet().address, chain.wallet().address
-    split = Split(chain, program, {ann: 1})
+    split = Split(chain=chain, program=program, shares={ann: 1})
     for shares, message in [({}, "somebody has to"), ({ann: 0}, "cannot be zero"), ({ann: 5000, bob: 5001}, "too many")]:
-        with pytest.raises(TransactionFailed, match=message):
+        with pytest.raises(expected_exception=TransactionFailed, match=message):
             split.change(shares)
 
 
-@pytest.mark.parametrize("seed", range(4))
+@pytest.mark.parametrize(argnames="seed", argvalues=range(4))
 def test_random_income(chain: LocalChain, program: Program, seed: int) -> None:
     """The split pays out everything but some lamports of rounding, and never
     more than a member's part."""
@@ -84,18 +84,18 @@ def test_random_income(chain: LocalChain, program: Program, seed: int) -> None:
     start = {person: chain.balance(person) for person in people}
 
     def some_shares() -> dict[Address, int]:
-        return {person: rng.randint(1, 1600) for person in rng.sample(people, rng.randint(1, 6))}
+        return {person: rng.randint(a=1, b=1600) for person in rng.sample(population=people, k=rng.randint(a=1, b=6))}
 
     shares = some_shares()
-    split = Split(chain, program, shares)
+    split = Split(chain=chain, program=program, shares=shares)
     rent = chain.balance(split.address)
     due = dict.fromkeys(people, 0.0)
     income, rounds = 0, 0
     for _ in range(40):
         action = rng.choice(["income", "income", "take", "take", "change", "all"])
         if action == "income":
-            amount = rng.randint(10**6, 10**9)
-            chain.airdrop(split.address, amount)
+            amount = rng.randint(a=10**6, b=10**9)
+            chain.airdrop(address=split.address, lamports=amount)
             income += amount
             for person, share in shares.items():
                 due[person] += amount * share / sum(shares.values())

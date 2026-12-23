@@ -59,7 +59,7 @@ class Escrow:
         self.unclaimed[place] = rest
 
     def check_time(self) -> None:
-        require(self.week == self.this_week, "send `update` first")
+        require(condition=self.week == self.this_week, message="send `update` first")
 
 
 @account
@@ -85,7 +85,7 @@ def create(payer: Payer, escrow: Init[Escrow], mint: Mint, safe: Mut[AnyAccount]
     escrow.mint = mint.key
     escrow.safe = safe.key
     escrow.started_at = now()
-    create_token_account(payer, safe, escrow, mint)
+    create_token_account(payer=payer, account=safe, owner=escrow, mint=mint)
 
 
 @instruction
@@ -103,8 +103,8 @@ def lock(
     owner: Payer, escrow: Mut[Escrow], lock: Init[Lock], source: Mut[TokenAccount], safe: Mut[TokenAccount],
     amount: u64, weeks: u64,
 ) -> None:
-    require(escrow.safe == safe.key, "wrong safe")
-    require(amount > 0 and 1 <= weeks < MAX_WEEKS, "some tokens, for 1 to 103 weeks")
+    require(condition=escrow.safe == safe.key, message="wrong safe")
+    require(condition=amount > 0 and 1 <= weeks < MAX_WEEKS, message="some tokens, for 1 to 103 weeks")
     escrow.check_time()
     lock.escrow = address_of(escrow)
     lock.owner = owner.key
@@ -115,7 +115,7 @@ def lock(
     escrow.joining += amount
     escrow.joining_power += lock.power(lock.first_week)
     escrow.ending[lock.end_week % MAX_WEEKS] += amount
-    transfer_tokens(source, safe, owner, amount)
+    transfer_tokens(source=source, target=safe, authority=owner, amount=amount)
 
 
 @instruction
@@ -123,11 +123,11 @@ def pay_income(
     payer: Signer, escrow: Mut[Escrow], source: Mut[TokenAccount], safe: Mut[TokenAccount], amount: u64,
 ) -> None:
     """Shared by the locks that count in this week."""
-    require(escrow.safe == safe.key, "wrong safe")
+    require(condition=escrow.safe == safe.key, message="wrong safe")
     escrow.check_time()
     escrow.income[escrow.week % KEPT] += amount
     escrow.unclaimed[escrow.week % KEPT] += amount
-    transfer_tokens(source, safe, payer, amount)
+    transfer_tokens(source=source, target=safe, authority=payer, amount=amount)
 
 
 @instruction
@@ -135,19 +135,19 @@ def claim(
     owner: Signer, escrow: Mut[Escrow], lock: Mut[Lock], safe: Mut[TokenAccount], target: Mut[TokenAccount],
 ) -> u64:
     """The income of all weeks that are over. Weeks older than a year are lost."""
-    require(lock.owner == owner.key and lock.escrow == address_of(escrow), "not your lock")
-    require(escrow.safe == safe.key, "wrong safe")
+    require(condition=lock.owner == owner.key and lock.escrow == address_of(escrow), message="not your lock")
+    require(condition=escrow.safe == safe.key, message="wrong safe")
     escrow.check_time()
     oldest = escrow.week + 1 - KEPT if escrow.week >= KEPT else 0
     total: u64 = 0
     for week in range(max(lock.next_claim, oldest), min(escrow.week, lock.end_week)):
         place = week % KEPT
         if escrow.powers[place] > 0:
-            part = u64(mul_div(u128(escrow.income[place]), lock.power(week), escrow.powers[place]))
+            part = u64(mul_div(a=u128(escrow.income[place]), b=lock.power(week), divisor=escrow.powers[place]))
             escrow.unclaimed[place] -= part
             total += part
     lock.next_claim = max(lock.next_claim, escrow.week)
-    transfer_tokens(safe, target, escrow, total)
+    transfer_tokens(source=safe, target=target, authority=escrow, amount=total)
     return total
 
 
@@ -156,10 +156,10 @@ def unlock(
     owner: Mut[Signer], escrow: Mut[Escrow], lock: Mut[Lock], safe: Mut[TokenAccount], target: Mut[TokenAccount],
 ) -> None:
     """Claim the income before; this deletes the lock."""
-    require(lock.owner == owner.key and lock.escrow == address_of(escrow), "not your lock")
-    require(escrow.safe == safe.key, "wrong safe")
+    require(condition=lock.owner == owner.key and lock.escrow == address_of(escrow), message="not your lock")
+    require(condition=escrow.safe == safe.key, message="wrong safe")
     escrow.check_time()
-    require(escrow.week >= lock.end_week, "still locked")
-    require(lock.next_claim >= lock.end_week, "claim the income first")
-    transfer_tokens(safe, target, escrow, lock.amount)
-    close_account(lock, owner)
+    require(condition=escrow.week >= lock.end_week, message="still locked")
+    require(condition=lock.next_claim >= lock.end_week, message="claim the income first")
+    transfer_tokens(source=safe, target=target, authority=escrow, amount=lock.amount)
+    close_account(account=lock, target=owner)

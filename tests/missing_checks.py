@@ -35,7 +35,7 @@ from suncoil.compiler.rust import GeneratedCrate, generate
 
 ROOT = Path(__file__).resolve().parents[1]
 MARK = b"SUNCOIL-CHECK-OFF:"
-CHECK = re.compile(r'rt::require\((.*?), (\d{4}), "((?:[^"\\]|\\.)*)"\)\?;', re.DOTALL)
+CHECK = re.compile(pattern=r'rt::require\((.*?), (\d{4}), "((?:[^"\\]|\\.)*)"\)\?;', flags=re.DOTALL)
 SWITCH = '''
 /// The number of the check that is turned off, written into the built file.
 #[inline(never)]
@@ -59,7 +59,7 @@ def with_switches(crate: GeneratedCrate) -> tuple[GeneratedCrate, list[str]]:
         messages.append(message)
         return f'rt::require(({condition}) || crate::is_off({len(messages) - 1}), {code}, "{message}")?;'
 
-    library = CHECK.sub(switched, crate.files["src/lib.rs"]) + SWITCH
+    library = CHECK.sub(repl=switched, string=crate.files["src/lib.rs"]) + SWITCH
     return replace(crate, files={**crate.files, "src/lib.rs": library}), messages
 
 
@@ -75,7 +75,7 @@ class Checks:
     def without(self, number: int) -> bytes:
         """The program without one check."""
         place = self.code.index(MARK) + len(MARK)
-        return self.code[:place] + number.to_bytes(4, "little") + self.code[place + 4:]
+        return self.code[:place] + number.to_bytes(length=4, byteorder="little") + self.code[place + 4:]
 
 
 def prepare(name: str) -> Checks:
@@ -85,12 +85,13 @@ def prepare(name: str) -> Checks:
     original = build_module.generate
     build_module.generate = lambda _: crate  # type: ignore[assignment]  # the same crate, with switches
     try:
-        built = build(program, ROOT / "target" / "suncoil-checks" / name)
+        built = build(program=program, out=ROOT / "target" / "suncoil-checks" / name)
     finally:
         build_module.generate = original
     code = built.so_path.read_bytes()
     assert not messages or code.count(MARK) == 1
-    return Checks(name, messages, generate_idl(program, str(Address(bytes(32)))), code)
+    return Checks(name=name, messages=messages, idl=generate_idl(program=program, address=str(Address(bytes(32)))),
+                  code=code)
 
 
 def passes(name: str, *options: str) -> bool:
@@ -107,11 +108,11 @@ def unnoticed(checks: Checks, with_attacks: bool) -> Iterator[str]:
 
     def deploy(chain: LocalChain, path: Path, address: Address | None) -> tuple[dict[str, Any], Address]:
         if path.stem != checks.name:
-            return original(chain, path, address)
+            return original(self=chain, path=path, address=address)
         folder = ROOT / "target" / "suncoil-checks" / checks.name
         changed = folder / "changed.so"
         changed.write_bytes(code)
-        deployed = chain.deploy(changed, address)
+        deployed = chain.deploy(path=changed, address=address)
         return {**checks.idl, "address": str(deployed)}, deployed
 
     LocalChain._deploy_source = deploy  # type: ignore[method-assign]  # for these runs only
@@ -129,7 +130,8 @@ def unnoticed(checks: Checks, with_attacks: bool) -> Iterator[str]:
 
 def run_apart(name: str, options: list[str]) -> str:
     """One example in a process of its own."""
-    done = subprocess.run([sys.executable, __file__, "--here", name, *options], capture_output=True, text=True, cwd=ROOT)
+    done = subprocess.run(args=[sys.executable, __file__, "--here", name, *options], capture_output=True, text=True,
+                          cwd=ROOT)
     return done.stdout + (done.stderr[-2000:] if done.returncode else "")
 
 
@@ -137,7 +139,7 @@ def main() -> None:
     names = sys.argv[1:]
     if names[:1] == ["--here"]:
         checks = prepare(names[1])
-        found = list(unnoticed(checks, with_attacks=NO_ATTACK not in names))
+        found = list(unnoticed(checks=checks, with_attacks=NO_ATTACK not in names))
         print(f"{names[1]}: {len(checks.messages)} checks, {len(found)} unnoticed")
         for message in found:
             print(f"  examples/{message}")
@@ -145,7 +147,7 @@ def main() -> None:
     options = [name for name in names if name == NO_ATTACK]
     names = [name for name in names if name != NO_ATTACK] or sorted(path.stem for path in (ROOT / "examples").glob("*.py"))
     with ThreadPoolExecutor(WORKERS) as workers:
-        for output in workers.map(lambda name: run_apart(name, options), names):
+        for output in workers.map(lambda name: run_apart(name=name, options=options), names):
             print(output, end="", flush=True)
 
 

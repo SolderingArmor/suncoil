@@ -30,9 +30,9 @@ class Allowed:
 def create_account_list(authority: Payer, mint: Mint, account_list: Mut[AnyAccount]) -> None:
     """Tells wallets and Token-2022 which accounts ``execute`` needs besides
     the usual five: ``Allowed`` of the receiver, as a rule to find its address."""
-    require(mint.mint_authority == authority.key, "only the authority of the token")
-    create_account(authority, account_list, LIST_SIZE, seeds=("extra-account-metas", mint.key))
-    write(account_list, 0, (
+    require(condition=mint.mint_authority == authority.key, message="only the authority of the token")
+    create_account(payer=authority, account=account_list, size=LIST_SIZE, seeds=("extra-account-metas", mint.key))
+    write(account=account_list, offset=0, value=(
         EXECUTE,
         u32(4 + 35),  # bytes that follow
         u32(1),  # accounts in the list
@@ -46,7 +46,7 @@ def create_account_list(authority: Payer, mint: Mint, account_list: Mut[AnyAccou
 
 @instruction
 def allow(authority: Payer, mint: Mint, allowed: Init[Allowed], person: Address) -> None:
-    require(mint.mint_authority == authority.key, "only the authority of the token")
+    require(condition=mint.mint_authority == authority.key, message="only the authority of the token")
     allowed.mint = mint.key
     allowed.person = person
 
@@ -54,8 +54,9 @@ def allow(authority: Payer, mint: Mint, allowed: Init[Allowed], person: Address)
 @instruction
 def forbid(authority: Mut[Signer], mint: Mint, allowed: Mut[Allowed]) -> None:
     """They keep what they have, but cannot receive more."""
-    require(mint.mint_authority == authority.key and allowed.mint == mint.key, "only the authority of the token")
-    close_account(allowed, authority)
+    require(condition=mint.mint_authority == authority.key and allowed.mint == mint.key,
+            message="only the authority of the token")
+    close_account(account=allowed, target=authority)
 
 
 @instruction(discriminator=b"\x69\x25\x65\xc5\x4b\xfb\x66\x1a")
@@ -65,4 +66,5 @@ def execute(
 ) -> None:
     """Token-2022 calls this after it has moved the tokens. It changes nothing,
     so it does no harm if somebody else calls it."""
-    require(allowed.mint == mint.key and allowed.person == target.owner, "this person may not have the token")
+    require(condition=allowed.mint == mint.key and allowed.person == target.owner,
+            message="this person may not have the token")

@@ -58,17 +58,18 @@ class Result:
 
 def examine() -> list[Result]:
     """Every check, for ``suncoil doctor``."""
-    results = [Result("Python", True, sys.version.split()[0])]
-    build_tool = _tool("cargo-build-sbf", optional=False)
-    results += [build_tool, _tool("solana", optional=True), _package("solders"), _package("pytest"),
+    results = [Result(name="Python", ok=True, detail=sys.version.split()[0])]
+    build_tool = _tool(name="cargo-build-sbf", optional=False)
+    results += [build_tool, _tool(name="solana", optional=True), _package("solders"), _package("pytest"),
                 _package("mypy")]
     if not build_tool.ok or not results[3].ok:
-        return [*results, Result("test program", False, "not run: something it needs is missing")]
+        return [*results, Result(name="test program", ok=False, detail="not run: something it needs is missing")]
     try:
         run_canary(TOOLS_VERSION)
     except BuildError as error:
-        return [*results, Result("test program", False, str(error))]
-    return [*results, Result("test program", True, f"builds with platform-tools {TOOLS_VERSION} and runs")]
+        return [*results, Result(name="test program", ok=False, detail=str(error))]
+    return [*results,
+            Result(name="test program", ok=True, detail=f"builds with platform-tools {TOOLS_VERSION} and runs")]
 
 
 def report(results: list[Result]) -> str:
@@ -92,7 +93,7 @@ def check_toolchain_once(tools_version: str) -> None:
         return
     print("checking once that this Solana toolchain builds working programs ...", file=sys.stderr)
     run_canary(tools_version)
-    passed.write_text(state, encoding="utf-8")
+    passed.write_text(data=state, encoding="utf-8")
 
 
 def run_canary(tools_version: str) -> None:
@@ -100,13 +101,13 @@ def run_canary(tools_version: str) -> None:
     not do what it should."""
     from ..client import LocalChain, Program, TransactionFailed
 
-    program = compile_source(CANARY, "canary.py")
-    result = build(program, _cache_folder() / "canary", tools_version=tools_version)
+    program = compile_source(source=CANARY, path="canary.py")
+    result = build(program=program, out=_cache_folder() / "canary", tools_version=tools_version)
     chain = LocalChain()
     from .idl import generate_idl
 
     address = chain.deploy(result.so_path)
-    canary: Program = chain.load(generate_idl(program, str(address)))
+    canary: Program = chain.load(generate_idl(program=program, address=str(address)))
     alice, bob = chain.wallet(), chain.wallet()
     problem = ""
     try:
@@ -133,7 +134,7 @@ def _cache_folder() -> Path:
 
 
 def _version(tool: str) -> str:
-    r = subprocess.run([tool, "--version"], capture_output=True, text=True)
+    r = subprocess.run(args=[tool, "--version"], capture_output=True, text=True)
     return ", ".join(r.stdout.split("\n")).strip(", ")
 
 
@@ -141,14 +142,15 @@ def _tool(name: str, optional: bool) -> Result:
     path = find_tool(name)
     if path is None:
         purpose = "needed for `suncoil deploy`" if optional else "needed to build programs"
-        return Result(name, False, f"not found, {purpose}; {INSTALL}", optional)
-    return Result(name, True, f"{_version(path)} ({path})", optional)
+        return Result(name=name, ok=False, detail=f"not found, {purpose}; {INSTALL}", optional=optional)
+    return Result(name=name, ok=True, detail=f"{_version(path)} ({path})", optional=optional)
 
 
 def _package(name: str) -> Result:
     try:
-        return Result(name, True, importlib.metadata.version(name), optional=name == "mypy")
+        return Result(name=name, ok=True, detail=importlib.metadata.version(name), optional=name == "mypy")
     except importlib.metadata.PackageNotFoundError:
         if name == "mypy":
-            return Result(name, False, "not installed; it finds more mistakes: uv add --dev mypy", optional=True)
-        return Result(name, False, 'not installed, needed for tests: uv add --dev "suncoil[test]"')
+            return Result(name=name, ok=False, detail="not installed; it finds more mistakes: uv add --dev mypy",
+                          optional=True)
+        return Result(name=name, ok=False, detail='not installed, needed for tests: uv add --dev "suncoil[test]"')

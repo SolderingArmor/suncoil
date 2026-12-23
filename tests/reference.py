@@ -119,14 +119,14 @@ def _program_names() -> str:
     definitions = {**_definitions(PACKAGE / "address.py"), **_definitions(PACKAGE / "__init__.py")}
     exported = source[source.index("__all__"):source.index("]\n")]
     lines = ["## Programs: `suncoil`", ""]
-    for title, names in re.findall(r"# (.*)\n((?:    [^#\n].*\n)+)", exported):
+    for title, names in re.findall(pattern=r"# (.*)\n((?:    [^#\n].*\n)+)", string=exported):
         lines += [f"### {title.capitalize()}", ""]
-        found = re.findall(r'"(\w+)"', names)
+        found = re.findall(pattern=r'"(\w+)"', string=names)
         if "u64" in found:
             lines += [INTEGERS, ""]
         for name in found:
-            if not re.fullmatch(r"[iu]\d+", name):
-                lines += _entry(name, definitions[name])
+            if not re.fullmatch(pattern=r"[iu]\d+", string=name):
+                lines += _entry(name=name, definition=definitions[name])
                 node, _ = definitions[name]
                 if isinstance(node, ast.ClassDef):
                     lines += _members(node)
@@ -135,14 +135,14 @@ def _program_names() -> str:
 
 def _client_names() -> str:
     source = (PACKAGE / "client/__init__.py").read_text(encoding="utf-8")
-    exported = re.findall(r'"(\w+)"', source[source.index("__all__"):])
+    exported = re.findall(pattern=r'"(\w+)"', string=source[source.index("__all__"):])
     definitions = {**_definitions(PACKAGE / "client/__init__.py"), **_definitions(PACKAGE / "address.py")}
     for file in sorted((PACKAGE / "client").glob("*.py")):
         definitions.update({k: v for k, v in _definitions(file).items() if k not in definitions})
     lines = ["## Clients and tests: `suncoil.client`", ""]
     for name in exported:
         node, doc = definitions[name]
-        lines += _entry(name, (node, doc))
+        lines += _entry(name=name, definition=(node, doc))
         if isinstance(node, ast.ClassDef):
             lines += _members(node)
     return "\n".join(lines)
@@ -151,7 +151,8 @@ def _client_names() -> str:
 def _addresses() -> str:
     lines = ["## Known addresses: `suncoil.addresses`", "", "| Name | Address |", "|---|---|"]
     text = (PACKAGE / "addresses.py").read_text(encoding="utf-8")
-    lines += [f"| `{name}` | `{address}` |" for name, address in re.findall(r'^(\w+) = Address\("(\w+)"\)', text, re.M)]
+    lines += [f"| `{name}` | `{address}` |" for name,
+              address in re.findall(pattern=r'^(\w+) = Address\("(\w+)"\)', string=text, flags=re.M)]
     return "\n".join([*lines, ""])
 
 
@@ -217,7 +218,7 @@ def _members(cls: ast.ClassDef) -> list[str]:
             continue
         doc = " ".join(_markdown(ast.get_docstring(node) or "").split())
         if node.name == "__init__" or doc:
-            lines.append(f"- `{_member_signature(cls, node)}`" + (f": {doc}" if doc else ""))
+            lines.append(f"- `{_member_signature(cls=cls, node=node)}`" + (f": {doc}" if doc else ""))
     return [*lines, ""] if lines else []
 
 
@@ -226,7 +227,7 @@ def _member_signature(cls: ast.ClassDef, node: ast.FunctionDef) -> str:
     returned = f" -> {ast.unparse(node.returns)}" if node.returns is not None and node.name != "__init__" else ""
     if "property" in decorators:
         return f".{node.name}{returned}"
-    arguments = re.sub(r"^(self|cls)(, |$)", "", ast.unparse(node.args).replace("self, /", "self"))
+    arguments = re.sub(pattern=r"^(self|cls)(, |$)", repl="", string=ast.unparse(node.args).replace("self, /", "self"))
     name = cls.name if node.name == "__init__" else f".{node.name}"
     return f"{name}({arguments}){returned}"
 

@@ -23,7 +23,8 @@ class Job:
 
     def take(self, receiver: Keypair | None = None, **changes: Address) -> int:
         receiver = receiver or self.worker
-        accounts = {"stream": self.stream, "safe": self.safe, "target": token_address(receiver, self.mint), **changes}
+        accounts = {"stream": self.stream, "safe": self.safe, "target": token_address(owner=receiver, mint=self.mint),
+                    **changes}
         returned = self.program.take(receiver=receiver, **accounts).returned
         self.chain.advance(slots=1)
         assert isinstance(returned, int)
@@ -32,21 +33,21 @@ class Job:
     def stop(self, sender: Keypair | None = None) -> int:
         sender = sender or self.boss
         returned = self.program.stop(sender=sender, stream=self.stream, safe=self.safe,
-                                     target=token_address(sender, self.mint)).returned
+                                     target=token_address(owner=sender, mint=self.mint)).returned
         self.chain.advance(slots=1)
         assert isinstance(returned, int)
         return returned
 
     def extend(self, seconds: int) -> None:
         self.program.extend(sender=self.boss, stream=self.stream, safe=self.safe,
-                            source=token_address(self.boss, self.mint), seconds=seconds)
+                            source=token_address(owner=self.boss, mint=self.mint), seconds=seconds)
 
     def close(self) -> None:
         self.program.close(sender=self.boss, stream=self.stream, safe=self.safe)
         self.chain.advance(slots=1)
 
     def has(self, person: Keypair) -> int:
-        return self.chain.token_balance(self.mint, person)
+        return self.chain.token_balance(mint=self.mint, owner=person)
 
 
 @pytest.fixture
@@ -55,13 +56,13 @@ def job(chain: LocalChain) -> Job:
     program = chain.load(Path(__file__).parents[1] / "streams.py")
     boss, worker = chain.wallet(), chain.wallet()
     mint = chain.create_mint(boss)
-    source = chain.mint_tokens(mint, boss, boss, 5000)
-    chain.create_token_account(worker, worker, mint)
+    source = chain.mint_tokens(mint=mint, owner=boss, authority=boss, amount=5000)
+    chain.create_token_account(payer=worker, owner=worker, mint=mint)
     stream = program.Stream.address(sender=boss, receiver=worker, number=1)
-    safe = token_address(stream, mint)
+    safe = token_address(owner=stream, mint=mint)
     program.create(sender=boss, receiver=worker, mint=mint, safe=safe, source=source, number=1, rate=10,
                    starts_at=NOW + 50, seconds=100)
-    return Job(chain, program, boss, worker, mint, stream, safe)
+    return Job(chain=chain, program=program, boss=boss, worker=worker, mint=mint, stream=stream, safe=safe)
 
 
 def test_flow(job: Job) -> None:
@@ -70,10 +71,10 @@ def test_flow(job: Job) -> None:
     assert (job.take(), job.take()) == (10, 0)
     job.chain.set_time(NOW + 149)
     assert job.take() == 980
-    with pytest.raises(TransactionFailed, match="has not taken everything"):
+    with pytest.raises(expected_exception=TransactionFailed, match="has not taken everything"):
         job.close()
     job.chain.set_time(NOW + 10_000)
-    with pytest.raises(TransactionFailed, match="has not taken everything"):
+    with pytest.raises(expected_exception=TransactionFailed, match="has not taken everything"):
         job.close()
     assert job.take() == 10
     job.close()
@@ -83,7 +84,7 @@ def test_flow(job: Job) -> None:
 def test_stop(job: Job) -> None:
     job.chain.set_time(NOW + 80)
     assert job.stop() == 700
-    with pytest.raises(TransactionFailed, match="this stream has ended"):
+    with pytest.raises(expected_exception=TransactionFailed, match="this stream has ended"):
         job.stop()
     job.chain.advance(seconds=1000, slots=1)
     assert job.take() == 300
@@ -104,7 +105,7 @@ def test_extend(job: Job) -> None:
     with pytest.raises(TransactionFailed):  # the sender does not have that much
         job.extend(1)
     job.chain.set_time(NOW + 550)
-    with pytest.raises(TransactionFailed, match="this stream has ended"):
+    with pytest.raises(expected_exception=TransactionFailed, match="this stream has ended"):
         job.extend(0)
     assert job.take() == 5000
 
@@ -112,33 +113,37 @@ def test_extend(job: Job) -> None:
 def test_thieves(job: Job) -> None:
     job.chain.set_time(NOW + 100)
     mallory = job.chain.wallet()
-    theirs = job.chain.mint_tokens(job.mint, mallory, job.boss, 10)
-    with pytest.raises(TransactionFailed, match="not your stream"):
+    theirs = job.chain.mint_tokens(mint=job.mint, owner=mallory, authority=job.boss, amount=10)
+    with pytest.raises(expected_exception=TransactionFailed, match="not your stream"):
         job.take(mallory)
-    with pytest.raises(TransactionFailed, match="not your stream"):
+    with pytest.raises(expected_exception=TransactionFailed, match="not your stream"):
         job.stop(mallory)
-    with pytest.raises(TransactionFailed, match="not your stream"):
+    with pytest.raises(expected_exception=TransactionFailed, match="not your stream"):
         job.stop(job.worker)
     job.program.create(sender=mallory, receiver=mallory.address, mint=job.mint, source=theirs, number=1, rate=1,
-                       safe=token_address(job.program.Stream.address(sender=mallory, receiver=mallory, number=1), job.mint),
+                       safe=token_address(owner=job.program.Stream.address(sender=mallory, receiver=mallory, number=1),
+                                          mint=job.mint),
                        starts_at=NOW + 100, seconds=10)
     fake = job.program.Stream.address(sender=mallory, receiver=mallory, number=1)
     job.chain.advance(seconds=5, slots=1)
-    with pytest.raises(TransactionFailed, match="wrong safe"):
-        job.take(mallory, stream=fake)
+    with pytest.raises(expected_exception=TransactionFailed, match="wrong safe"):
+        job.take(receiver=mallory, stream=fake)
 
 
-@pytest.mark.parametrize("change", [{"rate": 0}, {"seconds": 0}, {"starts_at": NOW - 1}, {"rate": 2**60, "seconds": 2**10},
-                                    {"seconds": 2**63}])
+@pytest.mark.parametrize(
+    argnames="change",
+    argvalues=[{"rate": 0}, {"seconds": 0}, {"starts_at": NOW - 1}, {"rate": 2**60, "seconds": 2**10},
+               {"seconds": 2**63}])
 def test_wrong_numbers(job: Job, change: dict[str, int]) -> None:
     stream = job.program.Stream.address(sender=job.boss, receiver=job.worker, number=2)
     values = {"number": 2, "rate": 1, "starts_at": NOW, "seconds": 1, **change}
     with pytest.raises(TransactionFailed):
-        job.program.create(sender=job.boss, receiver=job.worker.address, mint=job.mint, safe=token_address(stream, job.mint),
-                           source=token_address(job.boss, job.mint), **values)
+        job.program.create(sender=job.boss, receiver=job.worker.address, mint=job.mint,
+                           safe=token_address(owner=stream, mint=job.mint),
+                           source=token_address(owner=job.boss, mint=job.mint), **values)
 
 
-@pytest.mark.parametrize("seed", range(5))
+@pytest.mark.parametrize(argnames="seed", argvalues=range(5))
 def test_random_order(job: Job, seed: int) -> None:
     """The receiver gets 10 per second, whatever happens in which order."""
     rng = random.Random(seed)
@@ -169,7 +174,7 @@ def test_random_order(job: Job, seed: int) -> None:
 
 def test_only_the_sender_makes_it_longer(job: Job) -> None:
     """Else the sender would have to wait longer for the rest."""
-    job.chain.mint_tokens(job.mint, job.worker, job.boss, 10)
-    with pytest.raises(TransactionFailed, match="not your stream"):
+    job.chain.mint_tokens(mint=job.mint, owner=job.worker, authority=job.boss, amount=10)
+    with pytest.raises(expected_exception=TransactionFailed, match="not your stream"):
         job.program.extend(sender=job.worker, stream=job.stream, safe=job.safe,
-                           source=token_address(job.worker, job.mint), seconds=1)
+                           source=token_address(owner=job.worker, mint=job.mint), seconds=1)

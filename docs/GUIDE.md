@@ -81,7 +81,7 @@ def open(owner: Payer, vault: Init[Vault]) -> None:
 
 @instruction
 def add(owner: Signer, vault: Mut[Vault], amount: u64) -> None:
-    require(vault.owner == owner.key, "not your vault")
+    require(condition=vault.owner == owner.key, message="not your vault")
     vault.balance += amount
 ```
 
@@ -166,7 +166,7 @@ class Profile:
 
 @instruction
 def buy(buyer: Signer, profile: Mut[Profile], referrer: Mut[Profile] | None, price: u64) -> None:
-    require(profile.owner == buyer.key, "not your profile")
+    require(condition=profile.owner == buyer.key, message="not your profile")
     profile.points += price
     if referrer is not None:
         referrer.points += price // 10
@@ -221,9 +221,9 @@ class Auction:
 
 @instruction
 def bid(bidder: Signer, auction: Mut[Auction], amount: u64) -> None:
-    require(auction.status == Status.OPEN, "the auction is closed")
+    require(condition=auction.status == Status.OPEN, message="the auction is closed")
     for earlier in auction.bids:
-        require(amount > earlier.amount, "too low")
+        require(condition=amount > earlier.amount, message="too low")
     auction.bids.append(Bid(bidder=bidder.key, amount=amount))
     auction.winner = bidder.key
 ```
@@ -346,7 +346,7 @@ def create(payer: Payer, cart: Init[Cart]) -> None:
 
 @instruction
 def add(cart: Mut[Cart], price: u64, count: u64) -> None:
-    cart.items.append(Item(price, count))
+    cart.items.append(Item(price=price, count=count))
     cart.prices = sorted(item.price for item in cart.items)
 
 
@@ -437,9 +437,9 @@ def found(owner: Payer, club: Init[Club]) -> None:
 @instruction
 def reward(owner: Signer, club: Mut[Club], member: Address, points: u64) -> u64:
     club.check(owner.key)
-    require(member not in club.banned, "this member is banned")
+    require(condition=member not in club.banned, message="this member is banned")
     club.points[member] = club.points.get(member, 0) + points
-    require(club.total <= Club.LIMIT, "too many points")
+    require(condition=club.total <= Club.LIMIT, message="too many points")
     return club.total
 
 
@@ -495,30 +495,30 @@ class Jar:
         return ("jar", self.owner)
 
     def pay(self, target: Mut[Wallet], amount: u64) -> None:
-        transfer_lamports(self, target, amount)
+        transfer_lamports(source=self, target=target, amount=amount)
 
 
 @instruction
 def tip(guest: Mut[Signer], jar: Mut[Jar], amount: u64) -> None:
-    transfer_lamports(guest, jar, amount)
+    transfer_lamports(source=guest, target=jar, amount=amount)
 
 
 @instruction
 def take(owner: Mut[Signer], jar: Mut[Jar], amount: u64) -> None:
     assert jar.owner == owner.key, "not your jar"
-    jar.pay(owner, amount)
+    jar.pay(target=owner, amount=amount)
 
 
 @instruction
 def close(owner: Mut[Signer], jar: Mut[Jar]) -> None:
     assert jar.owner == owner.key, "not your jar"
-    close_account(jar, owner)
+    close_account(account=jar, target=owner)
 
 
 @instruction
 def pay_from_pot(player: Signer, pot: Mut[Wallet], winner: Mut[Wallet], amount: u64) -> None:
     assert amount < 1000, "too much"
-    transfer_lamports(pot, winner, amount, seeds=("pot", player.key))
+    transfer_lamports(source=pot, target=winner, amount=amount, seeds=("pot", player.key))
 ```
 
 An account always keeps the lamports that Solana requires for its size. A PDA
@@ -539,8 +539,8 @@ from suncoil import AnyAccount, Mint, Mut, Payer, TokenAccount, create_token_acc
 @instruction
 def send(sender: Payer, receiver: AnyAccount, mint: Mint, source: Mut[TokenAccount], target: Mut[AnyAccount],
          amount: u64) -> None:
-    create_token_account(sender, target, receiver, mint)  # if it is missing
-    transfer_tokens(source, target, sender, amount)
+    create_token_account(payer=sender, account=target, owner=receiver, mint=mint)  # if it is missing
+    transfer_tokens(source=source, target=target, authority=sender, amount=amount)
 ```
 
 | | |
@@ -579,14 +579,14 @@ from suncoil.addresses import SYSTEM_PROGRAM, TOKEN_PROGRAM
 
 @instruction
 def swap(user: Signer, pool: Mut[AnyAccount], exchange: Annotated[Program, At(TOKEN_PROGRAM)], amount: u64) -> u64:
-    invoke(exchange, accounts=[user, pool], data=(discriminator("global:swap"), amount))
-    return returned_value(exchange, u64)
+    invoke(program=exchange, accounts=[user, pool], data=(discriminator("global:swap"), amount))
+    return returned_value(program=exchange, type=u64)
 
 
 @instruction
 def price(feed: AnyAccount) -> u64:
     assert feed.key != SYSTEM_PROGRAM, "not a price feed"
-    return read(feed, 8, u64)
+    return read(account=feed, offset=8, type=u64)
 ```
 
 - Accounts keep the rights they have in your instruction. `readonly(pool)`
@@ -625,8 +625,8 @@ from suncoil import Signer, Transaction, instruction, program_id, require
 @instruction
 def play(player: Signer, transaction: Transaction) -> None:
     current = transaction.instructions[transaction.current_index]
-    require(current.program == program_id(), "call this directly, not from another program")
-    require(len(transaction.instructions) == 1, "nothing else in this transaction")
+    require(condition=current.program == program_id(), message="call this directly, not from another program")
+    require(condition=len(transaction.instructions) == 1, message="nothing else in this transaction")
 ```
 
 - `transaction.instructions[i]`, also `[-1]`; `len(...)` and `for` work too.
@@ -671,7 +671,7 @@ from suncoil import instruction, require, u64
 
 @instruction
 def order(count: u64) -> None:
-    require(count > 0, "order something")
+    require(condition=count > 0, message="order something")
     if count > 100:
         raise ValueError("we do not have that many")
 ```
@@ -723,7 +723,7 @@ def test_only_the_owner(chain: LocalChain) -> None:
     bank.add(owner=alice, amount=7)
     assert bank.Vault.get(owner=alice).balance == 7
 
-    with pytest.raises(TransactionFailed, match="not your vault"):
+    with pytest.raises(expected_exception=TransactionFailed, match="not your vault"):
         bank.add(owner=mallory, vault=bank.Vault.address(owner=alice), amount=1)
 ```
 
@@ -770,10 +770,10 @@ instruction at least once. They do not replace a review of the program.
 ```python
 from suncoil.client import Cluster, Keypair, sol
 
-cluster = Cluster("devnet", payer=Keypair.load())
+cluster = Cluster(url="devnet", payer=Keypair.load())
 bank = cluster.load("bank.py")
 alice = Keypair()
-cluster.transfer(cluster.payer, alice, sol(1))
+cluster.transfer(source=cluster.payer, target=alice, lamports=sol(1))
 receipt = bank.open(owner=alice)
 ```
 

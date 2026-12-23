@@ -11,7 +11,7 @@ MAX_SEED_LENGTH = 32
 
 # The curve of Solana's keys, ed25519: -x² + y² = 1 + D·x²·y² modulo P.
 _P = 2**255 - 19
-_D = -121665 * pow(121666, -1, _P) % _P
+_D = -121665 * pow(base=121666, exp=-1, mod=_P) % _P
 
 
 class Address(bytes):
@@ -36,9 +36,9 @@ class Address(bytes):
     def is_on_curve(self) -> bool:
         """True if a keypair can exist for this address; program-derived
         addresses are never on the curve."""
-        y = int.from_bytes(self, "little") & ((1 << 255) - 1)
-        x_squared = (y * y - 1) * pow(_D * y * y + 1, -1, _P) % _P
-        return x_squared == 0 or pow(x_squared, (_P - 1) // 2, _P) == 1
+        y = int.from_bytes(bytes=self, byteorder="little") & ((1 << 255) - 1)
+        x_squared = (y * y - 1) * pow(base=_D * y * y + 1, exp=-1, mod=_P) % _P
+        return x_squared == 0 or pow(base=x_squared, exp=(_P - 1) // 2, mod=_P) == 1
 
     @classmethod
     def derive(cls, program: Address, *seeds: str | bytes) -> Address:

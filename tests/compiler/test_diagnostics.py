@@ -35,7 +35,7 @@ class Counter:
 
 def errors(src: str) -> list[Diagnostic]:
     with pytest.raises(CompileError) as e:
-        compile_source(src, "test.py")
+        compile_source(source=src, path="test.py")
     return e.value.diagnostics
 
 
@@ -50,7 +50,7 @@ def body_source(body: str, params: str = PARAMS) -> str:
 
 
 def body_errors(body: str, params: str = PARAMS) -> list[Diagnostic]:
-    return errors(body_source(body, params))
+    return errors(body_source(body=body, params=params))
 
 
 def one(diags: list[Diagnostic]) -> Diagnostic:
@@ -169,7 +169,8 @@ BODY_CASES = [
 ]
 
 
-@pytest.mark.parametrize(("body", "code", "fragment"), BODY_CASES, ids=[c[0].split("\n")[0] for c in BODY_CASES])
+@pytest.mark.parametrize(argnames=("body", "code", "fragment"), argvalues=BODY_CASES,
+                         ids=[c[0].split("\n")[0] for c in BODY_CASES])
 def test_body_diagnostics(body: str, code: str | None, fragment: str | None) -> None:
     if code is None:
         src = HEADER + ACCOUNT + "\n@instruction\ndef run(counter: Mut[Counter], amount: u64) -> None:\n"
@@ -181,14 +182,14 @@ def test_body_diagnostics(body: str, code: str | None, fragment: str | None) -> 
 
 
 def test_write_to_read_only_account() -> None:
-    d = one(body_errors("counter.count = 1", params="counter: Counter"))
+    d = one(body_errors(body="counter.count = 1", params="counter: Counter"))
     assert d.code == "SC0411"
     assert "read-only" in d.message
     assert d.hint == "declare the parameter as `counter: Mut[Counter]`"
 
 
 def test_rhs_checked_even_if_target_is_read_only() -> None:
-    diags = body_errors("counter.count += amount + counter.small", params="counter: Counter, amount: u64")
+    diags = body_errors(body="counter.count += amount + counter.small", params="counter: Counter, amount: u64")
     assert [d.code for d in diags] == ["SC0411", "SC0302"]
 
 
@@ -292,15 +293,15 @@ SEED_CASES = [
     (pda("return (" + "'a', " * 16 + ")"), "SC0413", "too many seeds: 16 (at most 15)"),
     (pda("x = 1\nreturn ('v',)"), "SC0413", "a single `return (...)`"),
     (pda("return 'v'"), "SC0413", "a single `return (...)`"),
-    (pda("return ('v',)", ret="tuple[bytes, ...]"), "SC0413", "annotated `-> tuple[Seed, ...]`"),
-    (pda("return ('v',)", extra="    bump: u8\n"), "SC0404", "`bump` is reserved in a PDA account class"),
-    (pda("return ('v',)", extra="    def seeds(self) -> tuple[Seed, ...]:\n        return ('w',)\n"),
+    (pda(seeds="return ('v',)", ret="tuple[bytes, ...]"), "SC0413", "annotated `-> tuple[Seed, ...]`"),
+    (pda(seeds="return ('v',)", extra="    bump: u8\n"), "SC0404", "`bump` is reserved in a PDA account class"),
+    (pda(seeds="return ('v',)", extra="    def seeds(self) -> tuple[Seed, ...]:\n        return ('w',)\n"),
      "SC0203", "`seeds` is defined more than once"),
     (pda("return ('v',)").replace("def seeds(self)", "def seeds(self, k: u64)"), "SC0413", "plain method"),
 ]
 
 
-@pytest.mark.parametrize(("src", "code", "fragment"), SEED_CASES, ids=[c[2] for c in SEED_CASES])
+@pytest.mark.parametrize(argnames=("src", "code", "fragment"), argvalues=SEED_CASES, ids=[c[2] for c in SEED_CASES])
 def test_seed_diagnostics(src: str, code: str, fragment: str) -> None:
     d = one(errors(HEADER + src))
     assert d.code == code
@@ -315,7 +316,7 @@ def test_integer_seed_hint() -> None:
 PDA_ACCOUNT = pda("return ('v', self.owner, self.n)").split("@instruction")[0]
 
 
-@pytest.mark.parametrize(("body", "params", "code", "fragment"), [
+@pytest.mark.parametrize(argnames=("body", "params", "code", "fragment"), argvalues=[
     ("v.owner = s.key", "s: Signer, v: Mut[V]", "SC0414", "cannot change `v.owner`: it is a seed"),
     ("v.n += 1", "s: Signer, v: Mut[V]", "SC0414", "cannot change `v.n`: it is a seed"),
     ("v.bump = 1", "s: Signer, v: Mut[V]", "SC0411", "`v.bump` cannot be assigned"),
@@ -329,7 +330,8 @@ def test_pda_body_diagnostics(body: str, params: str, code: str, fragment: str) 
     assert fragment in d.message
 
 
-@pytest.mark.parametrize(("src", "code", "fragment"), MODULE_CASES, ids=[f"{c[0].splitlines()[0]} {c[1]}" for c in MODULE_CASES])
+@pytest.mark.parametrize(argnames=("src", "code", "fragment"), argvalues=MODULE_CASES,
+                         ids=[f"{c[0].splitlines()[0]} {c[1]}" for c in MODULE_CASES])
 def test_module_diagnostics(src: str, code: str | None, fragment: str | None) -> None:
     if code is None:
         compile_source(HEADER + src + "@instruction\ndef noop() -> None:\n    pass\n")
@@ -359,7 +361,8 @@ FLOW_CASES = [
 ]
 
 
-@pytest.mark.parametrize(("params", "body", "code", "fragment"), FLOW_CASES, ids=[c[1][:40] for c in FLOW_CASES])
+@pytest.mark.parametrize(argnames=("params", "body", "code", "fragment"), argvalues=FLOW_CASES,
+                         ids=[c[1][:40] for c in FLOW_CASES])
 def test_account_use(params: str, body: str, code: str, fragment: str) -> None:
     src = HEADER + f"""
 @account
@@ -508,7 +511,8 @@ ORDER_CASES: list[tuple[str, str | None, str]] = [
 ]
 
 
-@pytest.mark.parametrize(("body", "code", "fragment"), ORDER_CASES, ids=[c[0].replace("\n", "; ")[-60:] for c in ORDER_CASES])
+@pytest.mark.parametrize(argnames=("body", "code", "fragment"), argvalues=ORDER_CASES,
+                         ids=[c[0].replace("\n", "; ")[-60:] for c in ORDER_CASES])
 def test_order_and_copies(body: str, code: str | None, fragment: str) -> None:
     lines = "".join(f"    {line}\n" for line in body.split("\n"))
     src = HEADER + STATE + f"@instruction\ndef f(s: Mut[State], w: Mut[Signer], t: Mut[Wallet]) -> None:\n{lines}"
@@ -552,9 +556,10 @@ NEW_CASES = [
 ]
 
 
-@pytest.mark.parametrize("body, code, fragment", NEW_CASES, ids=[c[0].replace("\n", "; ") for c in NEW_CASES])
+@pytest.mark.parametrize(argnames="body, code, fragment", argvalues=NEW_CASES,
+                         ids=[c[0].replace("\n", "; ") for c in NEW_CASES])
 def test_more_ordinary_python(body: str, code: str | None, fragment: str) -> None:
-    test_order_and_copies(body, code, fragment)
+    test_order_and_copies(body=body, code=code, fragment=fragment)
 
 
 CREATING = """
@@ -567,7 +572,7 @@ def f(payer: Payer, thing: {}, size: u64) -> None:
 """
 
 
-@pytest.mark.parametrize("kind, call, message, hint", [
+@pytest.mark.parametrize(argnames="kind, call, message, hint", argvalues=[
     ("Mut[AnyAccount]", "payer, thing, size, seeds=('a', size)", None, None),
     ("Mut[Signer]", "payer, thing, 8", None, None),
     ("AnyAccount", "payer, thing, size, seeds=('a', size)", "", None),
@@ -589,7 +594,7 @@ def test_create_account(kind: str, call: str, message: str | None, hint: str | N
 
 def test_bump_of_a_new_account() -> None:
     for body in ("x = v.bump", "x = v.read()"):
-        src = HEADER + pda("return ('v', self.n)", extra="    def read(self) -> u8:\n        return self.bump\n")
+        src = HEADER + pda(seeds="return ('v', self.n)", extra="    def read(self) -> u8:\n        return self.bump\n")
         d = one(errors(src.split("@instruction")[0]
                        + f"@instruction\ndef f(p: Payer, v: Init[V]) -> None:\n    v.n = 1\n    {body}\n"))
         assert d.code == "SC0418"
@@ -603,7 +608,7 @@ def test_new_account_with_a_fixed_address() -> None:
     assert "fixed address" in d.message
 
 
-@pytest.mark.parametrize(("src", "code", "fragment"), [
+@pytest.mark.parametrize(argnames=("src", "code", "fragment"), argvalues=[
     ("def f() -> None:\n    x: u64 = (2**256)**256\n", "SC0306", "too large"),
     (f"def f() -> None:\n    x: u64 = 0x1{'0' * 5000}\n", "SC0306", "too large"),
     ("def f() -> None:\n    print('\\ud800')\n", "SC0306", "half of a character"),
@@ -746,7 +751,8 @@ IDIOM_CASES = [
 ]
 
 
-@pytest.mark.parametrize("body, code, fragment", IDIOM_CASES, ids=[c[0].split("\n")[0] for c in IDIOM_CASES])
+@pytest.mark.parametrize(argnames="body, code, fragment", argvalues=IDIOM_CASES,
+                         ids=[c[0].split("\n")[0] for c in IDIOM_CASES])
 def test_idioms(body: str, code: str | None, fragment: str) -> None:
     if code is None:
         compile_source(body_source(body))
@@ -805,7 +811,7 @@ CHANGING_CASES = [
 ]
 
 
-@pytest.mark.parametrize("body, code, fragment", CHANGING_CASES, ids=[c[0] for c in CHANGING_CASES])
+@pytest.mark.parametrize(argnames="body, code, fragment", argvalues=CHANGING_CASES, ids=[c[0] for c in CHANGING_CASES])
 def test_functions_that_change_arguments(body: str, code: str | None, fragment: str) -> None:
     source = body_source(body).replace("\nLIMIT:", CHANGING.format("pass") + "\nLIMIT:")
     if code is None:
@@ -901,7 +907,7 @@ DICT_CASES = [
 ]
 
 
-@pytest.mark.parametrize("body, code, fragment", DICT_CASES, ids=[c[0] for c in DICT_CASES])
+@pytest.mark.parametrize(argnames="body, code, fragment", argvalues=DICT_CASES, ids=[c[0] for c in DICT_CASES])
 def test_dicts_and_sets(body: str, code: str | None, fragment: str) -> None:
     lines = "".join(f"    {line}\n" for line in body.splitlines())
     source = HEADER + DICTS + lines + "@instruction\ndef noop() -> None:\n    pass\n"
@@ -964,7 +970,7 @@ OPTIONAL_CASES = [
 ]
 
 
-@pytest.mark.parametrize("body, code, fragment", OPTIONAL_CASES, ids=[c[0] for c in OPTIONAL_CASES])
+@pytest.mark.parametrize(argnames="body, code, fragment", argvalues=OPTIONAL_CASES, ids=[c[0] for c in OPTIONAL_CASES])
 def test_optional_accounts(body: str, code: str | None, fragment: str) -> None:
     source = HEADER + OPTIONAL + "".join(f"    {line}\n" for line in body.splitlines())
     if code is None:
@@ -975,7 +981,7 @@ def test_optional_accounts(body: str, code: str | None, fragment: str) -> None:
     assert fragment in d.message
 
 
-@pytest.mark.parametrize("code, wanted, fragment", [
+@pytest.mark.parametrize(argnames="code, wanted, fragment", argvalues=[
     ("@instruction\ndef run(payer: Payer | None) -> None:\n    pass", "SC0408", "the payer cannot be optional"),
     ("@instruction\ndef run(t: Transaction | None) -> None:\n    pass", "SC0408", "`Transaction` cannot be optional"),
     ("def helper(c: Counter | None) -> None:\n    pass\n\n@instruction\ndef run() -> None:\n    pass", "SC0405",
@@ -1020,7 +1026,7 @@ DEFINITION_CASES = [
 ]
 
 
-@pytest.mark.parametrize("src, code, fragment", DEFINITION_CASES)
+@pytest.mark.parametrize(argnames="src, code, fragment", argvalues=DEFINITION_CASES)
 def test_definitions(src: str, code: str | None, fragment: str) -> None:
     src = HEADER + src + "@instruction\ndef noop() -> None:\n    pass\n"
     if code is None:
@@ -1059,7 +1065,7 @@ LIST_CASES = [
 ]
 
 
-@pytest.mark.parametrize("body, code, fragment", LIST_CASES)
+@pytest.mark.parametrize(argnames="body, code, fragment", argvalues=LIST_CASES)
 def test_lists_and_arithmetic(body: str, code: str | None, fragment: str) -> None:
     if code is None:
         compile_source(body_source(body))
@@ -1070,18 +1076,19 @@ def test_lists_and_arithmetic(body: str, code: str | None, fragment: str) -> Non
 
 
 def test_a_broken_parameter_is_one_error() -> None:
-    d = one(body_errors("transfer_lamports(authority, other, amount)", "authority: Mut[Signer], other: Init[Wallet], amount: u64"))
+    d = one(body_errors(body="transfer_lamports(authority, other, amount)",
+                        params="authority: Mut[Signer], other: Init[Wallet], amount: u64"))
     assert (d.code, d.message) == ("SC0408", "`Init[Wallet]` is not supported")
 
 
-@pytest.mark.parametrize(("method", "parameter", "body", "message"), [
+@pytest.mark.parametrize(argnames=("method", "parameter", "body", "message"), argvalues=[
     ("transfer_lamports(self, target, 1)", "Init", "v.use(target, program)", "`v` is created when the instruction ends"),
     ("transfer_lamports(self, self, 1)", "Mut", "v.use(target, program)", "cannot send lamports to itself"),
     ("invoke(program, accounts=[self], data=[u8(1)])", "Mut", "v.use(target, program)",
      "a method cannot say if the called program may change `self`"),
 ])
 def test_self_as_an_account(method: str, parameter: str, body: str, message: str) -> None:
-    source = HEADER + pda("return ('v', self.n)", extra=(
+    source = HEADER + pda(seeds="return ('v', self.n)", extra=(
         f"    def use(self, target: Mut[Wallet], program: Program) -> None:\n        self.owner = target.key\n        {method}\n"))
     source = source.split("@instruction")[0] + (
         f"@instruction\ndef f(p: Payer, v: {parameter}[V], target: Mut[Wallet], program: Program) -> None:\n"
@@ -1108,7 +1115,7 @@ def fill(payer: Payer, names: Names) -> None:
     assert (d.code, d.message) == ("SC0301", "`Names` is not a supported value type")
 
 
-@pytest.mark.parametrize("line, message", [
+@pytest.mark.parametrize(argnames="line, message", argvalues=[
     ("ROW: Annotated[list[u64], Max(3)] = [1, 2]", "`ROW` needs `Exactly(...)` instead of `Max(...)`"),
     ("ROW: Annotated[list[bytes32], Exactly(1)] = [sha256(b'a')]", "`ROW` must be a constant value"),
 ])
@@ -1190,16 +1197,16 @@ ACCOUNT_LIST_CASES = [
 ]
 
 
-@pytest.mark.parametrize("body, code, fragment", ACCOUNT_LIST_CASES)
+@pytest.mark.parametrize(argnames="body, code, fragment", argvalues=ACCOUNT_LIST_CASES)
 def test_account_lists(body: str, code: str, fragment: str) -> None:
-    d = one(body_errors(body, "authority: Mut[Signer], program: Program, many: list[Mut[Counter]]"))
+    d = one(body_errors(body=body, params="authority: Mut[Signer], program: Program, many: list[Mut[Counter]]"))
     assert d.code == code
     assert fragment in d.message
 
 
 def test_a_token_needs_a_name() -> None:
     params = "payer: Payer, mint: Mut[Signer]"
-    d = one(body_errors('create_mint(payer, mint, payer.key, 0, symbol="X")', params))
+    d = one(body_errors(body='create_mint(payer, mint, payer.key, 0, symbol="X")', params=params))
     assert d.code == "SC0409"
     assert "also needs a name" in d.message
 
@@ -1225,15 +1232,15 @@ TRANSACTION_CASES = [
 ]
 
 
-@pytest.mark.parametrize("body, code, fragment", TRANSACTION_CASES)
+@pytest.mark.parametrize(argnames="body, code, fragment", argvalues=TRANSACTION_CASES)
 def test_transaction(body: str, code: str, fragment: str) -> None:
-    d = one(body_errors(body, "counter: Counter, transaction: Transaction, amount: u64"))
+    d = one(body_errors(body=body, params="counter: Counter, transaction: Transaction, amount: u64"))
     assert d.code == code
     assert fragment in d.message
 
 
 def test_transaction_can_only_be_read() -> None:
-    d = one(body_errors("pass", "transaction: Mut[Transaction]"))
+    d = one(body_errors(body="pass", params="transaction: Mut[Transaction]"))
     assert d.code == "SC0408"
     assert d.hint == "write `transaction: Transaction`"
 
@@ -1255,7 +1262,7 @@ def f(s: Mut[State]) -> None:
     compile_source(source.format(field="b"))
 
 
-@pytest.mark.parametrize("body", [
+@pytest.mark.parametrize(argnames="body", argvalues=[
     "s.keep(s.pairs[0])\n    s.pair.a = 5",
     "s.pair = s.best()\n    s.pair.a = 5",
     "s.keep(s.best())\n    s.pairs[0].a = 5",
@@ -1278,8 +1285,9 @@ def test_the_same_object_through_methods(body: str) -> None:
 
 def test_every_code_is_tested() -> None:
     folder = Path(frontend.__file__).parent
-    used = {code for path in folder.glob("*.py") for code in re.findall(r'"(SC0\d{3})"', path.read_text())}
-    assert used - set(re.findall(r"SC0\d{3}", Path(__file__).read_text())) == set()
+    used = {code for path in folder.glob("*.py")
+            for code in re.findall(pattern=r'"(SC0\d{3})"', string=path.read_text())}
+    assert used - set(re.findall(pattern=r"SC0\d{3}", string=Path(__file__).read_text())) == set()
 
 
 def test_syntax_error() -> None:
@@ -1303,7 +1311,7 @@ def test_many_errors_reported_in_one_run() -> None:
 def test_render() -> None:
     src = HEADER + ACCOUNT + "\n@instruction\ndef run(counter: Mut[Counter]) -> None:\n    counter.small = 999\n"
     (d,) = errors(src)
-    text = d.render("counter.py", src)
+    text = d.render(path="counter.py", source=src)
     assert text == (
         "error[SC0306]: 999 does not fit in u8 (0..=255)\n"
         "  --> counter.py:20:21\n"
@@ -1342,12 +1350,12 @@ CLASS_CASES = [
 ]
 
 
-@pytest.mark.parametrize(("src", "code", "fragment"), CLASS_CASES)
+@pytest.mark.parametrize(argnames=("src", "code", "fragment"), argvalues=CLASS_CASES)
 def test_classes(src: str, code: str | None, fragment: str) -> None:
     before = "class E(Enum):\n    A = 0\n\n@struct\nclass S:\n    x: u64 = 1\n    @property\n    def half(self) -> u64:\n        return self.x // 2\n\n"
     after = "\n@instruction\ndef run(payer: Payer) -> None:\n    pass\n"
     if code is None:
-        compile_source(HEADER + ACCOUNT + before + src + after, "test.py")
+        compile_source(source=HEADER + ACCOUNT + before + src + after, path="test.py")
         return
     error = one(errors(HEADER + ACCOUNT + before + src + after))
     assert (error.code, fragment in error.message) == (code, True), error

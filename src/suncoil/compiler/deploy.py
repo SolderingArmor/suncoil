@@ -28,7 +28,7 @@ def deploy(path: Path, cluster: str, payer: Path | None, confirmed: bool) -> int
     if cluster not in _CLUSTERS and "://" not in cluster:
         raise BuildError(f"unknown cluster `{cluster}`: use {', '.join(_CLUSTERS)} or the URL of an RPC server")
     program = compile_file(path)
-    result = build(program, output_folder(path))
+    result = build(program=program, out=output_folder(path))
     check_toolchain_once(TOOLS_VERSION)
     keypair = program_keypair_path(path)
     is_new = not keypair.is_file()

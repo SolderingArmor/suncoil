@@ -124,9 +124,9 @@ fn ix_offer(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::check_distinct(&a_rental, &a_safe).at("accounts `rental` and `safe`")?;
     let prefunded_rental = a_rental.lamports();
     'body: {
-        // require(nft.supply == 1 and nft.decimals == 0, "not an NFT")
+        // require(condition=nft.supply == 1 and nft.decimals == 0, message="not an NFT")
         rt::require((rt::token::mint_supply(&a_nft).at("nft_rental.py:39")? == 1u64) && (rt::token::mint_decimals(&a_nft).at("nft_rental.py:39")? == 0u8), 6000, "nft_rental.py:39: not an NFT")?;
-        // require(1 <= max_hours <= 24 * 365, "from an hour to a year")
+        // require(condition=1 <= max_hours <= 24 * 365, message="from an hour to a year")
         rt::require((1u64 <= arg_max_hours) && (arg_max_hours <= 8760u64), 6001, "nft_rental.py:40: from an hour to a year")?;
         // rental.owner = owner.key
         d_rental.owner = *a_owner.address();
@@ -140,9 +140,9 @@ fn ix_offer(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
         d_rental.max_hours = arg_max_hours;
         // rental.is_offered = True
         d_rental.is_offered = true;
-        // create_token_account(owner, safe, rental, nft)
+        // create_token_account(payer=owner, account=safe, owner=rental, mint=nft)
         rt::token::create_account(&a_owner, &a_safe, &a_rental, &a_nft, &p_system_program, &p_token_program, &p_token_2022_program).at("nft_rental.py:47")?;
-        // transfer_tokens(source, safe, owner, 1)
+        // transfer_tokens(source=source, target=safe, authority=owner, amount=1)
         rt::token::transfer(&a_source, &a_safe, &a_owner, 1u64, &[]).at("nft_rental.py:48")?;
     }
     // rental: created at the PDA of `Rental.seeds()`
@@ -177,13 +177,13 @@ fn ix_rent(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_distinct(&a_renter, &a_rental).at("accounts `renter` and `rental`")?;
     rt::check_distinct(&a_rental, &a_owner).at("accounts `rental` and `owner`")?;
     let returned: i64 = 'body: {
-        // require(rental.owner == owner.key, "wrong owner")
+        // require(condition=rental.owner == owner.key, message="wrong owner")
         rt::require(d_rental.owner == *a_owner.address(), 6002, "nft_rental.py:56: wrong owner")?;
-        // require(rental.is_offered and not rental.is_rented, "not free now")
+        // require(condition=rental.is_offered and not rental.is_rented, message="not free now")
         rt::require(d_rental.is_offered && !m_Rental_is_rented(program_id, &mut *d_rental)?, 6003, "nft_rental.py:57: not free now")?;
-        // require(rental.price == price, "the price has changed")
+        // require(condition=rental.price == price, message="the price has changed")
         rt::require(d_rental.price == arg_price, 6004, "nft_rental.py:58: the price has changed")?;
-        // require(1 <= hours <= rental.max_hours, "not so long")
+        // require(condition=1 <= hours <= rental.max_hours, message="not so long")
         rt::require((1u64 <= arg_hours) && (arg_hours <= d_rental.max_hours), 6005, "nft_rental.py:59: not so long")?;
         // earned = rental.paid # by the last rental
         let mut l_earned: u64 = d_rental.paid;
@@ -195,10 +195,10 @@ fn ix_rent(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
         d_rental.hours = arg_hours;
         // rental.ends_at = now() + i64(hours) * HOUR
         d_rental.ends_at = rt::now().at("nft_rental.py:64")?.py_add(rt::convert::<_, i64>(arg_hours).at("nft_rental.py:64")?.py_mul(3600i64).at("nft_rental.py:64")?).at("nft_rental.py:64")?;
-        // transfer_lamports(renter, rental, rental.paid)
+        // transfer_lamports(source=renter, target=rental, amount=rental.paid)
         let amount = d_rental.paid;
         rt::transfer(&a_renter, &a_rental, amount, &[]).at("nft_rental.py:65")?;
-        // transfer_lamports(rental, owner, earned)
+        // transfer_lamports(source=rental, target=owner, amount=earned)
         rt::withdraw(&mut a_rental, &mut a_owner, l_earned).at("nft_rental.py:66")?;
         // return rental.ends_at
         break 'body d_rental.ends_at;
@@ -230,17 +230,17 @@ fn ix_give_back(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     rt::check_distinct(&a_renter, &a_rental).at("accounts `renter` and `rental`")?;
     rt::check_distinct(&a_rental, &a_owner).at("accounts `rental` and `owner`")?;
     let returned: u64 = 'body: {
-        // require(rental.owner == owner.key, "wrong owner")
+        // require(condition=rental.owner == owner.key, message="wrong owner")
         rt::require(d_rental.owner == *a_owner.address(), 6002, "nft_rental.py:74: wrong owner")?;
-        // require(rental.renter == renter.key and rental.is_rented, "not your rental")
+        // require(condition=rental.renter == renter.key and rental.is_rented, message="not your rental")
         rt::require((d_rental.renter == Some(*a_renter.address())) && m_Rental_is_rented(program_id, &mut *d_rental)?, 6006, "nft_rental.py:75: not your rental")?;
         // hours = u64((rental.ends_at - now()) // HOUR)
         let mut l_hours: u64 = rt::convert::<_, u64>(d_rental.ends_at.py_sub(rt::now().at("nft_rental.py:76")?).at("nft_rental.py:76")?.py_floordiv(3600i64).at("nft_rental.py:76")?).at("nft_rental.py:76")?;
         // back = rental.paid // rental.hours * hours
         let mut l_back: u64 = d_rental.paid.py_floordiv(rt::divisor(d_rental.hours)).at("nft_rental.py:77")?.py_mul(l_hours).at("nft_rental.py:77")?;
-        // transfer_lamports(rental, renter, back)
+        // transfer_lamports(source=rental, target=renter, amount=back)
         rt::withdraw(&mut a_rental, &mut a_renter, l_back).at("nft_rental.py:78")?;
-        // transfer_lamports(rental, owner, rental.paid - back)
+        // transfer_lamports(source=rental, target=owner, amount=rental.paid - back)
         let amount = d_rental.paid.py_sub(l_back).at("nft_rental.py:79")?;
         rt::withdraw(&mut a_rental, &mut a_owner, amount).at("nft_rental.py:79")?;
         // rental.renter = None
@@ -273,15 +273,15 @@ fn ix_collect(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     rt::check_writable(&a_owner).at("account `owner`")?;
     rt::check_distinct(&a_rental, &a_owner).at("accounts `rental` and `owner`")?;
     let returned: u64 = 'body: {
-        // require(rental.owner == owner.key, "wrong owner")
+        // require(condition=rental.owner == owner.key, message="wrong owner")
         rt::require(d_rental.owner == *a_owner.address(), 6002, "nft_rental.py:88: wrong owner")?;
-        // require(not rental.is_rented, "it is rented")
+        // require(condition=not rental.is_rented, message="it is rented")
         rt::require(!m_Rental_is_rented(program_id, &mut *d_rental)?, 6007, "nft_rental.py:89: it is rented")?;
         // amount = rental.paid
         let mut l_amount: u64 = d_rental.paid;
         // rental.paid = 0
         d_rental.paid = 0u64;
-        // transfer_lamports(rental, owner, amount)
+        // transfer_lamports(source=rental, target=owner, amount=amount)
         rt::withdraw(&mut a_rental, &mut a_owner, l_amount).at("nft_rental.py:92")?;
         // return amount
         break 'body l_amount;
@@ -336,7 +336,7 @@ fn ix_change(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     let d_rental = rt::load::<types::Rental>(&a_rental, program_id, &types::Rental::DISCRIMINATOR).at("account `rental`")?;
     d_rental.with_seeds(|seeds| rt::check_pda(&a_rental, program_id, seeds, d_rental.bump)).at("account `rental`")?;
     'body: {
-        // require(rental.owner == owner.key, "not yours")
+        // require(condition=rental.owner == owner.key, message="not yours")
         rt::require(d_rental.owner == *a_owner.address(), 6008, "nft_rental.py:106: not yours")?;
         // rental.price = price
         d_rental.price = arg_price;
@@ -378,17 +378,17 @@ fn ix_take_back(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_owner, &a_rental).at("accounts `owner` and `rental`")?;
     'body: {
-        // require(rental.owner == owner.key, "not yours")
+        // require(condition=rental.owner == owner.key, message="not yours")
         rt::require(d_rental.owner == *a_owner.address(), 6008, "nft_rental.py:116: not yours")?;
-        // require(rental.nft == nft.key and rental.safe == safe.key, "another NFT")
+        // require(condition=rental.nft == nft.key and rental.safe == safe.key, message="another NFT")
         rt::require((d_rental.nft == *a_nft.address()) && (d_rental.safe == *a_safe.address()), 6009, "nft_rental.py:117: another NFT")?;
-        // require(not rental.is_rented, "it is rented")
+        // require(condition=not rental.is_rented, message="it is rented")
         rt::require(!m_Rental_is_rented(program_id, &mut *d_rental)?, 6007, "nft_rental.py:118: it is rented")?;
-        // transfer_tokens(safe, target, rental, 1)
+        // transfer_tokens(source=safe, target=target, authority=rental, amount=1)
         d_rental.with_seeds(|seeds| rt::with_pda_signer(seeds, d_rental.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_rental, 1u64, signers))).at("nft_rental.py:119")?;
-        // close_token_account(safe, owner, rental)
+        // close_token_account(account=safe, target=owner, authority=rental)
         d_rental.with_seeds(|seeds| rt::with_pda_signer(seeds, d_rental.bump, |signers| rt::token::close(&a_safe, &a_owner, &a_rental, signers))).at("nft_rental.py:120")?;
-        // close_account(rental, owner)
+        // close_account(account=rental, target=owner)
         rt::close(&mut a_rental, &mut a_owner).at("nft_rental.py:121")?;
     }
     if a_rental.data_len() != 0 { // not closed

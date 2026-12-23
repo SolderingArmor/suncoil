@@ -37,7 +37,7 @@ def put(owner: Signer, box: Mut[Box], count: u64) -> u64:
 @instruction
 def spend(owner: Mut[Signer], box: Mut[Box], amount: u64) -> None:
     box.count += 1
-    transfer_lamports(owner, box, amount)
+    transfer_lamports(source=owner, target=box, amount=amount)
 
 
 @instruction

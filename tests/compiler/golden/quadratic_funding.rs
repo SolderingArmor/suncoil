@@ -166,9 +166,9 @@ fn ix_create_round(program_id: &Address, accounts: &mut [AccountView], data: &[u
     rt::check_distinct(&a_round, &a_safe).at("accounts `round` and `safe`")?;
     let prefunded_round = a_round.lamports();
     'body: {
-        // require(ends_at > now(), "that is in the past")
+        // require(condition=ends_at > now(), message="that is in the past")
         rt::require(arg_ends_at > rt::now().at("quadratic_funding.py:73")?, 6000, "quadratic_funding.py:73: that is in the past")?;
-        // create_token_account(sponsor, safe, round, mint)
+        // create_token_account(payer=sponsor, account=safe, owner=round, mint=mint)
         rt::token::create_account(&a_sponsor, &a_safe, &a_round, &a_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("quadratic_funding.py:74")?;
         // round.sponsor = sponsor.key
         d_round.sponsor = *a_sponsor.address();
@@ -184,7 +184,7 @@ fn ix_create_round(program_id: &Address, accounts: &mut [AccountView], data: &[u
         d_round.ends_at = arg_ends_at;
         // round.pool = pool
         d_round.pool = arg_pool;
-        // transfer_tokens(source, safe, sponsor, pool)
+        // transfer_tokens(source=source, target=safe, authority=sponsor, amount=pool)
         rt::token::transfer(&a_source, &a_safe, &a_sponsor, arg_pool, &[]).at("quadratic_funding.py:82")?;
     }
     // round: created at the PDA of `Round.seeds()`
@@ -223,9 +223,9 @@ fn ix_add_project(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     rt::check_distinct(&a_round, &a_project).at("accounts `round` and `project`")?;
     let prefunded_project = a_project.lamports();
     'body: {
-        // require(round.sponsor == sponsor.key, "only the sponsor")
+        // require(condition=round.sponsor == sponsor.key, message="only the sponsor")
         rt::require(d_round.sponsor == *a_sponsor.address(), 6001, "quadratic_funding.py:90: only the sponsor")?;
-        // require(now() < round.ends_at, "this round has ended")
+        // require(condition=now() < round.ends_at, message="this round has ended")
         rt::require(rt::now().at("quadratic_funding.py:91")? < d_round.ends_at, 6002, "quadratic_funding.py:91: this round has ended")?;
         // project.round = address_of(round)
         d_project.round = *a_round.address();
@@ -294,12 +294,12 @@ fn ix_donate(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_distinct(&a_project, &a_donation).at("accounts `project` and `donation`")?;
     let prefunded_donation = a_donation.lamports();
     'body: {
-        // require(project.round == address_of(round) and safe.key == round.safe, "accounts of another round")
+        // require(condition=project.round == address_of(round) and safe.key == round.safe,
         rt::require((d_project.round == *a_round.address()) && (*a_safe.address() == d_round.safe), 6003, "quadratic_funding.py:103: accounts of another round")?;
-        // require(verifier.key == round.verifier, "the verifier has to sign")
-        rt::require(*a_verifier.address() == d_round.verifier, 6004, "quadratic_funding.py:104: the verifier has to sign")?;
-        // require(now() < round.ends_at, "this round has ended")
-        rt::require(rt::now().at("quadratic_funding.py:105")? < d_round.ends_at, 6002, "quadratic_funding.py:105: this round has ended")?;
+        // require(condition=verifier.key == round.verifier, message="the verifier has to sign")
+        rt::require(*a_verifier.address() == d_round.verifier, 6004, "quadratic_funding.py:105: the verifier has to sign")?;
+        // require(condition=now() < round.ends_at, message="this round has ended")
+        rt::require(rt::now().at("quadratic_funding.py:106")? < d_round.ends_at, 6002, "quadratic_funding.py:106: this round has ended")?;
         // donation.project = address_of(project)
         d_donation.project = *a_project.address();
         // donation.donor = donor.key
@@ -307,19 +307,19 @@ fn ix_donate(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         // before, after = donation.amount, donation.amount + amount
         let mut l_before: u64 = d_donation.amount;
         // before, after = donation.amount, donation.amount + amount
-        let mut l_after: u64 = d_donation.amount.py_add(arg_amount).at("quadratic_funding.py:108")?;
+        let mut l_after: u64 = d_donation.amount.py_add(arg_amount).at("quadratic_funding.py:109")?;
         // donation.amount = after
         d_donation.amount = l_after;
         // old_weight = project.weight()
         let mut l_old_weight: u128 = m_Project_weight(program_id, &mut *d_project)?;
         // project.roots = project.roots - root(before) + root(after)
-        d_project.roots = d_project.roots.py_sub(f_root(program_id, l_before)?).at("quadratic_funding.py:113")?.py_add(f_root(program_id, l_after)?).at("quadratic_funding.py:113")?;
+        d_project.roots = d_project.roots.py_sub(f_root(program_id, l_before)?).at("quadratic_funding.py:114")?.py_add(f_root(program_id, l_after)?).at("quadratic_funding.py:114")?;
         // project.donated += amount
-        d_project.donated = d_project.donated.py_add(arg_amount).at("quadratic_funding.py:114")?;
+        d_project.donated = d_project.donated.py_add(arg_amount).at("quadratic_funding.py:115")?;
         // round.weight = round.weight - old_weight + project.weight()
-        d_round.weight = d_round.weight.py_sub(l_old_weight).at("quadratic_funding.py:115")?.py_add(m_Project_weight(program_id, &mut *d_project)?).at("quadratic_funding.py:115")?;
-        // transfer_tokens(source, safe, donor, amount)
-        rt::token::transfer(&a_source, &a_safe, &a_donor, arg_amount, &[]).at("quadratic_funding.py:116")?;
+        d_round.weight = d_round.weight.py_sub(l_old_weight).at("quadratic_funding.py:116")?.py_add(m_Project_weight(program_id, &mut *d_project)?).at("quadratic_funding.py:116")?;
+        // transfer_tokens(source=source, target=safe, authority=donor, amount=amount)
+        rt::token::transfer(&a_source, &a_safe, &a_donor, arg_amount, &[]).at("quadratic_funding.py:117")?;
     }
     // donation: created at the PDA of `Donation.seeds()`
     if is_new_donation {
@@ -363,24 +363,24 @@ fn ix_pay(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_round, &a_project).at("accounts `round` and `project`")?;
     let returned: u64 = 'body: {
-        // require(project.round == address_of(round) and safe.key == round.safe, "accounts of another round")
-        rt::require((d_project.round == *a_round.address()) && (*a_safe.address() == d_round.safe), 6003, "quadratic_funding.py:122: accounts of another round")?;
-        // require(now() >= round.ends_at, "this round has not ended")
-        rt::require(rt::now().at("quadratic_funding.py:123")? >= d_round.ends_at, 6005, "quadratic_funding.py:123: this round has not ended")?;
-        // require(not project.is_paid, "paid already")
-        rt::require(!d_project.is_paid, 6006, "quadratic_funding.py:124: paid already")?;
-        // require(target.owner == project.owner, "the money belongs to the owner of the project")
-        rt::require(rt::token::account_owner(&a_target).at("quadratic_funding.py:125")? == d_project.owner, 6007, "quadratic_funding.py:125: the money belongs to the owner of the project")?;
+        // require(condition=project.round == address_of(round) and safe.key == round.safe,
+        rt::require((d_project.round == *a_round.address()) && (*a_safe.address() == d_round.safe), 6003, "quadratic_funding.py:123: accounts of another round")?;
+        // require(condition=now() >= round.ends_at, message="this round has not ended")
+        rt::require(rt::now().at("quadratic_funding.py:125")? >= d_round.ends_at, 6005, "quadratic_funding.py:125: this round has not ended")?;
+        // require(condition=not project.is_paid, message="paid already")
+        rt::require(!d_project.is_paid, 6006, "quadratic_funding.py:126: paid already")?;
+        // require(condition=target.owner == project.owner, message="the money belongs to the owner of the project")
+        rt::require(rt::token::account_owner(&a_target).at("quadratic_funding.py:127")? == d_project.owner, 6007, "quadratic_funding.py:127: the money belongs to the owner of the project")?;
         // project.is_paid = True
         d_project.is_paid = true;
         // round.unpaid -= 1
-        d_round.unpaid = d_round.unpaid.py_sub(1u64).at("quadratic_funding.py:127")?;
-        // share: u64 = 0 if round.weight == 0 else u64(mul_div(u128(round.pool), project.weight(), round.weight))
-        let mut l_share: u64 = if d_round.weight == 0u128 { 0u64 } else { rt::convert::<_, u64>(rt::mul_div(rt::convert::<_, u128>(d_round.pool).at("quadratic_funding.py:128")?, m_Project_weight(program_id, &mut *d_project)?, rt::divisor(d_round.weight)).at("quadratic_funding.py:128")?).at("quadratic_funding.py:128")? };
+        d_round.unpaid = d_round.unpaid.py_sub(1u64).at("quadratic_funding.py:129")?;
+        // share: u64 = 0 if round.weight == 0 else u64(mul_div(a=u128(round.pool), b=project.weight(), divisor=round.weight))
+        let mut l_share: u64 = if d_round.weight == 0u128 { 0u64 } else { rt::convert::<_, u64>(rt::mul_div(rt::convert::<_, u128>(d_round.pool).at("quadratic_funding.py:130")?, m_Project_weight(program_id, &mut *d_project)?, rt::divisor(d_round.weight)).at("quadratic_funding.py:130")?).at("quadratic_funding.py:130")? };
         // amount = project.donated + share
-        let mut l_amount: u64 = d_project.donated.py_add(l_share).at("quadratic_funding.py:129")?;
-        // transfer_tokens(safe, target, round, amount)
-        d_round.with_seeds(|seeds| rt::with_pda_signer(seeds, d_round.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_round, l_amount, signers))).at("quadratic_funding.py:130")?;
+        let mut l_amount: u64 = d_project.donated.py_add(l_share).at("quadratic_funding.py:131")?;
+        // transfer_tokens(source=safe, target=target, authority=round, amount=amount)
+        d_round.with_seeds(|seeds| rt::with_pda_signer(seeds, d_round.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_round, l_amount, signers))).at("quadratic_funding.py:132")?;
         // return amount
         break 'body l_amount;
     };
@@ -416,13 +416,13 @@ fn ix_take_rest(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     'body: {
-        // require(round.sponsor == sponsor.key and safe.key == round.safe, "not your round")
-        rt::require((d_round.sponsor == *a_sponsor.address()) && (*a_safe.address() == d_round.safe), 6008, "quadratic_funding.py:137: not your round")?;
-        // require(now() >= round.ends_at and round.unpaid == 0, "pay all projects first")
-        rt::require((rt::now().at("quadratic_funding.py:138")? >= d_round.ends_at) && (d_round.unpaid == 0u64), 6009, "quadratic_funding.py:138: pay all projects first")?;
-        // transfer_tokens(safe, target, round, safe.amount)
-        let amount = rt::token::account_amount(&a_safe).at("quadratic_funding.py:139")?;
-        d_round.with_seeds(|seeds| rt::with_pda_signer(seeds, d_round.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_round, amount, signers))).at("quadratic_funding.py:139")?;
+        // require(condition=round.sponsor == sponsor.key and safe.key == round.safe, message="not your round")
+        rt::require((d_round.sponsor == *a_sponsor.address()) && (*a_safe.address() == d_round.safe), 6008, "quadratic_funding.py:139: not your round")?;
+        // require(condition=now() >= round.ends_at and round.unpaid == 0, message="pay all projects first")
+        rt::require((rt::now().at("quadratic_funding.py:140")? >= d_round.ends_at) && (d_round.unpaid == 0u64), 6009, "quadratic_funding.py:140: pay all projects first")?;
+        // transfer_tokens(source=safe, target=target, authority=round, amount=safe.amount)
+        let amount = rt::token::account_amount(&a_safe).at("quadratic_funding.py:141")?;
+        d_round.with_seeds(|seeds| rt::with_pda_signer(seeds, d_round.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_round, amount, signers))).at("quadratic_funding.py:141")?;
     }
     Ok(())
 }

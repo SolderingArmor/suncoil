@@ -163,7 +163,7 @@ def create(owner: Payer, piggy: Init[Piggy]) -> None:
 
 @instruction
 def save(owner: Mut[Signer], piggy: Mut[Piggy], amount: u64) -> None:
-    transfer_lamports(owner, piggy, amount)
+    transfer_lamports(source=owner, target=piggy, amount=amount)
 ```
 
 ## 5. Take money out, and get robbed
@@ -191,12 +191,12 @@ def create(owner: Payer, piggy: Init[Piggy]) -> None:
 
 @instruction
 def save(owner: Mut[Signer], piggy: Mut[Piggy], amount: u64) -> None:
-    transfer_lamports(owner, piggy, amount)
+    transfer_lamports(source=owner, target=piggy, amount=amount)
 
 
 @instruction
 def take(owner: Mut[Signer], piggy: Mut[Piggy], amount: u64) -> None:
-    transfer_lamports(piggy, owner, amount)
+    transfer_lamports(source=piggy, target=owner, amount=amount)
 ```
 
 It looks fine, and it is a disaster. Think like a thief: what if somebody
@@ -250,14 +250,14 @@ def create(owner: Payer, piggy: Init[Piggy]) -> None:
 
 @instruction
 def save(owner: Mut[Signer], piggy: Mut[Piggy], amount: u64) -> None:
-    require(piggy.owner == owner.key, "not your piggy bank")
-    transfer_lamports(owner, piggy, amount)
+    require(condition=piggy.owner == owner.key, message="not your piggy bank")
+    transfer_lamports(source=owner, target=piggy, amount=amount)
 
 
 @instruction
 def take(owner: Mut[Signer], piggy: Mut[Piggy], amount: u64) -> None:
-    require(piggy.owner == owner.key, "not your piggy bank")
-    transfer_lamports(piggy, owner, amount)
+    require(condition=piggy.owner == owner.key, message="not your piggy bank")
+    transfer_lamports(source=piggy, target=owner, amount=amount)
 ```
 
 If a `require` fails, the whole transaction is undone. Now the theft must
@@ -275,7 +275,7 @@ def test_mallory_fails(chain: LocalChain) -> None:
     program.create(owner=alice)
     program.save(owner=alice, amount=sol(3))
 
-    with pytest.raises(TransactionFailed, match="not your piggy bank"):
+    with pytest.raises(expected_exception=TransactionFailed, match="not your piggy bank"):
         program.take(owner=mallory, piggy=program.Piggy.address(owner=alice), amount=sol(3))
     program.take(owner=alice, amount=sol(3))
 ```
@@ -310,23 +310,23 @@ class Piggy:
 
 @instruction
 def create(owner: Payer, piggy: Init[Piggy], opens_at: i64) -> None:
-    require(opens_at > now(), "choose a date in the future")
+    require(condition=opens_at > now(), message="choose a date in the future")
     piggy.owner = owner.key
     piggy.opens_at = opens_at
 
 
 @instruction
 def save(owner: Mut[Signer], piggy: Mut[Piggy], amount: u64) -> None:
-    require(piggy.owner == owner.key, "not your piggy bank")
-    transfer_lamports(owner, piggy, amount)
+    require(condition=piggy.owner == owner.key, message="not your piggy bank")
+    transfer_lamports(source=owner, target=piggy, amount=amount)
 
 
 @instruction
 def smash(owner: Mut[Signer], piggy: Mut[Piggy]) -> None:
     """Pays out everything, and the rent."""
-    require(piggy.owner == owner.key, "not your piggy bank")
-    require(now() >= piggy.opens_at, "too early")
-    close_account(piggy, owner)
+    require(condition=piggy.owner == owner.key, message="not your piggy bank")
+    require(condition=now() >= piggy.opens_at, message="too early")
+    close_account(account=piggy, target=owner)
 ```
 
 `now()` is the time in seconds since 1970, as `time.time()` in Python.
@@ -348,7 +348,7 @@ def test_wait_for_the_date(chain: LocalChain) -> None:
     program.create(owner=alice, opens_at=NEW_YEAR)
     program.save(owner=alice, amount=sol(3))
 
-    with pytest.raises(TransactionFailed, match="too early"):
+    with pytest.raises(expected_exception=TransactionFailed, match="too early"):
         program.smash(owner=alice)
     chain.advance(seconds=3600)
     program.smash(owner=alice)
@@ -381,7 +381,7 @@ import time
 
 from suncoil.client import Cluster, Keypair, sol
 
-cluster = Cluster("devnet", payer=Keypair.load())
+cluster = Cluster(url="devnet", payer=Keypair.load())
 piggy = cluster.load("piggy.py")
 me = cluster.payer
 

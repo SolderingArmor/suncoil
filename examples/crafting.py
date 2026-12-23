@@ -48,7 +48,7 @@ class Holder:
     items: Items
 
     def check_owner(self, signer: Signer) -> None:
-        require(self.owner == signer.key, "not yours")
+        require(condition=self.owner == signer.key, message="not yours")
 
     def put(self, items: Items) -> None:
         for item, count in items.items():
@@ -90,7 +90,7 @@ class Chest(Holder):
         return ("chest", self.owner, self.number)
 
     def check_owner(self, signer: Signer) -> None:
-        require(signer.key in self.friends | {self.owner}, "not a friend of the owner")
+        require(condition=signer.key in self.friends | {self.owner}, message="not a friend of the owner")
 
 
 @instruction
@@ -110,7 +110,7 @@ def walk(owner: Signer, hero: Mut[Hero]) -> Item:
     """Finds something. The time decides, so players can choose what they
     find; a real game needs better chance, see lottery.py."""
     hero.check_owner(owner)
-    require(now() >= hero.walked_at + REST, "your hero needs a rest")
+    require(condition=now() >= hero.walked_at + REST, message="your hero needs a rest")
     hero.walked_at = now()
     found = [Item.WOOD, Item.WOOD, Item.STONE, Item.IRON][u64(now() // REST) % 4]
     hero.put({found: hero.strength})
@@ -121,7 +121,7 @@ def walk(owner: Signer, hero: Mut[Hero]) -> Item:
 def craft(owner: Signer, hero: Mut[Hero], item: Item) -> u32:
     """Returns the new strength."""
     hero.check_owner(owner)
-    require(item.is_tool, "this cannot be made")
+    require(condition=item.is_tool, message="this cannot be made")
     hero.take(item.cost())
     hero.put({item: 1})
     return hero.strength
@@ -148,7 +148,7 @@ def trade(first: Signer, second: Signer, mine: Mut[Hero], theirs: Mut[Hero], giv
     """Both sign the same trade."""
     mine.check_owner(first)
     theirs.check_owner(second)
-    require(address_of(mine) != address_of(theirs), "trade with somebody else")
+    require(condition=address_of(mine) != address_of(theirs), message="trade with somebody else")
     mine.take(give)
     theirs.take(get)
     mine.put(get)

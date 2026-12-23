@@ -52,12 +52,12 @@ def create(distributor: Payer, rewards: Init[Rewards], mint: Mint, safe: Mut[Any
     rewards.distributor = distributor.key
     rewards.guardian = guardian
     rewards.mint = mint.key
-    create_token_account(distributor, safe, rewards, mint)
+    create_token_account(payer=distributor, account=safe, owner=rewards, mint=mint)
 
 
 @instruction
 def propose(distributor: Signer, rewards: Mut[Rewards], root: Annotated[bytes, Exactly(32)]) -> None:
-    require(rewards.distributor == distributor.key, "only the distributor")
+    require(condition=rewards.distributor == distributor.key, message="only the distributor")
     accept_waiting_root(rewards)
     rewards.next_root = root
     rewards.next_from = now() + DELAY
@@ -67,7 +67,7 @@ def propose(distributor: Signer, rewards: Mut[Rewards], root: Annotated[bytes, E
 @instruction
 def reject(guardian: Signer, rewards: Mut[Rewards]) -> None:
     """The proposed root is wrong. The old one stays."""
-    require(rewards.guardian == guardian.key, "only the guardian")
+    require(condition=rewards.guardian == guardian.key, message="only the guardian")
     accept_waiting_root(rewards)
     rewards.next_from = 0
 
@@ -88,16 +88,17 @@ def claim(
 ) -> u64:
     """Anybody can pay for a claim, but the tokens go to ``person``."""
     accept_waiting_root(rewards)
-    require(is_in_tree(rewards.root, person, address_of(rewards), earned, proof), "not in the tree")
-    require(target.owner == person, "these are not the tokens of this person")
-    require(safe.owner == address_of(rewards) and safe.mint == rewards.mint, "wrong safe")
+    require(condition=is_in_tree(root=rewards.root, person=person, rewards=address_of(rewards), earned=earned,
+                                 proof=proof), message="not in the tree")
+    require(condition=target.owner == person, message="these are not the tokens of this person")
+    require(condition=safe.owner == address_of(rewards) and safe.mint == rewards.mint, message="wrong safe")
 
     claimed.rewards = address_of(rewards)
     claimed.person = person
-    require(earned > claimed.total, "nothing new")
+    require(condition=earned > claimed.total, message="nothing new")
     amount = earned - claimed.total
     claimed.total = earned
-    transfer_tokens(safe, target, rewards, amount)
+    transfer_tokens(source=safe, target=target, authority=rewards, amount=amount)
     return amount
 
 
@@ -109,7 +110,7 @@ def is_in_tree(
     need to say who is left and who is right."""
     current = sha256("leaf", rewards, person, earned)
     for neighbour in proof:
-        if is_smaller(current, neighbour):
+        if is_smaller(a=current, b=neighbour):
             current = sha256("node", current, neighbour)
         else:
             current = sha256("node", neighbour, current)

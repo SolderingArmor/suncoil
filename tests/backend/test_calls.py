@@ -44,7 +44,7 @@ def test_clock(chain: LocalChain, program: Program) -> None:
 def test_rust_function(program: Program) -> None:
     for value in (0, 15, 16, 10**11):
         assert program.root(value=value).returned == math.isqrt(value)
-    with fails(None, "calls.py"):
+    with fails(code=None, message="calls.py"):
         program.root(value=2**41)
 
 
@@ -52,20 +52,20 @@ def test_invoke(chain: LocalChain, program: Program, alice: Keypair) -> None:
     bob = Keypair().address
     program.pay_by_invoke(source=alice, target=bob, system=SYSTEM_PROGRAM, amount=sol(1))
     assert chain.balance(bob) == sol(1)
-    with fails(2012, "not the expected address"):
+    with fails(code=2012, message="not the expected address"):
         program.pay_by_invoke(source=alice, target=bob, system=MEMO_PROGRAM, amount=1)
 
 
 def test_invoke_with_list_of_accounts(chain: LocalChain, program: Program, alice: Keypair) -> None:
     receipt = program.say(text="hi", signers=[alice, chain.wallet()])
     assert any("hi" in line for line in receipt.logs)
-    with fails(None):  # the memo program checks that every account signed
+    with fails(code=None):  # the memo program checks that every account signed
         program.say(text="hi", signers=[alice, Keypair().address])
 
 
 def test_invoke_signed_by_pda(chain: LocalChain, program: Program, alice: Keypair) -> None:
     pot = Address.derive(program.address, "pot", alice.address)
-    chain.airdrop(pot, sol(2))
+    chain.airdrop(address=pot, lamports=sol(2))
     bob = Keypair().address
     program.pot_by_invoke(player=alice, pot=pot, target=bob, system=SYSTEM_PROGRAM, amount=sol(2))
     assert chain.balance(bob) == sol(2)
@@ -78,31 +78,33 @@ def test_program_calls_itself(program: Program, alice: Keypair) -> None:
     assert program.State.at(state).value == 42 + 1 + 10 + 1
     receipt = program.sign_as_state(state=state, me=program)
     assert receipt.printed == [f"signed by {state}"]
-    with pytest.raises(TypeError, match="needs the account `authority`"):
+    with pytest.raises(expected_exception=TypeError, match="needs the account `authority`"):
         program.needs_signature()
 
 
 def test_raw_data(chain: LocalChain, program: Program, alice: Keypair) -> None:
     buffer = Keypair().address
-    chain.set_account(buffer, AccountInfo(sol(1), program.address, bytes(12)))
+    chain.set_account(address=buffer, account=AccountInfo(lamports=sol(1), owner=program.address, data=bytes(12)))
     assert program.raw_data(payer=alice, buffer=buffer, count=5).returned == 6
     account = chain.account(buffer)
     assert account is not None
-    assert account.data == b"\7\0\0\0" + (5).to_bytes(8, "little") + (6).to_bytes(8, "little")
+    assert account.data == b"\7\0\0\0" + (5).to_bytes(length=8, byteorder="little") + (6).to_bytes(
+        length=8, byteorder="little")
     assert program.read_outside(buffer=buffer, offset=19).returned == 0
     for offset in (20, 2**64 - 1):
-        with fails(5904, "outside the account's data"):
+        with fails(code=5904, message="outside the account's data"):
             program.read_outside(buffer=buffer, offset=offset)
 
 
 def test_write_several(chain: LocalChain, program: Program) -> None:
     buffer = Keypair().address
-    expected = b"\0\7ab\2\0\0\0ab\xff\1\0\0\0" + (2).to_bytes(8, "little")
-    chain.set_account(buffer, AccountInfo(sol(1), program.address, bytes(len(expected))))
+    expected = b"\0\7ab\2\0\0\0ab\xff\1\0\0\0" + (2).to_bytes(length=8, byteorder="little")
+    chain.set_account(address=buffer,
+                      account=AccountInfo(lamports=sol(1), owner=program.address, data=bytes(len(expected))))
     program.write_several(buffer=buffer, text="ab")
     account = chain.account(buffer)
     assert account is not None and account.data == expected
-    with fails(5904, "outside the account's data"):
+    with fails(code=5904, message="outside the account's data"):
         program.write_several(buffer=buffer, text="abc")
 
 

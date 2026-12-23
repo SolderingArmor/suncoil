@@ -69,10 +69,10 @@ def price_of(bin_id: i32, step: u16) -> u128:
     exponent = abs(bin_id)
     while exponent > 0:
         if exponent % 2 == 1:
-            price = mul_div(price, factor, ONE)
+            price = mul_div(a=price, b=factor, divisor=ONE)
         exponent //= 2
         if exponent > 0:
-            factor = mul_div(factor, factor, ONE)
+            factor = mul_div(a=factor, b=factor, divisor=ONE)
     return price if bin_id >= 0 else HIGHEST // price
 
 
@@ -81,8 +81,8 @@ def create_pool(
     payer: Payer, pool: Init[Pool], mint_x: Mint, mint_y: Mint, vault_x: Mut[AnyAccount], vault_y: Mut[AnyAccount],
     step: u16, fee: u16, active: i32,
 ) -> None:
-    require(mint_x.key < mint_y.key, "pass the mint with the smaller address first")
-    require(0 < step <= 100 and fee < 1000 and abs(active) <= FARTHEST, "wrong settings")
+    require(condition=mint_x.key < mint_y.key, message="pass the mint with the smaller address first")
+    require(condition=0 < step <= 100 and fee < 1000 and abs(active) <= FARTHEST, message="wrong settings")
     pool.mint_x = mint_x.key
     pool.mint_y = mint_y.key
     pool.vault_x = vault_x.key
@@ -90,8 +90,8 @@ def create_pool(
     pool.step = step
     pool.fee = fee
     pool.active = active
-    create_token_account(payer, vault_x, pool, mint_x)
-    create_token_account(payer, vault_y, pool, mint_y)
+    create_token_account(payer=payer, account=vault_x, owner=pool, mint=mint_x)
+    create_token_account(payer=payer, account=vault_y, owner=pool, mint=mint_y)
 
 
 @instruction
@@ -107,11 +107,11 @@ def add(
     most_y: u64,
 ) -> u128:
     """Adds to one bin. Returns the new shares."""
-    require(array.pool == address_of(pool) and bin_id // BINS_SIGNED == array.index, "wrong bins")
-    require(vault_x.key == pool.vault_x and vault_y.key == pool.vault_y, "wrong vaults")
-    require(abs(bin_id) <= FARTHEST, "this price is too far away")
-    require(most_x == 0 or bin_id >= pool.active, "below the price are only y")
-    require(most_y == 0 or bin_id <= pool.active, "above the price are only x")
+    require(condition=array.pool == address_of(pool) and bin_id // BINS_SIGNED == array.index, message="wrong bins")
+    require(condition=vault_x.key == pool.vault_x and vault_y.key == pool.vault_y, message="wrong vaults")
+    require(condition=abs(bin_id) <= FARTHEST, message="this price is too far away")
+    require(condition=most_x == 0 or bin_id >= pool.active, message="below the price are only y")
+    require(condition=most_y == 0 or bin_id <= pool.active, message="above the price are only x")
 
     i = u64(bin_id % BINS_SIGNED)
     current = array.bins[i]
@@ -119,25 +119,25 @@ def add(
     amount_y = most_y
     shares: u128 = 0
     if current.shares == 0:
-        shares = mul_div(u128(most_x), price_of(bin_id, pool.step), ONE) + u128(most_y)
+        shares = mul_div(a=u128(most_x), b=price_of(bin_id=bin_id, step=pool.step), divisor=ONE) + u128(most_y)
     else:
         # In the ratio of the bin, or this would be a swap without a fee.
         shares = HIGHEST
         if current.x > 0:
-            shares = mul_div(u128(most_x), current.shares, u128(current.x))
+            shares = mul_div(a=u128(most_x), b=current.shares, divisor=u128(current.x))
         if current.y > 0:
-            shares = min(shares, mul_div(u128(most_y), current.shares, u128(current.y)))
-        amount_x = u64(mul_div_up(shares, u128(current.x), current.shares))
-        amount_y = u64(mul_div_up(shares, u128(current.y), current.shares))
-    require(shares > 0, "too little")
+            shares = min(shares, mul_div(a=u128(most_y), b=current.shares, divisor=u128(current.y)))
+        amount_x = u64(mul_div_up(a=shares, b=u128(current.x), divisor=current.shares))
+        amount_y = u64(mul_div_up(a=shares, b=u128(current.y), divisor=current.shares))
+    require(condition=shares > 0, message="too little")
 
     position.owner = owner.key
     position.pool = address_of(pool)
     position.index = array.index
     position.shares[i] += shares
     array.bins[i] = Bin(x=current.x + amount_x, y=current.y + amount_y, shares=current.shares + shares)
-    transfer_tokens(user_x, vault_x, owner, amount_x)
-    transfer_tokens(user_y, vault_y, owner, amount_y)
+    transfer_tokens(source=user_x, target=vault_x, authority=owner, amount=amount_x)
+    transfer_tokens(source=user_y, target=vault_y, authority=owner, amount=amount_y)
     return shares
 
 
@@ -146,20 +146,20 @@ def remove(
     owner: Signer, pool: Pool, array: Mut[BinArray], position: Mut[Position], vault_x: Mut[TokenAccount],
     vault_y: Mut[TokenAccount], user_x: Mut[TokenAccount], user_y: Mut[TokenAccount], bin_id: i32, shares: u128,
 ) -> None:
-    require(array.pool == address_of(pool) and bin_id // BINS_SIGNED == array.index, "wrong bins")
-    require(position.owner == owner.key and position.pool == address_of(pool), "not your position")
-    require(position.index == array.index, "position of other bins")
-    require(vault_x.key == pool.vault_x and vault_y.key == pool.vault_y, "wrong vaults")
-    require(shares > 0, "nothing to remove")
+    require(condition=array.pool == address_of(pool) and bin_id // BINS_SIGNED == array.index, message="wrong bins")
+    require(condition=position.owner == owner.key and position.pool == address_of(pool), message="not your position")
+    require(condition=position.index == array.index, message="position of other bins")
+    require(condition=vault_x.key == pool.vault_x and vault_y.key == pool.vault_y, message="wrong vaults")
+    require(condition=shares > 0, message="nothing to remove")
 
     i = u64(bin_id % BINS_SIGNED)
     current = array.bins[i]
-    amount_x = u64(mul_div(shares, u128(current.x), current.shares))
-    amount_y = u64(mul_div(shares, u128(current.y), current.shares))
+    amount_x = u64(mul_div(a=shares, b=u128(current.x), divisor=current.shares))
+    amount_y = u64(mul_div(a=shares, b=u128(current.y), divisor=current.shares))
     position.shares[i] -= shares
     array.bins[i] = Bin(x=current.x - amount_x, y=current.y - amount_y, shares=current.shares - shares)
-    transfer_tokens(vault_x, user_x, pool, amount_x)
-    transfer_tokens(vault_y, user_y, pool, amount_y)
+    transfer_tokens(source=vault_x, target=user_x, authority=pool, amount=amount_x)
+    transfer_tokens(source=vault_y, target=user_y, authority=pool, amount=amount_y)
 
 
 @instruction
@@ -171,29 +171,31 @@ def swap(
     price: down if x comes in, up if y comes in."""
     is_x_in = vault_in.key == pool.vault_x
     if is_x_in:
-        require(vault_out.key == pool.vault_y, "wrong vaults")
+        require(condition=vault_out.key == pool.vault_y, message="wrong vaults")
     else:
-        require(vault_in.key == pool.vault_y and vault_out.key == pool.vault_x, "wrong vaults")
+        require(condition=vault_in.key == pool.vault_y and vault_out.key == pool.vault_x, message="wrong vaults")
 
     left = amount
     received: u64 = 0
     for array in arrays:
-        require(array.pool == address_of(pool), "bins of another pool")
+        require(condition=array.pool == address_of(pool), message="bins of another pool")
         while left > 0 and pool.active // BINS_SIGNED == array.index:
             i = u64(pool.active % BINS_SIGNED)
             available = array.bins[i].y if is_x_in else array.bins[i].x
             if available == 0:
                 pool.active += -1 if is_x_in else 1
                 continue
-            price = price_of(pool.active, pool.step)
+            price = price_of(bin_id=pool.active, step=pool.step)
             # What empties the bin, rounded up: the pool never loses.
-            most = mul_div_up(u128(available), ONE, price) if is_x_in else mul_div_up(u128(available), price, ONE)
-            most_with_fee = mul_div_up(most, 10_000, u128(10_000 - pool.fee))
+            most = (mul_div_up(a=u128(available), b=ONE, divisor=price) if is_x_in
+                    else mul_div_up(a=u128(available), b=price, divisor=ONE))
+            most_with_fee = mul_div_up(a=most, b=10_000, divisor=u128(10_000 - pool.fee))
             taken = u64(min(u128(left), most_with_fee))
             given = available
             if u128(taken) < most_with_fee:
-                after_fee = mul_div(u128(taken), u128(10_000 - pool.fee), 10_000)
-                exact = mul_div(after_fee, price, ONE) if is_x_in else mul_div(after_fee, ONE, price)
+                after_fee = mul_div(a=u128(taken), b=u128(10_000 - pool.fee), divisor=10_000)
+                exact = (mul_div(a=after_fee, b=price, divisor=ONE) if is_x_in
+                         else mul_div(a=after_fee, b=ONE, divisor=price))
                 given = u64(min(exact, u128(available)))
             left -= taken
             received += given
@@ -207,8 +209,8 @@ def swap(
                 array.bins[i].x -= given
                 if left > 0:
                     pool.active += 1
-    require(left == 0, "not enough in these bins")
-    require(received > 0 and received >= at_least, "the price has changed")
-    transfer_tokens(source, vault_in, user, amount)
-    transfer_tokens(vault_out, target, pool, received)
+    require(condition=left == 0, message="not enough in these bins")
+    require(condition=received > 0 and received >= at_least, message="the price has changed")
+    transfer_tokens(source=source, target=vault_in, authority=user, amount=amount)
+    transfer_tokens(source=vault_out, target=target, authority=pool, amount=received)
     return received

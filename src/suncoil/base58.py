@@ -6,7 +6,7 @@ ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
 
 def encode(data: bytes) -> str:
-    number = int.from_bytes(data, "big")
+    number = int.from_bytes(bytes=data, byteorder="big")
     digits = ""
     while number:
         number, digit = divmod(number, 58)
@@ -24,7 +24,7 @@ def decode(text: str) -> bytes:
             raise ValueError(f"`{character}` is not a Base58 character")
         number = number * 58 + digit
     leading_zeros = len(text) - len(text.lstrip("1"))
-    return bytes(leading_zeros) + number.to_bytes((number.bit_length() + 7) // 8, "big")
+    return bytes(leading_zeros) + number.to_bytes(length=(number.bit_length() + 7) // 8, byteorder="big")
 
 
 def decode_address(text: str) -> bytes:

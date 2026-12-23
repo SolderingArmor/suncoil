@@ -116,7 +116,7 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         d_airdrop.mint = *a_mint.address();
         // airdrop.root = root
         d_airdrop.root = arg_root;
-        // create_token_account(creator, safe, airdrop, mint)
+        // create_token_account(payer=creator, account=safe, owner=airdrop, mint=mint)
         rt::token::create_account(&a_creator, &a_safe, &a_airdrop, &a_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("airdrop.py:43")?;
     }
     // airdrop: created at the PDA of `Airdrop.seeds()`
@@ -185,15 +185,15 @@ fn ix_claim(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
             // place //= 2
             l_place = l_place.py_floordiv(2u32).at("airdrop.py:60")?;
         }
-        // require(current == airdrop.root, "this is not in the airdrop")
+        // require(condition=current == airdrop.root, message="this is not in the airdrop")
         rt::require(l_current == d_airdrop.root, 6000, "airdrop.py:61: this is not in the airdrop")?;
         // claimed.airdrop = address_of(airdrop)
         d_claimed.airdrop = *a_airdrop.address();
         // claimed.receiver = receiver.key
         d_claimed.receiver = *a_receiver.address();
-        // require(safe.owner == address_of(airdrop) and safe.mint == airdrop.mint, "wrong safe")
+        // require(condition=safe.owner == address_of(airdrop) and safe.mint == airdrop.mint, message="wrong safe")
         rt::require((rt::token::account_owner(&a_safe).at("airdrop.py:65")? == *a_airdrop.address()) && (rt::token::account_mint(&a_safe).at("airdrop.py:65")? == d_airdrop.mint), 6001, "airdrop.py:65: wrong safe")?;
-        // transfer_tokens(safe, target, airdrop, amount)
+        // transfer_tokens(source=safe, target=target, authority=airdrop, amount=amount)
         d_airdrop.with_seeds(|seeds| rt::with_pda_signer(seeds, d_airdrop.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_airdrop, arg_amount, signers))).at("airdrop.py:66")?;
     }
     // claimed: created at the PDA of `Claimed.seeds()`

@@ -62,7 +62,7 @@ def report(who: Signer, amount: u64, mood: Mood) -> None:
 
 @instruction
 def clock() -> i64:
-    require(current_slot() > 0 or current_epoch() == 0, "no clock")
+    require(condition=current_slot() > 0 or current_epoch() == 0, message="no clock")
     return now()
 
 
@@ -74,22 +74,22 @@ def root(value: u64) -> u64:
 @instruction
 def pay_by_invoke(source: Mut[Signer], target: Mut[AnyAccount], system: Annotated[Program, At(SYSTEM_PROGRAM)],
                   amount: u64) -> None:
-    invoke(system, accounts=[source, target], data=(u32(2), amount))
+    invoke(program=system, accounts=[source, target], data=(u32(2), amount))
 
 
 @instruction
 def say(memo: Annotated[Program, At(MEMO_PROGRAM)], text: Annotated[str, Max(32)], signers: list[AnyAccount]) -> None:
-    invoke(memo, accounts=[*signers], data=raw(text))
+    invoke(program=memo, accounts=[*signers], data=raw(text))
 
 
 @instruction
 def pot_by_invoke(player: Signer, pot: Mut[AnyAccount], target: Mut[AnyAccount], system: Program, amount: u64) -> None:
-    invoke(system, accounts=[pot, target], data=(u32(2), amount), authority=pot, seeds=("pot", player.key))
+    invoke(program=system, accounts=[pot, target], data=(u32(2), amount), authority=pot, seeds=("pot", player.key))
 
 
 @instruction
 def bump(owner: Signer, state: Mut[State], amount: u64) -> u64:
-    require(state.owner == owner.key, "not yours")
+    require(condition=state.owner == owner.key, message="not yours")
     state.value += amount
     return state.value
 
@@ -97,8 +97,8 @@ def bump(owner: Signer, state: Mut[State], amount: u64) -> u64:
 @instruction
 def call_myself(owner: Signer, state: Mut[State], me: Program, amount: u64) -> None:
     state.value += 1
-    invoke(me, accounts=[owner, state], data=(discriminator("global:bump"), amount))
-    require(returned_value(me, u64) == state.value, "sees the change made by the call")
+    invoke(program=me, accounts=[owner, state], data=(discriminator("global:bump"), amount))
+    require(condition=returned_value(program=me, type=u64) == state.value, message="sees the change made by the call")
     state.value += 1
 
 
@@ -109,27 +109,27 @@ def needs_signature(authority: Signer) -> None:
 
 @instruction
 def sign_as_state(state: State, me: Program) -> None:
-    invoke(me, accounts=[readonly(state)], data=discriminator("global:needs_signature"), authority=state)
+    invoke(program=me, accounts=[readonly(state)], data=discriminator("global:needs_signature"), authority=state)
 
 
 @instruction
 def raw_data(payer: Payer, buffer: Mut[AnyAccount], count: u64) -> u64:
-    write(buffer, 0, Header(magic=7, count=count))
-    resize(buffer, 20)
-    write(buffer, 12, count + 1)
-    header = read(buffer, 0, Header)
-    require(header.magic == 7 and header.count == count, "header")
-    return read(buffer, 12, u64)
+    write(account=buffer, offset=0, value=Header(magic=7, count=count))
+    resize(account=buffer, size=20)
+    write(account=buffer, offset=12, value=count + 1)
+    header = read(account=buffer, offset=0, type=Header)
+    require(condition=header.magic == 7 and header.count == count, message="header")
+    return read(account=buffer, offset=12, type=u64)
 
 
 @instruction
 def write_several(buffer: Mut[AnyAccount], text: Annotated[str, Max(32)]) -> None:
-    write(buffer, 1, (u8(7), raw(text), text, raw(b"\xff"), Header(magic=1, count=2)))
+    write(account=buffer, offset=1, value=(u8(7), raw(text), text, raw(b"\xff"), Header(magic=1, count=2)))
 
 
 @instruction
 def read_outside(buffer: AnyAccount, offset: u64) -> u8:
-    return read(buffer, offset, u8)
+    return read(account=buffer, offset=offset, type=u8)
 
 
 @instruction

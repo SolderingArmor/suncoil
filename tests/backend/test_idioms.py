@@ -876,7 +876,7 @@ ALL_CASES = {
 ARGUMENTS = [(0, 0, 0), (1, -1, 1), (7, 5, 2), (300, -321, 5), (2**64 - 1, 2**63 - 1, 7), (12, -7, 9), (40, 99, 200), (5, 5, 255)]
 
 
-PART, PARTS = map(int, os.environ.get("SUNCOIL_PART", "0/1").split("/"))
+PART, PARTS = map(int, os.environ.get(key="SUNCOIL_PART", default="0/1").split("/"))
 """``SUNCOIL_PART=1/4`` runs every fourth case, in a smaller program."""
 CASES = {name: body for number, (name, body) in enumerate(ALL_CASES.items()) if number % PARTS == PART}
 
@@ -893,11 +893,11 @@ def source() -> str:
 def path(tmp_path_factory: pytest.TempPathFactory) -> Path:
     path = tmp_path_factory.mktemp("idioms") / "idioms.py"
     compile_source(source())  # reports an error once, not for each test
-    path.write_text(source(), encoding="utf-8")
+    path.write_text(data=source(), encoding="utf-8")
     return path
 
 
-@pytest.mark.parametrize("name", CASES)
+@pytest.mark.parametrize(argnames="name", argvalues=CASES)
 def test_like_python(chain: LocalChain, path: Path, name: str) -> None:
     program, model, state = chain.load(path), Model(source()), Keypair()
     program.create(payer=chain.wallet(), state=state)
@@ -905,7 +905,7 @@ def test_like_python(chain: LocalChain, path: Path, name: str) -> None:
     results = set()
     for x, y, z in ARGUMENTS:
         for called in ("fill", function):
-            expected = model.run(called, x, y, z)
+            expected = model.run(name=called, x=x, y=y, z=z)
             reason = "worked"
             try:
                 found = getattr(program, called)(state=state, x=x, y=y, z=z).returned

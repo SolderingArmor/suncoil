@@ -37,53 +37,53 @@ def fixed_change(vault: Mut[Annotated[Vault, At(FIXED)]]) -> None:
 
 
 def call_take(me: Program, target: Mut[Vault], amount: u64) -> None:
-    invoke(me, accounts=[target], data=(discriminator("global:take"), amount))
+    invoke(program=me, accounts=[target], data=(discriminator("global:take"), amount))
 
 
 @instruction
 def take_in_helper(vault: Mut[Vault], me: Program, amount: u64) -> u64:
     vault.balance += 1
-    call_take(me, vault, amount)
+    call_take(me=me, target=vault, amount=amount)
     return vault.balance
 
 
 @instruction
 def take_as_signer(vault: Mut[Vault], user: Mut[Signer], me: Program, amount: u64) -> None:
-    invoke(me, accounts=[user], data=(discriminator("global:take"), amount))
+    invoke(program=me, accounts=[user], data=(discriminator("global:take"), amount))
 
 
 @instruction
 def take_as_any(vault: Vault, target: Mut[AnyAccount], me: Program, amount: u64) -> u64:
-    invoke(me, accounts=[target], data=(discriminator("global:take"), amount))
+    invoke(program=me, accounts=[target], data=(discriminator("global:take"), amount))
     return vault.balance
 
 
 @instruction
 def take_from_list(vault: Vault, me: Program, amount: u64, others: list[Mut[AnyAccount]]) -> u64:
     target = others[0]
-    invoke(me, accounts=[target], data=(discriminator("global:take"), amount))
+    invoke(program=me, accounts=[target], data=(discriminator("global:take"), amount))
     return vault.balance
 
 
 @instruction
 def take_with_list(vault: Vault, me: Program, amount: u64, others: list[Mut[AnyAccount]]) -> u64:
-    invoke(me, accounts=[*others], data=(discriminator("global:take"), amount))
+    invoke(program=me, accounts=[*others], data=(discriminator("global:take"), amount))
     return vault.balance
 
 
 @instruction
 def mint_with_list(payer: Payer, mint: Mut[Signer], others: list[AnyAccount]) -> None:
     for token_program in others:  # the name of an account that the compiler adds
-        create_mint(payer, mint, payer.key, 6)
+        create_mint(payer=payer, mint=mint, authority=payer.key, decimals=6)
 
 
 def pay(system_program: Program, source: Mut[Signer], target: Mut[AnyAccount]) -> None:
-    transfer_lamports(source, target, 5)
+    transfer_lamports(source=source, target=target, amount=5)
 
 
 @instruction
 def pay_in_helper(source: Mut[Signer], target: Mut[AnyAccount], other: Program) -> None:
-    pay(other, source, target)
+    pay(system_program=other, source=source, target=target)
 
 
 @account

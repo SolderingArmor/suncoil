@@ -136,15 +136,15 @@ fn ix_write_option(program_id: &Address, accounts: &mut [AccountView], data: &[u
     rt::check_distinct(&a_option, &a_money_safe).at("accounts `option` and `money_safe`")?;
     let prefunded_option = a_option.lamports();
     'body: {
-        // require(token_mint.key != money_mint.key, "two different tokens are needed")
+        // require(condition=token_mint.key != money_mint.key, message="two different tokens are needed")
         rt::require(*a_token_mint.address() != *a_money_mint.address(), 6001, "options.py:48: two different tokens are needed")?;
-        // require(size > 0 and strike > 0 and premium > 0, "size, strike and premium must be more than 0")
+        // require(condition=size > 0 and strike > 0 and premium > 0, message="size, strike and premium must be more than 0")
         rt::require((arg_size > 0u64) && (arg_strike > 0u64) && (arg_premium > 0u64), 6002, "options.py:49: size, strike and premium must be more than 0")?;
-        // require(expires_at > now(), "that is in the past")
+        // require(condition=expires_at > now(), message="that is in the past")
         rt::require(arg_expires_at > rt::now().at("options.py:50")?, 6003, "options.py:50: that is in the past")?;
-        // create_token_account(writer, token_safe, option, token_mint)
+        // create_token_account(payer=writer, account=token_safe, owner=option, mint=token_mint)
         rt::token::create_account(&a_writer, &a_token_safe, &a_option, &a_token_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("options.py:51")?;
-        // create_token_account(writer, money_safe, option, money_mint)
+        // create_token_account(payer=writer, account=money_safe, owner=option, mint=money_mint)
         rt::token::create_account(&a_writer, &a_money_safe, &a_option, &a_money_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("options.py:52")?;
         // option.writer = writer.key
         d_option.writer = *a_writer.address();
@@ -170,10 +170,10 @@ fn ix_write_option(program_id: &Address, accounts: &mut [AccountView], data: &[u
         d_option.expires_at = arg_expires_at;
         // case Kind.CALL:
         if arg_kind == types::Kind::CALL {
-            // transfer_tokens(source, token_safe, writer, size)
+            // transfer_tokens(source=source, target=token_safe, authority=writer, amount=size)
             rt::token::transfer(&a_source, &a_token_safe, &a_writer, arg_size, &[]).at("options.py:66")?;
         } else {
-            // transfer_tokens(source, money_safe, writer, strike)
+            // transfer_tokens(source=source, target=money_safe, authority=writer, amount=strike)
             rt::token::transfer(&a_source, &a_money_safe, &a_writer, arg_strike, &[]).at("options.py:68")?;
         }
     }
@@ -210,17 +210,17 @@ fn ix_buy(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     'body: {
-        // require(option.holder is None, "sold already")
+        // require(condition=option.holder is None, message="sold already")
         rt::require(d_option.holder.is_none(), 6004, "options.py:75: sold already")?;
-        // require(now() < option.expires_at, "this option has expired")
+        // require(condition=now() < option.expires_at, message="this option has expired")
         rt::require(rt::now().at("options.py:76")? < d_option.expires_at, 6005, "options.py:76: this option has expired")?;
-        // require(target.owner == option.writer and target.mint == option.money_mint, "the premium belongs to the writer")
+        // require(condition=target.owner == option.writer and target.mint == option.money_mint,
         rt::require((rt::token::account_owner(&a_target).at("options.py:77")? == d_option.writer) && (rt::token::account_mint(&a_target).at("options.py:77")? == d_option.money_mint), 6006, "options.py:77: the premium belongs to the writer")?;
         // option.holder = buyer.key
         d_option.holder = Some(*a_buyer.address());
-        // transfer_tokens(source, target, buyer, option.premium)
+        // transfer_tokens(source=source, target=target, authority=buyer, amount=option.premium)
         let amount = d_option.premium;
-        rt::token::transfer(&a_source, &a_target, &a_buyer, amount, &[]).at("options.py:79")?;
+        rt::token::transfer(&a_source, &a_target, &a_buyer, amount, &[]).at("options.py:80")?;
     }
     rt::store(&mut a_option, &types::Option_::DISCRIMINATOR, d_option)?;
     Ok(())
@@ -244,8 +244,8 @@ fn ix_give(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     let d_option = rt::load::<types::Option_>(&a_option, program_id, &types::Option_::DISCRIMINATOR).at("account `option`")?;
     d_option.with_seeds(|seeds| rt::check_pda(&a_option, program_id, seeds, d_option.bump)).at("account `option`")?;
     'body: {
-        // require(option.holder == holder.key, "not your option")
-        rt::require(d_option.holder == Some(*a_holder.address()), 6007, "options.py:84: not your option")?;
+        // require(condition=option.holder == holder.key, message="not your option")
+        rt::require(d_option.holder == Some(*a_holder.address()), 6007, "options.py:85: not your option")?;
         // option.holder = new_holder
         d_option.holder = Some(arg_new_holder);
     }
@@ -286,13 +286,13 @@ fn ix_exercise(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     'body: {
-        // require(option.holder == holder.key, "not your option")
-        rt::require(d_option.holder == Some(*a_holder.address()), 6007, "options.py:95: not your option")?;
-        // require(not option.is_exercised, "exercised already")
-        rt::require(!d_option.is_exercised, 6008, "options.py:96: exercised already")?;
-        // require(now() < option.expires_at, "this option has expired")
-        rt::require(rt::now().at("options.py:97")? < d_option.expires_at, 6005, "options.py:97: this option has expired")?;
-        // option.check_safes(token_safe, money_safe)
+        // require(condition=option.holder == holder.key, message="not your option")
+        rt::require(d_option.holder == Some(*a_holder.address()), 6007, "options.py:96: not your option")?;
+        // require(condition=not option.is_exercised, message="exercised already")
+        rt::require(!d_option.is_exercised, 6008, "options.py:97: exercised already")?;
+        // require(condition=now() < option.expires_at, message="this option has expired")
+        rt::require(rt::now().at("options.py:98")? < d_option.expires_at, 6005, "options.py:98: this option has expired")?;
+        // option.check_safes(tokens=token_safe, money=money_safe)
         m_Option_check_safes(program_id, &mut *d_option, a_token_safe, a_money_safe)?;
         // option.is_exercised = True
         d_option.is_exercised = true;
@@ -300,19 +300,19 @@ fn ix_exercise(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
         let mut l_1_subject: types::Kind = d_option.kind;
         // case Kind.CALL:
         if l_1_subject == types::Kind::CALL {
-            // transfer_tokens(holder_money, money_safe, holder, option.strike)
+            // transfer_tokens(source=holder_money, target=money_safe, authority=holder, amount=option.strike)
             let amount = d_option.strike;
-            rt::token::transfer(&a_holder_money, &a_money_safe, &a_holder, amount, &[]).at("options.py:102")?;
-            // transfer_tokens(token_safe, holder_tokens, option, option.size)
+            rt::token::transfer(&a_holder_money, &a_money_safe, &a_holder, amount, &[]).at("options.py:103")?;
+            // transfer_tokens(source=token_safe, target=holder_tokens, authority=option, amount=option.size)
             let amount = d_option.size;
-            d_option.with_seeds(|seeds| rt::with_pda_signer(seeds, d_option.bump, |signers| rt::token::transfer(&a_token_safe, &a_holder_tokens, &a_option, amount, signers))).at("options.py:103")?;
+            d_option.with_seeds(|seeds| rt::with_pda_signer(seeds, d_option.bump, |signers| rt::token::transfer(&a_token_safe, &a_holder_tokens, &a_option, amount, signers))).at("options.py:104")?;
         } else {
-            // transfer_tokens(holder_tokens, token_safe, holder, option.size)
+            // transfer_tokens(source=holder_tokens, target=token_safe, authority=holder, amount=option.size)
             let amount = d_option.size;
-            rt::token::transfer(&a_holder_tokens, &a_token_safe, &a_holder, amount, &[]).at("options.py:105")?;
-            // transfer_tokens(money_safe, holder_money, option, option.strike)
+            rt::token::transfer(&a_holder_tokens, &a_token_safe, &a_holder, amount, &[]).at("options.py:106")?;
+            // transfer_tokens(source=money_safe, target=holder_money, authority=option, amount=option.strike)
             let amount = d_option.strike;
-            d_option.with_seeds(|seeds| rt::with_pda_signer(seeds, d_option.bump, |signers| rt::token::transfer(&a_money_safe, &a_holder_money, &a_option, amount, signers))).at("options.py:106")?;
+            d_option.with_seeds(|seeds| rt::with_pda_signer(seeds, d_option.bump, |signers| rt::token::transfer(&a_money_safe, &a_holder_money, &a_option, amount, signers))).at("options.py:107")?;
         }
     }
     rt::store(&mut a_option, &types::Option_::DISCRIMINATOR, d_option)?;
@@ -354,32 +354,32 @@ fn ix_finish(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_writer, &a_option).at("accounts `writer` and `option`")?;
     'body: {
-        // require(option.writer == writer.key, "not your option")
-        rt::require(d_option.writer == *a_writer.address(), 6007, "options.py:116: not your option")?;
+        // require(condition=option.writer == writer.key, message="not your option")
+        rt::require(d_option.writer == *a_writer.address(), 6007, "options.py:117: not your option")?;
         // is_over = option.is_exercised or option.holder is None or now() >= option.expires_at
-        let mut l_is_over: bool = d_option.is_exercised || d_option.holder.is_none() || (rt::now().at("options.py:117")? >= d_option.expires_at);
-        // require(is_over, "the holder can still use this option")
-        rt::require(l_is_over, 6009, "options.py:118: the holder can still use this option")?;
-        // option.check_safes(token_safe, money_safe)
+        let mut l_is_over: bool = d_option.is_exercised || d_option.holder.is_none() || (rt::now().at("options.py:118")? >= d_option.expires_at);
+        // require(condition=is_over, message="the holder can still use this option")
+        rt::require(l_is_over, 6009, "options.py:119: the holder can still use this option")?;
+        // option.check_safes(tokens=token_safe, money=money_safe)
         m_Option_check_safes(program_id, &mut *d_option, a_token_safe, a_money_safe)?;
         // if token_safe.amount > 0:
-        if rt::token::account_amount(&a_token_safe).at("options.py:120")? > 0u64 {
-            // transfer_tokens(token_safe, writer_tokens, option, token_safe.amount)
-            let amount = rt::token::account_amount(&a_token_safe).at("options.py:121")?;
-            d_option.with_seeds(|seeds| rt::with_pda_signer(seeds, d_option.bump, |signers| rt::token::transfer(&a_token_safe, &a_writer_tokens, &a_option, amount, signers))).at("options.py:121")?;
+        if rt::token::account_amount(&a_token_safe).at("options.py:121")? > 0u64 {
+            // transfer_tokens(source=token_safe, target=writer_tokens, authority=option, amount=token_safe.amount)
+            let amount = rt::token::account_amount(&a_token_safe).at("options.py:122")?;
+            d_option.with_seeds(|seeds| rt::with_pda_signer(seeds, d_option.bump, |signers| rt::token::transfer(&a_token_safe, &a_writer_tokens, &a_option, amount, signers))).at("options.py:122")?;
         }
         // if money_safe.amount > 0:
-        if rt::token::account_amount(&a_money_safe).at("options.py:122")? > 0u64 {
-            // transfer_tokens(money_safe, writer_money, option, money_safe.amount)
-            let amount = rt::token::account_amount(&a_money_safe).at("options.py:123")?;
-            d_option.with_seeds(|seeds| rt::with_pda_signer(seeds, d_option.bump, |signers| rt::token::transfer(&a_money_safe, &a_writer_money, &a_option, amount, signers))).at("options.py:123")?;
+        if rt::token::account_amount(&a_money_safe).at("options.py:123")? > 0u64 {
+            // transfer_tokens(source=money_safe, target=writer_money, authority=option, amount=money_safe.amount)
+            let amount = rt::token::account_amount(&a_money_safe).at("options.py:124")?;
+            d_option.with_seeds(|seeds| rt::with_pda_signer(seeds, d_option.bump, |signers| rt::token::transfer(&a_money_safe, &a_writer_money, &a_option, amount, signers))).at("options.py:124")?;
         }
-        // close_token_account(token_safe, writer, option)
-        d_option.with_seeds(|seeds| rt::with_pda_signer(seeds, d_option.bump, |signers| rt::token::close(&a_token_safe, &a_writer, &a_option, signers))).at("options.py:124")?;
-        // close_token_account(money_safe, writer, option)
-        d_option.with_seeds(|seeds| rt::with_pda_signer(seeds, d_option.bump, |signers| rt::token::close(&a_money_safe, &a_writer, &a_option, signers))).at("options.py:125")?;
-        // close_account(option, writer)
-        rt::close(&mut a_option, &mut a_writer).at("options.py:126")?;
+        // close_token_account(account=token_safe, target=writer, authority=option)
+        d_option.with_seeds(|seeds| rt::with_pda_signer(seeds, d_option.bump, |signers| rt::token::close(&a_token_safe, &a_writer, &a_option, signers))).at("options.py:125")?;
+        // close_token_account(account=money_safe, target=writer, authority=option)
+        d_option.with_seeds(|seeds| rt::with_pda_signer(seeds, d_option.bump, |signers| rt::token::close(&a_money_safe, &a_writer, &a_option, signers))).at("options.py:126")?;
+        // close_account(account=option, target=writer)
+        rt::close(&mut a_option, &mut a_writer).at("options.py:127")?;
     }
     if a_option.data_len() != 0 { // not closed
         rt::store(&mut a_option, &types::Option_::DISCRIMINATOR, d_option)?;
@@ -390,7 +390,7 @@ fn ix_finish(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
 // ---- def check_safes(self, tokens: TokenAccount, money: TokenAccount) -> None: ----
 
 fn m_Option_check_safes(program_id: &Address, d_self: &mut types::Option_, mut a_tokens: AccountView, mut a_money: AccountView) -> ProgramResult {
-    // require(tokens.key == self.token_safe and money.key == self.money_safe, "wrong safes")
+    // require(condition=tokens.key == self.token_safe and money.key == self.money_safe, message="wrong safes")
     rt::require((*a_tokens.address() == d_self.token_safe) && (*a_money.address() == d_self.money_safe), 6000, "options.py:38: wrong safes")?;
     Ok(())
 }

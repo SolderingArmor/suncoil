@@ -58,8 +58,8 @@ def set_up(admin: Annotated[Payer, At(DEPLOYER)], settings: Init[Settings]) -> N
 
 @instruction
 def set_fee(admin: Signer, settings: Mut[Settings], fee: u16) -> None:
-    require(settings.admin == admin.key, "only the admin can do this")
-    require(fee <= 1000, "at most 10 %")
+    require(condition=settings.admin == admin.key, message="only the admin can do this")
+    require(condition=fee <= 1000, message="at most 10 %")
     settings.fee = fee
 ```
 
@@ -84,13 +84,13 @@ def open(owner: Payer, shop: Init[Shop]) -> None:
 
 @instruction
 def offer_to(owner: Signer, shop: Mut[Shop], next_owner: Address) -> None:
-    require(shop.owner == owner.key, "not your shop")
+    require(condition=shop.owner == owner.key, message="not your shop")
     shop.next_owner = next_owner
 
 
 @instruction
 def take_over(next_owner: Signer, shop: Mut[Shop]) -> None:
-    require(shop.next_owner == next_owner.key, "the shop was not offered to you")
+    require(condition=shop.next_owner == next_owner.key, message="the shop was not offered to you")
     shop.owner = next_owner.key
     shop.next_owner = None
 ```
@@ -143,15 +143,15 @@ def found(captain: Payer, team: Init[Team]) -> None:
 
 @instruction
 def add(captain: Signer, team: Mut[Team], member: Address) -> None:
-    require(team.captain == captain.key, "not your team")
-    require(member not in team.members, "already in the team")
+    require(condition=team.captain == captain.key, message="not your team")
+    require(condition=member not in team.members, message="already in the team")
     team.members.append(member)
 
 
 @instruction
 def remove(captain: Signer, team: Mut[Team], position: u64) -> None:
     """The last member takes the free place."""
-    require(team.captain == captain.key, "not your team")
+    require(condition=team.captain == captain.key, message="not your team")
     team.members[position] = team.members[len(team.members) - 1]
     team.members.pop()
 ```
@@ -169,8 +169,8 @@ from suncoil import Mut, Signer, Wallet, instruction, transfer_lamports, u64
 @instruction
 def pay(buyer: Mut[Signer], seller: Mut[Wallet], artist: Mut[Wallet], price: u64) -> None:
     for_artist = price // 20  # 5 %
-    transfer_lamports(buyer, artist, for_artist)
-    transfer_lamports(buyer, seller, price - for_artist)
+    transfer_lamports(source=buyer, target=artist, amount=for_artist)
+    transfer_lamports(source=buyer, target=seller, amount=price - for_artist)
 ```
 
 Compute the last part as the rest, so that nothing is lost when rounding. In
@@ -193,7 +193,7 @@ def share(amount: u64, basis_points: u16) -> u64:
 
 @instruction
 def fee(amount: u64) -> u64:
-    return share(amount, 250)
+    return share(amount=amount, basis_points=250)
 ```
 
 ## Once a day
@@ -216,7 +216,7 @@ class Reward:
 
 @instruction
 def claim(user: Payer, reward: InitIfNeeded[Reward]) -> None:
-    require(now() >= reward.last + DAY, "come back tomorrow")
+    require(condition=now() >= reward.last + DAY, message="come back tomorrow")
     reward.user = user.key
     reward.last = now()
     reward.points += 1
@@ -251,8 +251,8 @@ def choose(player: Payer, move: Init[Move], hidden: Annotated[bytes, Exactly(32)
 
 @instruction
 def show(player: Signer, move: Mut[Move], choice: u8, salt: Annotated[bytes, Exactly(32)]) -> None:
-    require(move.player == player.key, "not your move")
-    require(sha256(player.key, choice, salt) == move.hidden, "this is not what you chose")
+    require(condition=move.player == player.key, message="not your move")
+    require(condition=sha256(player.key, choice, salt) == move.hidden, message="this is not what you chose")
     move.shown = choice
 ```
 
@@ -274,9 +274,9 @@ MEMBER_TOKEN: Address = Address("So11111111111111111111111111111111111111112")  
 
 @instruction
 def enter(visitor: Signer, membership: TokenAccount) -> None:
-    require(membership.owner == visitor.key, "not your token account")
-    require(membership.mint == MEMBER_TOKEN, "the wrong token")
-    require(membership.amount > 0, "members only")
+    require(condition=membership.owner == visitor.key, message="not your token account")
+    require(condition=membership.mint == MEMBER_TOKEN, message="the wrong token")
+    require(condition=membership.amount > 0, message="members only")
     print("welcome")
 ```
 
@@ -305,17 +305,17 @@ class Bakery:
 @instruction
 def open(owner: Payer, bakery: Init[Bakery], cookie: Mut[Signer]) -> None:
     """``cookie`` is a new keypair: the address of the token."""
-    create_mint(owner, cookie, address_of(bakery), 6)
+    create_mint(payer=owner, mint=cookie, authority=address_of(bakery), decimals=6)
     bakery.owner = owner.key
     bakery.cookie = cookie.key
 
 
 @instruction
 def reward(owner: Payer, bakery: Bakery, cookie: Mut[Mint], guest: AnyAccount, tokens: Mut[AnyAccount]) -> None:
-    require(bakery.owner == owner.key, "only the baker gives cookies")
-    require(bakery.cookie == cookie.key, "not our cookies")
-    create_token_account(owner, tokens, guest, cookie)
-    mint_tokens(cookie, tokens, bakery, 1_000_000)  # one cookie, with 6 decimals
+    require(condition=bakery.owner == owner.key, message="only the baker gives cookies")
+    require(condition=bakery.cookie == cookie.key, message="not our cookies")
+    create_token_account(payer=owner, account=tokens, owner=guest, mint=cookie)
+    mint_tokens(mint=cookie, target=tokens, authority=bakery, amount=1_000_000)  # one cookie, with 6 decimals
 ```
 
 ## An NFT
@@ -336,10 +336,10 @@ from suncoil import (
 def create_nft(owner: Payer, nft: Mut[Signer], tokens: Mut[AnyAccount], name: Annotated[str, Max(32)],
                uri: Annotated[str, Max(200)]) -> None:
     """``nft`` is a new keypair."""
-    create_mint(owner, nft, owner.key, 0, name=name, symbol="NFT", uri=uri)
-    create_token_account(owner, tokens, owner, nft)
-    mint_tokens(nft, tokens, owner, 1)
-    set_mint_authority(nft, owner, None)  # nobody can create a second one
+    create_mint(payer=owner, mint=nft, authority=owner.key, decimals=0, name=name, symbol="NFT", uri=uri)
+    create_token_account(payer=owner, account=tokens, owner=owner, mint=nft)
+    mint_tokens(mint=nft, target=tokens, authority=owner, amount=1)
+    set_mint_authority(mint=nft, authority=owner, new_authority=None)  # nobody can create a second one
 ```
 
 See also [nft_collection.py](../examples/nft_collection.py),
@@ -374,13 +374,14 @@ def open_school(teacher: Payer, school: Init[School]) -> None:
 @instruction
 def award(teacher: Payer, school: School, student: Wallet, badge: Mut[Signer], tokens: Mut[AnyAccount]) -> None:
     """``badge`` is a new keypair."""
-    require(school.teacher == teacher.key, "only the teacher")
-    create_mint(teacher, badge, address_of(school), 0, freeze_authority=address_of(school), name="Passed", symbol="PASS",
+    require(condition=school.teacher == teacher.key, message="only the teacher")
+    create_mint(payer=teacher, mint=badge, authority=address_of(school), decimals=0,
+                freeze_authority=address_of(school), name="Passed", symbol="PASS",
                 uri="https://example.com/passed.json")
-    create_token_account(teacher, tokens, student, badge)
-    mint_tokens(badge, tokens, school, 1)
-    set_mint_authority(badge, school, None)
-    freeze_tokens(tokens, badge, school)
+    create_token_account(payer=teacher, account=tokens, owner=student, mint=badge)
+    mint_tokens(mint=badge, target=tokens, authority=school, amount=1)
+    set_mint_authority(mint=badge, authority=school, new_authority=None)
+    freeze_tokens(account=tokens, mint=badge, authority=school)
 ```
 
 ## Tokens held by a program
@@ -407,14 +408,14 @@ class Safe:
 @instruction
 def open(owner: Payer, safe: Init[Safe], mint: Mint, tokens: Mut[AnyAccount]) -> None:
     safe.owner = owner.key
-    create_token_account(owner, tokens, safe, mint)
+    create_token_account(payer=owner, account=tokens, owner=safe, mint=mint)
 
 
 @instruction
 def withdraw(owner: Signer, safe: Safe, tokens: Mut[TokenAccount], target: Mut[TokenAccount], amount: u64) -> None:
-    require(safe.owner == owner.key, "not your safe")
-    require(tokens.owner == address_of(safe), "wrong account")
-    transfer_tokens(tokens, target, safe, amount)
+    require(condition=safe.owner == owner.key, message="not your safe")
+    require(condition=tokens.owner == address_of(safe), message="wrong account")
+    transfer_tokens(source=tokens, target=target, authority=safe, amount=amount)
 ```
 
 ## Prices and rounding
@@ -434,10 +435,10 @@ class Shop:
     price: u64  # lamports for one token, times ONE
 
     def to_pay(self, tokens: u64) -> u64:
-        return mul_div_up(tokens, self.price, ONE)
+        return mul_div_up(a=tokens, b=self.price, divisor=ONE)
 
     def to_get_back(self, tokens: u64) -> u64:
-        return mul_div(tokens, self.price, ONE)
+        return mul_div(a=tokens, b=self.price, divisor=ONE)
 
 
 @instruction
@@ -456,11 +457,11 @@ from suncoil import Mut, Signer, Wallet, instruction, require, transfer_lamports
 
 @instruction
 def tip(guest: Mut[Signer], waiter: Mut[Wallet], amount: u64) -> None:
-    require(amount > 0, "the tip is empty")
+    require(condition=amount > 0, message="the tip is empty")
     if amount > 1_000_000_000:
         print(f"tip: {amount}")  # shown with the error
         raise ValueError("more than one SOL is surely a mistake")
-    transfer_lamports(guest, waiter, amount)
+    transfer_lamports(source=guest, target=waiter, amount=amount)
 ```
 
 In a script, `TransactionFailed` has the parts of the error:
@@ -468,7 +469,7 @@ In a script, `TransactionFailed` has the parts of the error:
 ```python
 from suncoil.client import Cluster, Keypair, RpcError, TransactionExpired, TransactionFailed
 
-cluster = Cluster("devnet", payer=Keypair.load())
+cluster = Cluster(url="devnet", payer=Keypair.load())
 bar = cluster.load("bar.py")
 try:
     bar.tip(guest=cluster.payer, waiter=Keypair(), amount=5_000_000_000)
@@ -490,9 +491,9 @@ from suncoil import AnyAccount, Mut, Signer, instruction, require, transfer_lamp
 
 @instruction
 def pay_all(payer: Mut[Signer], amount: u64, people: list[Mut[AnyAccount]]) -> None:
-    require(len(people) > 0, "nobody to pay")
+    require(condition=len(people) > 0, message="nobody to pay")
     for person in people:
-        transfer_lamports(payer, person, amount)
+        transfer_lamports(source=payer, target=person, amount=amount)
 ```
 
 In the client: `program.pay_all(payer=alice, amount=5, people=[bob, carol])`.
@@ -525,7 +526,7 @@ def join(judge: Payer, score: Init[Score], player: Address) -> None:
 @instruction
 def add_points(judge: Signer, scores: list[Mut[Score]], points: u64) -> None:
     for score in scores:
-        require(score.judge == judge.key, "not your player")
+        require(condition=score.judge == judge.key, message="not your player")
         score.points += points
 ```
 
@@ -547,7 +548,7 @@ COUNTER: Address = Address("7wzPJoUZCdZbCNkgxFrvfHJuzL8pRGFCMGiqEsnjJAJT")  # th
 @instruction
 def add_ten(authority: Signer, counter: Mut[AnyAccount], program: Annotated[Program, At(COUNTER)]) -> None:
     amount: u64 = 10
-    invoke(program, accounts=[authority, counter], data=(discriminator("global:increment"), amount))
+    invoke(program=program, accounts=[authority, counter], data=(discriminator("global:increment"), amount))
 ```
 
 Without `At(...)`, the caller could pass a program of their own.
@@ -566,9 +567,9 @@ COUNTER_TYPE: u64 = 0x197CFDBCF504B0FF
 
 @instruction
 def is_popular(counter: AnyAccount) -> bool:
-    require(owner_of(counter) == COUNTER, "not data of the counter program")
-    require(read(counter, 0, u64) == COUNTER_TYPE, "not a counter")
-    count = read(counter, 8 + 32, u64)  # after the type and an Address
+    require(condition=owner_of(counter) == COUNTER, message="not data of the counter program")
+    require(condition=read(account=counter, offset=0, type=u64) == COUNTER_TYPE, message="not a counter")
+    count = read(account=counter, offset=8 + 32, type=u64)  # after the type and an Address
     return count > 100
 ```
 
@@ -619,8 +620,8 @@ def redeem(user: Payer, shop: Mut[Shop], used: Init[Used], transaction: Transact
     used.voucher = voucher
     check = transaction.instructions[transaction.current_index - 1]
     signed = check.verifies(shop.owner, address_of(shop), user.key, voucher, amount)
-    require(signed, "the owner did not sign this")
-    transfer_lamports(shop, user, amount)
+    require(condition=signed, message="the owner did not sign this")
+    transfer_lamports(source=shop, target=user, amount=amount)
 ```
 
 The client signs the same values, one after another, and sends the check first:
@@ -628,8 +629,9 @@ The client signs the same values, one after another, and sends the check first:
 ```python
 from suncoil.client import signature_check
 
-message = bytes(shop) + bytes(user.address) + voucher.to_bytes(8, "little") + amount.to_bytes(8, "little")
-check = signature_check(owner.address, message, owner.sign(message))
+numbers = voucher.to_bytes(length=8, byteorder="little") + amount.to_bytes(length=8, byteorder="little")
+message = bytes(shop) + bytes(user.address) + numbers
+check = signature_check(signer=owner.address, message=message, signature=owner.sign(message))
 chain.send(check, program.redeem.instruction(user=user, shop=shop, voucher=voucher, amount=amount))
 ```
 
@@ -646,7 +648,7 @@ from suncoil import Signer, Transaction, instruction, program_id, require
 @instruction
 def draw(player: Signer, transaction: Transaction) -> None:
     current = transaction.instructions[transaction.current_index]
-    require(current.program == program_id(), "call this directly")
+    require(condition=current.program == program_id(), message="call this directly")
 ```
 
 A program that calls yours can undo everything if it does not like the result.
@@ -668,7 +670,7 @@ class Switch:
         return ("switch",)
 
     def require_running(self) -> None:
-        require(not self.paused, "paused for maintenance")
+        require(condition=not self.paused, message="paused for maintenance")
 
 
 @instruction
@@ -678,7 +680,7 @@ def set_up(admin: Payer, switch: Init[Switch]) -> None:
 
 @instruction
 def set_paused(admin: Signer, switch: Mut[Switch], paused: bool) -> None:
-    require(switch.admin == admin.key, "only the admin can do this")
+    require(condition=switch.admin == admin.key, message="only the admin can do this")
     switch.paused = paused
 
 

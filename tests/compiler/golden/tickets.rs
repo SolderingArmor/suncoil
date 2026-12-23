@@ -149,10 +149,10 @@ fn ix_create_concert(program_id: &Address, accounts: &mut [AccountView], data: &
     rt::check_distinct(&a_host, &a_concert).at("accounts `host` and `concert`")?;
     let prefunded_concert = a_concert.lamports();
     'body: {
-        // require(1 <= rows <= 26 and 1 <= row_length <= 99, "at most 26 rows of 99 seats")
-        rt::require(((1u8 <= arg_rows) && (arg_rows <= 26u8)) && ((1u8 <= arg_row_length) && (arg_row_length <= 99u8)), 6003, "tickets.py:61: at most 26 rows of 99 seats")?;
-        // require(starts_at > now(), "a concert in the past")
-        rt::require(arg_starts_at > rt::now().at("tickets.py:62")?, 6004, "tickets.py:62: a concert in the past")?;
+        // require(condition=1 <= rows <= 26 and 1 <= row_length <= 99, message="at most 26 rows of 99 seats")
+        rt::require(((1u8 <= arg_rows) && (arg_rows <= 26u8)) && ((1u8 <= arg_row_length) && (arg_row_length <= 99u8)), 6003, "tickets.py:62: at most 26 rows of 99 seats")?;
+        // require(condition=starts_at > now(), message="a concert in the past")
+        rt::require(arg_starts_at > rt::now().at("tickets.py:63")?, 6004, "tickets.py:63: a concert in the past")?;
         // concert.host = host.key
         d_concert.host = *a_host.address();
         // concert.title = title
@@ -197,8 +197,8 @@ fn ix_add_member(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     rt::check_distinct(&a_host, &a_membership).at("accounts `host` and `membership`")?;
     let prefunded_membership = a_membership.lamports();
     'body: {
-        // require(discount <= 100, "at most 100 %")
-        rt::require(arg_discount <= 100u8, 6005, "tickets.py:73: at most 100 %")?;
+        // require(condition=discount <= 100, message="at most 100 %")
+        rt::require(arg_discount <= 100u8, 6005, "tickets.py:74: at most 100 %")?;
         // membership.host = host.key
         d_membership.host = *a_host.address();
         // membership.member = member
@@ -242,21 +242,21 @@ fn ix_buy(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     if rt::is_given(&a_membership, program_id) { rt::check_distinct(&a_buyer, &a_membership).at("accounts `buyer` and `membership`")?; }
     if rt::is_given(&a_membership, program_id) { rt::check_distinct(&a_concert, &a_membership).at("accounts `concert` and `membership`")?; }
     let returned: u64 = 'body: {
-        // require(now() < concert.starts_at, "the concert has begun")
-        rt::require(rt::now().at("tickets.py:85")? < d_concert.starts_at, 6006, "tickets.py:85: the concert has begun")?;
+        // require(condition=now() < concert.starts_at, message="the concert has begun")
+        rt::require(rt::now().at("tickets.py:86")? < d_concert.starts_at, 6006, "tickets.py:86: the concert has begun")?;
         // price = concert.price
         let mut l_price: u64 = d_concert.price;
         // if membership is not None:
         if rt::is_given(&a_membership, program_id) {
-            // require(membership.member == buyer.key and membership.host == concert.host, "not your membership")
-            rt::require((d_membership.member == *a_buyer.address()) && (d_membership.host == d_concert.host), 6007, "tickets.py:88: not your membership")?;
-            // require(now() < membership.ends_at, "your membership has ended")
-            rt::require(rt::now().at("tickets.py:89")? < d_membership.ends_at, 6008, "tickets.py:89: your membership has ended")?;
-            // price = mul_div(price, 100 - u64(membership.discount), 100)
-            l_price = rt::mul_div(l_price, 100u64.py_sub(rt::convert::<_, u64>(d_membership.discount).at("tickets.py:90")?).at("tickets.py:90")?, 100u64).at("tickets.py:90")?;
+            // require(condition=membership.member == buyer.key and membership.host == concert.host,
+            rt::require((d_membership.member == *a_buyer.address()) && (d_membership.host == d_concert.host), 6007, "tickets.py:89: not your membership")?;
+            // require(condition=now() < membership.ends_at, message="your membership has ended")
+            rt::require(rt::now().at("tickets.py:91")? < d_membership.ends_at, 6008, "tickets.py:91: your membership has ended")?;
+            // price = mul_div(a=price, b=100 - u64(membership.discount), divisor=100)
+            l_price = rt::mul_div(l_price, 100u64.py_sub(rt::convert::<_, u64>(d_membership.discount).at("tickets.py:92")?).at("tickets.py:92")?, 100u64).at("tickets.py:92")?;
         }
         // names: Annotated[list[Annotated[str, Max(8)]], Max(8)] = seats.split(",")
-        let mut l_names: rt::List<rt::Text<8>, 8> = rt::split::<8, 8, { usize::MAX }>(arg_seats.as_str(), ",").at("tickets.py:92")?;
+        let mut l_names: rt::List<rt::Text<8>, 8> = rt::split::<8, 8, { usize::MAX }>(arg_seats.as_str(), ",").at("tickets.py:94")?;
         // total: u64 = 0
         let mut l_total: u64 = 0u64;
         // for name in names:
@@ -265,21 +265,21 @@ fn ix_buy(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
             let mut l_name = *item;
             position += 1;
             // seat: SeatName = name.strip() # fails if it is longer
-            let mut l_seat: rt::Text<3> = rt::fitted::<3>(rt::strip::<8, true, true>(l_name.as_str()).at("tickets.py:95")?.as_str()).at("tickets.py:95")?;
+            let mut l_seat: rt::Text<3> = rt::fitted::<3>(rt::strip::<8, true, true>(l_name.as_str()).at("tickets.py:97")?.as_str()).at("tickets.py:97")?;
             // concert.check_seat(seat)
             m_Concert_check_seat(program_id, &mut *d_concert, l_seat)?;
-            // require(seat not in concert.owners, "this seat is taken")
-            rt::require(!d_concert.owners.has(&l_seat), 6009, "tickets.py:97: this seat is taken")?;
+            // require(condition=seat not in concert.owners, message="this seat is taken")
+            rt::require(!d_concert.owners.has(&l_seat), 6009, "tickets.py:99: this seat is taken")?;
             // concert.owners[seat] = buyer.key
             let value = *a_buyer.address();
-            d_concert.owners.put(l_seat, value).at("tickets.py:98")?;
+            d_concert.owners.put(l_seat, value).at("tickets.py:100")?;
             // total += price
-            l_total = l_total.py_add(l_price).at("tickets.py:99")?;
+            l_total = l_total.py_add(l_price).at("tickets.py:101")?;
         }
-        // require(total <= at_most, "too expensive")
-        rt::require(l_total <= arg_at_most, 6010, "tickets.py:100: too expensive")?;
-        // transfer_lamports(buyer, concert, total)
-        rt::transfer(&a_buyer, &a_concert, l_total, &[]).at("tickets.py:101")?;
+        // require(condition=total <= at_most, message="too expensive")
+        rt::require(l_total <= arg_at_most, 6010, "tickets.py:102: too expensive")?;
+        // transfer_lamports(source=buyer, target=concert, amount=total)
+        rt::transfer(&a_buyer, &a_concert, l_total, &[]).at("tickets.py:103")?;
         // return total
         break 'body l_total;
     };
@@ -307,13 +307,13 @@ fn ix_give(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     let d_concert = rt::load::<types::Concert>(&a_concert, program_id, &types::Concert::DISCRIMINATOR).at("account `concert`")?;
     d_concert.with_seeds(|seeds| rt::check_pda(&a_concert, program_id, seeds, d_concert.bump)).at("account `concert`")?;
     'body: {
-        // require(concert.owners.get(seat) == owner.key, "not your seat")
-        rt::require(d_concert.owners.get(arg_seat) == Some(*a_owner.address()), 6011, "tickets.py:107: not your seat")?;
-        // require(seat not in concert.inside, "this ticket has been used")
-        rt::require(!d_concert.inside.has(&arg_seat), 6012, "tickets.py:108: this ticket has been used")?;
+        // require(condition=concert.owners.get(seat) == owner.key, message="not your seat")
+        rt::require(d_concert.owners.get(arg_seat) == Some(*a_owner.address()), 6011, "tickets.py:109: not your seat")?;
+        // require(condition=seat not in concert.inside, message="this ticket has been used")
+        rt::require(!d_concert.inside.has(&arg_seat), 6012, "tickets.py:110: this ticket has been used")?;
         // concert.owners[seat] = to
         let value = arg_to;
-        d_concert.owners.put(arg_seat, value).at("tickets.py:109")?;
+        d_concert.owners.put(arg_seat, value).at("tickets.py:111")?;
     }
     rt::store(&mut a_concert, &types::Concert::DISCRIMINATOR, d_concert)?;
     Ok(())
@@ -339,14 +339,14 @@ fn ix_enter(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     let d_concert = rt::load::<types::Concert>(&a_concert, program_id, &types::Concert::DISCRIMINATOR).at("account `concert`")?;
     d_concert.with_seeds(|seeds| rt::check_pda(&a_concert, program_id, seeds, d_concert.bump)).at("account `concert`")?;
     let returned: u64 = 'body: {
-        // require(concert.host == host.key, "not your concert")
-        rt::require(d_concert.host == *a_host.address(), 6013, "tickets.py:115: not your concert")?;
-        // require(concert.owners.get(seat) == visitor.key, "not the visitor's seat")
-        rt::require(d_concert.owners.get(arg_seat) == Some(*a_visitor.address()), 6014, "tickets.py:116: not the visitor's seat")?;
-        // require(seat not in concert.inside, "this ticket has been used")
-        rt::require(!d_concert.inside.has(&arg_seat), 6012, "tickets.py:117: this ticket has been used")?;
+        // require(condition=concert.host == host.key, message="not your concert")
+        rt::require(d_concert.host == *a_host.address(), 6013, "tickets.py:117: not your concert")?;
+        // require(condition=concert.owners.get(seat) == visitor.key, message="not the visitor's seat")
+        rt::require(d_concert.owners.get(arg_seat) == Some(*a_visitor.address()), 6014, "tickets.py:118: not the visitor's seat")?;
+        // require(condition=seat not in concert.inside, message="this ticket has been used")
+        rt::require(!d_concert.inside.has(&arg_seat), 6012, "tickets.py:119: this ticket has been used")?;
         // concert.inside.add(seat)
-        d_concert.inside.add(arg_seat).at("tickets.py:118")?;
+        d_concert.inside.add(arg_seat).at("tickets.py:120")?;
         // return len(concert.inside)
         break 'body d_concert.inside.as_slice().len() as u64;
     };
@@ -382,7 +382,7 @@ fn ix_seats_of(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
                 let mut l_seat: rt::Text<3> = l_2_item.item_0;
                 let mut l_other: Address = l_2_item.item_1;
                 if l_other == arg_owner {
-                    l_1_list.append(l_seat).at("tickets.py:125")?;
+                    l_1_list.append(l_seat).at("tickets.py:127")?;
                 }
             }
             l_1_list
@@ -390,7 +390,7 @@ fn ix_seats_of(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
         // mine.sort()
         rt::sort(l_mine.as_mut_slice(), false);
         // return ", ".join(mine)
-        break 'body rt::fitted::<240>(({ let separator = rt::Text::<2>::of(", "); let parts = l_mine; rt::join::<298, _>(separator.as_str(), parts.as_slice()).at("tickets.py:127")? }).as_str()).at("tickets.py:127")?;
+        break 'body rt::fitted::<240>(({ let separator = rt::Text::<2>::of(", "); let parts = l_mine; rt::join::<298, _>(separator.as_str(), parts.as_slice()).at("tickets.py:129")? }).as_str()).at("tickets.py:129")?;
     };
     rt::return_value(rt::Buffer::<244>::new().value(returned).as_slice());
     Ok(())
@@ -415,12 +415,12 @@ fn ix_finish(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     d_concert.with_seeds(|seeds| rt::check_pda(&a_concert, program_id, seeds, d_concert.bump)).at("account `concert`")?;
     rt::check_distinct(&a_host, &a_concert).at("accounts `host` and `concert`")?;
     'body: {
-        // require(concert.host == host.key, "not your concert")
-        rt::require(d_concert.host == *a_host.address(), 6013, "tickets.py:133: not your concert")?;
-        // require(now() >= concert.starts_at, "wait for the concert")
-        rt::require(rt::now().at("tickets.py:134")? >= d_concert.starts_at, 6015, "tickets.py:134: wait for the concert")?;
-        // close_account(concert, host)
-        rt::close(&mut a_concert, &mut a_host).at("tickets.py:135")?;
+        // require(condition=concert.host == host.key, message="not your concert")
+        rt::require(d_concert.host == *a_host.address(), 6013, "tickets.py:135: not your concert")?;
+        // require(condition=now() >= concert.starts_at, message="wait for the concert")
+        rt::require(rt::now().at("tickets.py:136")? >= d_concert.starts_at, 6015, "tickets.py:136: wait for the concert")?;
+        // close_account(account=concert, target=host)
+        rt::close(&mut a_concert, &mut a_host).at("tickets.py:137")?;
     }
     if a_concert.data_len() != 0 { // not closed
         rt::store(&mut a_concert, &types::Concert::DISCRIMINATOR, d_concert)?;
@@ -431,7 +431,7 @@ fn ix_finish(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
 // ---- def check_seat(self, seat: SeatName) -> None: ----
 
 fn m_Concert_check_seat(program_id: &Address, d_self: &mut types::Concert, arg_seat: rt::Text<3>) -> ProgramResult {
-    // require(2 <= len(seat) <= 3, "write seats like B12")
+    // require(condition=2 <= len(seat) <= 3, message="write seats like B12")
     rt::require({
         let mut l_1_compared: u64 = rt::characters(arg_seat.as_str());
         (2u64 <= l_1_compared) && (l_1_compared <= 3u64)
@@ -440,9 +440,9 @@ fn m_Concert_check_seat(program_id: &Address, d_self: &mut types::Concert, arg_s
     let mut l_row: i64 = rt::find("ABCDEFGHIJKLMNOPQRSTUVWXYZ", rt::character_at(arg_seat.as_str(), 0).at("tickets.py:36")?.as_str());
     // row, digits = ROWS.find(seat[0]), seat[1:]
     let mut l_digits: rt::Text<3> = { let start = Some(1); let stop = None; rt::slice_text::<3>(arg_seat.as_str(), start, stop, 1).at("tickets.py:36")? };
-    // require(0 <= row < i64(self.rows), "there is no such row")
+    // require(condition=0 <= row < i64(self.rows), message="there is no such row")
     rt::require((0i64 <= l_row) && (l_row < rt::convert::<_, i64>(d_self.rows).at("tickets.py:37")?), 6001, "tickets.py:37: there is no such row")?;
-    // require(all("0" <= digit <= "9" for digit in digits) and digits[0] != "0", "write seats like B12")
+    // require(condition=all("0" <= digit <= "9" for digit in digits) and digits[0] != "0",
     rt::require(({
         let mut l_2_all: bool = true;
         let text = l_digits;
@@ -464,9 +464,9 @@ fn m_Concert_check_seat(program_id: &Address, d_self: &mut types::Concert, arg_s
         let mut l_digit = *item;
         position += 1;
         // number = number * 10 + u64(digit - 48)
-        l_number = l_number.py_mul(10u64).at("tickets.py:41")?.py_add(rt::convert::<_, u64>(l_digit.py_sub(48u8).at("tickets.py:41")?).at("tickets.py:41")?).at("tickets.py:41")?;
+        l_number = l_number.py_mul(10u64).at("tickets.py:42")?.py_add(rt::convert::<_, u64>(l_digit.py_sub(48u8).at("tickets.py:42")?).at("tickets.py:42")?).at("tickets.py:42")?;
     }
-    // require(number <= u64(self.row_length), "there is no such seat in the row")
-    rt::require(l_number <= rt::convert::<_, u64>(d_self.row_length).at("tickets.py:42")?, 6002, "tickets.py:42: there is no such seat in the row")?;
+    // require(condition=number <= u64(self.row_length), message="there is no such seat in the row")
+    rt::require(l_number <= rt::convert::<_, u64>(d_self.row_length).at("tickets.py:43")?, 6002, "tickets.py:43: there is no such seat in the row")?;
     Ok(())
 }

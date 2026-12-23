@@ -87,7 +87,7 @@ def early_return(results: Mut[Results], x: u64) -> None:
 
 @instruction
 def guarded(owner: Signer, results: Mut[Results]) -> None:
-    require(results.owner == owner.key, "not the owner")
+    require(condition=results.owner == owner.key, message="not the owner")
     results.last += 1
 
 

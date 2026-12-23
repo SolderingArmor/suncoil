@@ -40,7 +40,7 @@ def create(creator: Payer, airdrop: Init[Airdrop], mint: Mint, safe: Mut[AnyAcco
     airdrop.creator = creator.key
     airdrop.mint = mint.key
     airdrop.root = root
-    create_token_account(creator, safe, airdrop, mint)
+    create_token_account(payer=creator, account=safe, owner=airdrop, mint=mint)
 
 
 @instruction
@@ -58,9 +58,9 @@ def claim(
         else:
             current = sha256("node", neighbour, current)
         place //= 2
-    require(current == airdrop.root, "this is not in the airdrop")
+    require(condition=current == airdrop.root, message="this is not in the airdrop")
 
     claimed.airdrop = address_of(airdrop)
     claimed.receiver = receiver.key
-    require(safe.owner == address_of(airdrop) and safe.mint == airdrop.mint, "wrong safe")
-    transfer_tokens(safe, target, airdrop, amount)
+    require(condition=safe.owner == address_of(airdrop) and safe.mint == airdrop.mint, message="wrong safe")
+    transfer_tokens(source=safe, target=target, authority=airdrop, amount=amount)

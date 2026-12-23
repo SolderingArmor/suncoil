@@ -131,12 +131,12 @@ fn ix_create_pool(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     rt::check_distinct(&a_pool, &a_safe_c).at("accounts `pool` and `safe_c`")?;
     let prefunded_pool = a_pool.lamports();
     'body: {
-        // require(1 <= strength <= 10_000 and fee <= 100, "a strength up to 10,000, and a fee up to 1 %")
-        rt::require(((1u64 <= arg_strength) && (arg_strength <= 10000u64)) && (arg_fee <= 100u16), 6002, "stable_swap.py:82: a strength up to 10,000, and a fee up to 1 %")?;
-        // require(len({mint_a.key, mint_b.key, mint_c.key}) == 3, "three different coins")
-        rt::require((({ let mut set = <rt::Set<Address, 3> as rt::Value>::ZERO; let key = *a_mint_a.address(); set.add(key).at("stable_swap.py:83")?; let key = *a_mint_b.address(); set.add(key).at("stable_swap.py:83")?; let key = *a_mint_c.address(); set.add(key).at("stable_swap.py:83")?; set }).as_slice().len() as u64) == 3u64, 6003, "stable_swap.py:83: three different coins")?;
-        // require(mint_a.decimals == mint_b.decimals == mint_c.decimals, "coins with the same decimals")
-        rt::require((rt::token::mint_decimals(&a_mint_a).at("stable_swap.py:84")? == rt::token::mint_decimals(&a_mint_b).at("stable_swap.py:84")?) && (rt::token::mint_decimals(&a_mint_b).at("stable_swap.py:84")? == rt::token::mint_decimals(&a_mint_c).at("stable_swap.py:84")?), 6004, "stable_swap.py:84: coins with the same decimals")?;
+        // require(condition=1 <= strength <= 10_000 and fee <= 100, message="a strength up to 10,000, and a fee up to 1 %")
+        rt::require(((1u64 <= arg_strength) && (arg_strength <= 10000u64)) && (arg_fee <= 100u16), 6002, "stable_swap.py:83: a strength up to 10,000, and a fee up to 1 %")?;
+        // require(condition=len({mint_a.key, mint_b.key, mint_c.key}) == 3, message="three different coins")
+        rt::require((({ let mut set = <rt::Set<Address, 3> as rt::Value>::ZERO; let key = *a_mint_a.address(); set.add(key).at("stable_swap.py:84")?; let key = *a_mint_b.address(); set.add(key).at("stable_swap.py:84")?; let key = *a_mint_c.address(); set.add(key).at("stable_swap.py:84")?; set }).as_slice().len() as u64) == 3u64, 6003, "stable_swap.py:84: three different coins")?;
+        // require(condition=mint_a.decimals == mint_b.decimals == mint_c.decimals, message="coins with the same decimals")
+        rt::require((rt::token::mint_decimals(&a_mint_a).at("stable_swap.py:85")? == rt::token::mint_decimals(&a_mint_b).at("stable_swap.py:85")?) && (rt::token::mint_decimals(&a_mint_b).at("stable_swap.py:85")? == rt::token::mint_decimals(&a_mint_c).at("stable_swap.py:85")?), 6004, "stable_swap.py:85: coins with the same decimals")?;
         // pool.id = id
         d_pool.id = arg_id;
         // pool.creator = creator.key
@@ -151,16 +151,16 @@ fn ix_create_pool(program_id: &Address, accounts: &mut [AccountView], data: &[u8
         d_pool.strength = arg_strength;
         // pool.fee = fee
         d_pool.fee = arg_fee;
-        // create_mint(creator, share, address_of(pool), mint_a.decimals)
+        // create_mint(payer=creator, mint=share, authority=address_of(pool), decimals=mint_a.decimals)
         let authority = *a_pool.address();
-        let decimals = rt::token::mint_decimals(&a_mint_a).at("stable_swap.py:92")?;
-        rt::token::create_mint(&a_creator, &a_share, authority, decimals, None, &p_token_program, &[]).at("stable_swap.py:92")?;
-        // create_token_account(creator, safe_a, pool, mint_a)
-        rt::token::create_account(&a_creator, &a_safe_a, &a_pool, &a_mint_a, &p_system_program, &p_token_program, &p_token_2022_program).at("stable_swap.py:93")?;
-        // create_token_account(creator, safe_b, pool, mint_b)
-        rt::token::create_account(&a_creator, &a_safe_b, &a_pool, &a_mint_b, &p_system_program, &p_token_program, &p_token_2022_program).at("stable_swap.py:94")?;
-        // create_token_account(creator, safe_c, pool, mint_c)
-        rt::token::create_account(&a_creator, &a_safe_c, &a_pool, &a_mint_c, &p_system_program, &p_token_program, &p_token_2022_program).at("stable_swap.py:95")?;
+        let decimals = rt::token::mint_decimals(&a_mint_a).at("stable_swap.py:93")?;
+        rt::token::create_mint(&a_creator, &a_share, authority, decimals, None, &p_token_program, &[]).at("stable_swap.py:93")?;
+        // create_token_account(payer=creator, account=safe_a, owner=pool, mint=mint_a)
+        rt::token::create_account(&a_creator, &a_safe_a, &a_pool, &a_mint_a, &p_system_program, &p_token_program, &p_token_2022_program).at("stable_swap.py:94")?;
+        // create_token_account(payer=creator, account=safe_b, owner=pool, mint=mint_b)
+        rt::token::create_account(&a_creator, &a_safe_b, &a_pool, &a_mint_b, &p_system_program, &p_token_program, &p_token_2022_program).at("stable_swap.py:95")?;
+        // create_token_account(payer=creator, account=safe_c, owner=pool, mint=mint_c)
+        rt::token::create_account(&a_creator, &a_safe_c, &a_pool, &a_mint_c, &p_system_program, &p_token_program, &p_token_2022_program).at("stable_swap.py:96")?;
     }
     // pool: created at the PDA of `Pool.seeds()`
     d_pool.bump = d_pool.with_seeds(|seeds| rt::create_pda(&a_creator, &a_pool, prefunded_pool, 8 + types::Pool::SIZE, program_id, seeds)).at("account `pool`")?;
@@ -197,9 +197,9 @@ fn ix_add(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     let returned: u64 = 'body: {
-        // require(share.key == pool.share and len(accounts) == 6, "wrong accounts")
-        rt::require((*a_share.address() == d_pool.share) && ((rest.len() as u64) == 6u64), 6005, "stable_swap.py:105: wrong accounts")?;
-        // require(pool.shares > 0 or min(amounts) > 0, "begin with all three coins")
+        // require(condition=share.key == pool.share and len(accounts) == 6, message="wrong accounts")
+        rt::require((*a_share.address() == d_pool.share) && ((rest.len() as u64) == 6u64), 6005, "stable_swap.py:106: wrong accounts")?;
+        // require(condition=pool.shares > 0 or min(amounts) > 0, message="begin with all three coins")
         rt::require((d_pool.shares > 0u64) || (({
             let mut l_1_best: Option<u64> = None;
             let mut position = 0usize;
@@ -208,13 +208,13 @@ fn ix_add(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
                 position += 1;
                 if true {
                     let mut l_2_value: u64 = l_3_item;
-                    if l_1_best.is_none() || (l_2_value < rt::some(l_1_best).at("stable_swap.py:106")?) {
+                    if l_1_best.is_none() || (l_2_value < rt::some(l_1_best).at("stable_swap.py:107")?) {
                         l_1_best = Some(l_2_value);
                     }
                 }
             }
-            rt::not_empty(l_1_best).at("stable_swap.py:106")?
-        }) > 0u64), 6006, "stable_swap.py:106: begin with all three coins")?;
+            rt::not_empty(l_1_best).at("stable_swap.py:107")?
+        }) > 0u64), 6006, "stable_swap.py:107: begin with all three coins")?;
         // before = pool.value(pool.amounts)
         let mut l_before: u128 = { let value_0 = d_pool.amounts; m_Pool_value(program_id, &mut *d_pool, value_0)? };
         // ideal: Amounts = [old + new for old, new in zip(pool.amounts, amounts)]
@@ -222,25 +222,25 @@ fn ix_add(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
             let mut l_4_list: [u64; 3] = <[u64; 3] as rt::Value>::ZERO;
             let mut l_5_position: u64 = 0u64;
             for mut l_6_index in 0u64..(d_pool.amounts.as_slice().len() as u64).min(arg_amounts.as_slice().len() as u64) {
-                let mut l_old: u64 = *rt::item(d_pool.amounts.as_slice(), l_6_index).at("stable_swap.py:108")?;
-                let mut l_new: u64 = *rt::item(arg_amounts.as_slice(), l_6_index).at("stable_swap.py:108")?;
+                let mut l_old: u64 = *rt::item(d_pool.amounts.as_slice(), l_6_index).at("stable_swap.py:109")?;
+                let mut l_new: u64 = *rt::item(arg_amounts.as_slice(), l_6_index).at("stable_swap.py:109")?;
                 if true {
-                    *rt::item_mut(l_4_list.as_mut_slice(), l_5_position).at("stable_swap.py:108")? = l_old.py_add(l_new).at("stable_swap.py:108")?;
-                    l_5_position = l_5_position.py_add(1u64).at("stable_swap.py:108")?;
+                    *rt::item_mut(l_4_list.as_mut_slice(), l_5_position).at("stable_swap.py:109")? = l_old.py_add(l_new).at("stable_swap.py:109")?;
+                    l_5_position = l_5_position.py_add(1u64).at("stable_swap.py:109")?;
                 }
             }
             l_4_list
         };
         // after = pool.value(ideal)
         let mut l_after: u128 = m_Pool_value(program_id, &mut *d_pool, l_ideal)?;
-        // require(after > before, "add something")
-        rt::require(l_after > l_before, 6007, "stable_swap.py:110: add something")?;
+        // require(condition=after > before, message="add something")
+        rt::require(l_after > l_before, 6007, "stable_swap.py:111: add something")?;
         // shares: u64 = 0
         let mut l_shares: u64 = 0u64;
         // if pool.shares == 0:
         if d_pool.shares == 0u64 {
             // shares = u64(after // FINE)
-            l_shares = rt::convert::<_, u64>(l_after.py_floordiv(1000000u128).at("stable_swap.py:114")?).at("stable_swap.py:114")?;
+            l_shares = rt::convert::<_, u64>(l_after.py_floordiv(1000000u128).at("stable_swap.py:115")?).at("stable_swap.py:115")?;
         } else {
             // kept = deepcopy(ideal)
             let mut l_kept: [u64; 3] = l_ideal;
@@ -250,24 +250,24 @@ fn ix_add(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
                 let mut l_old = *item;
                 let mut l_i = position as u64;
                 position += 1;
-                // fair = u64(mul_div(u128(old), after, before))
-                let mut l_fair: u64 = rt::convert::<_, u64>(rt::mul_div(rt::convert::<_, u128>(l_old).at("stable_swap.py:119")?, l_after, rt::divisor(l_before)).at("stable_swap.py:119")?).at("stable_swap.py:119")?;
-                // kept[i] -= mul_div_up(abs_diff(fair, ideal[i]), u64(pool.fee) * 3, 10_000 * 8)
-                *rt::item_mut(l_kept.as_mut_slice(), l_i).at("stable_swap.py:120")? = (*rt::item(l_kept.as_slice(), l_i).at("stable_swap.py:120")?).py_sub(rt::mul_div_up({ let value_1 = *rt::item(l_ideal.as_slice(), l_i).at("stable_swap.py:120")?; f_abs_diff(program_id, l_fair, value_1)? }, rt::convert::<_, u64>(d_pool.fee).at("stable_swap.py:120")?.py_mul(3u64).at("stable_swap.py:120")?, 80000u64).at("stable_swap.py:120")?).at("stable_swap.py:120")?;
+                // fair = u64(mul_div(a=u128(old), b=after, divisor=before))
+                let mut l_fair: u64 = rt::convert::<_, u64>(rt::mul_div(rt::convert::<_, u128>(l_old).at("stable_swap.py:120")?, l_after, rt::divisor(l_before)).at("stable_swap.py:120")?).at("stable_swap.py:120")?;
+                // kept[i] -= mul_div_up(a=abs_diff(a=fair, b=ideal[i]), b=u64(pool.fee) * 3, divisor=10_000 * 8)
+                *rt::item_mut(l_kept.as_mut_slice(), l_i).at("stable_swap.py:121")? = (*rt::item(l_kept.as_slice(), l_i).at("stable_swap.py:121")?).py_sub(rt::mul_div_up({ let value_1 = *rt::item(l_ideal.as_slice(), l_i).at("stable_swap.py:121")?; f_abs_diff(program_id, l_fair, value_1)? }, rt::convert::<_, u64>(d_pool.fee).at("stable_swap.py:121")?.py_mul(3u64).at("stable_swap.py:121")?, 80000u64).at("stable_swap.py:121")?).at("stable_swap.py:121")?;
             }
             // worth = pool.value(kept)
             let mut l_worth: u128 = m_Pool_value(program_id, &mut *d_pool, l_kept)?;
-            // require(worth > before, "too few shares")
-            rt::require(l_worth > l_before, 6008, "stable_swap.py:122: too few shares")?;
-            // shares = u64(mul_div(u128(pool.shares), worth - before, before))
-            l_shares = rt::convert::<_, u64>(rt::mul_div(rt::convert::<_, u128>(d_pool.shares).at("stable_swap.py:123")?, l_worth.py_sub(l_before).at("stable_swap.py:123")?, rt::divisor(l_before)).at("stable_swap.py:123")?).at("stable_swap.py:123")?;
+            // require(condition=worth > before, message="too few shares")
+            rt::require(l_worth > l_before, 6008, "stable_swap.py:123: too few shares")?;
+            // shares = u64(mul_div(a=u128(pool.shares), b=worth - before, divisor=before))
+            l_shares = rt::convert::<_, u64>(rt::mul_div(rt::convert::<_, u128>(d_pool.shares).at("stable_swap.py:124")?, l_worth.py_sub(l_before).at("stable_swap.py:124")?, rt::divisor(l_before)).at("stable_swap.py:124")?).at("stable_swap.py:124")?;
         }
-        // require(shares > 0 and shares >= at_least, "too few shares")
-        rt::require((l_shares > 0u64) && (l_shares >= arg_at_least), 6008, "stable_swap.py:124: too few shares")?;
+        // require(condition=shares > 0 and shares >= at_least, message="too few shares")
+        rt::require((l_shares > 0u64) && (l_shares >= arg_at_least), 6008, "stable_swap.py:125: too few shares")?;
         // pool.amounts = ideal
         d_pool.amounts = l_ideal;
         // pool.shares += shares
-        d_pool.shares = d_pool.shares.py_add(l_shares).at("stable_swap.py:127")?;
+        d_pool.shares = d_pool.shares.py_add(l_shares).at("stable_swap.py:128")?;
         // for i, amount in enumerate(amounts):
         let mut position = 0usize;
         while let Some(item) = arg_amounts.as_slice().get(position) {
@@ -275,22 +275,22 @@ fn ix_add(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
             let mut l_i = position as u64;
             position += 1;
             // source, safe = accounts[i], accounts[i + 3]
-            let mut a_source = *rt::item(rest, l_i).at("stable_swap.py:129")?;
-            rt::check_writable(&a_source).at("stable_swap.py:129")?;
-            rt::token::check_account(&a_source).at("stable_swap.py:129")?;
-            rt::check_distinct(&a_source, &a_pool).at("stable_swap.py:129")?;
+            let mut a_source = *rt::item(rest, l_i).at("stable_swap.py:130")?;
+            rt::check_writable(&a_source).at("stable_swap.py:130")?;
+            rt::token::check_account(&a_source).at("stable_swap.py:130")?;
+            rt::check_distinct(&a_source, &a_pool).at("stable_swap.py:130")?;
             // source, safe = accounts[i], accounts[i + 3]
-            let mut a_safe = *rt::item(rest, l_i.py_add(3u64).at("stable_swap.py:129")?).at("stable_swap.py:129")?;
-            rt::check_writable(&a_safe).at("stable_swap.py:129")?;
-            rt::token::check_account(&a_safe).at("stable_swap.py:129")?;
-            rt::check_distinct(&a_safe, &a_pool).at("stable_swap.py:129")?;
-            // require(safe.key == pool.safes[i], "wrong safe")
-            rt::require(*a_safe.address() == *rt::item(d_pool.safes.as_slice(), l_i).at("stable_swap.py:130")?, 6009, "stable_swap.py:130: wrong safe")?;
-            // transfer_tokens(source, safe, user, amount)
-            rt::token::transfer(&a_source, &a_safe, &a_user, l_amount, &[]).at("stable_swap.py:131")?;
+            let mut a_safe = *rt::item(rest, l_i.py_add(3u64).at("stable_swap.py:130")?).at("stable_swap.py:130")?;
+            rt::check_writable(&a_safe).at("stable_swap.py:130")?;
+            rt::token::check_account(&a_safe).at("stable_swap.py:130")?;
+            rt::check_distinct(&a_safe, &a_pool).at("stable_swap.py:130")?;
+            // require(condition=safe.key == pool.safes[i], message="wrong safe")
+            rt::require(*a_safe.address() == *rt::item(d_pool.safes.as_slice(), l_i).at("stable_swap.py:131")?, 6009, "stable_swap.py:131: wrong safe")?;
+            // transfer_tokens(source=source, target=safe, authority=user, amount=amount)
+            rt::token::transfer(&a_source, &a_safe, &a_user, l_amount, &[]).at("stable_swap.py:132")?;
         }
-        // mint_tokens(share, shares_to, pool, shares)
-        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::mint(&a_share, &a_shares_to, &a_pool, l_shares, signers))).at("stable_swap.py:132")?;
+        // mint_tokens(mint=share, target=shares_to, authority=pool, amount=shares)
+        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::mint(&a_share, &a_shares_to, &a_pool, l_shares, signers))).at("stable_swap.py:133")?;
         // return shares
         break 'body l_shares;
     };
@@ -328,39 +328,39 @@ fn ix_remove(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     'body: {
-        // require(share.key == pool.share and len(accounts) == 6, "wrong accounts")
-        rt::require((*a_share.address() == d_pool.share) && ((rest.len() as u64) == 6u64), 6005, "stable_swap.py:143: wrong accounts")?;
-        // burn_tokens(shares_from, share, user, shares)
-        rt::token::burn(&a_shares_from, &a_share, &a_user, arg_shares, &[]).at("stable_swap.py:144")?;
+        // require(condition=share.key == pool.share and len(accounts) == 6, message="wrong accounts")
+        rt::require((*a_share.address() == d_pool.share) && ((rest.len() as u64) == 6u64), 6005, "stable_swap.py:144: wrong accounts")?;
+        // burn_tokens(source=shares_from, mint=share, authority=user, amount=shares)
+        rt::token::burn(&a_shares_from, &a_share, &a_user, arg_shares, &[]).at("stable_swap.py:145")?;
         // for i, least in enumerate(at_least):
         let mut position = 0usize;
         while let Some(item) = arg_at_least.as_slice().get(position) {
             let mut l_least = *item;
             let mut l_i = position as u64;
             position += 1;
-            // amount = mul_div(pool.amounts[i], shares, pool.shares)
-            let mut l_amount: u64 = rt::mul_div(*rt::item(d_pool.amounts.as_slice(), l_i).at("stable_swap.py:146")?, arg_shares, rt::divisor(d_pool.shares)).at("stable_swap.py:146")?;
-            // require(amount >= least, "the pool has changed")
-            rt::require(l_amount >= l_least, 6010, "stable_swap.py:147: the pool has changed")?;
+            // amount = mul_div(a=pool.amounts[i], b=shares, divisor=pool.shares)
+            let mut l_amount: u64 = rt::mul_div(*rt::item(d_pool.amounts.as_slice(), l_i).at("stable_swap.py:147")?, arg_shares, rt::divisor(d_pool.shares)).at("stable_swap.py:147")?;
+            // require(condition=amount >= least, message="the pool has changed")
+            rt::require(l_amount >= l_least, 6010, "stable_swap.py:148: the pool has changed")?;
             // target, safe = accounts[i], accounts[i + 3]
-            let mut a_target = *rt::item(rest, l_i).at("stable_swap.py:148")?;
-            rt::check_writable(&a_target).at("stable_swap.py:148")?;
-            rt::token::check_account(&a_target).at("stable_swap.py:148")?;
-            rt::check_distinct(&a_target, &a_pool).at("stable_swap.py:148")?;
+            let mut a_target = *rt::item(rest, l_i).at("stable_swap.py:149")?;
+            rt::check_writable(&a_target).at("stable_swap.py:149")?;
+            rt::token::check_account(&a_target).at("stable_swap.py:149")?;
+            rt::check_distinct(&a_target, &a_pool).at("stable_swap.py:149")?;
             // target, safe = accounts[i], accounts[i + 3]
-            let mut a_safe = *rt::item(rest, l_i.py_add(3u64).at("stable_swap.py:148")?).at("stable_swap.py:148")?;
-            rt::check_writable(&a_safe).at("stable_swap.py:148")?;
-            rt::token::check_account(&a_safe).at("stable_swap.py:148")?;
-            rt::check_distinct(&a_safe, &a_pool).at("stable_swap.py:148")?;
-            // require(safe.key == pool.safes[i], "wrong safe")
-            rt::require(*a_safe.address() == *rt::item(d_pool.safes.as_slice(), l_i).at("stable_swap.py:149")?, 6009, "stable_swap.py:149: wrong safe")?;
+            let mut a_safe = *rt::item(rest, l_i.py_add(3u64).at("stable_swap.py:149")?).at("stable_swap.py:149")?;
+            rt::check_writable(&a_safe).at("stable_swap.py:149")?;
+            rt::token::check_account(&a_safe).at("stable_swap.py:149")?;
+            rt::check_distinct(&a_safe, &a_pool).at("stable_swap.py:149")?;
+            // require(condition=safe.key == pool.safes[i], message="wrong safe")
+            rt::require(*a_safe.address() == *rt::item(d_pool.safes.as_slice(), l_i).at("stable_swap.py:150")?, 6009, "stable_swap.py:150: wrong safe")?;
             // pool.amounts[i] -= amount
-            *rt::item_mut(d_pool.amounts.as_mut_slice(), l_i).at("stable_swap.py:150")? = (*rt::item(d_pool.amounts.as_slice(), l_i).at("stable_swap.py:150")?).py_sub(l_amount).at("stable_swap.py:150")?;
-            // transfer_tokens(safe, target, pool, amount)
-            d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_pool, l_amount, signers))).at("stable_swap.py:151")?;
+            *rt::item_mut(d_pool.amounts.as_mut_slice(), l_i).at("stable_swap.py:151")? = (*rt::item(d_pool.amounts.as_slice(), l_i).at("stable_swap.py:151")?).py_sub(l_amount).at("stable_swap.py:151")?;
+            // transfer_tokens(source=safe, target=target, authority=pool, amount=amount)
+            d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_pool, l_amount, signers))).at("stable_swap.py:152")?;
         }
         // pool.shares -= shares
-        d_pool.shares = d_pool.shares.py_sub(arg_shares).at("stable_swap.py:152")?;
+        d_pool.shares = d_pool.shares.py_sub(arg_shares).at("stable_swap.py:153")?;
     }
     rt::store(&mut a_pool, &types::Pool::DISCRIMINATOR, d_pool)?;
     Ok(())
@@ -401,32 +401,32 @@ fn ix_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     let returned: u64 = 'body: {
-        // require(safe_in.key in pool.safes and safe_out.key in pool.safes, "wrong safes")
-        rt::require(d_pool.safes.as_slice().contains(&(*a_safe_in.address())) && d_pool.safes.as_slice().contains(&(*a_safe_out.address())), 6011, "stable_swap.py:161: wrong safes")?;
+        // require(condition=safe_in.key in pool.safes and safe_out.key in pool.safes, message="wrong safes")
+        rt::require(d_pool.safes.as_slice().contains(&(*a_safe_in.address())) && d_pool.safes.as_slice().contains(&(*a_safe_out.address())), 6011, "stable_swap.py:162: wrong safes")?;
         // coin_in, coin_out = pool.safes.index(safe_in.key), pool.safes.index(safe_out.key)
-        let mut l_coin_in: u64 = { let item = *a_safe_in.address(); rt::position(d_pool.safes.as_slice(), &item).at("stable_swap.py:162")? };
+        let mut l_coin_in: u64 = { let item = *a_safe_in.address(); rt::position(d_pool.safes.as_slice(), &item).at("stable_swap.py:163")? };
         // coin_in, coin_out = pool.safes.index(safe_in.key), pool.safes.index(safe_out.key)
-        let mut l_coin_out: u64 = { let item = *a_safe_out.address(); rt::position(d_pool.safes.as_slice(), &item).at("stable_swap.py:162")? };
-        // require(coin_in != coin_out and amount > 0, "swap two different coins")
-        rt::require((l_coin_in != l_coin_out) && (arg_amount > 0u64), 6012, "stable_swap.py:163: swap two different coins")?;
+        let mut l_coin_out: u64 = { let item = *a_safe_out.address(); rt::position(d_pool.safes.as_slice(), &item).at("stable_swap.py:163")? };
+        // require(condition=coin_in != coin_out and amount > 0, message="swap two different coins")
+        rt::require((l_coin_in != l_coin_out) && (arg_amount > 0u64), 6012, "stable_swap.py:164: swap two different coins")?;
         // amounts = deepcopy(pool.amounts)
         let mut l_amounts: [u64; 3] = d_pool.amounts;
         // amounts[coin_in] += amount
-        *rt::item_mut(l_amounts.as_mut_slice(), l_coin_in).at("stable_swap.py:165")? = (*rt::item(l_amounts.as_slice(), l_coin_in).at("stable_swap.py:165")?).py_add(arg_amount).at("stable_swap.py:165")?;
-        // received = pool.amounts[coin_out] - pool.amount_for(coin_out, amounts)
-        let mut l_received: u64 = (*rt::item(d_pool.amounts.as_slice(), l_coin_out).at("stable_swap.py:166")?).py_sub(m_Pool_amount_for(program_id, &mut *d_pool, l_coin_out, l_amounts)?).at("stable_swap.py:166")?;
-        // received -= mul_div_up(received, u64(pool.fee), 10_000)
-        l_received = l_received.py_sub(rt::mul_div_up(l_received, rt::convert::<_, u64>(d_pool.fee).at("stable_swap.py:167")?, 10000u64).at("stable_swap.py:167")?).at("stable_swap.py:167")?;
-        // require(received > 0 and received >= at_least, "the price has changed")
-        rt::require((l_received > 0u64) && (l_received >= arg_at_least), 6013, "stable_swap.py:168: the price has changed")?;
+        *rt::item_mut(l_amounts.as_mut_slice(), l_coin_in).at("stable_swap.py:166")? = (*rt::item(l_amounts.as_slice(), l_coin_in).at("stable_swap.py:166")?).py_add(arg_amount).at("stable_swap.py:166")?;
+        // received = pool.amounts[coin_out] - pool.amount_for(coin=coin_out, amounts=amounts)
+        let mut l_received: u64 = (*rt::item(d_pool.amounts.as_slice(), l_coin_out).at("stable_swap.py:167")?).py_sub(m_Pool_amount_for(program_id, &mut *d_pool, l_coin_out, l_amounts)?).at("stable_swap.py:167")?;
+        // received -= mul_div_up(a=received, b=u64(pool.fee), divisor=10_000)
+        l_received = l_received.py_sub(rt::mul_div_up(l_received, rt::convert::<_, u64>(d_pool.fee).at("stable_swap.py:168")?, 10000u64).at("stable_swap.py:168")?).at("stable_swap.py:168")?;
+        // require(condition=received > 0 and received >= at_least, message="the price has changed")
+        rt::require((l_received > 0u64) && (l_received >= arg_at_least), 6013, "stable_swap.py:169: the price has changed")?;
         // pool.amounts[coin_in] += amount
-        *rt::item_mut(d_pool.amounts.as_mut_slice(), l_coin_in).at("stable_swap.py:169")? = (*rt::item(d_pool.amounts.as_slice(), l_coin_in).at("stable_swap.py:169")?).py_add(arg_amount).at("stable_swap.py:169")?;
+        *rt::item_mut(d_pool.amounts.as_mut_slice(), l_coin_in).at("stable_swap.py:170")? = (*rt::item(d_pool.amounts.as_slice(), l_coin_in).at("stable_swap.py:170")?).py_add(arg_amount).at("stable_swap.py:170")?;
         // pool.amounts[coin_out] -= received
-        *rt::item_mut(d_pool.amounts.as_mut_slice(), l_coin_out).at("stable_swap.py:170")? = (*rt::item(d_pool.amounts.as_slice(), l_coin_out).at("stable_swap.py:170")?).py_sub(l_received).at("stable_swap.py:170")?;
-        // transfer_tokens(source, safe_in, user, amount)
-        rt::token::transfer(&a_source, &a_safe_in, &a_user, arg_amount, &[]).at("stable_swap.py:171")?;
-        // transfer_tokens(safe_out, target, pool, received)
-        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer(&a_safe_out, &a_target, &a_pool, l_received, signers))).at("stable_swap.py:172")?;
+        *rt::item_mut(d_pool.amounts.as_mut_slice(), l_coin_out).at("stable_swap.py:171")? = (*rt::item(d_pool.amounts.as_slice(), l_coin_out).at("stable_swap.py:171")?).py_sub(l_received).at("stable_swap.py:171")?;
+        // transfer_tokens(source=source, target=safe_in, authority=user, amount=amount)
+        rt::token::transfer(&a_source, &a_safe_in, &a_user, arg_amount, &[]).at("stable_swap.py:172")?;
+        // transfer_tokens(source=safe_out, target=target, authority=pool, amount=received)
+        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer(&a_safe_out, &a_target, &a_pool, l_received, signers))).at("stable_swap.py:173")?;
         // return received
         break 'body l_received;
     };
@@ -467,12 +467,12 @@ fn m_Pool_value(program_id: &Address, d_self: &mut types::Pool, arg_amounts: [u6
         while let Some(item) = arg_amounts.as_slice().get(position) {
             let mut l_amount = *item;
             position += 1;
-            // part = mul_div(part, value, u128(amount) * FINE * 3)
+            // part = mul_div(a=part, b=value, divisor=u128(amount) * FINE * 3)
             l_part = rt::mul_div(l_part, l_value, rt::divisor(rt::convert::<_, u128>(l_amount).at("stable_swap.py:47")?.py_mul(1000000u128).at("stable_swap.py:47")?.py_mul(3u128).at("stable_swap.py:47")?)).at("stable_swap.py:47")?;
         }
         // before = value
         let mut l_before: u128 = l_value;
-        // value = mul_div(slope * total + part * 3, value, (slope - 1) * value + part * 4)
+        // value = mul_div(a=slope * total + part * 3, b=value, divisor=(slope - 1) * value + part * 4)
         l_value = rt::mul_div(l_slope.py_mul(l_total).at("stable_swap.py:49")?.py_add(l_part.py_mul(3u128).at("stable_swap.py:49")?).at("stable_swap.py:49")?, l_value, rt::divisor(l_slope.py_sub(1u128).at("stable_swap.py:49")?.py_mul(l_value).at("stable_swap.py:49")?.py_add(l_part.py_mul(4u128).at("stable_swap.py:49")?).at("stable_swap.py:49")?)).at("stable_swap.py:49")?;
         // if value + 1 >= before: # it comes from above, and no longer falls
         if l_value.py_add(1u128).at("stable_swap.py:50")? >= l_before {
@@ -503,7 +503,7 @@ fn m_Pool_amount_for(program_id: &Address, d_self: &mut types::Pool, arg_coin: u
         position += 1;
         // if i != coin:
         if l_i != arg_coin {
-            // part = mul_div(part, value, u128(amount) * FINE * 3)
+            // part = mul_div(a=part, b=value, divisor=u128(amount) * FINE * 3)
             l_part = rt::mul_div(l_part, l_value, rt::divisor(rt::convert::<_, u128>(l_amount).at("stable_swap.py:63")?.py_mul(1000000u128).at("stable_swap.py:63")?.py_mul(3u128).at("stable_swap.py:63")?)).at("stable_swap.py:63")?;
             // rest += u128(amount) * FINE
             l_rest = l_rest.py_add(rt::convert::<_, u128>(l_amount).at("stable_swap.py:64")?.py_mul(1000000u128).at("stable_swap.py:64")?).at("stable_swap.py:64")?;
@@ -519,21 +519,21 @@ fn m_Pool_amount_for(program_id: &Address, d_self: &mut types::Pool, arg_coin: u
         let mut l_before: u128 = l_result;
         // divisor = 2 * result + offset - value
         let mut l_divisor: u128 = 2u128.py_mul(l_result).at("stable_swap.py:69")?.py_add(l_offset).at("stable_swap.py:69")?.py_sub(l_value).at("stable_swap.py:69")?;
-        // result = mul_div(result, result, divisor) + mul_div(part, value, divisor * slope * 3)
-        l_result = rt::mul_div(l_result, l_result, rt::divisor(l_divisor)).at("stable_swap.py:70")?.py_add(rt::mul_div(l_part, l_value, rt::divisor(l_divisor.py_mul(l_slope).at("stable_swap.py:70")?.py_mul(3u128).at("stable_swap.py:70")?)).at("stable_swap.py:70")?).at("stable_swap.py:70")?;
+        // result = (mul_div(a=result, b=result, divisor=divisor)
+        l_result = rt::mul_div(l_result, l_result, rt::divisor(l_divisor)).at("stable_swap.py:70")?.py_add(rt::mul_div(l_part, l_value, rt::divisor(l_divisor.py_mul(l_slope).at("stable_swap.py:71")?.py_mul(3u128).at("stable_swap.py:71")?)).at("stable_swap.py:71")?).at("stable_swap.py:70")?;
         // if result + 1 >= before:
-        if l_result.py_add(1u128).at("stable_swap.py:71")? >= l_before {
+        if l_result.py_add(1u128).at("stable_swap.py:72")? >= l_before {
             // return u64(result // FINE) + 1
-            return Ok(rt::convert::<_, u64>(l_result.py_floordiv(1000000u128).at("stable_swap.py:72")?).at("stable_swap.py:72")?.py_add(1u64).at("stable_swap.py:72")?);
+            return Ok(rt::convert::<_, u64>(l_result.py_floordiv(1000000u128).at("stable_swap.py:73")?).at("stable_swap.py:73")?.py_add(1u64).at("stable_swap.py:73")?);
         }
     }
     // raise ArithmeticError("no amount found")
-    return Err(rt::fail(rt::err(6001), "stable_swap.py:73: no amount found"));
+    return Err(rt::fail(rt::err(6001), "stable_swap.py:74: no amount found"));
 }
 
 // ---- def abs_diff(a: u64, b: u64) -> u64: ----
 
 fn f_abs_diff(program_id: &Address, arg_a: u64, arg_b: u64) -> Result<u64, rt::ProgramError> {
     // return max(a, b) - min(a, b)
-    return Ok(arg_a.max(arg_b).py_sub(arg_a.min(arg_b)).at("stable_swap.py:177")?);
+    return Ok(arg_a.max(arg_b).py_sub(arg_a.min(arg_b)).at("stable_swap.py:178")?);
 }

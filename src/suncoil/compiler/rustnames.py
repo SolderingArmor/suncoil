@@ -31,7 +31,7 @@ RESERVED_CRATES = frozenset({"core", "std", "alloc", "test", "proc_macro", "sunc
 
 def crate_name(program: str) -> str:
     """A Cargo package name for a program (also the ``.so`` file stem)."""
-    name = re.sub(r"[^a-z0-9_]", "_", program.lower())
+    name = re.sub(pattern=r"[^a-z0-9_]", repl="_", string=program.lower())
     if not name or not name[0].isalpha():
         name = "program_" + name
     if name in RESERVED_CRATES or name in RUST_KEYWORDS:

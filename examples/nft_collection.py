@@ -52,7 +52,7 @@ def create(
     collection.limit = limit
     collection.reward_mint = reward_mint.key
     collection.per_day = per_day
-    create_mint(creator, reward_mint, address_of(collection), 0)
+    create_mint(payer=creator, mint=reward_mint, authority=address_of(collection), decimals=0)
 
 
 @instruction
@@ -60,30 +60,31 @@ def mint(
     buyer: Payer, collection: Mut[Collection], creator: Mut[Wallet], nft: Mut[Signer], tokens: Mut[AnyAccount],
 ) -> u32:
     """``nft`` is a new keypair. Returns the number of the NFT."""
-    require(collection.creator == creator.key, "wrong creator")
-    require(collection.minted < collection.limit, "sold out")
+    require(condition=collection.creator == creator.key, message="wrong creator")
+    require(condition=collection.minted < collection.limit, message="sold out")
     collection.minted += 1
     number = collection.minted
-    transfer_lamports(buyer, creator, collection.price)
+    transfer_lamports(source=buyer, target=creator, amount=collection.price)
     create_mint(
-        buyer, nft, address_of(collection), 0, freeze_authority=address_of(collection),
+        payer=buyer, mint=nft, authority=address_of(collection), decimals=0, freeze_authority=address_of(collection),
         name=f"{collection.name} #{number}", symbol=collection.symbol, uri=f"{collection.folder}{number}.json",
     )
-    create_token_account(buyer, tokens, buyer, nft)
-    mint_tokens(nft, tokens, collection, 1)
-    set_mint_authority(nft, collection, None)
+    create_token_account(payer=buyer, account=tokens, owner=buyer, mint=nft)
+    mint_tokens(mint=nft, target=tokens, authority=collection, amount=1)
+    set_mint_authority(mint=nft, authority=collection, new_authority=None)
     return number
 
 
 @instruction
 def stake(owner: Payer, collection: Collection, stake: Init[Stake], nft: Mint, tokens: Mut[TokenAccount]) -> None:
-    require(nft.freeze_authority == address_of(collection), "not from this collection")
-    require(tokens.owner == owner.key and tokens.mint == nft.key and tokens.amount == 1, "not your NFT")
+    require(condition=nft.freeze_authority == address_of(collection), message="not from this collection")
+    require(condition=tokens.owner == owner.key and tokens.mint == nft.key and tokens.amount == 1,
+            message="not your NFT")
     stake.collection = address_of(collection)
     stake.nft = nft.key
     stake.owner = owner.key
     stake.since = now()
-    freeze_tokens(tokens, nft, collection)
+    freeze_tokens(account=tokens, mint=nft, authority=collection)
 
 
 @instruction
@@ -92,12 +93,13 @@ def unstake(
     reward_mint: Mut[Mint], rewards: Mut[AnyAccount],
 ) -> u64:
     """Returns the reward. Full days count."""
-    require(stake.owner == owner.key and stake.collection == address_of(collection), "not your stake")
-    require(stake.nft == nft.key and tokens.mint == nft.key and tokens.owner == owner.key, "another NFT")
-    require(reward_mint.key == collection.reward_mint, "wrong reward")
+    require(condition=stake.owner == owner.key and stake.collection == address_of(collection), message="not your stake")
+    require(condition=stake.nft == nft.key and tokens.mint == nft.key and tokens.owner == owner.key,
+            message="another NFT")
+    require(condition=reward_mint.key == collection.reward_mint, message="wrong reward")
     reward = u64(now() - stake.since) // 86_400 * collection.per_day
-    thaw_tokens(tokens, nft, collection)
-    create_token_account(owner, rewards, owner, reward_mint)
-    mint_tokens(reward_mint, rewards, collection, reward)
-    close_account(stake, owner)
+    thaw_tokens(account=tokens, mint=nft, authority=collection)
+    create_token_account(payer=owner, account=rewards, owner=owner, mint=reward_mint)
+    mint_tokens(mint=reward_mint, target=rewards, authority=collection, amount=reward)
+    close_account(account=stake, target=owner)
     return reward

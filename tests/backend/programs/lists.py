@@ -77,7 +77,7 @@ def tricky(book: Mut[Book]) -> None:
     book.numbers.extend([1, 2, 3])
     book.numbers.insert(book.numbers.pop(0), book.numbers.pop())  # [2] with 3 at index 1
     book.numbers.append(book.numbers.pop(book.numbers.index(2)))
-    require(book.numbers.pop(u64(len(book.numbers)) - 1) == 2, "order")
+    require(condition=book.numbers.pop(u64(len(book.numbers)) - 1) == 2, message="order")
 
 
 @instruction
@@ -88,7 +88,7 @@ def place(book: Mut[Book], id: u64, size: u64) -> None:
         if order.size < size:
             break
         position = i + 1
-    book.orders.insert(position, Order(id, size))
+    book.orders.insert(position, Order(id=id, size=size))
 
 
 @instruction
@@ -109,19 +109,19 @@ def fill(book: Mut[Book], amount: u64) -> None:
 def count(book: Mut[Book], others: list[AnyAccount]) -> None:
     total: u64 = 0
     for i, other in enumerate(others):
-        require(other.key != address_of(book), "not the book")
+        require(condition=other.key != address_of(book), message="not the book")
         total += i
     book.result = total
 
 
 @instruction
 def ratio(a: u64, b: u64, divisor: u64) -> u64:
-    return mul_div(a, b, divisor)
+    return mul_div(a=a, b=b, divisor=divisor)
 
 
 @instruction
 def wide_ratio(a: u128, b: u128, divisor: u128, up: bool) -> u128:
-    return mul_div_up(a, b, divisor) if up else mul_div(a, b, divisor)
+    return mul_div_up(a=a, b=b, divisor=divisor) if up else mul_div(a=a, b=b, divisor=divisor)
 
 
 @instruction

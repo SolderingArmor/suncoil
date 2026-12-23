@@ -163,12 +163,14 @@ class Chain(ABC):
              lookup_tables: Sequence[LookupTable] = ()) -> Receipt:
         """Send instructions in one transaction and wait for the result. The
         keypairs they were made with sign; ``signers`` adds others. Raises ``TransactionFailed`` if a program rejects it."""
-        return self._send(instructions, signers, fee_payer, lookup_tables, simulate=False)
+        return self._send(instructions=instructions, signers=signers, fee_payer=fee_payer, lookup_tables=lookup_tables,
+                          simulate=False)
 
     def simulate(self, *instructions: Instruction, signers: Sequence[Keypair] = (), fee_payer: Keypair | None = None,
                  lookup_tables: Sequence[LookupTable] = ()) -> Receipt:
         """Like ``send``, but nothing changes on the chain."""
-        return self._send(instructions, signers, fee_payer, lookup_tables, simulate=True)
+        return self._send(instructions=instructions, signers=signers, fee_payer=fee_payer, lookup_tables=lookup_tables,
+                          simulate=True)
 
     def _send(self, instructions: Sequence[Instruction], signers: Sequence[Keypair], fee_payer: Keypair | None,
               lookup_tables: Sequence[LookupTable], simulate: bool) -> Receipt:
@@ -176,19 +178,21 @@ class Chain(ABC):
         payer = fee_payer or self.payer or (signers[0] if signers else None)
         if payer is None:
             raise ValueError("nobody pays the fee: pass `fee_payer=keypair`, or create the chain with `payer=keypair`")
-        transaction = Transaction(instructions, payer, self.latest_blockhash(), lookup_tables)
+        transaction = Transaction(instructions=instructions, fee_payer=payer, blockhash=self.latest_blockhash(),
+                                  lookup_tables=lookup_tables)
         needed = {k.address: k for k in [payer, *signers]}
         transaction.sign(*(k for k in needed.values() if k.address in transaction.signers))
-        return self.send_transaction(transaction, simulate)
+        return self.send_transaction(transaction=transaction, simulate=simulate)
 
     def send_transaction(self, transaction: Transaction, simulate: bool = False) -> Receipt:
         """Send a transaction that is signed already."""
         signature = transaction.signature
-        outcome = self._run(transaction, simulate)
+        outcome = self._run(transaction=transaction, simulate=simulate)
         if outcome.error is not None:
-            raise self._failure(outcome, signature)
+            raise self._failure(outcome=outcome, signature=signature)
         events, _ = self._read_logs(outcome.logs)
-        return Receipt(signature, outcome.logs, outcome.units, outcome.fee, events, outcome.returned or None)
+        return Receipt(signature=signature, logs=outcome.logs, units=outcome.units, fee=outcome.fee, events=events,
+                       returned=outcome.returned or None)
 
     def _read_logs(self, logs: list[str]) -> tuple[list[Record], Address | None]:
         """The events of loaded programs, and the program that failed first."""
@@ -196,9 +200,9 @@ class Chain(ABC):
         failed: Address | None = None
         running: list[Address] = []
         for line in logs:
-            if match := re.match(r"Program (\w+) invoke \[\d+\]$", line):
+            if match := re.match(pattern=r"Program (\w+) invoke \[\d+\]$", string=line):
                 running.append(Address(match[1]))
-            elif re.match(r"Program \w+ (success|failed: .*)$", line) and running:
+            elif re.match(pattern=r"Program \w+ (success|failed: .*)$", string=line) and running:
                 stopped = running.pop()
                 if " failed: " in line and failed is None:
                     failed = stopped
@@ -215,7 +219,7 @@ class Chain(ABC):
         place: str | None = None
         logged = [line.removeprefix("Program log: ") for line in outcome.logs if line.startswith("Program log: ")]
         # Suncoil programs log "bank.py:25: message" before they stop.
-        match = re.match(r"([\w-]+\.py:\d+)(?:, [^:]*)?: (.*)", logged[-1]) if logged else None
+        match = re.match(pattern=r"([\w-]+\.py:\d+)(?:, [^:]*)?: (.*)", string=logged[-1]) if logged else None
         if failed in self.programs and match:
             place, message = match[1], match[2]
         elif failed in self.programs and outcome.code is not None and logged:
@@ -226,7 +230,8 @@ class Chain(ABC):
             reasons = [line.removeprefix("Program log: ") for line in outcome.logs if not steps.match(line)]
             message = reasons[-1] if reasons else message
         known = self.programs[failed].errors.get(outcome.code or 0) if failed in self.programs else None
-        return TransactionFailed(known or message, outcome.code, place, outcome.logs, signature)
+        return TransactionFailed(message=known or message, code=outcome.code, place=place, logs=outcome.logs,
+                                 signature=signature)
 
     # ---- programs ----
 
@@ -238,14 +243,14 @@ class Chain(ABC):
 
         wanted = to_address(address) if address is not None else None
         if not isinstance(program, dict) and Path(program).suffix == ".py":
-            idl, wanted = self._deploy_source(Path(program), wanted)
+            idl, wanted = self._deploy_source(path=Path(program), address=wanted)
         elif isinstance(program, dict):
             idl = program
         else:
             idl = read_idl(Path(program))
         if wanted is None and not idl.get("address"):
             raise ValueError("the IDL has no address: pass `address=...`")
-        loaded = Program(idl, self, wanted or Address(idl["address"]))
+        loaded = Program(idl=idl, chain=self, address=wanted or Address(idl["address"]))
         self.programs[loaded.address] = loaded
         return loaded
 
@@ -260,12 +265,12 @@ class Chain(ABC):
         """A new keypair with some lamports, for tests."""
         keypair = Keypair()
         if lamports:
-            self.airdrop(keypair, lamports)
+            self.airdrop(address=keypair, lamports=lamports)
         return keypair
 
     def transfer(self, source: Keypair, target: AddressLike, lamports: int) -> Receipt:
         """Send lamports from a wallet to any address."""
-        return self.send(transfer(source, target, lamports))
+        return self.send(transfer(source=source, target=target, lamports=lamports))
 
     # ---- tokens ----
 
@@ -275,39 +280,42 @@ class Chain(ABC):
         keypair = mint or Keypair()
         rent = self.minimum_balance(tokens.MINT_SIZE)
         self.send(
-            create_account(authority, keypair, rent, tokens.MINT_SIZE, token_program),
-            tokens.initialize_mint(keypair, authority, decimals, freeze_authority, token_program),
+            create_account(payer=authority, account=keypair, lamports=rent, size=tokens.MINT_SIZE, owner=token_program),
+            tokens.initialize_mint(mint=keypair, authority=authority, decimals=decimals,
+                                   freeze_authority=freeze_authority, token_program=token_program),
         )
         return keypair.address
 
     def create_token_account(self, payer: Keypair, owner: AddressLike, mint: AddressLike) -> Address:
         """The token account of ``owner`` for ``mint``, created if missing."""
         program = self._token_program(mint)
-        self.send(tokens.create_token_account(payer, owner, mint, program))
-        return tokens.token_address(owner, mint, program)
+        self.send(tokens.create_token_account(payer=payer, owner=owner, mint=mint, token_program=program))
+        return tokens.token_address(owner=owner, mint=mint, token_program=program)
 
     def mint_tokens(self, mint: AddressLike, owner: AddressLike, authority: Keypair, amount: int) -> Address:
         """Create tokens for ``owner``, and the token account if missing."""
         program = self._token_program(mint)
-        account = tokens.token_address(owner, mint, program)
+        account = tokens.token_address(owner=owner, mint=mint, token_program=program)
         self.send(
-            tokens.create_token_account(authority, owner, mint, program),
-            tokens.mint_tokens(mint, account, authority, amount, program),
+            tokens.create_token_account(payer=authority, owner=owner, mint=mint, token_program=program),
+            tokens.mint_tokens(mint=mint, target=account, authority=authority, amount=amount, token_program=program),
         )
         return account
 
     def transfer_tokens(self, mint: AddressLike, source: Keypair, target: AddressLike, amount: int) -> Receipt:
         """Send tokens to a wallet, whose token account is created if missing."""
         program = self._token_program(mint)
-        source_account, target_account = (tokens.token_address(o, mint, program) for o in (source, target))
+        source_account, target_account = (tokens.token_address(owner=o, mint=mint, token_program=program)
+                                          for o in (source, target))
         return self.send(
-            tokens.create_token_account(source, target, mint, program),
-            tokens.transfer_tokens(source_account, target_account, source, amount, program),
+            tokens.create_token_account(payer=source, owner=target, mint=mint, token_program=program),
+            tokens.transfer_tokens(source=source_account, target=target_account, authority=source, amount=amount,
+                                   token_program=program),
         )
 
     def token_balance(self, mint: AddressLike, owner: AddressLike) -> int:
         """The tokens in the associated token account of ``owner``."""
-        account = self.account(tokens.token_address(owner, mint, self._token_program(mint)))
+        account = self.account(tokens.token_address(owner=owner, mint=mint, token_program=self._token_program(mint)))
         return tokens.TokenAccountInfo.decode(account.data).amount if account is not None else 0
 
     def token_account(self, address: AddressLike) -> tokens.TokenAccountInfo:

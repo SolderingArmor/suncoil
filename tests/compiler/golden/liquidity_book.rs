@@ -178,9 +178,9 @@ fn ix_create_pool(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     rt::check_distinct(&a_pool, &a_vault_y).at("accounts `pool` and `vault_y`")?;
     let prefunded_pool = a_pool.lamports();
     'body: {
-        // require(mint_x.key < mint_y.key, "pass the mint with the smaller address first")
+        // require(condition=mint_x.key < mint_y.key, message="pass the mint with the smaller address first")
         rt::require(*a_mint_x.address() < *a_mint_y.address(), 6000, "liquidity_book.py:84: pass the mint with the smaller address first")?;
-        // require(0 < step <= 100 and fee < 1000 and abs(active) <= FARTHEST, "wrong settings")
+        // require(condition=0 < step <= 100 and fee < 1000 and abs(active) <= FARTHEST, message="wrong settings")
         rt::require(((0u16 < arg_step) && (arg_step <= 100u16)) && (arg_fee < 1000u16) && (rt::abs(arg_active).at("liquidity_book.py:85")? <= 4000i32), 6001, "liquidity_book.py:85: wrong settings")?;
         // pool.mint_x = mint_x.key
         d_pool.mint_x = *a_mint_x.address();
@@ -196,9 +196,9 @@ fn ix_create_pool(program_id: &Address, accounts: &mut [AccountView], data: &[u8
         d_pool.fee = arg_fee;
         // pool.active = active
         d_pool.active = arg_active;
-        // create_token_account(payer, vault_x, pool, mint_x)
+        // create_token_account(payer=payer, account=vault_x, owner=pool, mint=mint_x)
         rt::token::create_account(&a_payer, &a_vault_x, &a_pool, &a_mint_x, &p_system_program, &p_token_program, &p_token_2022_program).at("liquidity_book.py:93")?;
-        // create_token_account(payer, vault_y, pool, mint_y)
+        // create_token_account(payer=payer, account=vault_y, owner=pool, mint=mint_y)
         rt::token::create_account(&a_payer, &a_vault_y, &a_pool, &a_mint_y, &p_system_program, &p_token_program, &p_token_2022_program).at("liquidity_book.py:94")?;
     }
     // pool: created at the PDA of `Pool.seeds()`
@@ -302,15 +302,15 @@ fn ix_add(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     rt::check_distinct(&a_array, &a_position).at("accounts `array` and `position`")?;
     let prefunded_position = a_position.lamports();
     let returned: u128 = 'body: {
-        // require(array.pool == address_of(pool) and bin_id // BINS_SIGNED == array.index, "wrong bins")
+        // require(condition=array.pool == address_of(pool) and bin_id // BINS_SIGNED == array.index, message="wrong bins")
         rt::require((d_array.pool == *a_pool.address()) && (arg_bin_id.py_floordiv(64i32).at("liquidity_book.py:110")? == d_array.index), 6002, "liquidity_book.py:110: wrong bins")?;
-        // require(vault_x.key == pool.vault_x and vault_y.key == pool.vault_y, "wrong vaults")
+        // require(condition=vault_x.key == pool.vault_x and vault_y.key == pool.vault_y, message="wrong vaults")
         rt::require((*a_vault_x.address() == d_pool.vault_x) && (*a_vault_y.address() == d_pool.vault_y), 6003, "liquidity_book.py:111: wrong vaults")?;
-        // require(abs(bin_id) <= FARTHEST, "this price is too far away")
+        // require(condition=abs(bin_id) <= FARTHEST, message="this price is too far away")
         rt::require(rt::abs(arg_bin_id).at("liquidity_book.py:112")? <= 4000i32, 6004, "liquidity_book.py:112: this price is too far away")?;
-        // require(most_x == 0 or bin_id >= pool.active, "below the price are only y")
+        // require(condition=most_x == 0 or bin_id >= pool.active, message="below the price are only y")
         rt::require((arg_most_x == 0u64) || (arg_bin_id >= d_pool.active), 6005, "liquidity_book.py:113: below the price are only y")?;
-        // require(most_y == 0 or bin_id <= pool.active, "above the price are only x")
+        // require(condition=most_y == 0 or bin_id <= pool.active, message="above the price are only x")
         rt::require((arg_most_y == 0u64) || (arg_bin_id <= d_pool.active), 6006, "liquidity_book.py:114: above the price are only x")?;
         // i = u64(bin_id % BINS_SIGNED)
         let mut l_i: u64 = rt::convert::<_, u64>(arg_bin_id.py_mod(64i32).at("liquidity_book.py:116")?).at("liquidity_book.py:116")?;
@@ -324,27 +324,27 @@ fn ix_add(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
         let mut l_shares: u128 = 0u128;
         // if current.shares == 0:
         if l_current.shares == 0u128 {
-            // shares = mul_div(u128(most_x), price_of(bin_id, pool.step), ONE) + u128(most_y)
+            // shares = mul_div(a=u128(most_x), b=price_of(bin_id=bin_id, step=pool.step), divisor=ONE) + u128(most_y)
             l_shares = rt::mul_div(rt::convert::<_, u128>(arg_most_x).at("liquidity_book.py:122")?, { let value_1 = d_pool.step; f_price_of(program_id, arg_bin_id, value_1)? }, 18446744073709551616u128).at("liquidity_book.py:122")?.py_add(rt::convert::<_, u128>(arg_most_y).at("liquidity_book.py:122")?).at("liquidity_book.py:122")?;
         } else {
             // shares = HIGHEST
             l_shares = 340282366920938463463374607431768211455u128;
             // if current.x > 0:
             if l_current.x > 0u64 {
-                // shares = mul_div(u128(most_x), current.shares, u128(current.x))
+                // shares = mul_div(a=u128(most_x), b=current.shares, divisor=u128(current.x))
                 l_shares = rt::mul_div(rt::convert::<_, u128>(arg_most_x).at("liquidity_book.py:127")?, l_current.shares, rt::divisor(rt::convert::<_, u128>(l_current.x).at("liquidity_book.py:127")?)).at("liquidity_book.py:127")?;
             }
             // if current.y > 0:
             if l_current.y > 0u64 {
-                // shares = min(shares, mul_div(u128(most_y), current.shares, u128(current.y)))
+                // shares = min(shares, mul_div(a=u128(most_y), b=current.shares, divisor=u128(current.y)))
                 l_shares = l_shares.min(rt::mul_div(rt::convert::<_, u128>(arg_most_y).at("liquidity_book.py:129")?, l_current.shares, rt::divisor(rt::convert::<_, u128>(l_current.y).at("liquidity_book.py:129")?)).at("liquidity_book.py:129")?);
             }
-            // amount_x = u64(mul_div_up(shares, u128(current.x), current.shares))
+            // amount_x = u64(mul_div_up(a=shares, b=u128(current.x), divisor=current.shares))
             l_amount_x = rt::convert::<_, u64>(rt::mul_div_up(l_shares, rt::convert::<_, u128>(l_current.x).at("liquidity_book.py:130")?, rt::divisor(l_current.shares)).at("liquidity_book.py:130")?).at("liquidity_book.py:130")?;
-            // amount_y = u64(mul_div_up(shares, u128(current.y), current.shares))
+            // amount_y = u64(mul_div_up(a=shares, b=u128(current.y), divisor=current.shares))
             l_amount_y = rt::convert::<_, u64>(rt::mul_div_up(l_shares, rt::convert::<_, u128>(l_current.y).at("liquidity_book.py:131")?, rt::divisor(l_current.shares)).at("liquidity_book.py:131")?).at("liquidity_book.py:131")?;
         }
-        // require(shares > 0, "too little")
+        // require(condition=shares > 0, message="too little")
         rt::require(l_shares > 0u128, 6007, "liquidity_book.py:132: too little")?;
         // position.owner = owner.key
         d_position.owner = *a_owner.address();
@@ -356,9 +356,9 @@ fn ix_add(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
         *rt::item_mut(d_position.shares.as_mut_slice(), l_i).at("liquidity_book.py:137")? = (*rt::item(d_position.shares.as_slice(), l_i).at("liquidity_book.py:137")?).py_add(l_shares).at("liquidity_book.py:137")?;
         // array.bins[i] = Bin(x=current.x + amount_x, y=current.y + amount_y, shares=current.shares + shares)
         *rt::item_mut(d_array.bins.as_mut_slice(), l_i).at("liquidity_book.py:138")? = types::Bin { x: l_current.x.py_add(l_amount_x).at("liquidity_book.py:138")?, y: l_current.y.py_add(l_amount_y).at("liquidity_book.py:138")?, shares: l_current.shares.py_add(l_shares).at("liquidity_book.py:138")? };
-        // transfer_tokens(user_x, vault_x, owner, amount_x)
+        // transfer_tokens(source=user_x, target=vault_x, authority=owner, amount=amount_x)
         rt::token::transfer(&a_user_x, &a_vault_x, &a_owner, l_amount_x, &[]).at("liquidity_book.py:139")?;
-        // transfer_tokens(user_y, vault_y, owner, amount_y)
+        // transfer_tokens(source=user_y, target=vault_y, authority=owner, amount=amount_y)
         rt::token::transfer(&a_user_y, &a_vault_y, &a_owner, l_amount_y, &[]).at("liquidity_book.py:140")?;
         // return shares
         break 'body l_shares;
@@ -420,31 +420,31 @@ fn ix_remove(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_distinct(&a_pool, &a_position).at("accounts `pool` and `position`")?;
     rt::check_distinct(&a_array, &a_position).at("accounts `array` and `position`")?;
     'body: {
-        // require(array.pool == address_of(pool) and bin_id // BINS_SIGNED == array.index, "wrong bins")
+        // require(condition=array.pool == address_of(pool) and bin_id // BINS_SIGNED == array.index, message="wrong bins")
         rt::require((d_array.pool == *a_pool.address()) && (arg_bin_id.py_floordiv(64i32).at("liquidity_book.py:149")? == d_array.index), 6002, "liquidity_book.py:149: wrong bins")?;
-        // require(position.owner == owner.key and position.pool == address_of(pool), "not your position")
+        // require(condition=position.owner == owner.key and position.pool == address_of(pool), message="not your position")
         rt::require((d_position.owner == *a_owner.address()) && (d_position.pool == *a_pool.address()), 6008, "liquidity_book.py:150: not your position")?;
-        // require(position.index == array.index, "position of other bins")
+        // require(condition=position.index == array.index, message="position of other bins")
         rt::require(d_position.index == d_array.index, 6009, "liquidity_book.py:151: position of other bins")?;
-        // require(vault_x.key == pool.vault_x and vault_y.key == pool.vault_y, "wrong vaults")
+        // require(condition=vault_x.key == pool.vault_x and vault_y.key == pool.vault_y, message="wrong vaults")
         rt::require((*a_vault_x.address() == d_pool.vault_x) && (*a_vault_y.address() == d_pool.vault_y), 6003, "liquidity_book.py:152: wrong vaults")?;
-        // require(shares > 0, "nothing to remove")
+        // require(condition=shares > 0, message="nothing to remove")
         rt::require(arg_shares > 0u128, 6010, "liquidity_book.py:153: nothing to remove")?;
         // i = u64(bin_id % BINS_SIGNED)
         let mut l_i: u64 = rt::convert::<_, u64>(arg_bin_id.py_mod(64i32).at("liquidity_book.py:155")?).at("liquidity_book.py:155")?;
         // current = array.bins[i]
         let mut l_current: types::Bin = *rt::item(d_array.bins.as_slice(), l_i).at("liquidity_book.py:156")?;
-        // amount_x = u64(mul_div(shares, u128(current.x), current.shares))
+        // amount_x = u64(mul_div(a=shares, b=u128(current.x), divisor=current.shares))
         let mut l_amount_x: u64 = rt::convert::<_, u64>(rt::mul_div(arg_shares, rt::convert::<_, u128>(l_current.x).at("liquidity_book.py:157")?, rt::divisor(l_current.shares)).at("liquidity_book.py:157")?).at("liquidity_book.py:157")?;
-        // amount_y = u64(mul_div(shares, u128(current.y), current.shares))
+        // amount_y = u64(mul_div(a=shares, b=u128(current.y), divisor=current.shares))
         let mut l_amount_y: u64 = rt::convert::<_, u64>(rt::mul_div(arg_shares, rt::convert::<_, u128>(l_current.y).at("liquidity_book.py:158")?, rt::divisor(l_current.shares)).at("liquidity_book.py:158")?).at("liquidity_book.py:158")?;
         // position.shares[i] -= shares
         *rt::item_mut(d_position.shares.as_mut_slice(), l_i).at("liquidity_book.py:159")? = (*rt::item(d_position.shares.as_slice(), l_i).at("liquidity_book.py:159")?).py_sub(arg_shares).at("liquidity_book.py:159")?;
         // array.bins[i] = Bin(x=current.x - amount_x, y=current.y - amount_y, shares=current.shares - shares)
         *rt::item_mut(d_array.bins.as_mut_slice(), l_i).at("liquidity_book.py:160")? = types::Bin { x: l_current.x.py_sub(l_amount_x).at("liquidity_book.py:160")?, y: l_current.y.py_sub(l_amount_y).at("liquidity_book.py:160")?, shares: l_current.shares.py_sub(arg_shares).at("liquidity_book.py:160")? };
-        // transfer_tokens(vault_x, user_x, pool, amount_x)
+        // transfer_tokens(source=vault_x, target=user_x, authority=pool, amount=amount_x)
         d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer(&a_vault_x, &a_user_x, &a_pool, l_amount_x, signers))).at("liquidity_book.py:161")?;
-        // transfer_tokens(vault_y, user_y, pool, amount_y)
+        // transfer_tokens(source=vault_y, target=user_y, authority=pool, amount=amount_y)
         d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer(&a_vault_y, &a_user_y, &a_pool, l_amount_y, signers))).at("liquidity_book.py:162")?;
     }
     rt::store(&mut a_array, &types::BinArray::DISCRIMINATOR, d_array)?;
@@ -492,10 +492,10 @@ fn ix_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
         let mut l_is_x_in: bool = *a_vault_in.address() == d_pool.vault_x;
         // if is_x_in:
         if l_is_x_in {
-            // require(vault_out.key == pool.vault_y, "wrong vaults")
+            // require(condition=vault_out.key == pool.vault_y, message="wrong vaults")
             rt::require(*a_vault_out.address() == d_pool.vault_y, 6003, "liquidity_book.py:174: wrong vaults")?;
         } else {
-            // require(vault_in.key == pool.vault_y and vault_out.key == pool.vault_x, "wrong vaults")
+            // require(condition=vault_in.key == pool.vault_y and vault_out.key == pool.vault_x, message="wrong vaults")
             rt::require((*a_vault_in.address() == d_pool.vault_y) && (*a_vault_out.address() == d_pool.vault_x), 6003, "liquidity_book.py:176: wrong vaults")?;
         }
         // left = amount
@@ -510,7 +510,7 @@ fn ix_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
             rt::check_distinct(&a_array, &a_pool).at("liquidity_book.py:180")?;
             rt::reload(&a_array, program_id, &types::BinArray::DISCRIMINATOR, d_array).at("liquidity_book.py:180")?;
             d_array.with_seeds(|seeds| rt::check_pda(&a_array, program_id, seeds, d_array.bump)).at("liquidity_book.py:180")?;
-            // require(array.pool == address_of(pool), "bins of another pool")
+            // require(condition=array.pool == address_of(pool), message="bins of another pool")
             rt::require(d_array.pool == *a_pool.address(), 6011, "liquidity_book.py:181: bins of another pool")?;
             // while left > 0 and pool.active // BINS_SIGNED == array.index:
             while (l_left > 0u64) && (d_pool.active.py_floordiv(64i32).at("liquidity_book.py:182")? == d_array.index) {
@@ -525,62 +525,62 @@ fn ix_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
                     // continue
                     continue;
                 }
-                // price = price_of(pool.active, pool.step)
+                // price = price_of(bin_id=pool.active, step=pool.step)
                 let mut l_price: u128 = { let value_0 = d_pool.active; let value_1 = d_pool.step; f_price_of(program_id, value_0, value_1)? };
-                // most = mul_div_up(u128(available), ONE, price) if is_x_in else mul_div_up(u128(available), price, ONE)
-                let mut l_most: u128 = if l_is_x_in { rt::mul_div_up(rt::convert::<_, u128>(l_available).at("liquidity_book.py:190")?, 18446744073709551616u128, rt::divisor(l_price)).at("liquidity_book.py:190")? } else { rt::mul_div_up(rt::convert::<_, u128>(l_available).at("liquidity_book.py:190")?, l_price, 18446744073709551616u128).at("liquidity_book.py:190")? };
-                // most_with_fee = mul_div_up(most, 10_000, u128(10_000 - pool.fee))
-                let mut l_most_with_fee: u128 = rt::mul_div_up(l_most, 10000u128, rt::divisor(rt::convert::<_, u128>(10000u16.py_sub(d_pool.fee).at("liquidity_book.py:191")?).at("liquidity_book.py:191")?)).at("liquidity_book.py:191")?;
+                // most = (mul_div_up(a=u128(available), b=ONE, divisor=price) if is_x_in
+                let mut l_most: u128 = if l_is_x_in { rt::mul_div_up(rt::convert::<_, u128>(l_available).at("liquidity_book.py:190")?, 18446744073709551616u128, rt::divisor(l_price)).at("liquidity_book.py:190")? } else { rt::mul_div_up(rt::convert::<_, u128>(l_available).at("liquidity_book.py:191")?, l_price, 18446744073709551616u128).at("liquidity_book.py:191")? };
+                // most_with_fee = mul_div_up(a=most, b=10_000, divisor=u128(10_000 - pool.fee))
+                let mut l_most_with_fee: u128 = rt::mul_div_up(l_most, 10000u128, rt::divisor(rt::convert::<_, u128>(10000u16.py_sub(d_pool.fee).at("liquidity_book.py:192")?).at("liquidity_book.py:192")?)).at("liquidity_book.py:192")?;
                 // taken = u64(min(u128(left), most_with_fee))
-                let mut l_taken: u64 = rt::convert::<_, u64>(rt::convert::<_, u128>(l_left).at("liquidity_book.py:192")?.min(l_most_with_fee)).at("liquidity_book.py:192")?;
+                let mut l_taken: u64 = rt::convert::<_, u64>(rt::convert::<_, u128>(l_left).at("liquidity_book.py:193")?.min(l_most_with_fee)).at("liquidity_book.py:193")?;
                 // given = available
                 let mut l_given: u64 = l_available;
                 // if u128(taken) < most_with_fee:
-                if rt::convert::<_, u128>(l_taken).at("liquidity_book.py:194")? < l_most_with_fee {
-                    // after_fee = mul_div(u128(taken), u128(10_000 - pool.fee), 10_000)
-                    let mut l_after_fee: u128 = rt::mul_div(rt::convert::<_, u128>(l_taken).at("liquidity_book.py:195")?, rt::convert::<_, u128>(10000u16.py_sub(d_pool.fee).at("liquidity_book.py:195")?).at("liquidity_book.py:195")?, 10000u128).at("liquidity_book.py:195")?;
-                    // exact = mul_div(after_fee, price, ONE) if is_x_in else mul_div(after_fee, ONE, price)
-                    let mut l_exact: u128 = if l_is_x_in { rt::mul_div(l_after_fee, l_price, 18446744073709551616u128).at("liquidity_book.py:196")? } else { rt::mul_div(l_after_fee, 18446744073709551616u128, rt::divisor(l_price)).at("liquidity_book.py:196")? };
+                if rt::convert::<_, u128>(l_taken).at("liquidity_book.py:195")? < l_most_with_fee {
+                    // after_fee = mul_div(a=u128(taken), b=u128(10_000 - pool.fee), divisor=10_000)
+                    let mut l_after_fee: u128 = rt::mul_div(rt::convert::<_, u128>(l_taken).at("liquidity_book.py:196")?, rt::convert::<_, u128>(10000u16.py_sub(d_pool.fee).at("liquidity_book.py:196")?).at("liquidity_book.py:196")?, 10000u128).at("liquidity_book.py:196")?;
+                    // exact = (mul_div(a=after_fee, b=price, divisor=ONE) if is_x_in
+                    let mut l_exact: u128 = if l_is_x_in { rt::mul_div(l_after_fee, l_price, 18446744073709551616u128).at("liquidity_book.py:197")? } else { rt::mul_div(l_after_fee, 18446744073709551616u128, rt::divisor(l_price)).at("liquidity_book.py:198")? };
                     // given = u64(min(exact, u128(available)))
-                    l_given = rt::convert::<_, u64>(l_exact.min(rt::convert::<_, u128>(l_available).at("liquidity_book.py:197")?)).at("liquidity_book.py:197")?;
+                    l_given = rt::convert::<_, u64>(l_exact.min(rt::convert::<_, u128>(l_available).at("liquidity_book.py:199")?)).at("liquidity_book.py:199")?;
                 }
                 // left -= taken
-                l_left = l_left.py_sub(l_taken).at("liquidity_book.py:198")?;
+                l_left = l_left.py_sub(l_taken).at("liquidity_book.py:200")?;
                 // received += given
-                l_received = l_received.py_add(l_given).at("liquidity_book.py:199")?;
+                l_received = l_received.py_add(l_given).at("liquidity_book.py:201")?;
                 // if is_x_in:
                 if l_is_x_in {
                     // array.bins[i].x += taken
-                    rt::item_mut(d_array.bins.as_mut_slice(), l_i).at("liquidity_book.py:201")?.x = rt::item(d_array.bins.as_slice(), l_i).at("liquidity_book.py:201")?.x.py_add(l_taken).at("liquidity_book.py:201")?;
+                    rt::item_mut(d_array.bins.as_mut_slice(), l_i).at("liquidity_book.py:203")?.x = rt::item(d_array.bins.as_slice(), l_i).at("liquidity_book.py:203")?.x.py_add(l_taken).at("liquidity_book.py:203")?;
                     // array.bins[i].y -= given
-                    rt::item_mut(d_array.bins.as_mut_slice(), l_i).at("liquidity_book.py:202")?.y = rt::item(d_array.bins.as_slice(), l_i).at("liquidity_book.py:202")?.y.py_sub(l_given).at("liquidity_book.py:202")?;
+                    rt::item_mut(d_array.bins.as_mut_slice(), l_i).at("liquidity_book.py:204")?.y = rt::item(d_array.bins.as_slice(), l_i).at("liquidity_book.py:204")?.y.py_sub(l_given).at("liquidity_book.py:204")?;
                     // if left > 0:
                     if l_left > 0u64 {
                         // pool.active -= 1
-                        d_pool.active = d_pool.active.py_sub(1i32).at("liquidity_book.py:204")?;
+                        d_pool.active = d_pool.active.py_sub(1i32).at("liquidity_book.py:206")?;
                     }
                 } else {
                     // array.bins[i].y += taken
-                    rt::item_mut(d_array.bins.as_mut_slice(), l_i).at("liquidity_book.py:206")?.y = rt::item(d_array.bins.as_slice(), l_i).at("liquidity_book.py:206")?.y.py_add(l_taken).at("liquidity_book.py:206")?;
+                    rt::item_mut(d_array.bins.as_mut_slice(), l_i).at("liquidity_book.py:208")?.y = rt::item(d_array.bins.as_slice(), l_i).at("liquidity_book.py:208")?.y.py_add(l_taken).at("liquidity_book.py:208")?;
                     // array.bins[i].x -= given
-                    rt::item_mut(d_array.bins.as_mut_slice(), l_i).at("liquidity_book.py:207")?.x = rt::item(d_array.bins.as_slice(), l_i).at("liquidity_book.py:207")?.x.py_sub(l_given).at("liquidity_book.py:207")?;
+                    rt::item_mut(d_array.bins.as_mut_slice(), l_i).at("liquidity_book.py:209")?.x = rt::item(d_array.bins.as_slice(), l_i).at("liquidity_book.py:209")?.x.py_sub(l_given).at("liquidity_book.py:209")?;
                     // if left > 0:
                     if l_left > 0u64 {
                         // pool.active += 1
-                        d_pool.active = d_pool.active.py_add(1i32).at("liquidity_book.py:209")?;
+                        d_pool.active = d_pool.active.py_add(1i32).at("liquidity_book.py:211")?;
                     }
                 }
             }
             rt::store(&mut a_array, &types::BinArray::DISCRIMINATOR, d_array).at("liquidity_book.py:180")?;
         }
-        // require(left == 0, "not enough in these bins")
-        rt::require(l_left == 0u64, 6012, "liquidity_book.py:210: not enough in these bins")?;
-        // require(received > 0 and received >= at_least, "the price has changed")
-        rt::require((l_received > 0u64) && (l_received >= arg_at_least), 6013, "liquidity_book.py:211: the price has changed")?;
-        // transfer_tokens(source, vault_in, user, amount)
-        rt::token::transfer(&a_source, &a_vault_in, &a_user, arg_amount, &[]).at("liquidity_book.py:212")?;
-        // transfer_tokens(vault_out, target, pool, received)
-        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer(&a_vault_out, &a_target, &a_pool, l_received, signers))).at("liquidity_book.py:213")?;
+        // require(condition=left == 0, message="not enough in these bins")
+        rt::require(l_left == 0u64, 6012, "liquidity_book.py:212: not enough in these bins")?;
+        // require(condition=received > 0 and received >= at_least, message="the price has changed")
+        rt::require((l_received > 0u64) && (l_received >= arg_at_least), 6013, "liquidity_book.py:213: the price has changed")?;
+        // transfer_tokens(source=source, target=vault_in, authority=user, amount=amount)
+        rt::token::transfer(&a_source, &a_vault_in, &a_user, arg_amount, &[]).at("liquidity_book.py:214")?;
+        // transfer_tokens(source=vault_out, target=target, authority=pool, amount=received)
+        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer(&a_vault_out, &a_target, &a_pool, l_received, signers))).at("liquidity_book.py:215")?;
         // return received
         break 'body l_received;
     };
@@ -602,14 +602,14 @@ fn f_price_of(program_id: &Address, arg_bin_id: i32, arg_step: u16) -> Result<u1
     while l_exponent > 0i32 {
         // if exponent % 2 == 1:
         if l_exponent.py_mod(2i32).at("liquidity_book.py:71")? == 1i32 {
-            // price = mul_div(price, factor, ONE)
+            // price = mul_div(a=price, b=factor, divisor=ONE)
             l_price = rt::mul_div(l_price, l_factor, 18446744073709551616u128).at("liquidity_book.py:72")?;
         }
         // exponent //= 2
         l_exponent = l_exponent.py_floordiv(2i32).at("liquidity_book.py:73")?;
         // if exponent > 0:
         if l_exponent > 0i32 {
-            // factor = mul_div(factor, factor, ONE)
+            // factor = mul_div(a=factor, b=factor, divisor=ONE)
             l_factor = rt::mul_div(l_factor, l_factor, 18446744073709551616u128).at("liquidity_book.py:75")?;
         }
     }

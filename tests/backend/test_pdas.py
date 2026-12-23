@@ -23,7 +23,8 @@ def alice(chain: LocalChain) -> Keypair:
 def test_open_vault_at_pda(chain: LocalChain, pdas: Program, alice: Keypair) -> None:
     receipt = pdas.open_vault(owner=alice, id=7)  # the client finds the address
     print(f"open_vault: {receipt.units} CU")
-    address, bump = Address.derive_with_bump(pdas.address, "vault", alice.address, (7).to_bytes(8, "little"))
+    address, bump = Address.derive_with_bump(pdas.address, "vault", alice.address,
+                                             (7).to_bytes(length=8, byteorder="little"))
     assert pdas.Vault.address(owner=alice, id=7) == address
     assert pdas.Vault.at(address) == {"owner": alice.address, "id": 7, "balance": 0, "bump": bump}
     account = chain.account(address)
@@ -36,7 +37,7 @@ def test_open_vault_at_pda(chain: LocalChain, pdas: Program, alice: Keypair) -> 
 
 def test_open_vault_at_wrong_address(chain: LocalChain, pdas: Program, alice: Keypair) -> None:
     for wrong in (pdas.Vault.address(owner=alice, id=8), chain.wallet().address):
-        with fails(2006, "account `vault`: the address does not match"):
+        with fails(code=2006, message="account `vault`: the address does not match"):
             pdas.open_vault(owner=alice, id=7, vault=wrong)
 
 
@@ -47,14 +48,14 @@ def test_open_vault_twice(pdas: Program, alice: Keypair) -> None:
 
 
 def test_open_prefunded_vault(chain: LocalChain, pdas: Program, alice: Keypair) -> None:
-    chain.transfer(alice, pdas.Vault.address(owner=alice, id=7), chain.minimum_balance(0))
+    chain.transfer(source=alice, target=pdas.Vault.address(owner=alice, id=7), lamports=chain.minimum_balance(0))
     pdas.open_vault(owner=alice, id=7)
     assert pdas.Vault.get(owner=alice, id=7).owner == alice.address
 
 
 def test_deposit_requires_owner(chain: LocalChain, pdas: Program, alice: Keypair) -> None:
     pdas.open_vault(owner=alice, id=7)
-    with fails(6000, "not your vault"):
+    with fails(code=6000, message="not your vault"):
         pdas.deposit(owner=chain.wallet(), vault=pdas.Vault.address(owner=alice, id=7), amount=1)
 
 
@@ -63,16 +64,16 @@ def test_load_rechecks_address(chain: LocalChain, pdas: Program, alice: Keypair)
     address = pdas.Vault.address(owner=alice, id=7)
     # Valid data at an address that is not its PDA.
     fake = Keypair().address
-    tamper(chain, address, lambda data: data, target=fake)
+    tamper(chain=chain, address=address, change=lambda data: data, target=fake)
     with fails(2006):
         pdas.deposit(owner=alice, vault=fake, amount=1)
     # The right address with a wrong stored bump.
-    tamper(chain, address, lambda data: data[:-1] + bytes([(data[-1] - 1) % 256]))
+    tamper(chain=chain, address=address, change=lambda data: data[:-1] + bytes([(data[-1] - 1) % 256]))
     with fails(2006):
         pdas.deposit(owner=alice, vault=address, amount=1)
 
 
-@pytest.mark.parametrize("flag", [False, True])
+@pytest.mark.parametrize(argnames="flag", argvalues=[False, True])
 def test_constant_and_bool_seeds(pdas: Program, alice: Keypair, flag: bool) -> None:
     # seeds: (b"config\x00", u8(1), self.flag); with flag False the body returns early.
     address, bump = Address.derive_with_bump(pdas.address, b"config\x00", b"\x01", bytes([flag]))
@@ -104,15 +105,15 @@ def test_init_if_needed_checks_what_exists(chain: LocalChain, pdas: Program, ali
     pdas.visit(payer=alice, user=alice, gift=0)
     address = pdas.Stats.address(user=alice)
     bob = chain.wallet()
-    with fails(2006, "account `stats`"):  # the stats of someone else
+    with fails(code=2006, message="account `stats`"):  # the stats of someone else
         pdas.visit(payer=bob, user=bob, stats=address, gift=0)
-    with fails(2006, "account `stats`"):  # a new account at a wrong address
+    with fails(code=2006, message="account `stats`"):  # a new account at a wrong address
         pdas.visit(payer=bob, user=bob, stats=pdas.Stats.address(user=Keypair()), gift=0)
     pdas.open_vault(owner=alice, id=7)
-    with fails(3002, "different type"):
+    with fails(code=3002, message="different type"):
         pdas.visit(payer=alice, user=alice, stats=pdas.Vault.address(owner=alice, id=7), gift=0)
     account = chain.account(address)
     assert account is not None
-    chain.set_account(address, replace(account, owner=Keypair().address))
-    with fails(3007, "belongs to another program"):
+    chain.set_account(address=address, account=replace(account, owner=Keypair().address))
+    with fails(code=3007, message="belongs to another program"):
         pdas.visit(payer=alice, user=alice, gift=0)

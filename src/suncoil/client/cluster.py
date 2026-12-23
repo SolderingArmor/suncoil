@@ -69,10 +69,11 @@ class Cluster(Chain):
     def request(self, method: str, *params: Any) -> Any:
         """Any call of Solana's JSON-RPC interface; gives its ``result``."""
         body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
-        request = urllib.request.Request(self.url, body, {"Content-Type": "application/json", "User-Agent": "suncoil"})
+        request = urllib.request.Request(url=self.url, data=body,
+                                         headers={"Content-Type": "application/json", "User-Agent": "suncoil"})
         for wait in (1, 2, 4, 8, None):
             try:
-                with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                with urllib.request.urlopen(url=request, timeout=self.timeout) as response:
                     answer = json.load(response)
                 break
             except urllib.error.HTTPError as error:
@@ -85,7 +86,8 @@ class Cluster(Chain):
                 raise RpcError(f"{method}: cannot reach {self.url}: {getattr(error, 'reason', error)}") from None
         if "error" in answer:
             problem = answer["error"]
-            raise RpcError(f"{method}: {problem.get('message')}", problem.get("code"), problem.get("data"))
+            raise RpcError(message=f"{method}: {problem.get('message')}", code=problem.get("code"),
+                           data=problem.get("data"))
         return answer["result"]
 
     # ---- accounts ----
@@ -108,13 +110,13 @@ class Cluster(Chain):
 
     def airdrop(self, address: AddressLike, lamports: int) -> None:
         signature = self.request("requestAirdrop", str(to_address(address)), lamports, self._options())
-        self._wait(signature, None)
+        self._wait(signature=signature, last_block=None)
 
     @property
     def time(self) -> int:
         clock = self.account(CLOCK_SYSVAR)
         assert clock is not None
-        return int.from_bytes(clock.data[32:40], "little", signed=True)
+        return int.from_bytes(bytes=clock.data[32:40], byteorder="little", signed=True)
 
     @property
     def slot(self) -> int:
@@ -129,7 +131,8 @@ class Cluster(Chain):
         encoded = base64.b64encode(bytes(transaction)).decode()
         if simulate:
             options = self._options(encoding="base64", sigVerify=True)
-            return _outcome(self.request("simulateTransaction", encoded, options)["value"], "logs", "unitsConsumed")
+            return _outcome(meta=self.request("simulateTransaction", encoded, options)["value"], logs="logs",
+                            units="unitsConsumed")
         height = self.request("getBlockHeight", self._options())
         try:
             options = {"encoding": "base64", "preflightCommitment": self.commitment}
@@ -137,20 +140,22 @@ class Cluster(Chain):
         except RpcError as error:
             # The cluster simulates first, and reports a failure this way.
             if isinstance(error.data, dict) and error.data.get("err") is not None:
-                return _outcome(error.data, "logs", "unitsConsumed")
+                return _outcome(meta=error.data, logs="logs", units="unitsConsumed")
             if error.code is None:  # no answer, so it may have arrived
-                raise _unknown_result(transaction.signature, str(error)) from None
+                raise _unknown_result(signature=transaction.signature, reason=str(error)) from None
             raise
         again = {"encoding": "base64", "skipPreflight": True}
         # A blockhash is valid for 150 blocks.
-        self._wait(signature, height + 150, lambda: self.request("sendTransaction", encoded, again))
+        self._wait(signature=signature, last_block=height + 150,
+                   send_again=lambda: self.request("sendTransaction", encoded, again))
         options = self._options(encoding="base64", maxSupportedTransactionVersion=0)
         for _ in range(20):
             found = self.request("getTransaction", signature, options)
             if found is not None:
-                return _outcome(found["meta"], "logMessages", "computeUnitsConsumed")
+                return _outcome(meta=found["meta"], logs="logMessages", units="computeUnitsConsumed")
             time.sleep(0.5)
-        raise _unknown_result(transaction.signature, "it is in a block, but the server does not have it yet")
+        raise _unknown_result(signature=transaction.signature,
+                              reason="it is in a block, but the server does not have it yet")
 
     def _wait(self, signature: str, last_block: int | None, send_again: Callable[[], object] | None = None) -> None:
         """Wait until the transaction is in a block, or cannot be any more.
@@ -179,7 +184,7 @@ class Cluster(Chain):
                     send_again()
                 next_sending = time.monotonic() + _SECONDS_BETWEEN_SENDING
             time.sleep(0.4)
-        raise _unknown_result(Signature(signature), "it was not confirmed in time")
+        raise _unknown_result(signature=Signature(signature), reason="it was not confirmed in time")
 
     # ---- programs ----
 
@@ -192,17 +197,19 @@ class Cluster(Chain):
         deployed = address or program_address(path)
         if deployed is None:
             raise ValueError(f"the address of {path.name} is not known: pass `address=...`, or run `suncoil deploy` first")
-        return generate_idl(program, str(deployed)), deployed
+        return generate_idl(program=program, address=str(deployed)), deployed
 
 
 def _unknown_result(signature: Signature, reason: str) -> RpcError:
-    return RpcError(f"the result of transaction {signature} is not known: {reason}. It may have run: look it up "
-                    "before you send it again", signature=signature)
+    return RpcError(
+        message=f"the result of transaction {signature} is not known: {reason}. It may have run: look it up "
+                "before you send it again", signature=signature)
 
 
 def _info(value: dict[str, Any]) -> AccountInfo:
     data = base64.b64decode(value["data"][0])
-    return AccountInfo(value["lamports"], Address(value["owner"]), data, value["executable"])
+    return AccountInfo(lamports=value["lamports"], owner=Address(value["owner"]), data=data,
+                       executable=value["executable"])
 
 
 def _outcome(meta: dict[str, Any], logs: str, units: str) -> Outcome:
@@ -217,4 +224,5 @@ def _outcome(meta: dict[str, Any], logs: str, units: str) -> Outcome:
             _, reason = failure["InstructionError"]
             code = reason.get("Custom") if isinstance(reason, dict) else None
             error = "the program failed" if code is not None else explain(reason if isinstance(reason, str) else next(iter(reason)))
-    return Outcome(meta.get(logs) or [], meta.get(units) or 0, meta.get("fee") or 0, returned, error, code)
+    return Outcome(logs=meta.get(logs) or [], units=meta.get(units) or 0, fee=meta.get("fee") or 0, returned=returned,
+                   error=error, code=code)

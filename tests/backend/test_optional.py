@@ -46,13 +46,13 @@ def test_a_given_account_is_checked(chain: LocalChain, program: Program) -> None
         program.buy(buyer=ann, profile=mine, referrer=mine, price=1)
     good = program.buy.instruction(buyer=ann, profile=mine, referrer=other, price=1)
     with fails(2000):
-        chain.send(with_account(good, 2, writable=False))
+        chain.send(with_account(i=good, index=2, writable=False))
     with fails(3005):
         chain.send(replace(good, accounts=good.accounts[:2]))
     # A forged profile: right data at an address that is not its PDA.
     forged = Keypair().address
     data = program.Profile.encode(owner=bob, points=0, bump=255)
-    chain.set_account(forged, AccountInfo(10**9, program.address, data))
+    chain.set_account(address=forged, account=AccountInfo(lamports=10**9, owner=program.address, data=data))
     with fails(2006):
         program.buy(buyer=ann, profile=mine, referrer=forged, price=1)
 
@@ -88,7 +88,8 @@ def test_wallets_and_signers(chain: LocalChain, program: Program) -> None:
     assert pay(payer=ann, target=target, fallback=fallback, amount=1000).returned == 3
     assert pay(payer=ann, fallback=fallback, helper=bob, amount=1000).returned == 4
     assert (chain.balance(target), chain.balance(fallback)) == (start + 2000, start + 2000)
-    unsigned = with_account(pay.instruction(payer=ann, fallback=fallback, helper=bob.address, amount=1), 3, signer=False)
+    unsigned = with_account(i=pay.instruction(payer=ann, fallback=fallback, helper=bob.address, amount=1), index=3,
+                            signer=False)
     with fails(2002):
         chain.send(unsigned, signers=[ann])
 
@@ -97,7 +98,7 @@ def test_reading_and_calls(chain: LocalChain, program: Program) -> None:
     ann = chain.wallet()
     memo = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr"
     mint = chain.create_mint(ann)
-    tokens = chain.mint_tokens(mint, ann, ann, 500)
+    tokens = chain.mint_tokens(mint=mint, owner=ann, authority=ann, amount=500)
     assert program.look().returned == 1
     assert program.look(wallet=ann).returned == 11
     assert program.look(anything=mint).returned == 1 + 82

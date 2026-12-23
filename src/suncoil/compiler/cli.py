@@ -55,41 +55,43 @@ def _parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(metavar="command", required=True)
 
     def add(name: str, run: Callable[[argparse.Namespace], int], help_text: str) -> argparse.ArgumentParser:
-        command = commands.add_parser(name, help=help_text, description=help_text)
+        command = commands.add_parser(name=name, help=help_text, description=help_text)
         command.set_defaults(run=run)
         return command
 
     def add_with_program(name: str, run: Callable[[argparse.Namespace], int],
                          help_text: str) -> argparse.ArgumentParser:
-        command = add(name, run, help_text)
+        command = add(name=name, run=run, help_text=help_text)
         command.add_argument("file", type=Path, nargs="?",
                              help="the program (default: [tool.suncoil] program in pyproject.toml)")
         return command
 
     from .new import template_names
 
-    new = add("new", create_project, "Start a new project.")
+    new = add(name="new", run=create_project, help_text="Start a new project.")
     new.add_argument("name", help="name of the project and its folder")
     new.add_argument("--template", default="counter", choices=template_names(), help="the program to start from")
-    add_with_program("check", check, "Check a program and report errors.")
-    commands.add_parser("test", help="Run the tests with pytest, e.g. `suncoil test -k deposit`.", add_help=False)
-    build_command = add_with_program("build", build_program, "Build a program (.so).")
+    add_with_program(name="check", run=check, help_text="Check a program and report errors.")
+    commands.add_parser(name="test", help="Run the tests with pytest, e.g. `suncoil test -k deposit`.", add_help=False)
+    build_command = add_with_program(name="build", run=build_program, help_text="Build a program (.so).")
     build_command.add_argument("-o", "--out", type=Path, help="folder for the Rust crate")
     build_command.add_argument("--tools-version", default=TOOLS_VERSION,
                                help="version of Solana's platform-tools (default: %(default)s)")
-    client = add_with_program("client", write_client, "Write a TypeScript client.")
+    client = add_with_program(name="client", run=write_client, help_text="Write a TypeScript client.")
     client.add_argument("-o", "--out", type=Path, help="the file to write (default: clients/<program>.ts)")
-    idl = add_with_program("idl", write_idl, "Print the program's interface (IDL), compatible with Anchor.")
+    idl = add_with_program(name="idl", run=write_idl,
+                           help_text="Print the program's interface (IDL), compatible with Anchor.")
     idl.add_argument("-o", "--out", type=Path, help="write to a file instead")
-    deploy_command = add_with_program("deploy", deploy_program, "Deploy a program, or upgrade it.")
+    deploy_command = add_with_program(name="deploy", run=deploy_program, help_text="Deploy a program, or upgrade it.")
     deploy_command.add_argument("--cluster", default="devnet",
                                 help="devnet, testnet, mainnet, localhost or an RPC address (default: %(default)s)")
     deploy_command.add_argument("--keypair", type=Path, help="who pays and may upgrade (default: that of the Solana CLI)")
     deploy_command.add_argument("--yes", action="store_true", help="do not ask before deploying to mainnet")
-    doctor_command = add("doctor", run_doctor, "Check that everything needed is installed and works.")
+    doctor_command = add(name="doctor", run=run_doctor,
+                         help_text="Check that everything needed is installed and works.")
     doctor_command.add_argument("--json", action="store_true", help="machine-readable output")
-    add_with_program("ir", show_ir, "Print the checked program as the compiler sees it.")
-    emit_command = add_with_program("emit", emit_crate, "Write the Rust crate without building it.")
+    add_with_program(name="ir", run=show_ir, help_text="Print the checked program as the compiler sees it.")
+    emit_command = add_with_program(name="emit", run=emit_crate, help_text="Write the Rust crate without building it.")
     emit_command.add_argument("-o", "--out", type=Path, help="folder for the Rust crate")
     return parser
 
@@ -116,7 +118,7 @@ def _shown(path: Path) -> Path:
 def create_project(args: argparse.Namespace) -> int:
     from .new import create
 
-    folder = create(args.name, args.template, Path.cwd())
+    folder = create(name=args.name, template=args.template, parent=Path.cwd())
     print(f"created {_shown(folder)}\n\n    cd {_shown(folder)}\n    uv run suncoil test")
     return 0
 
@@ -137,7 +139,7 @@ def show_ir(args: argparse.Namespace) -> int:
 def emit_crate(args: argparse.Namespace) -> int:
     path, program = _compile(args)
     out: Path = args.out or output_folder(path)
-    emit(program, out)
+    emit(program=program, out=out)
     print(f"crate written to {_shown(out)}")
     return 0
 
@@ -147,7 +149,7 @@ def build_program(args: argparse.Namespace) -> int:
 
     path, program = _compile(args)
     print(f"building {_shown(path)} ...", file=sys.stderr)
-    result = build(program, args.out or output_folder(path), tools_version=args.tools_version)
+    result = build(program=program, out=args.out or output_folder(path), tools_version=args.tools_version)
     check_toolchain_once(args.tools_version)
     print(f"built {_shown(result.so_path)} ({result.so_path.stat().st_size:,} bytes)")
     return 0
@@ -175,17 +177,18 @@ def write_client(args: argparse.Namespace) -> int:
         idl = read_idl(path)
         name = str(idl["metadata"]["name"])
     else:
-        idl, name = generate_idl(compile_file(path), str(ensure_program_keypair(path))), path.stem
+        idl, name = generate_idl(program=compile_file(path), address=str(ensure_program_keypair(path))), path.stem
     out: Path = args.out or find_root(path.parent) / "clients" / f"{name}.ts"
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(generate_typescript(idl), encoding="utf-8")
+    out.write_text(data=generate_typescript(idl), encoding="utf-8")
     print(f"wrote {_shown(out)}")
     return 0
 
 
 def write_idl(args: argparse.Namespace) -> int:
     path, program = _compile(args)
-    text = json.dumps(generate_idl(program, str(ensure_program_keypair(path))), indent=2, ensure_ascii=False)
+    text = json.dumps(obj=generate_idl(program=program, address=str(ensure_program_keypair(path))), indent=2,
+                      ensure_ascii=False)
     if args.out is None:
         print(text)
         return 0
@@ -197,14 +200,14 @@ def write_idl(args: argparse.Namespace) -> int:
 def deploy_program(args: argparse.Namespace) -> int:
     from .deploy import deploy
 
-    return deploy(_program_path(args), args.cluster, args.keypair, args.yes)
+    return deploy(path=_program_path(args), cluster=args.cluster, payer=args.keypair, confirmed=args.yes)
 
 
 def run_doctor(args: argparse.Namespace) -> int:
     from .doctor import examine, report
 
     results = examine()
-    print(json.dumps([vars(r) for r in results], indent=2) if args.json else report(results))
+    print(json.dumps(obj=[vars(r) for r in results], indent=2) if args.json else report(results))
     return 0 if all(r.ok or r.optional for r in results) else BUILD_ERROR
 
 

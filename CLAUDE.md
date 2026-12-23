@@ -21,6 +21,9 @@ Read before working:
   factually.
 - Record design decisions in `docs/DESIGN.md` (or an ADR in
   `docs/decisions/NNNN-title.md`) when they are made, with the reason.
+- Calls with two or more arguments name all of them: `foo(first=1, second=2)`,
+  also in examples, tests and docs. Exceptions: `*args` and functions that
+  Python does not allow it for. Tests of the compiler also use calls without names.
 - Small, tested milestones; one commit per meaningful step.
 - Never commit Solana keypairs or secrets (`.gitignore` blocks common names).
 - Third-party code (other projects, dependencies) is audited before it is

@@ -44,7 +44,7 @@ def output_folder(program: Path) -> Path:
 
 def emit(program: ir.Program, out: Path) -> GeneratedCrate:
     crate = generate(program)
-    write_crate(crate, out)
+    write_crate(crate=crate, out=out)
     return crate
 
 
@@ -58,7 +58,7 @@ def find_tool(name: str) -> str | None:
     if found:
         return found
     candidate = SOLANA_BIN / name
-    return str(candidate) if candidate.is_file() and os.access(candidate, os.X_OK) else None
+    return str(candidate) if candidate.is_file() and os.access(path=candidate, mode=os.X_OK) else None
 
 
 def build(
@@ -67,12 +67,12 @@ def build(
     tools_version: str = TOOLS_VERSION,
 ) -> BuildResult:
     """Build ``program`` in the folder ``out``, unless nothing changed."""
-    crate = emit(program, out)
+    crate = emit(program=program, out=out)
     so = out / "target" / "deploy" / f"{crate.name}.so"
-    fingerprint = _fingerprint(crate, tools_version)
+    fingerprint = _fingerprint(crate=crate, tools_version=tools_version)
     stamp = out / "target" / "suncoil.sha256"
-    if so.is_file() and stamp.is_file() and stamp.read_text(encoding="utf-8") == _built(fingerprint, so):
-        return BuildResult(out, so)
+    if so.is_file() and stamp.is_file() and stamp.read_text(encoding="utf-8") == _built(fingerprint=fingerprint, so=so):
+        return BuildResult(crate_dir=out, so_path=so)
     tool = find_cargo_build_sbf()
     if tool is None:
         raise BuildError(
@@ -81,7 +81,7 @@ def build(
         )
     cmd = [tool, "--manifest-path", str(out / "Cargo.toml"), "--tools-version", tools_version,
            "--arch", ARCHITECTURE]
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    r = subprocess.run(args=cmd, capture_output=True, text=True)
     output = r.stdout + r.stderr
     if r.returncode != 0:
         raise BuildError(f"cargo-build-sbf failed (exit {r.returncode}) for the crate in {out}\n{output}")
@@ -97,8 +97,8 @@ def build(
         )
     if not so.is_file():
         raise BuildError(f"build finished but {so} is missing")
-    stamp.write_text(_built(fingerprint, so), encoding="utf-8")
-    return BuildResult(out, so)
+    stamp.write_text(data=_built(fingerprint=fingerprint, so=so), encoding="utf-8")
+    return BuildResult(crate_dir=out, so_path=so)
 
 
 def _fingerprint(crate: GeneratedCrate, tools_version: str) -> str:

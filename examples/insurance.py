@@ -55,12 +55,12 @@ class Policy:
 
     @classmethod
     def premium(cls, payout: u64) -> u64:
-        return mul_div(payout, cls.RATE, 100) + 1
+        return mul_div(a=payout, b=cls.RATE, divisor=100) + 1
 
     def sign(self, pool: Address, payout: u64, starts_at: i64, ends_at: i64) -> None:
-        require(payout > 0, "insure something")
+        require(condition=payout > 0, message="insure something")
         # Nobody insures what they can already see coming.
-        require(now() + DAY <= starts_at < ends_at <= now() + 365 * DAY, "too soon, or too late")
+        require(condition=now() + DAY <= starts_at < ends_at <= now() + 365 * DAY, message="too soon, or too late")
         self.pool = pool
         self.payout = payout
         self.starts_at = starts_at
@@ -99,7 +99,7 @@ class RainPolicy(Policy):
 def covered(pool: Mut[Pool]) -> Iterator[None]:
     """After the block, the pool can still keep all of its promises."""
     yield
-    require(pool.promised <= pool.money, "the pool has not enough money")
+    require(condition=pool.promised <= pool.money, message="the pool has not enough money")
 
 
 @instruction
@@ -113,24 +113,24 @@ def put_in(owner: Payer, pool: Mut[Pool], deposit: InitIfNeeded[Deposit], amount
     deposit.pool = address_of(pool)
     deposit.owner = owner.key
     # The extra one keeps the first depositor from cheating the second.
-    shares = mul_div(amount, pool.shares + 1, pool.money + 1)
-    require(shares > 0, "too little")
+    shares = mul_div(a=amount, b=pool.shares + 1, divisor=pool.money + 1)
+    require(condition=shares > 0, message="too little")
     pool.money += amount
     pool.shares += shares
     deposit.shares += shares
-    transfer_lamports(owner, pool, amount)
+    transfer_lamports(source=owner, target=pool, amount=amount)
     return shares
 
 
 @instruction
 def take_out(owner: Mut[Signer], pool: Mut[Pool], deposit: Mut[Deposit], shares: u64) -> u64:
-    require(deposit.owner == owner.key and deposit.pool == address_of(pool), "not your deposit")
-    amount = mul_div(shares, pool.money + 1, pool.shares + 1)
+    require(condition=deposit.owner == owner.key and deposit.pool == address_of(pool), message="not your deposit")
+    amount = mul_div(a=shares, b=pool.money + 1, divisor=pool.shares + 1)
     with covered(pool):
         deposit.shares -= shares
         pool.shares -= shares
         pool.money -= amount
-    transfer_lamports(pool, owner, amount)
+    transfer_lamports(source=pool, target=owner, amount=amount)
     return amount
 
 
@@ -138,7 +138,7 @@ def pay_premium(owner: Mut[Signer], pool: Mut[Pool], payout: u64, premium: u64) 
     with covered(pool):
         pool.promised += payout
         pool.money += premium
-    transfer_lamports(owner, pool, premium)
+    transfer_lamports(source=owner, target=pool, amount=premium)
 
 
 @instruction
@@ -146,12 +146,12 @@ def insure_flight(
     owner: Payer, pool: Mut[Pool], policy: Init[FlightPolicy], id: u64, payout: u64, flight: Annotated[str, Max(8)],
     starts_at: i64,
 ) -> None:
-    require(flight == flight.strip().upper() and len(flight) >= 3, "write the flight like LH123")
+    require(condition=flight == flight.strip().upper() and len(flight) >= 3, message="write the flight like LH123")
     policy.owner = owner.key
     policy.id = id
-    policy.sign(address_of(pool), payout, starts_at, starts_at + 2 * DAY)
+    policy.sign(pool=address_of(pool), payout=payout, starts_at=starts_at, ends_at=starts_at + 2 * DAY)
     policy.flight = flight
-    pay_premium(owner, pool, payout, FlightPolicy.premium(payout))
+    pay_premium(owner=owner, pool=pool, payout=payout, premium=FlightPolicy.premium(payout))
 
 
 @instruction
@@ -159,13 +159,13 @@ def insure_rain(
     owner: Payer, pool: Mut[Pool], policy: Init[RainPolicy], id: u64, payout: u64, place: Annotated[str, Max(32)],
     needed: u16, starts_at: i64, ends_at: i64,
 ) -> None:
-    require(needed <= 100, "nowhere rains that much")
+    require(condition=needed <= 100, message="nowhere rains that much")
     policy.owner = owner.key
     policy.id = id
-    policy.sign(address_of(pool), payout, starts_at, ends_at)
+    policy.sign(pool=address_of(pool), payout=payout, starts_at=starts_at, ends_at=ends_at)
     policy.place = place
     policy.needed = needed
-    pay_premium(owner, pool, payout, RainPolicy.premium(payout))
+    pay_premium(owner=owner, pool=pool, payout=payout, premium=RainPolicy.premium(payout))
 
 
 def finish(pool: Mut[Pool], owner: Mut[AnyAccount], payout: u64, is_bad: bool) -> None:
@@ -174,19 +174,19 @@ def finish(pool: Mut[Pool], owner: Mut[AnyAccount], payout: u64, is_bad: bool) -
         if is_bad:
             pool.money -= payout
     if is_bad:
-        transfer_lamports(pool, owner, payout)
+        transfer_lamports(source=pool, target=owner, amount=payout)
 
 
 @instruction
 def report_flight(
     reporter: Signer, pool: Mut[Pool], policy: Mut[FlightPolicy], owner: Mut[AnyAccount], minutes_late: u16,
 ) -> bool:
-    require(pool.reporter == reporter.key and policy.pool == address_of(pool), "not the reporter")
-    require(policy.owner == owner.key, "wrong owner")
-    require(now() >= policy.starts_at, "the flight has not left")
+    require(condition=pool.reporter == reporter.key and policy.pool == address_of(pool), message="not the reporter")
+    require(condition=policy.owner == owner.key, message="wrong owner")
+    require(condition=now() >= policy.starts_at, message="the flight has not left")
     is_bad = policy.is_bad(minutes_late)
-    finish(pool, owner, policy.payout, is_bad)
-    close_account(policy, owner)
+    finish(pool=pool, owner=owner, payout=policy.payout, is_bad=is_bad)
+    close_account(account=policy, target=owner)
     return is_bad
 
 
@@ -194,10 +194,10 @@ def report_flight(
 def report_rain(
     reporter: Signer, pool: Mut[Pool], policy: Mut[RainPolicy], owner: Mut[AnyAccount], millimeters: u16,
 ) -> bool:
-    require(pool.reporter == reporter.key and policy.pool == address_of(pool), "not the reporter")
-    require(policy.owner == owner.key, "wrong owner")
-    require(now() >= policy.ends_at, "it can still rain")
+    require(condition=pool.reporter == reporter.key and policy.pool == address_of(pool), message="not the reporter")
+    require(condition=policy.owner == owner.key, message="wrong owner")
+    require(condition=now() >= policy.ends_at, message="it can still rain")
     is_bad = policy.is_bad(millimeters)
-    finish(pool, owner, policy.payout, is_bad)
-    close_account(policy, owner)
+    finish(pool=pool, owner=owner, payout=policy.payout, is_bad=is_bad)
+    close_account(account=policy, target=owner)
     return is_bad

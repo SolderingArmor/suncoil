@@ -53,7 +53,7 @@ class Market:
     def check_pool(self, price: u64) -> None:
         """The pool must be large enough for the bets of the larger side."""
         at_risk = i128(max(self.longs, self.shorts)) * i128(price) // ONE
-        require(at_risk <= i128(self.pool), "the pool is too small for this")
+        require(condition=at_risk <= i128(self.pool), message="the pool is too small for this")
 
     def subtract(self, size: i64) -> None:
         if size > 0:
@@ -86,31 +86,31 @@ class Position:
 
 
 def price_of(oracle: Program, feed: AnyAccount, market: Market) -> u64:
-    require(feed.key == market.feed, "wrong price feed")
-    invoke(oracle, accounts=[readonly(feed)], data=discriminator("global:price"))
-    return returned_value(oracle, u64)
+    require(condition=feed.key == market.feed, message="wrong price feed")
+    invoke(program=oracle, accounts=[readonly(feed)], data=discriminator("global:price"))
+    return returned_value(program=oracle, type=u64)
 
 
 @instruction
 def create_market(
     admin: Payer, market: Init[Market], coin: Mint, feed: AnyAccount, safe: Mut[AnyAccount], rate: u64,
 ) -> None:
-    require(i128(rate) <= ONE // 86_400, "at most the whole value in a day")
+    require(condition=i128(rate) <= ONE // 86_400, message="at most the whole value in a day")
     market.admin = admin.key
     market.coin = coin.key
     market.feed = feed.key
     market.safe = safe.key
     market.rate = rate
     market.updated_at = now()
-    create_token_account(admin, safe, market, coin)
+    create_token_account(payer=admin, account=safe, owner=market, mint=coin)
 
 
 @instruction
 def add_to_pool(admin: Signer, market: Mut[Market], safe: Mut[TokenAccount], source: Mut[TokenAccount], amount: u64) -> None:
-    require(market.admin == admin.key, "only the admin")
-    require(safe.key == market.safe, "wrong safe")
+    require(condition=market.admin == admin.key, message="only the admin")
+    require(condition=safe.key == market.safe, message="wrong safe")
     market.pool += amount
-    transfer_tokens(source, safe, admin, amount)
+    transfer_tokens(source=source, target=safe, authority=admin, amount=amount)
 
 
 @instruction
@@ -118,11 +118,11 @@ def take_from_pool(
     admin: Signer, market: Mut[Market], safe: Mut[TokenAccount], target: Mut[TokenAccount], feed: AnyAccount,
     oracle: Annotated[Program, At(ORACLE)], amount: u64,
 ) -> None:
-    require(market.admin == admin.key, "only the admin")
-    require(safe.key == market.safe, "wrong safe")
+    require(condition=market.admin == admin.key, message="only the admin")
+    require(condition=safe.key == market.safe, message="wrong safe")
     market.pool -= amount
-    market.check_pool(price_of(oracle, feed, market))
-    transfer_tokens(safe, target, market, amount)
+    market.check_pool(price_of(oracle=oracle, feed=feed, market=market))
+    transfer_tokens(source=safe, target=target, authority=market, amount=amount)
 
 
 @instruction
@@ -130,10 +130,10 @@ def open_position(
     trader: Payer, market: Mut[Market], position: Init[Position], safe: Mut[TokenAccount], source: Mut[TokenAccount],
     feed: AnyAccount, oracle: Annotated[Program, At(ORACLE)], size: i64, margin: u64, worst_price: u64,
 ) -> None:
-    require(safe.key == market.safe, "wrong safe")
-    require(size != 0, "a position cannot be empty")
-    price = price_of(oracle, feed, market)
-    require(price <= worst_price if size > 0 else price >= worst_price, "the price has changed")
+    require(condition=safe.key == market.safe, message="wrong safe")
+    require(condition=size != 0, message="a position cannot be empty")
+    price = price_of(oracle=oracle, feed=feed, market=market)
+    require(condition=price <= worst_price if size > 0 else price >= worst_price, message="the price has changed")
     market.update(price)
     market.add(size)
     position.market = address_of(market)
@@ -143,9 +143,9 @@ def open_position(
     position.margin = margin
     position.funding = market.funding
     value = position.value(price)
-    require(value > 0 and value <= i128(margin) * LARGEST_LEVERAGE, "more margin is needed")
+    require(condition=value > 0 and value <= i128(margin) * LARGEST_LEVERAGE, message="more margin is needed")
     market.check_pool(price)
-    transfer_tokens(source, safe, trader, margin)
+    transfer_tokens(source=source, target=safe, authority=trader, amount=margin)
 
 
 @instruction
@@ -153,17 +153,18 @@ def close_position(
     trader: Mut[Signer], market: Mut[Market], position: Mut[Position], safe: Mut[TokenAccount],
     target: Mut[TokenAccount], feed: AnyAccount, oracle: Annotated[Program, At(ORACLE)], at_least: u64,
 ) -> u64:
-    require(position.market == address_of(market) and position.trader == trader.key, "not your position")
-    require(safe.key == market.safe, "wrong safe")
-    price = price_of(oracle, feed, market)
+    require(condition=position.market == address_of(market) and position.trader == trader.key,
+            message="not your position")
+    require(condition=safe.key == market.safe, message="wrong safe")
+    price = price_of(oracle=oracle, feed=feed, market=market)
     market.update(price)
     market.subtract(position.size)
     all_coins = market.pool + position.margin
-    amount = u64(min(max(position.worth(price, market.funding), 0), i128(all_coins)))
-    require(amount >= at_least, "the price has changed")
+    amount = u64(min(max(position.worth(price=price, funding=market.funding), 0), i128(all_coins)))
+    require(condition=amount >= at_least, message="the price has changed")
     market.pool = all_coins - amount
-    transfer_tokens(safe, target, market, amount)
-    close_account(position, trader)
+    transfer_tokens(source=safe, target=target, authority=market, amount=amount)
+    close_account(account=position, target=trader)
     return amount
 
 
@@ -174,17 +175,17 @@ def liquidate(
 ) -> u64:
     """Anybody can end a position that has lost almost everything, before it
     loses more than its margin. Returns the reward, paid to ``target``."""
-    require(position.market == address_of(market) and position.trader == trader.key, "wrong position")
-    require(safe.key == market.safe, "wrong safe")
-    price = price_of(oracle, feed, market)
+    require(condition=position.market == address_of(market) and position.trader == trader.key, message="wrong position")
+    require(condition=safe.key == market.safe, message="wrong safe")
+    price = price_of(oracle=oracle, feed=feed, market=market)
     market.update(price)
     market.subtract(position.size)
     value = position.value(price)
-    worth = position.worth(price, market.funding)
-    require(worth * SMALLEST_MARGIN < value, "this position has enough margin")
+    worth = position.worth(price=price, funding=market.funding)
+    require(condition=worth * SMALLEST_MARGIN < value, message="this position has enough margin")
     all_coins = market.pool + position.margin
     reward = u64(min(value // REWARD, i128(position.margin)))
     market.pool = all_coins - reward
-    transfer_tokens(safe, target, market, reward)
-    close_account(position, trader)
+    transfer_tokens(source=safe, target=target, authority=market, amount=reward)
+    close_account(account=position, target=trader)
     return reward

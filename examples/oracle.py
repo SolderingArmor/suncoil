@@ -57,7 +57,7 @@ class Reported:
 
 @instruction
 def create_feed(admin: Payer, feed: Init[Feed], name: Annotated[str, Max(32)], max_age: i64, needed: u8) -> None:
-    require(max_age > 0 and needed > 0, "both limits must be more than 0")
+    require(condition=max_age > 0 and needed > 0, message="both limits must be more than 0")
     feed.admin = admin.key
     feed.name = name
     feed.max_age = max_age
@@ -66,21 +66,21 @@ def create_feed(admin: Payer, feed: Init[Feed], name: Annotated[str, Max(32)], m
 
 @instruction
 def add_reporter(admin: Signer, feed: Mut[Feed], reporter: Address) -> None:
-    require(feed.admin == admin.key, "only the admin")
+    require(condition=feed.admin == admin.key, message="only the admin")
     for report in feed.reports:
-        require(report.reporter != reporter, "is a reporter already")
-    feed.reports.append(Report(reporter, 0, 0))
+        require(condition=report.reporter != reporter, message="is a reporter already")
+    feed.reports.append(Report(reporter=reporter, price=0, reported_at=0))
 
 
 @instruction
 def remove_reporter(admin: Signer, feed: Mut[Feed], reporter: Address) -> None:
-    require(feed.admin == admin.key, "only the admin")
+    require(condition=feed.admin == admin.key, message="only the admin")
     del feed.reports[feed.position_of(reporter)]
 
 
 @instruction
 def report(reporter: Signer, feed: Mut[Feed], price: u64) -> None:
-    require(price > 0, "a price cannot be 0")
+    require(condition=price > 0, message="a price cannot be 0")
     position = feed.position_of(reporter.key)
     feed.reports[position].price = price
     feed.reports[position].reported_at = now()
@@ -92,6 +92,6 @@ def price(feed: Feed) -> u64:
     """The median. Other programs call this, and get an error instead of an
     old price."""
     prices = feed.fresh_prices()
-    require(len(prices) >= u64(feed.needed), "not enough fresh prices")
+    require(condition=len(prices) >= u64(feed.needed), message="not enough fresh prices")
     # With an even number, the lower one of the two in the middle.
     return prices[(len(prices) - 1) // 2]

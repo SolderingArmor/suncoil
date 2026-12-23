@@ -51,21 +51,21 @@ class Topic:
 
     def place_of(self, posts: AnyAccount, number: u64) -> u64:
         """Where a post begins. All changes of ``posts`` go through this check."""
-        require(posts.key == self.posts, "the posts of another topic")
-        require(number < self.count, "there is no such post")
+        require(condition=posts.key == self.posts, message="the posts of another topic")
+        require(condition=number < self.count, message="there is no such post")
         return number * POST_SIZE
 
 
 @instruction
 def create_forum(owner: Payer, forum: Init[Forum], name: Annotated[str, Max(32)]) -> None:
-    require(name.strip() != "", "a forum needs a name")
+    require(condition=name.strip() != "", message="a forum needs a name")
     forum.owner = owner.key
     forum.name = name
 
 
 @instruction
 def set_moderator(owner: Signer, forum: Mut[Forum], person: Address, is_moderator: bool) -> None:
-    require(forum.owner == owner.key, "only the owner")
+    require(condition=forum.owner == owner.key, message="only the owner")
     if is_moderator:
         forum.moderators.add(person)
     else:
@@ -74,8 +74,8 @@ def set_moderator(owner: Signer, forum: Mut[Forum], person: Address, is_moderato
 
 @instruction
 def ban(moderator: Signer, forum: Mut[Forum], person: Address, is_banned: bool) -> None:
-    require(forum.is_moderator(moderator.key), "only moderators")
-    require(not forum.is_moderator(person), "moderators cannot be banned")
+    require(condition=forum.is_moderator(moderator.key), message="only moderators")
+    require(condition=not forum.is_moderator(person), message="moderators cannot be banned")
     if is_banned:
         forum.banned.add(person)
     else:
@@ -87,14 +87,14 @@ def open_topic(
     author: Payer, forum: Mut[Forum], topic: Init[Topic], posts: Mut[AnyAccount], title: Annotated[str, Max(80)],
 ) -> u64:
     """Returns the number of the topic. ``posts`` begins empty."""
-    require(author.key not in forum.banned, "you are banned")
-    require(title.strip() != "", "a topic needs a title")
+    require(condition=author.key not in forum.banned, message="you are banned")
+    require(condition=title.strip() != "", message="a topic needs a title")
     topic.forum = address_of(forum)
     topic.number = forum.topics
     topic.title = title
     topic.posts = posts.key
     forum.topics += 1
-    create_account(author, posts, 0, seeds=("posts", address_of(topic)))
+    create_account(payer=author, account=posts, size=0, seeds=("posts", address_of(topic)))
     return topic.number
 
 
@@ -103,43 +103,45 @@ def write_post(
     author: Mut[Signer], forum: Forum, topic: Mut[Topic], posts: Mut[AnyAccount], text: Annotated[str, Max(280)],
 ) -> u64:
     """Returns the number of the post. The author pays for its room."""
-    require(topic.forum == address_of(forum), "a topic of another forum")
-    require(author.key not in forum.banned, "you are banned")
-    require(not topic.is_closed, "this topic is closed")
-    require(topic.count < MAX_POSTS, "this topic is full")
-    require(text.strip() != "", "write something")
+    require(condition=topic.forum == address_of(forum), message="a topic of another forum")
+    require(condition=author.key not in forum.banned, message="you are banned")
+    require(condition=not topic.is_closed, message="this topic is closed")
+    require(condition=topic.count < MAX_POSTS, message="this topic is full")
+    require(condition=text.strip() != "", message="write something")
     number = topic.count
     topic.count += 1
-    place = topic.place_of(posts, number)
+    place = topic.place_of(posts=posts, number=number)
     size = topic.count * POST_SIZE
-    transfer_lamports(author, posts, minimum_balance(size) - min(minimum_balance(size), lamports_of(posts)))
-    resize(posts, size)
-    write(posts, place, Post(author.key, now(), 0, False, text))
+    transfer_lamports(source=author, target=posts,
+                      amount=minimum_balance(size) - min(minimum_balance(size), lamports_of(posts)))
+    resize(account=posts, size=size)
+    write(account=posts, offset=place,
+          value=Post(author=author.key, written_at=now(), tips=0, is_hidden=False, text=text))
     return number
 
 
 @instruction
 def tip(reader: Mut[Signer], topic: Topic, posts: Mut[AnyAccount], author: Mut[AnyAccount], number: u64, amount: u64) -> None:
-    place = topic.place_of(posts, number)
-    post = read(posts, place, Post)
-    require(post.author == author.key, "somebody else wrote this")
-    require(not post.is_hidden, "this post is hidden")
+    place = topic.place_of(posts=posts, number=number)
+    post = read(account=posts, offset=place, type=Post)
+    require(condition=post.author == author.key, message="somebody else wrote this")
+    require(condition=not post.is_hidden, message="this post is hidden")
     post.tips += amount
-    write(posts, place, post)
-    transfer_lamports(reader, author, amount)
+    write(account=posts, offset=place, value=post)
+    transfer_lamports(source=reader, target=author, amount=amount)
 
 
 @instruction
 def hide(moderator: Signer, forum: Forum, topic: Topic, posts: Mut[AnyAccount], number: u64, is_hidden: bool) -> None:
     """Everybody can still read the bytes, but websites will not show them."""
-    require(topic.forum == address_of(forum) and forum.is_moderator(moderator.key), "only moderators")
-    place = topic.place_of(posts, number)
-    post = read(posts, place, Post)
+    require(condition=topic.forum == address_of(forum) and forum.is_moderator(moderator.key), message="only moderators")
+    place = topic.place_of(posts=posts, number=number)
+    post = read(account=posts, offset=place, type=Post)
     post.is_hidden = is_hidden
-    write(posts, place, post)
+    write(account=posts, offset=place, value=post)
 
 
 @instruction
 def close_topic(moderator: Signer, forum: Forum, topic: Mut[Topic], is_closed: bool) -> None:
-    require(topic.forum == address_of(forum) and forum.is_moderator(moderator.key), "only moderators")
+    require(condition=topic.forum == address_of(forum) and forum.is_moderator(moderator.key), message="only moderators")
     topic.is_closed = is_closed

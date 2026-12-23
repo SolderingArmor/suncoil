@@ -42,33 +42,35 @@ class Instruction:
 
 def transfer(source: AddressLike, target: AddressLike, lamports: int) -> Instruction:
     """Send lamports from a wallet, which signs."""
-    accounts = [AccountMeta(to_address(source), True, True), AccountMeta(to_address(target), False, True)]
-    return Instruction(SYSTEM_PROGRAM, accounts, _u32(2) + _u64(lamports)).with_keypairs([source])
+    accounts = [AccountMeta(address=to_address(source), signer=True, writable=True),
+                AccountMeta(address=to_address(target), signer=False, writable=True)]
+    return Instruction(program=SYSTEM_PROGRAM, accounts=accounts, data=_u32(2) + _u64(lamports)).with_keypairs([source])
 
 
 def create_account(payer: AddressLike, account: AddressLike, lamports: int, size: int,
                    owner: AddressLike) -> Instruction:
     """Create an account of ``size`` bytes for the program ``owner``. Both
     ``payer`` and ``account`` sign."""
-    accounts = [AccountMeta(to_address(payer), True, True), AccountMeta(to_address(account), True, True)]
+    accounts = [AccountMeta(address=to_address(payer), signer=True, writable=True),
+                AccountMeta(address=to_address(account), signer=True, writable=True)]
     data = _u32(0) + _u64(lamports) + _u64(size) + to_address(owner)
-    return Instruction(SYSTEM_PROGRAM, accounts, data).with_keypairs([payer, account])
+    return Instruction(program=SYSTEM_PROGRAM, accounts=accounts, data=data).with_keypairs([payer, account])
 
 
 def memo(text: str, *signers: AddressLike) -> Instruction:
     """Put a note into the transaction."""
-    accounts = [AccountMeta(to_address(s), True, False) for s in signers]
-    return Instruction(MEMO_PROGRAM, accounts, text.encode()).with_keypairs(signers)
+    accounts = [AccountMeta(address=to_address(s), signer=True, writable=False) for s in signers]
+    return Instruction(program=MEMO_PROGRAM, accounts=accounts, data=text.encode()).with_keypairs(signers)
 
 
 def compute_unit_limit(units: int) -> Instruction:
     """Allow a transaction to use up to ``units`` compute units."""
-    return Instruction(COMPUTE_BUDGET_PROGRAM, (), b"\x02" + _u32(units))
+    return Instruction(program=COMPUTE_BUDGET_PROGRAM, accounts=(), data=b"\x02" + _u32(units))
 
 
 def compute_unit_price(micro_lamports: int) -> Instruction:
     """Pay a priority fee per compute unit, in millionths of a lamport."""
-    return Instruction(COMPUTE_BUDGET_PROGRAM, (), b"\x03" + _u64(micro_lamports))
+    return Instruction(program=COMPUTE_BUDGET_PROGRAM, accounts=(), data=b"\x03" + _u64(micro_lamports))
 
 
 def signature_check(signer: AddressLike, message: bytes, signature: Signature) -> Instruction:
@@ -76,13 +78,13 @@ def signature_check(signer: AddressLike, message: bytes, signature: Signature) -
     ``keypair.sign(message)``. Put it right before the instruction that asks
     ``check.verifies(signer, ...)``."""
     offsets = (_SIGNATURE_AT, _HERE, _SIGNER_AT, _HERE, _MESSAGE_AT, len(message), _HERE)
-    head = b"\x01\x00" + b"".join(value.to_bytes(2, "little") for value in offsets)
-    return Instruction(ED25519_PROGRAM, (), head + to_address(signer) + signature + message)
+    head = b"\x01\x00" + b"".join(value.to_bytes(length=2, byteorder="little") for value in offsets)
+    return Instruction(program=ED25519_PROGRAM, accounts=(), data=head + to_address(signer) + signature + message)
 
 
 def _u32(value: int) -> bytes:
-    return value.to_bytes(4, "little")
+    return value.to_bytes(length=4, byteorder="little")
 
 
 def _u64(value: int) -> bytes:
-    return value.to_bytes(8, "little")
+    return value.to_bytes(length=8, byteorder="little")

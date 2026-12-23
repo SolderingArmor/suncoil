@@ -35,7 +35,7 @@ class Signature(bytes):
 
     def verify(self, address: Address, message: bytes) -> bool:
         """True if the keypair of ``address`` signed ``message``."""
-        return _Signature.from_bytes(bytes(self)).verify(Pubkey(bytes(address)), message)
+        return _Signature.from_bytes(bytes(self)).verify(pubkey=Pubkey(bytes(address)), message_bytes=message)
 
 
 class Keypair:
@@ -73,9 +73,9 @@ class Keypair:
         never overwritten: a lost key cannot be restored."""
         target = Path(path).expanduser()
         target.parent.mkdir(parents=True, exist_ok=True)
-        descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
-            json.dump(list(self.secret), file)
+        descriptor = os.open(path=target, flags=os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode=0o600)
+        with os.fdopen(fd=descriptor, mode="w", encoding="utf-8") as file:
+            json.dump(obj=list(self.secret), fp=file)
 
     @property
     def secret(self) -> bytes:

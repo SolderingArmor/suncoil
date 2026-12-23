@@ -31,7 +31,7 @@ def built_programs() -> None:
         pytest.skip("cargo-build-sbf not installed")
 
     def build_one(path: Path) -> None:
-        build(compile_file(path), output_folder(path))
+        build(program=compile_file(path), out=output_folder(path))
 
     with ThreadPoolExecutor(BUILDS_AT_ONCE) as pool:
         list(pool.map(build_one, program_files()))

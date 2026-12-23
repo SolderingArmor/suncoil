@@ -158,7 +158,7 @@ fn ix_deposit(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     let d_vault = rt::load::<types::Vault>(&a_vault, program_id, &types::Vault::DISCRIMINATOR).at("account `vault`")?;
     d_vault.with_seeds(|seeds| rt::check_pda(&a_vault, program_id, seeds, d_vault.bump)).at("account `vault`")?;
     'body: {
-        // require(vault.owner == owner.key, "not your vault")
+        // require(condition=vault.owner == owner.key, message="not your vault")
         rt::require(d_vault.owner == *a_owner.address(), 6000, "pdas.py:33: not your vault")?;
         // vault.balance += amount
         d_vault.balance = d_vault.balance.py_add(arg_amount).at("pdas.py:34")?;
@@ -264,7 +264,7 @@ fn ix_visit(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
         d_stats.user = arg_user;
         // stats.visits += 1
         d_stats.visits = d_stats.visits.py_add(1u64).at("pdas.py:62")?;
-        // transfer_lamports(payer, stats, gift)
+        // transfer_lamports(source=payer, target=stats, amount=gift)
         rt::transfer(&a_payer, &a_stats, arg_gift, &[]).at("pdas.py:63")?;
     }
     // stats: created at the PDA of `Stats.seeds()`

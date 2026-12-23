@@ -24,11 +24,11 @@ class Escrow:
 
     @property
     def safe(self) -> Address:
-        return token_address(self.address, self.coin)
+        return token_address(owner=self.address, mint=self.coin)
 
     def person(self, amount: int = 10**9) -> Keypair:
         person = self.chain.wallet()
-        self.chain.mint_tokens(self.coin, person, self.admin, amount)
+        self.chain.mint_tokens(mint=self.coin, owner=person, authority=self.admin, amount=amount)
         return person
 
     def go_to(self, week: int) -> None:
@@ -41,19 +41,21 @@ class Escrow:
         self.chain.advance(slots=1)
 
     def lock(self, person: Keypair, amount: int, weeks: int) -> None:
-        self.program.lock(owner=person, escrow=self.address, source=token_address(person, self.coin), safe=self.safe,
+        self.program.lock(owner=person, escrow=self.address, source=token_address(owner=person, mint=self.coin),
+                          safe=self.safe,
                           amount=amount, weeks=weeks)
         self.chain.advance(slots=1)
 
     def pay_income(self, amount: int) -> None:
-        self.program.pay_income(payer=self.admin, escrow=self.address, source=token_address(self.admin, self.coin),
+        self.program.pay_income(payer=self.admin, escrow=self.address,
+                                source=token_address(owner=self.admin, mint=self.coin),
                                 safe=self.safe, amount=amount)
         self.chain.advance(slots=1)
 
     def take(self, name: str, person: Keypair, owner: Keypair | None = None) -> int:
         call = getattr(self.program, name)
         returned = call(owner=person, escrow=self.address, lock=self.program.Lock.address(escrow=self.address, owner=owner or person),
-                        safe=self.safe, target=token_address(person, self.coin)).returned
+                        safe=self.safe, target=token_address(owner=person, mint=self.coin)).returned
         self.chain.advance(slots=1)
         return int(returned or 0)
 
@@ -63,64 +65,64 @@ def escrow(chain: LocalChain) -> Escrow:
     chain.set_time(START)
     program = chain.load(Path(__file__).parents[1] / "vote_escrow.py")
     admin = chain.wallet()
-    coin = chain.create_mint(admin, 6)
-    chain.mint_tokens(coin, admin, admin, 10**12)
+    coin = chain.create_mint(authority=admin, decimals=6)
+    chain.mint_tokens(mint=coin, owner=admin, authority=admin, amount=10**12)
     address = program.Escrow.address(mint=coin)
-    program.create(payer=admin, mint=coin, safe=token_address(address, coin))
-    return Escrow(chain, program, admin, coin, address)
+    program.create(payer=admin, mint=coin, safe=token_address(owner=address, mint=coin))
+    return Escrow(chain=chain, program=program, admin=admin, coin=coin, address=address)
 
 
 def test_longer_locks_get_more(escrow: Escrow) -> None:
     alice, bob = escrow.person(), escrow.person()
-    escrow.lock(alice, 1000, 10)
-    escrow.lock(bob, 1000, 30)
+    escrow.lock(person=alice, amount=1000, weeks=10)
+    escrow.lock(person=bob, amount=1000, weeks=30)
     escrow.go_to(1)
     escrow.pay_income(4000)
-    with pytest.raises(TransactionFailed, match="send `update` first"):
+    with pytest.raises(expected_exception=TransactionFailed, match="send `update` first"):
         escrow.chain.set_time(START + 2 * WEEK)
-        escrow.take("claim", alice)
+        escrow.take(name="claim", person=alice)
     escrow.update()
-    assert escrow.take("claim", alice) == 1000 and escrow.take("claim", bob) == 3000
-    assert escrow.take("claim", alice) == 0
-    with pytest.raises(TransactionFailed, match="still locked"):
-        escrow.take("unlock", alice)
+    assert escrow.take(name="claim", person=alice) == 1000 and escrow.take(name="claim", person=bob) == 3000
+    assert escrow.take(name="claim", person=alice) == 0
+    with pytest.raises(expected_exception=TransactionFailed, match="still locked"):
+        escrow.take(name="unlock", person=alice)
     escrow.go_to(11)
-    escrow.take("claim", alice)
-    escrow.take("unlock", alice)
-    assert escrow.chain.token_balance(escrow.coin, alice) == 10**9 + 1000
+    escrow.take(name="claim", person=alice)
+    escrow.take(name="unlock", person=alice)
+    assert escrow.chain.token_balance(mint=escrow.coin, owner=alice) == 10**9 + 1000
 
 
 def test_income_without_locks_waits(escrow: Escrow) -> None:
     alice = escrow.person()
     escrow.pay_income(500)
-    escrow.lock(alice, 7, 1)  # counts from the next week on
+    escrow.lock(person=alice, amount=7, weeks=1)  # counts from the next week on
     escrow.go_to(2)
-    assert escrow.take("claim", alice) == 500
+    assert escrow.take(name="claim", person=alice) == 500
     escrow.pay_income(300)  # nobody
-    escrow.take("unlock", alice)
+    escrow.take(name="unlock", person=alice)
     escrow.go_to(50)
-    escrow.lock(alice, 7, 5)
+    escrow.lock(person=alice, amount=7, weeks=5)
     escrow.go_to(52)
-    assert escrow.take("claim", alice) == 300
+    assert escrow.take(name="claim", person=alice) == 300
 
 
 def test_refused(escrow: Escrow) -> None:
     alice, mallory = escrow.person(), escrow.person()
     for amount, weeks in ((0, 5), (5, 0), (5, 104)):
-        with pytest.raises(TransactionFailed, match="for 1 to 103 weeks"):
-            escrow.lock(alice, amount, weeks)
-    escrow.lock(alice, 5, 103)
+        with pytest.raises(expected_exception=TransactionFailed, match="for 1 to 103 weeks"):
+            escrow.lock(person=alice, amount=amount, weeks=weeks)
+    escrow.lock(person=alice, amount=5, weeks=103)
     with pytest.raises(TransactionFailed):  # one lock for each person
-        escrow.lock(alice, 5, 103)
+        escrow.lock(person=alice, amount=5, weeks=103)
     escrow.go_to(1)
-    with pytest.raises(TransactionFailed, match="not your lock"):
-        escrow.take("claim", mallory, owner=alice)
+    with pytest.raises(expected_exception=TransactionFailed, match="not your lock"):
+        escrow.take(name="claim", person=mallory, owner=alice)
     escrow.pay_income(10)
     escrow.go_to(104)
-    with pytest.raises(TransactionFailed, match="claim the income first"):
-        escrow.take("unlock", alice)
-    escrow.take("claim", alice)
-    escrow.take("unlock", alice)
+    with pytest.raises(expected_exception=TransactionFailed, match="claim the income first"):
+        escrow.take(name="unlock", person=alice)
+    escrow.take(name="claim", person=alice)
+    escrow.take(name="unlock", person=alice)
 
 
 def test_random_weeks(escrow: Escrow) -> None:
@@ -135,19 +137,20 @@ def test_random_weeks(escrow: Escrow) -> None:
     for _ in range(45):
         powers[week] = sum(amount * (end - week) for amount, first, end, _ in locks.values() if first <= week < end)
         income[week] = carried
-        for number in rng.sample(range(5), 3):
+        for number in rng.sample(population=range(5), k=3):
             person = people[number]
             if number not in locks:
-                amount, weeks = rng.randrange(1, 10**6), rng.randrange(1, 25)
-                escrow.lock(person, amount, weeks)
+                amount, weeks = rng.randrange(start=1, stop=10**6), rng.randrange(start=1, stop=25)
+                escrow.lock(person=person, amount=amount, weeks=weeks)
                 locks[number] = (amount, week + 1, week + 1 + weeks, week + 1)
                 continue
             amount, first, end, following = locks[number]
-            expected = sum(int(Fraction(income[w] * amount * (end - w), powers[w])) for w in range(following, min(week, end)))
-            assert escrow.take("claim", person) == expected
+            expected = sum(int(Fraction(numerator=income[w] * amount * (end - w), denominator=powers[w]))
+                           for w in range(following, min(week, end)))
+            assert escrow.take(name="claim", person=person) == expected
             locks[number] = (amount, first, end, max(week, following))
             if week >= end:
-                escrow.take("unlock", person)
+                escrow.take(name="unlock", person=person)
                 del locks[number]
         paid = rng.choice([0, rng.randrange(10**6)])
         escrow.pay_income(paid)

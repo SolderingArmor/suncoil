@@ -139,7 +139,7 @@ fn ix_open_channel(program_id: &Address, accounts: &mut [AccountView], data: &[u
     'body: {
         // payments.payer = payer.key
         d_payments.payer = *a_payer.address();
-        // require(number == payments.channels, "not the next number")
+        // require(condition=number == payments.channels, message="not the next number")
         rt::require(arg_number == d_payments.channels, 6000, "payment_channel.py:45: not the next number")?;
         // payments.channels += 1
         d_payments.channels = d_payments.channels.py_add(1u64).at("payment_channel.py:46")?;
@@ -153,7 +153,7 @@ fn ix_open_channel(program_id: &Address, accounts: &mut [AccountView], data: &[u
         d_channel.signer = arg_signer;
         // channel.deposit = deposit
         d_channel.deposit = arg_deposit;
-        // transfer_lamports(payer, channel, deposit)
+        // transfer_lamports(source=payer, target=channel, amount=deposit)
         rt::transfer(&a_payer, &a_channel, arg_deposit, &[]).at("payment_channel.py:52")?;
     }
     // payments: created at the PDA of `Payments.seeds()`
@@ -193,7 +193,7 @@ fn ix_add(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     'body: {
         // channel.deposit += amount
         d_channel.deposit = d_channel.deposit.py_add(arg_amount).at("payment_channel.py:57")?;
-        // transfer_lamports(payer, channel, amount)
+        // transfer_lamports(source=payer, target=channel, amount=amount)
         rt::transfer(&a_payer, &a_channel, arg_amount, &[]).at("payment_channel.py:58")?;
     }
     rt::store(&mut a_channel, &types::Channel::DISCRIMINATOR, d_channel)?;
@@ -221,24 +221,24 @@ fn ix_collect(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     rt::check_address(&a_transaction, &ADDRESS_1).at("account `transaction`")?;
     rt::check_distinct(&a_channel, &a_receiver).at("accounts `channel` and `receiver`")?;
     let returned: u64 = 'body: {
-        // require(channel.receiver == receiver.key, "wrong receiver")
+        // require(condition=channel.receiver == receiver.key, message="wrong receiver")
         rt::require(d_channel.receiver == *a_receiver.address(), 6001, "payment_channel.py:65: wrong receiver")?;
-        // require(transaction.current_index > 0, "the signature is missing")
+        // require(condition=transaction.current_index > 0, message="the signature is missing")
         rt::require(rt::transaction::current_index(&a_transaction).at("payment_channel.py:66")? > 0u64, 6002, "payment_channel.py:66: the signature is missing")?;
         // check = transaction.instructions[transaction.current_index - 1]
         let mut l_check: u64 = rt::transaction::at(&a_transaction, rt::transaction::current_index(&a_transaction).at("payment_channel.py:67")?.py_sub(1u64).at("payment_channel.py:67")?).at("payment_channel.py:67")?;
-        // require(check.verifies(channel.signer, "voucher", address_of(channel), total), "not a voucher of this channel")
+        // require(condition=check.verifies(channel.signer, "voucher", address_of(channel), total),
         rt::require(rt::transaction::verifies(&a_transaction, l_check, &d_channel.signer, rt::Buffer::<51>::new().content(rt::Text::<7>::of("voucher")).content(*a_channel.address()).content(arg_total).as_slice()).at("payment_channel.py:68")?, 6003, "payment_channel.py:68: not a voucher of this channel")?;
-        // require(total > channel.collected, "an old voucher")
-        rt::require(arg_total > d_channel.collected, 6004, "payment_channel.py:69: an old voucher")?;
-        // require(total <= channel.deposit, "more than the deposit")
-        rt::require(arg_total <= d_channel.deposit, 6005, "payment_channel.py:70: more than the deposit")?;
+        // require(condition=total > channel.collected, message="an old voucher")
+        rt::require(arg_total > d_channel.collected, 6004, "payment_channel.py:70: an old voucher")?;
+        // require(condition=total <= channel.deposit, message="more than the deposit")
+        rt::require(arg_total <= d_channel.deposit, 6005, "payment_channel.py:71: more than the deposit")?;
         // amount = total - channel.collected
-        let mut l_amount: u64 = arg_total.py_sub(d_channel.collected).at("payment_channel.py:71")?;
+        let mut l_amount: u64 = arg_total.py_sub(d_channel.collected).at("payment_channel.py:72")?;
         // channel.collected = total
         d_channel.collected = arg_total;
-        // transfer_lamports(channel, receiver, amount)
-        rt::withdraw(&mut a_channel, &mut a_receiver, l_amount).at("payment_channel.py:73")?;
+        // transfer_lamports(source=channel, target=receiver, amount=amount)
+        rt::withdraw(&mut a_channel, &mut a_receiver, l_amount).at("payment_channel.py:74")?;
         // return amount
         break 'body l_amount;
     };
@@ -264,12 +264,12 @@ fn ix_stop(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     let d_channel = rt::load::<types::Channel>(&a_channel, program_id, &types::Channel::DISCRIMINATOR).at("account `channel`")?;
     d_channel.with_seeds(|seeds| rt::check_pda(&a_channel, program_id, seeds, d_channel.bump)).at("account `channel`")?;
     'body: {
-        // require(channel.payer == payer.key, "not your channel")
-        rt::require(d_channel.payer == *a_payer.address(), 6006, "payment_channel.py:80: not your channel")?;
-        // require(channel.ends_at is None, "stopped already")
-        rt::require(d_channel.ends_at.is_none(), 6007, "payment_channel.py:81: stopped already")?;
+        // require(condition=channel.payer == payer.key, message="not your channel")
+        rt::require(d_channel.payer == *a_payer.address(), 6006, "payment_channel.py:81: not your channel")?;
+        // require(condition=channel.ends_at is None, message="stopped already")
+        rt::require(d_channel.ends_at.is_none(), 6007, "payment_channel.py:82: stopped already")?;
         // channel.ends_at = now() + TIME_TO_COLLECT
-        d_channel.ends_at = Some(rt::now().at("payment_channel.py:82")?.py_add(86400i64).at("payment_channel.py:82")?);
+        d_channel.ends_at = Some(rt::now().at("payment_channel.py:83")?.py_add(86400i64).at("payment_channel.py:83")?);
     }
     rt::store(&mut a_channel, &types::Channel::DISCRIMINATOR, d_channel)?;
     Ok(())
@@ -295,17 +295,17 @@ fn ix_close(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::check_writable(&a_payer).at("account `payer`")?;
     rt::check_distinct(&a_channel, &a_payer).at("accounts `channel` and `payer`")?;
     'body: {
-        // require(channel.payer == payer.key, "wrong payer")
-        rt::require(d_channel.payer == *a_payer.address(), 6008, "payment_channel.py:88: wrong payer")?;
+        // require(condition=channel.payer == payer.key, message="wrong payer")
+        rt::require(d_channel.payer == *a_payer.address(), 6008, "payment_channel.py:89: wrong payer")?;
         // if sender.key != channel.receiver:
         if *a_sender.address() != d_channel.receiver {
             // ends_at = channel.ends_at
             let mut l_ends_at: Option<i64> = d_channel.ends_at;
-            // require(ends_at is not None and now() >= ends_at, "the receiver can still collect")
-            rt::require(!l_ends_at.is_none() && (rt::now().at("payment_channel.py:91")? >= rt::some(l_ends_at).at("payment_channel.py:91")?), 6009, "payment_channel.py:91: the receiver can still collect")?;
+            // require(condition=ends_at is not None and now() >= ends_at, message="the receiver can still collect")
+            rt::require(!l_ends_at.is_none() && (rt::now().at("payment_channel.py:92")? >= rt::some(l_ends_at).at("payment_channel.py:92")?), 6009, "payment_channel.py:92: the receiver can still collect")?;
         }
-        // close_account(channel, payer)
-        rt::close(&mut a_channel, &mut a_payer).at("payment_channel.py:92")?;
+        // close_account(account=channel, target=payer)
+        rt::close(&mut a_channel, &mut a_payer).at("payment_channel.py:93")?;
     }
     if a_channel.data_len() != 0 { // not closed
         rt::store(&mut a_channel, &types::Channel::DISCRIMINATOR, d_channel)?;

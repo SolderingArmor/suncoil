@@ -23,5 +23,5 @@ def test_count(chain: LocalChain, program: Program) -> None:
 def test_only_the_authority_counts(chain: LocalChain, program: Program) -> None:
     counter = Keypair()
     program.initialize(authority=chain.wallet(), counter=counter)
-    with pytest.raises(TransactionFailed, match="only the authority can increment"):
+    with pytest.raises(expected_exception=TransactionFailed, match="only the authority can increment"):
         program.increment(authority=chain.wallet(), counter=counter, amount=1)

@@ -139,9 +139,9 @@ fn ix_found(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::check_distinct(&a_mayor, &a_land).at("accounts `mayor` and `land`")?;
     let prefunded_land = a_land.lamports();
     'body: {
-        // require(width > 0 and height > 0, "no land")
+        // require(condition=width > 0 and height > 0, message="no land")
         rt::require((arg_width > 0u8) && (arg_height > 0u8), 6000, "land.py:67: no land")?;
-        // require(1 <= tax <= 1000, "a tax from 1 % to 1000 % in a year")
+        // require(condition=1 <= tax <= 1000, message="a tax from 1 % to 1000 % in a year")
         rt::require((1u64 <= arg_tax) && (arg_tax <= 1000u64), 6001, "land.py:68: a tax from 1 % to 1000 % in a year")?;
         // land.mayor = mayor.key
         d_land.mayor = *a_mayor.address();
@@ -189,7 +189,7 @@ fn ix_measure(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     rt::check_distinct(&a_land, &a_plot).at("accounts `land` and `plot`")?;
     let prefunded_plot = a_plot.lamports();
     'body: {
-        // require(x < land.width and y < land.height, "outside of this land")
+        // require(condition=x < land.width and y < land.height, message="outside of this land")
         rt::require((arg_x < d_land.width) && (arg_y < d_land.height), 6002, "land.py:79: outside of this land")?;
         // plot.land = address_of(land)
         d_plot.land = *a_land.address();
@@ -238,9 +238,9 @@ fn ix_buy(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     rt::check_distinct(&a_land, &a_seller).at("accounts `land` and `seller`")?;
     rt::check_distinct(&a_plot, &a_seller).at("accounts `plot` and `seller`")?;
     let returned: u64 = 'body: {
-        // require(plot.land == address_of(land), "another land")
+        // require(condition=plot.land == address_of(land), message="another land")
         rt::require(d_plot.land == *a_land.address(), 6003, "land.py:92: another land")?;
-        // require(new_price > 0 and deposit > 0, "a price, and a deposit for the tax")
+        // require(condition=new_price > 0 and deposit > 0, message="a price, and a deposit for the tax")
         rt::require((arg_new_price > 0u64) && (arg_deposit > 0u64), 6004, "land.py:93: a price, and a deposit for the tax")?;
         // seller_address = plot.owner
         let mut l_seller_address: Option<Address> = d_plot.owner;
@@ -252,19 +252,19 @@ fn ix_buy(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
         let mut l_price: u64 = if l_is_free { 0u64 } else { d_plot.price };
         // rest = 0 if is_free else plot.deposit - due
         let mut l_rest: u64 = if l_is_free { 0u64 } else { d_plot.deposit.py_sub(l_due).at("land.py:98")? };
-        // require(price <= max_price, "the price is higher now")
+        // require(condition=price <= max_price, message="the price is higher now")
         rt::require(l_price <= arg_max_price, 6005, "land.py:99: the price is higher now")?;
-        // require(is_free or seller_address == seller.key, "wrong seller")
+        // require(condition=is_free or seller_address == seller.key, message="wrong seller")
         rt::require(l_is_free || (l_seller_address == Some(*a_seller.address())), 6006, "land.py:100: wrong seller")?;
-        // require(is_free or seller_address != buyer.key, "it is yours already")
+        // require(condition=is_free or seller_address != buyer.key, message="it is yours already")
         rt::require(l_is_free || (l_seller_address != Some(*a_buyer.address())), 6007, "land.py:101: it is yours already")?;
-        // transfer_lamports(buyer, plot, deposit)
+        // transfer_lamports(source=buyer, target=plot, amount=deposit)
         rt::transfer(&a_buyer, &a_plot, arg_deposit, &[]).at("land.py:102")?;
-        // transfer_lamports(buyer, seller, price)
+        // transfer_lamports(source=buyer, target=seller, amount=price)
         rt::transfer(&a_buyer, &a_seller, l_price, &[]).at("land.py:103")?;
         // plot.settle(land)
         m_Plot_settle(program_id, a_plot, &mut *d_plot, a_land, &mut *d_land)?;
-        // transfer_lamports(plot, seller, rest)
+        // transfer_lamports(source=plot, target=seller, amount=rest)
         rt::withdraw(&mut a_plot, &mut a_seller, l_rest).at("land.py:105")?;
         // plot.owner = buyer.key
         d_plot.owner = Some(*a_buyer.address());
@@ -313,15 +313,15 @@ fn ix_change(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_distinct(&a_owner, &a_plot).at("accounts `owner` and `plot`")?;
     rt::check_distinct(&a_land, &a_plot).at("accounts `land` and `plot`")?;
     'body: {
-        // require(plot.land == address_of(land), "another land")
+        // require(condition=plot.land == address_of(land), message="another land")
         rt::require(d_plot.land == *a_land.address(), 6003, "land.py:117: another land")?;
-        // require(price > 0, "a price is missing")
+        // require(condition=price > 0, message="a price is missing")
         rt::require(arg_price > 0u64, 6008, "land.py:118: a price is missing")?;
-        // transfer_lamports(owner, plot, more_deposit)
+        // transfer_lamports(source=owner, target=plot, amount=more_deposit)
         rt::transfer(&a_owner, &a_plot, arg_more_deposit, &[]).at("land.py:119")?;
         // plot.settle(land)
         m_Plot_settle(program_id, a_plot, &mut *d_plot, a_land, &mut *d_land)?;
-        // require(plot.owner == owner.key, "not yours, or not any more")
+        // require(condition=plot.owner == owner.key, message="not yours, or not any more")
         rt::require(d_plot.owner == Some(*a_owner.address()), 6009, "land.py:121: not yours, or not any more")?;
         // plot.price = price
         d_plot.price = arg_price;
@@ -360,11 +360,11 @@ fn ix_leave(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::check_distinct(&a_owner, &a_plot).at("accounts `owner` and `plot`")?;
     rt::check_distinct(&a_land, &a_plot).at("accounts `land` and `plot`")?;
     let returned: u64 = 'body: {
-        // require(plot.land == address_of(land), "another land")
+        // require(condition=plot.land == address_of(land), message="another land")
         rt::require(d_plot.land == *a_land.address(), 6003, "land.py:130: another land")?;
         // plot.settle(land)
         m_Plot_settle(program_id, a_plot, &mut *d_plot, a_land, &mut *d_land)?;
-        // require(plot.owner == owner.key, "not yours, or not any more")
+        // require(condition=plot.owner == owner.key, message="not yours, or not any more")
         rt::require(d_plot.owner == Some(*a_owner.address()), 6009, "land.py:132: not yours, or not any more")?;
         // rest = plot.deposit
         let mut l_rest: u64 = d_plot.deposit;
@@ -376,7 +376,7 @@ fn ix_leave(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
         d_plot.deposit = 0u64;
         // plot.owner, plot.price, plot.deposit, plot.text = None, 0, 0, ""
         d_plot.text = rt::Text::<100>::of("");
-        // transfer_lamports(plot, owner, rest)
+        // transfer_lamports(source=plot, target=owner, amount=rest)
         rt::withdraw(&mut a_plot, &mut a_owner, l_rest).at("land.py:135")?;
         // return rest
         break 'body l_rest;
@@ -407,7 +407,7 @@ fn ix_collect(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     d_plot.with_seeds(|seeds| rt::check_pda(&a_plot, program_id, seeds, d_plot.bump)).at("account `plot`")?;
     rt::check_distinct(&a_land, &a_plot).at("accounts `land` and `plot`")?;
     'body: {
-        // require(plot.land == address_of(land), "another land")
+        // require(condition=plot.land == address_of(land), message="another land")
         rt::require(d_plot.land == *a_land.address(), 6003, "land.py:142: another land")?;
         // plot.settle(land)
         m_Plot_settle(program_id, a_plot, &mut *d_plot, a_land, &mut *d_land)?;
@@ -438,13 +438,13 @@ fn ix_spend(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::check_writable(&a_target).at("account `target`")?;
     rt::check_distinct(&a_land, &a_target).at("accounts `land` and `target`")?;
     'body: {
-        // require(land.mayor == mayor.key, "not the mayor")
+        // require(condition=land.mayor == mayor.key, message="not the mayor")
         rt::require(d_land.mayor == *a_mayor.address(), 6010, "land.py:149: not the mayor")?;
-        // require(amount <= land.treasury, "not so much")
+        // require(condition=amount <= land.treasury, message="not so much")
         rt::require(arg_amount <= d_land.treasury, 6011, "land.py:150: not so much")?;
         // land.treasury -= amount
         d_land.treasury = d_land.treasury.py_sub(arg_amount).at("land.py:151")?;
-        // transfer_lamports(land, target, amount)
+        // transfer_lamports(source=land, target=target, amount=amount)
         rt::withdraw(&mut a_land, &mut a_target, arg_amount).at("land.py:152")?;
     }
     rt::store(&mut a_land, &types::Land::DISCRIMINATOR, d_land)?;
@@ -459,7 +459,7 @@ fn m_Plot_tax_until_now(program_id: &Address, d_self: &mut types::Plot, arg_tax:
         // return 0
         return Ok(0u64);
     }
-    // return mul_div_up(self.price, tax * u64(now() - self.taxed_at), 100 * u64(YEAR))
+    // return mul_div_up(a=self.price, b=tax * u64(now() - self.taxed_at), divisor=100 * u64(YEAR))
     return Ok(rt::mul_div_up(d_self.price, arg_tax.py_mul(rt::convert::<_, u64>(rt::now().at("land.py:49")?.py_sub(d_self.taxed_at).at("land.py:49")?).at("land.py:49")?).at("land.py:49")?, 3153600000u64).at("land.py:49")?);
 }
 
@@ -476,7 +476,7 @@ fn m_Plot_settle(program_id: &Address, mut a_self: AccountView, d_self: &mut typ
     d_self.taxed_at = rt::now().at("land.py:56")?;
     // land.treasury += taken
     d_land.treasury = d_land.treasury.py_add(l_taken).at("land.py:57")?;
-    // transfer_lamports(self, land, taken)
+    // transfer_lamports(source=self, target=land, amount=taken)
     rt::withdraw(&mut a_self, &mut a_land, l_taken).at("land.py:58")?;
     // if self.owner is not None and self.deposit == 0:
     if !d_self.owner.is_none() && (d_self.deposit == 0u64) {

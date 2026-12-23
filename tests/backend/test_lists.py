@@ -52,9 +52,9 @@ def test_random_changes(program: Program, book: Keypair) -> None:
         except (IndexError, ValueError):
             expected = before
             with pytest.raises(TransactionFailed):
-                _run(program, book, what, index, value)
+                _run(program=program, book=book, what=what, index=index, value=value)
             continue
-        assert _run(program, book, what, index, value) == returned
+        assert _run(program=program, book=book, what=what, index=index, value=value) == returned
         assert program.Book.at(book).numbers == expected, (step, what, before)
 
 
@@ -64,9 +64,9 @@ def _run(program: Program, book: Keypair, what: str, index: int, value: int) -> 
 
 
 def test_errors(program: Program, book: Keypair) -> None:
-    with fails(5900, "the index is out of range"):
+    with fails(code=5900, message="the index is out of range"):
         program.pop(book=book, index=0)
-    with fails(5908, "the list or text does not contain this value"):
+    with fails(code=5908, message="the list or text does not contain this value"):
         program.remove(book=book, value=1)
     with fails(5900):
         program.last_two(book=book)
@@ -109,17 +109,17 @@ def test_enumerate_accounts(chain: LocalChain, program: Program, book: Keypair) 
 def test_wide_arithmetic(program: Program) -> None:
     rng = random.Random(3)
     assert program.ratio(a=2**63, b=10, divisor=2**62).returned == 20
-    with fails(None, "arithmetic"):
+    with fails(code=None, message="arithmetic"):
         program.ratio(a=2**63, b=10, divisor=1)
     special = [0, 1, 2, 2**64 - 1, 2**64, 2**64 + 1, 2**127, U128 - 2**64, U128 - 1]
     cases = [(rng.choice(special), rng.choice(special), rng.choice(special)) for _ in range(150)]
-    cases += [(rng.getrandbits(rng.randrange(1, 129)), rng.getrandbits(rng.randrange(1, 129)),
-               rng.getrandbits(rng.randrange(1, 129))) for _ in range(250)]
+    cases += [(rng.getrandbits(rng.randrange(start=1, stop=129)), rng.getrandbits(rng.randrange(start=1, stop=129)),
+               rng.getrandbits(rng.randrange(start=1, stop=129))) for _ in range(250)]
     for a, b, divisor in cases:
         up = rng.random() < 0.5
         exact = -(-a * b // divisor) if up and divisor else a * b // divisor if divisor else U128
         if exact >= U128:
-            with fails(None, "arithmetic"):
+            with fails(code=None, message="arithmetic"):
                 program.wide_ratio(a=a, b=b, divisor=divisor, up=up)
         else:
             assert program.wide_ratio(a=a, b=b, divisor=divisor, up=up).returned == exact, (a, b, divisor, up)

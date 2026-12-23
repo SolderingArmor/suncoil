@@ -98,7 +98,7 @@ fn ix_make_offer(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     rt::check_distinct(&a_maker, &a_offer).at("accounts `maker` and `offer`")?;
     let prefunded_offer = a_offer.lamports();
     'body: {
-        // require(wanted_amount > 0, "ask for something in return")
+        // require(condition=wanted_amount > 0, message="ask for something in return")
         rt::require(arg_wanted_amount > 0u64, 6000, "escrow.py:24: ask for something in return")?;
         // offer.maker = maker.key
         d_offer.maker = *a_maker.address();
@@ -153,13 +153,13 @@ fn ix_fund(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_distinct(&a_maker, &a_offer).at("accounts `maker` and `offer`")?;
     rt::check_distinct(&a_offer, &a_safe).at("accounts `offer` and `safe`")?;
     'body: {
-        // require(offer.maker == maker.key and offer.id == id, "not your offer")
+        // require(condition=offer.maker == maker.key and offer.id == id, message="not your offer")
         rt::require((d_offer.maker == *a_maker.address()) && (d_offer.id == arg_id), 6001, "escrow.py:36: not your offer")?;
-        // require(offer.offered_mint == offered_mint.key, "wrong mint")
+        // require(condition=offer.offered_mint == offered_mint.key, message="wrong mint")
         rt::require(d_offer.offered_mint == *a_offered_mint.address(), 6002, "escrow.py:37: wrong mint")?;
-        // create_token_account(maker, safe, offer, offered_mint)
+        // create_token_account(payer=maker, account=safe, owner=offer, mint=offered_mint)
         rt::token::create_account(&a_maker, &a_safe, &a_offer, &a_offered_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("escrow.py:38")?;
-        // transfer_tokens(source, safe, maker, amount)
+        // transfer_tokens(source=source, target=safe, authority=maker, amount=amount)
         rt::token::transfer(&a_source, &a_safe, &a_maker, arg_amount, &[]).at("escrow.py:39")?;
     }
     Ok(())
@@ -207,26 +207,26 @@ fn ix_accept(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_taker, &a_offer).at("accounts `taker` and `offer`")?;
     'body: {
-        // require(offer.maker == maker.key and offer.id == id, "wrong maker")
+        // require(condition=offer.maker == maker.key and offer.id == id, message="wrong maker")
         rt::require((d_offer.maker == *a_maker.address()) && (d_offer.id == arg_id), 6003, "escrow.py:48: wrong maker")?;
-        // require(offer.wanted_mint == wanted_mint.key, "wrong mint")
+        // require(condition=offer.wanted_mint == wanted_mint.key, message="wrong mint")
         rt::require(d_offer.wanted_mint == *a_wanted_mint.address(), 6002, "escrow.py:49: wrong mint")?;
-        // require(safe.owner == address_of(offer) and safe.mint == offer.offered_mint, "wrong safe")
+        // require(condition=safe.owner == address_of(offer) and safe.mint == offer.offered_mint, message="wrong safe")
         rt::require((rt::token::account_owner(&a_safe).at("escrow.py:50")? == *a_offer.address()) && (rt::token::account_mint(&a_safe).at("escrow.py:50")? == d_offer.offered_mint), 6004, "escrow.py:50: wrong safe")?;
-        // require(maker_receives.owner == offer.maker and maker_receives.mint == offer.wanted_mint, "wrong account")
+        // require(condition=maker_receives.owner == offer.maker and maker_receives.mint == offer.wanted_mint,
         rt::require((rt::token::account_owner(&a_maker_receives).at("escrow.py:51")? == d_offer.maker) && (rt::token::account_mint(&a_maker_receives).at("escrow.py:51")? == d_offer.wanted_mint), 6005, "escrow.py:51: wrong account")?;
-        // require(safe.amount >= expected_amount, "the offer has changed")
-        rt::require(rt::token::account_amount(&a_safe).at("escrow.py:53")? >= arg_expected_amount, 6006, "escrow.py:53: the offer has changed")?;
-        // transfer_tokens(payment, maker_receives, taker, offer.wanted_amount)
+        // require(condition=safe.amount >= expected_amount, message="the offer has changed")
+        rt::require(rt::token::account_amount(&a_safe).at("escrow.py:54")? >= arg_expected_amount, 6006, "escrow.py:54: the offer has changed")?;
+        // transfer_tokens(source=payment, target=maker_receives, authority=taker, amount=offer.wanted_amount)
         let amount = d_offer.wanted_amount;
-        rt::token::transfer(&a_payment, &a_maker_receives, &a_taker, amount, &[]).at("escrow.py:55")?;
-        // transfer_tokens(safe, taker_receives, offer, safe.amount)
-        let amount = rt::token::account_amount(&a_safe).at("escrow.py:56")?;
-        d_offer.with_seeds(|seeds| rt::with_pda_signer(seeds, d_offer.bump, |signers| rt::token::transfer(&a_safe, &a_taker_receives, &a_offer, amount, signers))).at("escrow.py:56")?;
-        // close_token_account(safe, maker, offer)
-        d_offer.with_seeds(|seeds| rt::with_pda_signer(seeds, d_offer.bump, |signers| rt::token::close(&a_safe, &a_maker, &a_offer, signers))).at("escrow.py:57")?;
-        // close_account(offer, maker)
-        rt::close(&mut a_offer, &mut a_maker).at("escrow.py:58")?;
+        rt::token::transfer(&a_payment, &a_maker_receives, &a_taker, amount, &[]).at("escrow.py:56")?;
+        // transfer_tokens(source=safe, target=taker_receives, authority=offer, amount=safe.amount)
+        let amount = rt::token::account_amount(&a_safe).at("escrow.py:57")?;
+        d_offer.with_seeds(|seeds| rt::with_pda_signer(seeds, d_offer.bump, |signers| rt::token::transfer(&a_safe, &a_taker_receives, &a_offer, amount, signers))).at("escrow.py:57")?;
+        // close_token_account(account=safe, target=maker, authority=offer)
+        d_offer.with_seeds(|seeds| rt::with_pda_signer(seeds, d_offer.bump, |signers| rt::token::close(&a_safe, &a_maker, &a_offer, signers))).at("escrow.py:58")?;
+        // close_account(account=offer, target=maker)
+        rt::close(&mut a_offer, &mut a_maker).at("escrow.py:59")?;
     }
     if a_offer.data_len() != 0 { // not closed
         rt::store(&mut a_offer, &types::Offer::DISCRIMINATOR, d_offer)?;
@@ -264,17 +264,17 @@ fn ix_cancel(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_maker, &a_offer).at("accounts `maker` and `offer`")?;
     'body: {
-        // require(offer.maker == maker.key and offer.id == id, "not your offer")
-        rt::require((d_offer.maker == *a_maker.address()) && (d_offer.id == arg_id), 6001, "escrow.py:64: not your offer")?;
-        // require(safe.owner == address_of(offer) and safe.mint == offer.offered_mint, "wrong safe")
-        rt::require((rt::token::account_owner(&a_safe).at("escrow.py:65")? == *a_offer.address()) && (rt::token::account_mint(&a_safe).at("escrow.py:65")? == d_offer.offered_mint), 6004, "escrow.py:65: wrong safe")?;
-        // transfer_tokens(safe, refund, offer, safe.amount)
-        let amount = rt::token::account_amount(&a_safe).at("escrow.py:66")?;
-        d_offer.with_seeds(|seeds| rt::with_pda_signer(seeds, d_offer.bump, |signers| rt::token::transfer(&a_safe, &a_refund, &a_offer, amount, signers))).at("escrow.py:66")?;
-        // close_token_account(safe, maker, offer)
-        d_offer.with_seeds(|seeds| rt::with_pda_signer(seeds, d_offer.bump, |signers| rt::token::close(&a_safe, &a_maker, &a_offer, signers))).at("escrow.py:67")?;
-        // close_account(offer, maker)
-        rt::close(&mut a_offer, &mut a_maker).at("escrow.py:68")?;
+        // require(condition=offer.maker == maker.key and offer.id == id, message="not your offer")
+        rt::require((d_offer.maker == *a_maker.address()) && (d_offer.id == arg_id), 6001, "escrow.py:65: not your offer")?;
+        // require(condition=safe.owner == address_of(offer) and safe.mint == offer.offered_mint, message="wrong safe")
+        rt::require((rt::token::account_owner(&a_safe).at("escrow.py:66")? == *a_offer.address()) && (rt::token::account_mint(&a_safe).at("escrow.py:66")? == d_offer.offered_mint), 6004, "escrow.py:66: wrong safe")?;
+        // transfer_tokens(source=safe, target=refund, authority=offer, amount=safe.amount)
+        let amount = rt::token::account_amount(&a_safe).at("escrow.py:67")?;
+        d_offer.with_seeds(|seeds| rt::with_pda_signer(seeds, d_offer.bump, |signers| rt::token::transfer(&a_safe, &a_refund, &a_offer, amount, signers))).at("escrow.py:67")?;
+        // close_token_account(account=safe, target=maker, authority=offer)
+        d_offer.with_seeds(|seeds| rt::with_pda_signer(seeds, d_offer.bump, |signers| rt::token::close(&a_safe, &a_maker, &a_offer, signers))).at("escrow.py:68")?;
+        // close_account(account=offer, target=maker)
+        rt::close(&mut a_offer, &mut a_maker).at("escrow.py:69")?;
     }
     if a_offer.data_len() != 0 { // not closed
         rt::store(&mut a_offer, &types::Offer::DISCRIMINATOR, d_offer)?;

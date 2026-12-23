@@ -22,6 +22,6 @@ def check_golden(name: str, text: str) -> None:
     """``text`` must be the content of the golden file ``name``."""
     path = GOLDEN / name
     if UPDATE:
-        path.write_text(text, encoding="utf-8")
+        path.write_text(data=text, encoding="utf-8")
     assert path.exists(), f"missing {path}; see {Path(__file__).name}"
     assert text == path.read_text(encoding="utf-8")

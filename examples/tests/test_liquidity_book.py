@@ -20,7 +20,7 @@ class Book:
         self.bank = chain.wallet()
         self.x, self.y = sorted(chain.create_mint(self.bank) for _ in range(2))
         self.address = self.program.Pool.address(mint_x=self.x, mint_y=self.y, step=STEP, fee=FEE)
-        self.vaults = {mint: token_address(self.address, mint) for mint in (self.x, self.y)}
+        self.vaults = {mint: token_address(owner=self.address, mint=mint) for mint in (self.x, self.y)}
         self.program.create_pool(payer=self.bank, pool=self.address, mint_x=self.x, mint_y=self.y,
                                  vault_x=self.vaults[self.x], vault_y=self.vaults[self.y], step=STEP, fee=FEE, active=0)
         for index in range(-2, 2):
@@ -37,22 +37,23 @@ class Book:
     def person(self) -> Keypair:
         person = self.chain.wallet()
         for mint in (self.x, self.y):
-            self.chain.mint_tokens(mint, person, self.bank, 10**13)
+            self.chain.mint_tokens(mint=mint, owner=person, authority=self.bank, amount=10**13)
         return person
 
     def accounts(self, person: Keypair, bin_id: int) -> dict[str, object]:
         return {"owner": person, "pool": self.address, "array": self.array(bin_id // BINS),
-                "position": self.position(person, bin_id // BINS), "vault_x": self.vaults[self.x],
-                "vault_y": self.vaults[self.y], "user_x": token_address(person, self.x),
-                "user_y": token_address(person, self.y)}
+                "position": self.position(person=person, index=bin_id // BINS), "vault_x": self.vaults[self.x],
+                "vault_y": self.vaults[self.y], "user_x": token_address(owner=person, mint=self.x),
+                "user_y": token_address(owner=person, mint=self.y)}
 
     def add(self, person: Keypair, bin_id: int, x: int, y: int) -> int:
-        returned = self.program.add(**self.accounts(person, bin_id), bin_id=bin_id, most_x=x, most_y=y).returned
+        returned = self.program.add(**self.accounts(person=person, bin_id=bin_id), bin_id=bin_id, most_x=x,
+                                    most_y=y).returned
         assert isinstance(returned, int)
         return returned
 
     def remove(self, person: Keypair, bin_id: int, shares: int) -> None:
-        self.program.remove(**self.accounts(person, bin_id), bin_id=bin_id, shares=shares)
+        self.program.remove(**self.accounts(person=person, bin_id=bin_id), bin_id=bin_id, shares=shares)
 
     def swap(self, person: Keypair, is_x_in: bool, amount: int, arrays: list[int] | None = None,
              at_least: int = 0) -> int:
@@ -61,11 +62,11 @@ class Book:
         arrays = arrays if arrays is not None else (list(range(first, -3, -1)) if is_x_in else list(range(first, 2)))
         swap = self.program.swap.instruction(
             user=person, pool=self.address, vault_in=self.vaults[mint_in], vault_out=self.vaults[mint_out],
-            source=token_address(person, mint_in), target=token_address(person, mint_out),
+            source=token_address(owner=person, mint=mint_in), target=token_address(owner=person, mint=mint_out),
             arrays=[self.array(index) for index in arrays], amount=amount, at_least=at_least)
-        before = self.chain.token_balance(mint_out, person)
+        before = self.chain.token_balance(mint=mint_out, owner=person)
         self.chain.send(compute_unit_limit(1_400_000), swap)
-        return self.chain.token_balance(mint_out, person) - before
+        return self.chain.token_balance(mint=mint_out, owner=person) - before
 
     def bins(self) -> dict[int, tuple[int, int, int]]:
         found = {}
@@ -77,7 +78,7 @@ class Book:
 
 
 def price(bin_id: int) -> Fraction:
-    return Fraction(10_000 + STEP, 10_000) ** bin_id
+    return Fraction(numerator=10_000 + STEP, denominator=10_000) ** bin_id
 
 
 def exact_swap(book: Book, is_x_in: bool, amount: int) -> Fraction | None:
@@ -90,9 +91,9 @@ def exact_swap(book: Book, is_x_in: bool, amount: int) -> Fraction | None:
         x, y, _ = bins.get(active, (0, 0, 0))
         rate = price(active) if is_x_in else 1 / price(active)
         available = y if is_x_in else x
-        most = available / rate / Fraction(10_000 - FEE, 10_000)
+        most = available / rate / Fraction(numerator=10_000 - FEE, denominator=10_000)
         taken = min(left, most)
-        received += taken * Fraction(10_000 - FEE, 10_000) * rate
+        received += taken * Fraction(numerator=10_000 - FEE, denominator=10_000) * rate
         left -= taken
         if left > 0:
             active += -1 if is_x_in else 1
@@ -104,7 +105,7 @@ def book(chain: LocalChain) -> Book:
     return Book(chain)
 
 
-@pytest.mark.parametrize("seed", range(3))
+@pytest.mark.parametrize(argnames="seed", argvalues=range(3))
 def test_random_use(book: Book, seed: int) -> None:
     rng = random.Random(seed)
     people = [book.person() for _ in range(2)]
@@ -115,25 +116,26 @@ def test_random_use(book: Book, seed: int) -> None:
         active = book.program.Pool.at(book.address).active
         action = rng.random()
         if action < 0.45 or not bins:
-            bin_id = max(-128, min(127, active + rng.randrange(-70, 71)))
-            amount = rng.choice([rng.randrange(1, 100), rng.randrange(1, 10**9)])
+            bin_id = max(-128, min(127, active + rng.randrange(start=-70, stop=71)))
+            amount = rng.choice([rng.randrange(start=1, stop=100), rng.randrange(start=1, stop=10**9)])
             x, y = amount if bin_id >= active else 0, amount if bin_id <= active else 0
             try:
-                got = book.add(people[who], bin_id, x, y)
+                got = book.add(person=people[who], bin_id=bin_id, x=x, y=y)
             except TransactionFailed as failure:
                 assert "too little" in str(failure)
                 continue
             shares[who, bin_id] = shares.get((who, bin_id), 0) + got
         elif action < 0.6 and any(shares.values()):
             key = rng.choice([key for key, held in shares.items() if held])
-            amount = rng.randrange(1, shares[key] + 1)
-            book.remove(people[key[0]], key[1], amount)
+            amount = rng.randrange(start=1, stop=shares[key] + 1)
+            book.remove(person=people[key[0]], bin_id=key[1], shares=amount)
             shares[key] -= amount
         else:
-            is_x_in, amount = rng.random() < 0.5, rng.choice([rng.randrange(1, 1000), rng.randrange(1, 2 * 10**9)])
-            exact = exact_swap(book, is_x_in, amount)
+            is_x_in, amount = (rng.random() < 0.5,
+                               rng.choice([rng.randrange(start=1, stop=1000), rng.randrange(start=1, stop=2 * 10**9)]))
+            exact = exact_swap(book=book, is_x_in=is_x_in, amount=amount)
             try:
-                received = book.swap(people[who], is_x_in, amount)
+                received = book.swap(person=people[who], is_x_in=is_x_in, amount=amount)
             except TransactionFailed as failure:
                 assert "not enough in these bins" in str(failure) or "the price has changed" in str(failure)
                 assert exact is None or exact < 2 or "not enough" in str(failure)
@@ -144,53 +146,58 @@ def test_random_use(book: Book, seed: int) -> None:
             if bin_id in bins:  # a share is never worth less than before
                 old_x, old_y, old_total = bins[bin_id]
                 worth, old_worth = price(bin_id) * x + y, price(bin_id) * old_x + old_y
-                assert worth * old_total * (1 + Fraction(1, 2**50)) >= old_worth * total
+                assert worth * old_total * (1 + Fraction(numerator=1, denominator=2**50)) >= old_worth * total
         for mint, column in ((book.x, 0), (book.y, 1)):
-            assert book.chain.token_balance(mint, book.address) == sum(item[column] for item in book.bins().values())
+            assert book.chain.token_balance(mint=mint,
+                                            owner=book.address) == sum(item[column] for item in book.bins().values())
     for (who, bin_id), held in shares.items():
         if held:
-            book.remove(people[who], bin_id, held)
+            book.remove(person=people[who], bin_id=bin_id, shares=held)
     assert book.bins() == {}
-    assert book.chain.token_balance(book.x, book.address) == book.chain.token_balance(book.y, book.address) == 0
+    assert book.chain.token_balance(mint=book.x, owner=book.address) == book.chain.token_balance(
+        mint=book.y, owner=book.address) == 0
 
 
 def test_price_stays_inside_of_a_bin(book: Book) -> None:
     person = book.person()
-    book.add(person, 0, 10**9, 10**9)
-    assert [book.swap(person, True, 10**6 + i) for i in range(3)] == [(10**6 + i) * 9970 // 10_000 for i in range(3)]
+    book.add(person=person, bin_id=0, x=10**9, y=10**9)
+    assert [book.swap(person=person, is_x_in=True,
+                      amount=10**6 + i) for i in range(3)] == [(10**6 + i) * 9970 // 10_000 for i in range(3)]
 
 
 def test_a_long_way(book: Book) -> None:
     """Over 100 empty bins in one transaction."""
     person = book.person()
-    book.add(person, 0, 0, 1000)
-    book.add(person, -100, 0, 10**9)
-    assert book.swap(person, True, 10**6) > 0
+    book.add(person=person, bin_id=0, x=0, y=1000)
+    book.add(person=person, bin_id=-100, x=0, y=10**9)
+    assert book.swap(person=person, is_x_in=True, amount=10**6) > 0
     assert book.program.Pool.at(book.address).active == -100
 
 
 def test_wrong_bins(book: Book) -> None:
     person = book.person()
-    book.add(person, 0, 1000, 1000)
-    book.add(person, -1, 0, 1000)
-    with pytest.raises(TransactionFailed, match="not enough in these bins"):
-        book.swap(person, True, 1500, arrays=[-1])  # tries to skip the active bin
-    with pytest.raises(TransactionFailed, match="not enough in these bins"):
-        book.swap(person, True, 1500, arrays=[0, 0])
-    assert book.swap(person, True, 1500, arrays=[0, 0, -1, -1]) > 1400
-    with pytest.raises(TransactionFailed, match="above the price are only x"):
-        book.add(person, 5, 0, 1000)
-    with pytest.raises(TransactionFailed, match="wrong bins"):
-        book.program.add(**{**book.accounts(person, 0), "array": book.array(1)}, bin_id=0, most_x=1, most_y=1)
+    book.add(person=person, bin_id=0, x=1000, y=1000)
+    book.add(person=person, bin_id=-1, x=0, y=1000)
+    with pytest.raises(expected_exception=TransactionFailed, match="not enough in these bins"):
+        book.swap(person=person, is_x_in=True, amount=1500, arrays=[-1])  # tries to skip the active bin
+    with pytest.raises(expected_exception=TransactionFailed, match="not enough in these bins"):
+        book.swap(person=person, is_x_in=True, amount=1500, arrays=[0, 0])
+    assert book.swap(person=person, is_x_in=True, amount=1500, arrays=[0, 0, -1, -1]) > 1400
+    with pytest.raises(expected_exception=TransactionFailed, match="above the price are only x"):
+        book.add(person=person, bin_id=5, x=0, y=1000)
+    with pytest.raises(expected_exception=TransactionFailed, match="wrong bins"):
+        book.program.add(**{**book.accounts(person=person, bin_id=0), "array": book.array(1)}, bin_id=0, most_x=1,
+                         most_y=1)
 
 
 def test_only_own_shares(book: Book) -> None:
     alice, mallory = book.person(), book.person()
-    shares = book.add(alice, 0, 1000, 1000)
-    with pytest.raises(TransactionFailed, match="not your position"):
-        book.program.remove(**{**book.accounts(mallory, 0), "position": book.position(alice, 0)}, bin_id=0, shares=shares)
+    shares = book.add(person=alice, bin_id=0, x=1000, y=1000)
+    with pytest.raises(expected_exception=TransactionFailed, match="not your position"):
+        book.program.remove(**{**book.accounts(person=mallory, bin_id=0),
+                               "position": book.position(person=alice, index=0)}, bin_id=0, shares=shares)
     with pytest.raises(TransactionFailed):
-        book.remove(alice, 0, shares + 1)
+        book.remove(person=alice, bin_id=0, shares=shares + 1)
 
 
 def test_settings_of_a_pool(book: Book) -> None:
@@ -200,13 +207,13 @@ def test_settings_of_a_pool(book: Book) -> None:
                                  vault_x=token_address(owner=pool, mint=mint_x),
                                  vault_y=token_address(owner=pool, mint=mint_y), step=step, fee=fee, active=active)
 
-    with pytest.raises(TransactionFailed, match="pass the mint with the smaller address first"):
+    with pytest.raises(expected_exception=TransactionFailed, match="pass the mint with the smaller address first"):
         create(mint_x=book.y, mint_y=book.x)
     wrong_settings: list[dict[str, int]] = [
         {"step": 0}, {"step": 101}, {"fee": 1000}, {"active": 4001}, {"active": -4001},
     ]
     for wrong in wrong_settings:
-        with pytest.raises(TransactionFailed, match="wrong settings"):
+        with pytest.raises(expected_exception=TransactionFailed, match="wrong settings"):
             create(mint_x=book.x, mint_y=book.y, **wrong)
     create(mint_x=book.x, mint_y=book.y, step=100, fee=999, active=4000)
     create(mint_x=book.x, mint_y=book.y, step=1, fee=999, active=-4000)
@@ -216,29 +223,29 @@ def test_prices_that_are_too_far_away(book: Book) -> None:
     person = book.person()
     for farthest, too_far, x, y in ((4000, 4001, 1000, 0), (-4000, -4001, 0, 1000)):
         book.program.create_bins(payer=book.bank, pool=book.address, index=farthest // BINS)
-        with pytest.raises(TransactionFailed, match="this price is too far away"):
+        with pytest.raises(expected_exception=TransactionFailed, match="this price is too far away"):
             book.add(person=person, bin_id=too_far, x=x, y=y)
         book.add(person=person, bin_id=farthest, x=x, y=y)
 
 
 def test_wrong_amounts(book: Book) -> None:
     person = book.person()
-    with pytest.raises(TransactionFailed, match="below the price are only y"):
+    with pytest.raises(expected_exception=TransactionFailed, match="below the price are only y"):
         book.add(person=person, bin_id=-1, x=1000, y=1000)
-    with pytest.raises(TransactionFailed, match="too little"):
+    with pytest.raises(expected_exception=TransactionFailed, match="too little"):
         book.add(person=person, bin_id=0, x=0, y=0)
     book.add(person=person, bin_id=0, x=1000, y=1000)
-    with pytest.raises(TransactionFailed, match="too little"):
+    with pytest.raises(expected_exception=TransactionFailed, match="too little"):
         book.add(person=person, bin_id=0, x=1000, y=0)  # the bin has both tokens
-    with pytest.raises(TransactionFailed, match="nothing to remove"):
+    with pytest.raises(expected_exception=TransactionFailed, match="nothing to remove"):
         book.remove(person=person, bin_id=0, shares=0)
 
 
 def test_a_swap_gives_enough_or_nothing(book: Book) -> None:
     person = book.person()
     book.add(person=person, bin_id=0, x=10**6, y=10**6)
-    with pytest.raises(TransactionFailed, match="the price has changed"):
+    with pytest.raises(expected_exception=TransactionFailed, match="the price has changed"):
         book.swap(person=person, is_x_in=True, amount=1000, at_least=998)
     assert book.swap(person=person, is_x_in=True, amount=1000, at_least=997) == 997
-    with pytest.raises(TransactionFailed, match="the price has changed"):
+    with pytest.raises(expected_exception=TransactionFailed, match="the price has changed"):
         book.swap(person=person, is_x_in=True, amount=1)  # the fee takes all of it

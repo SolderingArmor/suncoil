@@ -179,16 +179,16 @@ fn ix_launch(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         d_curve.creator = *a_creator.address();
         // curve.safe = safe.key
         d_curve.safe = *a_safe.address();
-        // create_mint(creator, mint, address_of(curve), 6, name=name, symbol=symbol, uri=uri)
+        // create_mint(payer=creator, mint=mint, authority=address_of(curve), decimals=6, name=name, symbol=symbol, uri=uri)
         let authority = *a_curve.address();
         let metadata = rt::Buffer::<262>::new().value(rt::token::INITIALIZE_METADATA).value(arg_name).value(arg_symbol).value(arg_uri);
         rt::token::create_mint_with_metadata(&a_creator, &a_mint, authority, 6u8, None, metadata.as_slice(), &p_token_2022_program, &[]).at("launchpad.py:76")?;
-        // create_token_account(creator, safe, curve, mint)
+        // create_token_account(payer=creator, account=safe, owner=curve, mint=mint)
         rt::token::create_account(&a_creator, &a_safe, &a_curve, &a_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("launchpad.py:78")?;
-        // mint_tokens(mint, safe, curve, SUPPLY)
+        // mint_tokens(mint=mint, target=safe, authority=curve, amount=SUPPLY)
         let bump = d_curve.with_seeds(|seeds| rt::find_bump(&a_curve, program_id, seeds)).at("launchpad.py:79, account `curve`, whose seed fields must be set before")?;
         d_curve.with_seeds(|seeds| rt::with_pda_signer(seeds, bump, |signers| rt::token::mint(&a_mint, &a_safe, &a_curve, 1000000000000000u64, signers))).at("launchpad.py:79")?;
-        // set_mint_authority(mint, curve, None)
+        // set_mint_authority(mint=mint, authority=curve, new_authority=None)
         let new_authority = None;
         let bump = d_curve.with_seeds(|seeds| rt::find_bump(&a_curve, program_id, seeds)).at("launchpad.py:80, account `curve`, whose seed fields must be set before")?;
         d_curve.with_seeds(|seeds| rt::with_pda_signer(seeds, bump, |signers| rt::token::set_authority(&a_mint, &a_curve, rt::token::MINT_TOKENS, new_authority, signers))).at("launchpad.py:80")?;
@@ -245,21 +245,21 @@ fn ix_buy(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     rt::check_distinct(&a_config, &a_coins).at("accounts `config` and `coins`")?;
     rt::check_distinct(&a_curve, &a_coins).at("accounts `curve` and `coins`")?;
     let returned: u64 = 'body: {
-        // require(fees.key == config.fees_to, "wrong account for fees")
+        // require(condition=fees.key == config.fees_to, message="wrong account for fees")
         rt::require(*a_fees.address() == d_config.fees_to, 6000, "launchpad.py:89: wrong account for fees")?;
-        // require(curve.mint == mint.key and curve.safe == safe.key, "wrong coin")
+        // require(condition=curve.mint == mint.key and curve.safe == safe.key, message="wrong coin")
         rt::require((d_curve.mint == *a_mint.address()) && (d_curve.safe == *a_safe.address()), 6001, "launchpad.py:92: wrong coin")?;
-        // require(not curve.is_complete, "all coins are sold")
+        // require(condition=not curve.is_complete, message="all coins are sold")
         rt::require(!d_curve.is_complete, 6002, "launchpad.py:93: all coins are sold")?;
         // bought = min(amount, FOR_SALE - curve.sold)
         let mut l_bought: u64 = arg_amount.min(800000000000000u64.py_sub(d_curve.sold).at("launchpad.py:95")?);
-        // require(bought > 0, "nothing to buy")
+        // require(condition=bought > 0, message="nothing to buy")
         rt::require(l_bought > 0u64, 6003, "launchpad.py:96: nothing to buy")?;
         // cost = curve.cost(bought)
         let mut l_cost: u64 = m_Curve_cost(program_id, &mut *d_curve, l_bought)?;
-        // fee = mul_div_up(cost, FEE, 10_000)
+        // fee = mul_div_up(a=cost, b=FEE, divisor=10_000)
         let mut l_fee: u64 = rt::mul_div_up(l_cost, 100u64, 10000u64).at("launchpad.py:98")?;
-        // require(cost + fee <= at_most, "the price has changed")
+        // require(condition=cost + fee <= at_most, message="the price has changed")
         rt::require(l_cost.py_add(l_fee).at("launchpad.py:99")? <= arg_at_most, 6004, "launchpad.py:99: the price has changed")?;
         // curve.sol += cost
         d_curve.sol = d_curve.sol.py_add(l_cost).at("launchpad.py:101")?;
@@ -269,13 +269,13 @@ fn ix_buy(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
         d_curve.is_complete = d_curve.sold == 800000000000000u64;
         // emit(Trade(mint=mint.key, trader=trader.key, is_buy=True, coins=bought, sol=cost))
         rt::emit(rt::Buffer::<89>::new().value(events::Trade).value(*a_mint.address()).value(*a_trader.address()).value(true).value(l_bought).value(l_cost).as_slice());
-        // create_token_account(trader, coins, trader, mint)
+        // create_token_account(payer=trader, account=coins, owner=trader, mint=mint)
         rt::token::create_account(&a_trader, &a_coins, &a_trader, &a_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("launchpad.py:105")?;
-        // transfer_tokens(safe, coins, curve, bought, mint=mint)
+        // transfer_tokens(source=safe, target=coins, authority=curve, amount=bought, mint=mint)
         d_curve.with_seeds(|seeds| rt::with_pda_signer(seeds, d_curve.bump, |signers| rt::token::transfer_checked(&a_safe, &a_mint, &a_coins, &a_curve, l_bought, signers))).at("launchpad.py:106")?;
-        // transfer_lamports(trader, curve, cost)
+        // transfer_lamports(source=trader, target=curve, amount=cost)
         rt::transfer(&a_trader, &a_curve, l_cost, &[]).at("launchpad.py:107")?;
-        // transfer_lamports(trader, fees, fee)
+        // transfer_lamports(source=trader, target=fees, amount=fee)
         rt::transfer(&a_trader, &a_fees, l_fee, &[]).at("launchpad.py:108")?;
         // return cost + fee
         break 'body l_cost.py_add(l_fee).at("launchpad.py:109")?;
@@ -326,19 +326,19 @@ fn ix_sell(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_distinct(&a_trader, &a_curve).at("accounts `trader` and `curve`")?;
     rt::check_distinct(&a_config, &a_curve).at("accounts `config` and `curve`")?;
     let returned: u64 = 'body: {
-        // require(fees.key == config.fees_to, "wrong account for fees")
+        // require(condition=fees.key == config.fees_to, message="wrong account for fees")
         rt::require(*a_fees.address() == d_config.fees_to, 6000, "launchpad.py:118: wrong account for fees")?;
-        // require(curve.mint == mint.key and curve.safe == safe.key, "wrong coin")
+        // require(condition=curve.mint == mint.key and curve.safe == safe.key, message="wrong coin")
         rt::require((d_curve.mint == *a_mint.address()) && (d_curve.safe == *a_safe.address()), 6001, "launchpad.py:119: wrong coin")?;
-        // require(not curve.is_complete, "all coins are sold")
+        // require(condition=not curve.is_complete, message="all coins are sold")
         rt::require(!d_curve.is_complete, 6002, "launchpad.py:120: all coins are sold")?;
-        // require(amount > 0, "nothing to sell")
+        // require(condition=amount > 0, message="nothing to sell")
         rt::require(arg_amount > 0u64, 6005, "launchpad.py:121: nothing to sell")?;
         // proceeds = curve.proceeds(amount)
         let mut l_proceeds: u64 = m_Curve_proceeds(program_id, &mut *d_curve, arg_amount)?;
-        // fee = mul_div_up(proceeds, FEE, 10_000)
+        // fee = mul_div_up(a=proceeds, b=FEE, divisor=10_000)
         let mut l_fee: u64 = rt::mul_div_up(l_proceeds, 100u64, 10000u64).at("launchpad.py:124")?;
-        // require(proceeds - fee >= at_least, "the price has changed")
+        // require(condition=proceeds - fee >= at_least, message="the price has changed")
         rt::require(l_proceeds.py_sub(l_fee).at("launchpad.py:125")? >= arg_at_least, 6004, "launchpad.py:125: the price has changed")?;
         // curve.sol -= proceeds
         d_curve.sol = d_curve.sol.py_sub(l_proceeds).at("launchpad.py:127")?;
@@ -346,12 +346,12 @@ fn ix_sell(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
         d_curve.sold = d_curve.sold.py_sub(arg_amount).at("launchpad.py:128")?;
         // emit(Trade(mint=mint.key, trader=trader.key, is_buy=False, coins=amount, sol=proceeds))
         rt::emit(rt::Buffer::<89>::new().value(events::Trade).value(*a_mint.address()).value(*a_trader.address()).value(false).value(arg_amount).value(l_proceeds).as_slice());
-        // transfer_tokens(coins, safe, trader, amount, mint=mint)
+        // transfer_tokens(source=coins, target=safe, authority=trader, amount=amount, mint=mint)
         rt::token::transfer_checked(&a_coins, &a_mint, &a_safe, &a_trader, arg_amount, &[]).at("launchpad.py:130")?;
-        // transfer_lamports(curve, trader, proceeds - fee)
+        // transfer_lamports(source=curve, target=trader, amount=proceeds - fee)
         let amount = l_proceeds.py_sub(l_fee).at("launchpad.py:131")?;
         rt::withdraw(&mut a_curve, &mut a_trader, amount).at("launchpad.py:131")?;
-        // transfer_lamports(curve, fees, fee)
+        // transfer_lamports(source=curve, target=fees, amount=fee)
         rt::withdraw(&mut a_curve, &mut a_fees, l_fee).at("launchpad.py:132")?;
         // return proceeds - fee
         break 'body l_proceeds.py_sub(l_fee).at("launchpad.py:133")?;
@@ -402,23 +402,23 @@ fn ix_graduate(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
     rt::check_distinct(&a_config, &a_coins).at("accounts `config` and `coins`")?;
     rt::check_distinct(&a_curve, &a_coins).at("accounts `curve` and `coins`")?;
     'body: {
-        // require(config.admin == admin.key, "only the admin")
+        // require(condition=config.admin == admin.key, message="only the admin")
         rt::require(d_config.admin == *a_admin.address(), 6006, "launchpad.py:141: only the admin")?;
-        // require(curve.mint == mint.key and curve.safe == safe.key, "wrong coin")
+        // require(condition=curve.mint == mint.key and curve.safe == safe.key, message="wrong coin")
         rt::require((d_curve.mint == *a_mint.address()) && (d_curve.safe == *a_safe.address()), 6001, "launchpad.py:142: wrong coin")?;
-        // require(curve.is_complete, "not all coins are sold")
+        // require(condition=curve.is_complete, message="not all coins are sold")
         rt::require(d_curve.is_complete, 6007, "launchpad.py:143: not all coins are sold")?;
-        // require(curve.sol > 0, "done already")
+        // require(condition=curve.sol > 0, message="done already")
         rt::require(d_curve.sol > 0u64, 6008, "launchpad.py:144: done already")?;
         // collected = curve.sol
         let mut l_collected: u64 = d_curve.sol;
         // curve.sol = 0
         d_curve.sol = 0u64;
-        // create_token_account(admin, coins, admin, mint)
+        // create_token_account(payer=admin, account=coins, owner=admin, mint=mint)
         rt::token::create_account(&a_admin, &a_coins, &a_admin, &a_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("launchpad.py:147")?;
-        // transfer_tokens(safe, coins, curve, SUPPLY - FOR_SALE, mint=mint)
+        // transfer_tokens(source=safe, target=coins, authority=curve, amount=SUPPLY - FOR_SALE, mint=mint)
         d_curve.with_seeds(|seeds| rt::with_pda_signer(seeds, d_curve.bump, |signers| rt::token::transfer_checked(&a_safe, &a_mint, &a_coins, &a_curve, 200000000000000u64, signers))).at("launchpad.py:148")?;
-        // transfer_lamports(curve, admin, collected)
+        // transfer_lamports(source=curve, target=admin, amount=collected)
         rt::withdraw(&mut a_curve, &mut a_admin, l_collected).at("launchpad.py:149")?;
     }
     rt::store(&mut a_curve, &types::Curve::DISCRIMINATOR, d_curve)?;
@@ -428,13 +428,13 @@ fn ix_graduate(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
 // ---- def cost(self, coins: u64) -> u64: ----
 
 fn m_Curve_cost(program_id: &Address, d_self: &mut types::Curve, arg_coins: u64) -> Result<u64, rt::ProgramError> {
-    // return mul_div_up(VIRTUAL_SOL + self.sol, coins, VIRTUAL_COINS - self.sold - coins)
+    // return mul_div_up(a=VIRTUAL_SOL + self.sol, b=coins, divisor=VIRTUAL_COINS - self.sold - coins)
     return Ok(rt::mul_div_up(30000000000u64.py_add(d_self.sol).at("launchpad.py:44")?, arg_coins, rt::divisor(1073000000000000u64.py_sub(d_self.sold).at("launchpad.py:44")?.py_sub(arg_coins).at("launchpad.py:44")?)).at("launchpad.py:44")?);
 }
 
 // ---- def proceeds(self, coins: u64) -> u64: ----
 
 fn m_Curve_proceeds(program_id: &Address, d_self: &mut types::Curve, arg_coins: u64) -> Result<u64, rt::ProgramError> {
-    // return mul_div(VIRTUAL_SOL + self.sol, coins, VIRTUAL_COINS - self.sold + coins)
+    // return mul_div(a=VIRTUAL_SOL + self.sol, b=coins, divisor=VIRTUAL_COINS - self.sold + coins)
     return Ok(rt::mul_div(30000000000u64.py_add(d_self.sol).at("launchpad.py:48")?, arg_coins, rt::divisor(1073000000000000u64.py_sub(d_self.sold).at("launchpad.py:48")?.py_add(arg_coins).at("launchpad.py:48")?)).at("launchpad.py:48")?);
 }

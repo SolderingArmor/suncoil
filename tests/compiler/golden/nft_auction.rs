@@ -142,7 +142,7 @@ fn ix_start(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::check_distinct(&a_auction, &a_safe).at("accounts `auction` and `safe`")?;
     let prefunded_auction = a_auction.lamports();
     'body: {
-        // require(lowest > 0 and duration > 0, "an auction needs a lowest price and time")
+        // require(condition=lowest > 0 and duration > 0, message="an auction needs a lowest price and time")
         rt::require((arg_lowest > 0u64) && (arg_duration > 0i64), 6000, "nft_auction.py:46: an auction needs a lowest price and time")?;
         // auction.seller = seller.key
         d_auction.seller = *a_seller.address();
@@ -156,9 +156,9 @@ fn ix_start(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
         d_auction.ends_at = rt::now().at("nft_auction.py:51")?.py_add(arg_duration).at("nft_auction.py:51")?;
         // auction.lowest = lowest
         d_auction.lowest = arg_lowest;
-        // create_token_account(seller, safe, auction, mint)
+        // create_token_account(payer=seller, account=safe, owner=auction, mint=mint)
         rt::token::create_account(&a_seller, &a_safe, &a_auction, &a_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("nft_auction.py:53")?;
-        // transfer_tokens(source, safe, seller, amount, mint=mint)
+        // transfer_tokens(source=source, target=safe, authority=seller, amount=amount, mint=mint)
         rt::token::transfer_checked(&a_source, &a_mint, &a_safe, &a_seller, arg_amount, &[]).at("nft_auction.py:54")?;
     }
     // auction: created at the PDA of `Auction.seeds()`
@@ -199,9 +199,9 @@ fn ix_place(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::check_distinct(&a_auction, &a_bid).at("accounts `auction` and `bid`")?;
     let prefunded_bid = a_bid.lamports();
     'body: {
-        // require(now() < auction.ends_at, "the auction is over")
+        // require(condition=now() < auction.ends_at, message="the auction is over")
         rt::require(rt::now().at("nft_auction.py:60")? < d_auction.ends_at, 6001, "nft_auction.py:60: the auction is over")?;
-        // require(amount >= auction.lowest and amount > auction.highest, "bid more")
+        // require(condition=amount >= auction.lowest and amount > auction.highest, message="bid more")
         rt::require((arg_amount >= d_auction.lowest) && (arg_amount > d_auction.highest), 6002, "nft_auction.py:61: bid more")?;
         // bid.auction = address_of(auction)
         d_bid.auction = *a_auction.address();
@@ -217,7 +217,7 @@ fn ix_place(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
         d_auction.highest = arg_amount;
         // auction.ends_at = max(auction.ends_at, now() + EXTENSION)
         d_auction.ends_at = d_auction.ends_at.max(rt::now().at("nft_auction.py:68")?.py_add(300i64).at("nft_auction.py:68")?);
-        // transfer_lamports(bidder, bid, added)
+        // transfer_lamports(source=bidder, target=bid, amount=added)
         rt::transfer(&a_bidder, &a_bid, l_added, &[]).at("nft_auction.py:69")?;
     }
     // bid: created at the PDA of `Bid.seeds()`
@@ -255,11 +255,11 @@ fn ix_take_back(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     rt::check_distinct(&a_bidder, &a_bid).at("accounts `bidder` and `bid`")?;
     rt::check_distinct(&a_auction, &a_bid).at("accounts `auction` and `bid`")?;
     'body: {
-        // require(bid.bidder == bidder.key and bid.auction == address_of(auction), "not your bid")
+        // require(condition=bid.bidder == bidder.key and bid.auction == address_of(auction), message="not your bid")
         rt::require((d_bid.bidder == *a_bidder.address()) && (d_bid.auction == *a_auction.address()), 6003, "nft_auction.py:75: not your bid")?;
-        // require(auction.bidder != bidder.key, "you have the highest bid")
+        // require(condition=auction.bidder != bidder.key, message="you have the highest bid")
         rt::require(d_auction.bidder != Some(*a_bidder.address()), 6004, "nft_auction.py:76: you have the highest bid")?;
-        // close_account(bid, bidder)
+        // close_account(account=bid, target=bidder)
         rt::close(&mut a_bid, &mut a_bidder).at("nft_auction.py:77")?;
     }
     if a_bid.data_len() != 0 { // not closed
@@ -317,27 +317,27 @@ fn ix_finish(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_distinct(&a_bid, &a_winner).at("accounts `bid` and `winner`")?;
     rt::check_distinct(&a_bid, &a_target).at("accounts `bid` and `target`")?;
     'body: {
-        // require(now() >= auction.ends_at, "the auction is still running")
+        // require(condition=now() >= auction.ends_at, message="the auction is still running")
         rt::require(rt::now().at("nft_auction.py:86")? >= d_auction.ends_at, 6005, "nft_auction.py:86: the auction is still running")?;
-        // require(auction.seller == seller.key and auction.mint == mint.key, "wrong seller")
+        // require(condition=auction.seller == seller.key and auction.mint == mint.key, message="wrong seller")
         rt::require((d_auction.seller == *a_seller.address()) && (d_auction.mint == *a_mint.address()), 6006, "nft_auction.py:87: wrong seller")?;
-        // require(auction.bidder == winner.key, "wrong winner")
+        // require(condition=auction.bidder == winner.key, message="wrong winner")
         rt::require(d_auction.bidder == Some(*a_winner.address()), 6007, "nft_auction.py:88: wrong winner")?;
-        // require(bid.auction == address_of(auction) and bid.bidder == winner.key, "wrong bid")
+        // require(condition=bid.auction == address_of(auction) and bid.bidder == winner.key, message="wrong bid")
         rt::require((d_bid.auction == *a_auction.address()) && (d_bid.bidder == *a_winner.address()), 6008, "nft_auction.py:89: wrong bid")?;
-        // require(auction.safe == safe.key, "wrong safe")
+        // require(condition=auction.safe == safe.key, message="wrong safe")
         rt::require(d_auction.safe == *a_safe.address(), 6009, "nft_auction.py:90: wrong safe")?;
-        // create_token_account(payer, target, winner, mint)
+        // create_token_account(payer=payer, account=target, owner=winner, mint=mint)
         rt::token::create_account(&a_payer, &a_target, &a_winner, &a_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("nft_auction.py:91")?;
-        // transfer_tokens(safe, target, auction, safe.amount, mint=mint)
+        // transfer_tokens(source=safe, target=target, authority=auction, amount=safe.amount, mint=mint)
         let amount = rt::token::account_amount(&a_safe).at("nft_auction.py:92")?;
         d_auction.with_seeds(|seeds| rt::with_pda_signer(seeds, d_auction.bump, |signers| rt::token::transfer_checked(&a_safe, &a_mint, &a_target, &a_auction, amount, signers))).at("nft_auction.py:92")?;
-        // close_token_account(safe, seller, auction)
+        // close_token_account(account=safe, target=seller, authority=auction)
         d_auction.with_seeds(|seeds| rt::with_pda_signer(seeds, d_auction.bump, |signers| rt::token::close(&a_safe, &a_seller, &a_auction, signers))).at("nft_auction.py:93")?;
-        // transfer_lamports(bid, seller, bid.amount)
+        // transfer_lamports(source=bid, target=seller, amount=bid.amount)
         let amount = d_bid.amount;
         rt::withdraw(&mut a_bid, &mut a_seller, amount).at("nft_auction.py:94")?;
-        // close_account(bid, winner)
+        // close_account(account=bid, target=winner)
         rt::close(&mut a_bid, &mut a_winner).at("nft_auction.py:95")?;
     }
     if a_bid.data_len() != 0 { // not closed
@@ -377,18 +377,18 @@ fn ix_stop(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_seller, &a_auction).at("accounts `seller` and `auction`")?;
     'body: {
-        // require(auction.seller == seller.key and auction.mint == mint.key, "not your auction")
+        // require(condition=auction.seller == seller.key and auction.mint == mint.key, message="not your auction")
         rt::require((d_auction.seller == *a_seller.address()) && (d_auction.mint == *a_mint.address()), 6010, "nft_auction.py:103: not your auction")?;
-        // require(auction.bidder is None, "there is a bid already")
+        // require(condition=auction.bidder is None, message="there is a bid already")
         rt::require(d_auction.bidder.is_none(), 6011, "nft_auction.py:104: there is a bid already")?;
-        // require(auction.safe == safe.key, "wrong safe")
+        // require(condition=auction.safe == safe.key, message="wrong safe")
         rt::require(d_auction.safe == *a_safe.address(), 6009, "nft_auction.py:105: wrong safe")?;
         // auction.ends_at = 0
         d_auction.ends_at = 0i64;
-        // transfer_tokens(safe, target, auction, safe.amount, mint=mint)
+        // transfer_tokens(source=safe, target=target, authority=auction, amount=safe.amount, mint=mint)
         let amount = rt::token::account_amount(&a_safe).at("nft_auction.py:107")?;
         d_auction.with_seeds(|seeds| rt::with_pda_signer(seeds, d_auction.bump, |signers| rt::token::transfer_checked(&a_safe, &a_mint, &a_target, &a_auction, amount, signers))).at("nft_auction.py:107")?;
-        // close_token_account(safe, seller, auction)
+        // close_token_account(account=safe, target=seller, authority=auction)
         d_auction.with_seeds(|seeds| rt::with_pda_signer(seeds, d_auction.bump, |signers| rt::token::close(&a_safe, &a_seller, &a_auction, signers))).at("nft_auction.py:108")?;
     }
     rt::store(&mut a_auction, &types::Auction::DISCRIMINATOR, d_auction)?;

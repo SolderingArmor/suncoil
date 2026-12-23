@@ -41,11 +41,11 @@ class Curve:
 
     def cost(self, coins: u64) -> u64:
         """The SOL to pay for ``coins``, rounded up."""
-        return mul_div_up(VIRTUAL_SOL + self.sol, coins, VIRTUAL_COINS - self.sold - coins)
+        return mul_div_up(a=VIRTUAL_SOL + self.sol, b=coins, divisor=VIRTUAL_COINS - self.sold - coins)
 
     def proceeds(self, coins: u64) -> u64:
         """The SOL that ``coins`` are worth when they come back, rounded down."""
-        return mul_div(VIRTUAL_SOL + self.sol, coins, VIRTUAL_COINS - self.sold + coins)
+        return mul_div(a=VIRTUAL_SOL + self.sol, b=coins, divisor=VIRTUAL_COINS - self.sold + coins)
 
 
 @event
@@ -73,11 +73,11 @@ def launch(
     curve.mint = mint.key
     curve.creator = creator.key
     curve.safe = safe.key
-    create_mint(creator, mint, address_of(curve), 6, name=name, symbol=symbol, uri=uri)
+    create_mint(payer=creator, mint=mint, authority=address_of(curve), decimals=6, name=name, symbol=symbol, uri=uri)
     # All coins are created now, and nobody can ever create more.
-    create_token_account(creator, safe, curve, mint)
-    mint_tokens(mint, safe, curve, SUPPLY)
-    set_mint_authority(mint, curve, None)
+    create_token_account(payer=creator, account=safe, owner=curve, mint=mint)
+    mint_tokens(mint=mint, target=safe, authority=curve, amount=SUPPLY)
+    set_mint_authority(mint=mint, authority=curve, new_authority=None)
 
 
 @instruction
@@ -86,26 +86,26 @@ def buy(
     coins: Mut[AnyAccount], amount: u64, at_most: u64,
 ) -> u64:
     """Buys ``amount`` coins, or those that are left. Returns the price."""
-    require(fees.key == config.fees_to, "wrong account for fees")
+    require(condition=fees.key == config.fees_to, message="wrong account for fees")
     # The curve can own other token accounts; coins sold into one of them
     # would be missing here.
-    require(curve.mint == mint.key and curve.safe == safe.key, "wrong coin")
-    require(not curve.is_complete, "all coins are sold")
+    require(condition=curve.mint == mint.key and curve.safe == safe.key, message="wrong coin")
+    require(condition=not curve.is_complete, message="all coins are sold")
 
     bought = min(amount, FOR_SALE - curve.sold)
-    require(bought > 0, "nothing to buy")
+    require(condition=bought > 0, message="nothing to buy")
     cost = curve.cost(bought)
-    fee = mul_div_up(cost, FEE, 10_000)
-    require(cost + fee <= at_most, "the price has changed")
+    fee = mul_div_up(a=cost, b=FEE, divisor=10_000)
+    require(condition=cost + fee <= at_most, message="the price has changed")
 
     curve.sol += cost
     curve.sold += bought
     curve.is_complete = curve.sold == FOR_SALE
     emit(Trade(mint=mint.key, trader=trader.key, is_buy=True, coins=bought, sol=cost))
-    create_token_account(trader, coins, trader, mint)
-    transfer_tokens(safe, coins, curve, bought, mint=mint)
-    transfer_lamports(trader, curve, cost)
-    transfer_lamports(trader, fees, fee)
+    create_token_account(payer=trader, account=coins, owner=trader, mint=mint)
+    transfer_tokens(source=safe, target=coins, authority=curve, amount=bought, mint=mint)
+    transfer_lamports(source=trader, target=curve, amount=cost)
+    transfer_lamports(source=trader, target=fees, amount=fee)
     return cost + fee
 
 
@@ -115,21 +115,21 @@ def sell(
     coins: Mut[TokenAccount], amount: u64, at_least: u64,
 ) -> u64:
     """Sells coins back to the curve. Returns what the trader gets."""
-    require(fees.key == config.fees_to, "wrong account for fees")
-    require(curve.mint == mint.key and curve.safe == safe.key, "wrong coin")
-    require(not curve.is_complete, "all coins are sold")
-    require(amount > 0, "nothing to sell")
+    require(condition=fees.key == config.fees_to, message="wrong account for fees")
+    require(condition=curve.mint == mint.key and curve.safe == safe.key, message="wrong coin")
+    require(condition=not curve.is_complete, message="all coins are sold")
+    require(condition=amount > 0, message="nothing to sell")
 
     proceeds = curve.proceeds(amount)
-    fee = mul_div_up(proceeds, FEE, 10_000)
-    require(proceeds - fee >= at_least, "the price has changed")
+    fee = mul_div_up(a=proceeds, b=FEE, divisor=10_000)
+    require(condition=proceeds - fee >= at_least, message="the price has changed")
 
     curve.sol -= proceeds
     curve.sold -= amount
     emit(Trade(mint=mint.key, trader=trader.key, is_buy=False, coins=amount, sol=proceeds))
-    transfer_tokens(coins, safe, trader, amount, mint=mint)
-    transfer_lamports(curve, trader, proceeds - fee)
-    transfer_lamports(curve, fees, fee)
+    transfer_tokens(source=coins, target=safe, authority=trader, amount=amount, mint=mint)
+    transfer_lamports(source=curve, target=trader, amount=proceeds - fee)
+    transfer_lamports(source=curve, target=fees, amount=fee)
     return proceeds - fee
 
 
@@ -138,12 +138,12 @@ def graduate(
     admin: Payer, config: Config, curve: Mut[Curve], mint: Mint, safe: Mut[TokenAccount], coins: Mut[AnyAccount],
 ) -> None:
     """Hands SOL and coins to the admin, who opens a pool with them."""
-    require(config.admin == admin.key, "only the admin")
-    require(curve.mint == mint.key and curve.safe == safe.key, "wrong coin")
-    require(curve.is_complete, "not all coins are sold")
-    require(curve.sol > 0, "done already")
+    require(condition=config.admin == admin.key, message="only the admin")
+    require(condition=curve.mint == mint.key and curve.safe == safe.key, message="wrong coin")
+    require(condition=curve.is_complete, message="not all coins are sold")
+    require(condition=curve.sol > 0, message="done already")
     collected = curve.sol
     curve.sol = 0
-    create_token_account(admin, coins, admin, mint)
-    transfer_tokens(safe, coins, curve, SUPPLY - FOR_SALE, mint=mint)
-    transfer_lamports(curve, admin, collected)
+    create_token_account(payer=admin, account=coins, owner=admin, mint=mint)
+    transfer_tokens(source=safe, target=coins, authority=curve, amount=SUPPLY - FOR_SALE, mint=mint)
+    transfer_lamports(source=curve, target=admin, amount=collected)

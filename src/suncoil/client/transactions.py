@@ -45,12 +45,14 @@ class Transaction:
     def __init__(self, instructions: Sequence[Instruction], fee_payer: AddressLike, blockhash: bytes,
                  lookup_tables: Sequence[LookupTable] = ()) -> None:
         self.message = MessageV0.try_compile(
-            _pubkey(to_address(fee_payer)),
-            [_Instruction(_pubkey(i.program), i.data,
-                          [_AccountMeta(_pubkey(a.address), a.signer, a.writable) for a in i.accounts])
-             for i in instructions],
-            [AddressLookupTableAccount(_pubkey(t.address), [_pubkey(a) for a in t.addresses]) for t in lookup_tables],
-            Hash.from_bytes(blockhash),
+            payer=_pubkey(to_address(fee_payer)),
+            instructions=[_Instruction(program_id=_pubkey(i.program), data=i.data,
+                                       accounts=[_AccountMeta(pubkey=_pubkey(a.address), is_signer=a.signer,
+                                                              is_writable=a.writable) for a in i.accounts])
+                          for i in instructions],
+            address_lookup_table_accounts=[AddressLookupTableAccount(
+                key=_pubkey(t.address), addresses=[_pubkey(a) for a in t.addresses]) for t in lookup_tables],
+            recent_blockhash=Hash.from_bytes(blockhash),
         )
         self.signers = [Address(bytes(key)) for key in
                         self.message.account_keys[:self.message.header.num_required_signatures]]
@@ -67,7 +69,7 @@ class Transaction:
 
     def add_signature(self, address: Address, signature: Signature) -> None:
         """Add a signature made elsewhere, for example by a hardware wallet."""
-        if address not in self.signers or not signature.verify(address, self.message_bytes):
+        if address not in self.signers or not signature.verify(address=address, message=self.message_bytes):
             raise ValueError(f"not a valid signature of {address} for this transaction")
         self.signatures[address] = signature
 
@@ -97,7 +99,7 @@ class Transaction:
             self._check_signed()
         empty = Signature(bytes(64))
         signatures = [_Signature.from_bytes(bytes(self.signatures.get(a, empty))) for a in self.signers]
-        transaction = VersionedTransaction.populate(self.message, signatures)
+        transaction = VersionedTransaction.populate(message=self.message, signatures=signatures)
         size = len(bytes(transaction))
         if size > MAX_SIZE:
             raise ValueError(f"the transaction has {size} bytes; at most {MAX_SIZE} are possible. "

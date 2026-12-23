@@ -40,7 +40,7 @@ def test_client_gives_dicts_and_sets(board: tuple[Program, Keypair, Keypair]) ->
     assert program.ban(board=account, holders={ann, bob}).returned == {owner.address: 5}
     found = program.Board.at(account)
     assert (found.banned, found.roles) == ({ann, bob}, {})
-    with fails(6001, "this holder is banned"):
+    with fails(code=6001, message="this holder is banned"):
         program.add_share(owner=owner, board=account, holder=bob, amount=1)
 
 
@@ -56,7 +56,7 @@ def test_nested(board: tuple[Program, Keypair, Keypair]) -> None:
     assert found.teams == {1: {"lead": owner.address, "points": {"ann": 6, "ben": 2}},
                            9: {"lead": owner.address, "points": {"é": 1}}}
     assert (found.rounds, found.extra) == ([{1, 2, 3}, {1, 9}], None)
-    with fails(5914, "the dict or set is full"):
+    with fails(code=5914, message="the dict or set is full"):
         program.score(board=account, team=2, player="ann", points=5)
 
 
@@ -68,7 +68,8 @@ def test_no_key_twice_and_not_too_many(chain: LocalChain, board: tuple[Program, 
     start = good.data[:8]
 
     def send(content: bytes) -> None:
-        chain.send(Instruction(good.program, good.accounts, start + content), signers=[chain.wallet()])
+        chain.send(Instruction(program=good.program, accounts=good.accounts, data=start + content),
+                   signers=[chain.wallet()])
 
     other = Keypair().address
     with fails(102):
@@ -82,17 +83,18 @@ def test_no_key_twice_and_not_too_many(chain: LocalChain, board: tuple[Program, 
 
     roles = program.give_roles.instruction(board=account, roles={holder: "GUEST"})
     with fails(102):
-        chain.send(Instruction(roles.program, roles.accounts, roles.data[:8] + b"\x02\0\0\0" + (holder + b"\x02") * 2),
+        chain.send(Instruction(program=roles.program, accounts=roles.accounts,
+                               data=roles.data[:8] + b"\x02\0\0\0" + (holder + b"\x02") * 2),
                    signers=[chain.wallet()])
 
 
 def test_bad_values_in_the_client(board: tuple[Program, Keypair, Keypair]) -> None:
     program, _, account = board
-    with pytest.raises(TypeError, match="roles must be a dict"):
+    with pytest.raises(expected_exception=TypeError, match="roles must be a dict"):
         program.give_roles(board=account, roles=[1])
-    with pytest.raises(TypeError, match="holders must be a set"):
+    with pytest.raises(expected_exception=TypeError, match="holders must be a set"):
         program.ban(board=account, holders=5)
-    with pytest.raises(ValueError, match="does not fit in u8"):
+    with pytest.raises(expected_exception=ValueError, match="does not fit in u8"):
         program.play(board=account, numbers={300}, extra=None)
     assert "holders: set[Address]" in program.ban.usage
     assert "roles: dict[Address, Role]" in program.give_roles.usage
@@ -100,7 +102,7 @@ def test_bad_values_in_the_client(board: tuple[Program, Keypair, Keypair]) -> No
 
 def test_idl_works_without_suncoil() -> None:
     """Other tools see lists, which have the same bytes."""
-    idl = generate_idl(compile_file(PATH), str(Address(bytes(32))))
+    idl = generate_idl(program=compile_file(PATH), address=str(Address(bytes(32))))
     types = {t["name"]: t["type"] for t in idl["types"]}
     fields = {f["name"]: f["type"] for f in types["Board"]["fields"]}
     assert fields["shares"] == {"vec": {"defined": {"name": "AddressToU64"}}}

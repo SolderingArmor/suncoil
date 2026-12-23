@@ -148,7 +148,7 @@ fn ix_create_forum(program_id: &Address, accounts: &mut [AccountView], data: &[u
     rt::check_distinct(&a_owner, &a_forum).at("accounts `owner` and `forum`")?;
     let prefunded_forum = a_forum.lamports();
     'body: {
-        // require(name.strip() != "", "a forum needs a name")
+        // require(condition=name.strip() != "", message="a forum needs a name")
         rt::require(rt::strip::<32, true, true>(arg_name.as_str()).at("forum.py:61")? != rt::Text::<32>::of(""), 6002, "forum.py:61: a forum needs a name")?;
         // forum.owner = owner.key
         d_forum.owner = *a_owner.address();
@@ -180,7 +180,7 @@ fn ix_set_moderator(program_id: &Address, accounts: &mut [AccountView], data: &[
     let d_forum = rt::load::<types::Forum>(&a_forum, program_id, &types::Forum::DISCRIMINATOR).at("account `forum`")?;
     d_forum.with_seeds(|seeds| rt::check_pda(&a_forum, program_id, seeds, d_forum.bump)).at("account `forum`")?;
     'body: {
-        // require(forum.owner == owner.key, "only the owner")
+        // require(condition=forum.owner == owner.key, message="only the owner")
         rt::require(d_forum.owner == *a_owner.address(), 6003, "forum.py:68: only the owner")?;
         // if is_moderator:
         if arg_is_moderator {
@@ -214,9 +214,9 @@ fn ix_ban(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     let d_forum = rt::load::<types::Forum>(&a_forum, program_id, &types::Forum::DISCRIMINATOR).at("account `forum`")?;
     d_forum.with_seeds(|seeds| rt::check_pda(&a_forum, program_id, seeds, d_forum.bump)).at("account `forum`")?;
     'body: {
-        // require(forum.is_moderator(moderator.key), "only moderators")
+        // require(condition=forum.is_moderator(moderator.key), message="only moderators")
         rt::require({ let value_0 = *a_moderator.address(); m_Forum_is_moderator(program_id, &mut *d_forum, value_0)? }, 6004, "forum.py:77: only moderators")?;
-        // require(not forum.is_moderator(person), "moderators cannot be banned")
+        // require(condition=not forum.is_moderator(person), message="moderators cannot be banned")
         rt::require(!m_Forum_is_moderator(program_id, &mut *d_forum, arg_person)?, 6005, "forum.py:78: moderators cannot be banned")?;
         // if is_banned:
         if arg_is_banned {
@@ -264,9 +264,9 @@ fn ix_open_topic(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     rt::check_distinct(&a_topic, &a_posts).at("accounts `topic` and `posts`")?;
     let prefunded_topic = a_topic.lamports();
     let returned: u64 = 'body: {
-        // require(author.key not in forum.banned, "you are banned")
+        // require(condition=author.key not in forum.banned, message="you are banned")
         rt::require(!d_forum.banned.has(&(*a_author.address())), 6006, "forum.py:90: you are banned")?;
-        // require(title.strip() != "", "a topic needs a title")
+        // require(condition=title.strip() != "", message="a topic needs a title")
         rt::require(rt::strip::<80, true, true>(arg_title.as_str()).at("forum.py:91")? != rt::Text::<80>::of(""), 6007, "forum.py:91: a topic needs a title")?;
         // topic.forum = address_of(forum)
         d_topic.forum = *a_forum.address();
@@ -278,7 +278,7 @@ fn ix_open_topic(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
         d_topic.posts = *a_posts.address();
         // forum.topics += 1
         d_forum.topics = d_forum.topics.py_add(1u64).at("forum.py:96")?;
-        // create_account(author, posts, 0, seeds=("posts", address_of(topic)))
+        // create_account(payer=author, account=posts, size=0, seeds=("posts", address_of(topic)))
         let seed_1 = *a_topic.address();
         let seeds = [b"posts".as_slice(), seed_1.as_ref()];
         let bump = rt::find_bump(&a_posts, program_id, &seeds).at("forum.py:97, account `posts`")?;
@@ -325,31 +325,31 @@ fn ix_write_post(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     rt::check_distinct(&a_forum, &a_posts).at("accounts `forum` and `posts`")?;
     rt::check_distinct(&a_topic, &a_posts).at("accounts `topic` and `posts`")?;
     let returned: u64 = 'body: {
-        // require(topic.forum == address_of(forum), "a topic of another forum")
+        // require(condition=topic.forum == address_of(forum), message="a topic of another forum")
         rt::require(d_topic.forum == *a_forum.address(), 6008, "forum.py:106: a topic of another forum")?;
-        // require(author.key not in forum.banned, "you are banned")
+        // require(condition=author.key not in forum.banned, message="you are banned")
         rt::require(!d_forum.banned.has(&(*a_author.address())), 6006, "forum.py:107: you are banned")?;
-        // require(not topic.is_closed, "this topic is closed")
+        // require(condition=not topic.is_closed, message="this topic is closed")
         rt::require(!d_topic.is_closed, 6009, "forum.py:108: this topic is closed")?;
-        // require(topic.count < MAX_POSTS, "this topic is full")
+        // require(condition=topic.count < MAX_POSTS, message="this topic is full")
         rt::require(d_topic.count < 30000u64, 6010, "forum.py:109: this topic is full")?;
-        // require(text.strip() != "", "write something")
+        // require(condition=text.strip() != "", message="write something")
         rt::require(rt::strip::<280, true, true>(arg_text.as_str()).at("forum.py:110")? != rt::Text::<280>::of(""), 6011, "forum.py:110: write something")?;
         // number = topic.count
         let mut l_number: u64 = d_topic.count;
         // topic.count += 1
         d_topic.count = d_topic.count.py_add(1u64).at("forum.py:112")?;
-        // place = topic.place_of(posts, number)
+        // place = topic.place_of(posts=posts, number=number)
         let mut l_place: u64 = m_Topic_place_of(program_id, &mut *d_topic, a_posts, l_number)?;
         // size = topic.count * POST_SIZE
         let mut l_size: u64 = d_topic.count.py_mul(333u64).at("forum.py:114")?;
-        // transfer_lamports(author, posts, minimum_balance(size) - min(minimum_balance(size), lamports_of(posts)))
-        let amount = rt::minimum_balance(l_size).at("forum.py:115")?.py_sub(rt::minimum_balance(l_size).at("forum.py:115")?.min(a_posts.lamports())).at("forum.py:115")?;
+        // transfer_lamports(source=author, target=posts,
+        let amount = rt::minimum_balance(l_size).at("forum.py:116")?.py_sub(rt::minimum_balance(l_size).at("forum.py:116")?.min(a_posts.lamports())).at("forum.py:116")?;
         rt::transfer(&a_author, &a_posts, amount, &[]).at("forum.py:115")?;
-        // resize(posts, size)
-        rt::resize(&mut a_posts, l_size).at("forum.py:116")?;
-        // write(posts, place, Post(author.key, now(), 0, False, text))
-        rt::write(&mut a_posts, l_place, rt::Buffer::<333>::new().value(types::Post { author: *a_author.address(), written_at: rt::now().at("forum.py:117")?, tips: 0u64, is_hidden: false, text: arg_text }).as_slice()).at("forum.py:117")?;
+        // resize(account=posts, size=size)
+        rt::resize(&mut a_posts, l_size).at("forum.py:117")?;
+        // write(account=posts, offset=place,
+        rt::write(&mut a_posts, l_place, rt::Buffer::<333>::new().value(types::Post { author: *a_author.address(), written_at: rt::now().at("forum.py:119")?, tips: 0u64, is_hidden: false, text: arg_text }).as_slice()).at("forum.py:118")?;
         // return number
         break 'body l_number;
     };
@@ -386,20 +386,20 @@ fn ix_tip(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     rt::check_distinct(&a_topic, &a_posts).at("accounts `topic` and `posts`")?;
     rt::check_distinct(&a_topic, &a_author).at("accounts `topic` and `author`")?;
     'body: {
-        // place = topic.place_of(posts, number)
+        // place = topic.place_of(posts=posts, number=number)
         let mut l_place: u64 = m_Topic_place_of(program_id, &mut *d_topic, a_posts, arg_number)?;
-        // post = read(posts, place, Post)
-        let mut l_post: types::Post = rt::read::<types::Post>(&a_posts, l_place).at("forum.py:124")?;
-        // require(post.author == author.key, "somebody else wrote this")
-        rt::require(l_post.author == *a_author.address(), 6012, "forum.py:125: somebody else wrote this")?;
-        // require(not post.is_hidden, "this post is hidden")
-        rt::require(!l_post.is_hidden, 6013, "forum.py:126: this post is hidden")?;
+        // post = read(account=posts, offset=place, type=Post)
+        let mut l_post: types::Post = rt::read::<types::Post>(&a_posts, l_place).at("forum.py:126")?;
+        // require(condition=post.author == author.key, message="somebody else wrote this")
+        rt::require(l_post.author == *a_author.address(), 6012, "forum.py:127: somebody else wrote this")?;
+        // require(condition=not post.is_hidden, message="this post is hidden")
+        rt::require(!l_post.is_hidden, 6013, "forum.py:128: this post is hidden")?;
         // post.tips += amount
-        l_post.tips = l_post.tips.py_add(arg_amount).at("forum.py:127")?;
-        // write(posts, place, post)
-        rt::write(&mut a_posts, l_place, rt::Buffer::<333>::new().value(l_post).as_slice()).at("forum.py:128")?;
-        // transfer_lamports(reader, author, amount)
-        rt::transfer(&a_reader, &a_author, arg_amount, &[]).at("forum.py:129")?;
+        l_post.tips = l_post.tips.py_add(arg_amount).at("forum.py:129")?;
+        // write(account=posts, offset=place, value=post)
+        rt::write(&mut a_posts, l_place, rt::Buffer::<333>::new().value(l_post).as_slice()).at("forum.py:130")?;
+        // transfer_lamports(source=reader, target=author, amount=amount)
+        rt::transfer(&a_reader, &a_author, arg_amount, &[]).at("forum.py:131")?;
     }
     Ok(())
 }
@@ -429,16 +429,16 @@ fn ix_hide(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_distinct(&a_forum, &a_posts).at("accounts `forum` and `posts`")?;
     rt::check_distinct(&a_topic, &a_posts).at("accounts `topic` and `posts`")?;
     'body: {
-        // require(topic.forum == address_of(forum) and forum.is_moderator(moderator.key), "only moderators")
-        rt::require((d_topic.forum == *a_forum.address()) && ({ let value_0 = *a_moderator.address(); m_Forum_is_moderator(program_id, &mut *d_forum, value_0)? }), 6004, "forum.py:135: only moderators")?;
-        // place = topic.place_of(posts, number)
+        // require(condition=topic.forum == address_of(forum) and forum.is_moderator(moderator.key), message="only moderators")
+        rt::require((d_topic.forum == *a_forum.address()) && ({ let value_0 = *a_moderator.address(); m_Forum_is_moderator(program_id, &mut *d_forum, value_0)? }), 6004, "forum.py:137: only moderators")?;
+        // place = topic.place_of(posts=posts, number=number)
         let mut l_place: u64 = m_Topic_place_of(program_id, &mut *d_topic, a_posts, arg_number)?;
-        // post = read(posts, place, Post)
-        let mut l_post: types::Post = rt::read::<types::Post>(&a_posts, l_place).at("forum.py:137")?;
+        // post = read(account=posts, offset=place, type=Post)
+        let mut l_post: types::Post = rt::read::<types::Post>(&a_posts, l_place).at("forum.py:139")?;
         // post.is_hidden = is_hidden
         l_post.is_hidden = arg_is_hidden;
-        // write(posts, place, post)
-        rt::write(&mut a_posts, l_place, rt::Buffer::<333>::new().value(l_post).as_slice()).at("forum.py:139")?;
+        // write(account=posts, offset=place, value=post)
+        rt::write(&mut a_posts, l_place, rt::Buffer::<333>::new().value(l_post).as_slice()).at("forum.py:141")?;
     }
     Ok(())
 }
@@ -465,8 +465,8 @@ fn ix_close_topic(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     d_topic.with_seeds(|seeds| rt::check_pda(&a_topic, program_id, seeds, d_topic.bump)).at("account `topic`")?;
     rt::check_distinct(&a_forum, &a_topic).at("accounts `forum` and `topic`")?;
     'body: {
-        // require(topic.forum == address_of(forum) and forum.is_moderator(moderator.key), "only moderators")
-        rt::require((d_topic.forum == *a_forum.address()) && ({ let value_0 = *a_moderator.address(); m_Forum_is_moderator(program_id, &mut *d_forum, value_0)? }), 6004, "forum.py:144: only moderators")?;
+        // require(condition=topic.forum == address_of(forum) and forum.is_moderator(moderator.key), message="only moderators")
+        rt::require((d_topic.forum == *a_forum.address()) && ({ let value_0 = *a_moderator.address(); m_Forum_is_moderator(program_id, &mut *d_forum, value_0)? }), 6004, "forum.py:146: only moderators")?;
         // topic.is_closed = is_closed
         d_topic.is_closed = arg_is_closed;
     }
@@ -484,9 +484,9 @@ fn m_Forum_is_moderator(program_id: &Address, d_self: &mut types::Forum, arg_per
 // ---- def place_of(self, posts: AnyAccount, number: u64) -> u64: ----
 
 fn m_Topic_place_of(program_id: &Address, d_self: &mut types::Topic, mut a_posts: AccountView, arg_number: u64) -> Result<u64, rt::ProgramError> {
-    // require(posts.key == self.posts, "the posts of another topic")
+    // require(condition=posts.key == self.posts, message="the posts of another topic")
     rt::require(*a_posts.address() == d_self.posts, 6000, "forum.py:54: the posts of another topic")?;
-    // require(number < self.count, "there is no such post")
+    // require(condition=number < self.count, message="there is no such post")
     rt::require(arg_number < d_self.count, 6001, "forum.py:55: there is no such post")?;
     // return number * POST_SIZE
     return Ok(arg_number.py_mul(333u64).at("forum.py:56")?);

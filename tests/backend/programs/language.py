@@ -154,7 +154,7 @@ def grow_while_looping(data: Mut[Data]) -> None:
 @instruction
 def helpers(data: Mut[Data], amount: u64) -> u64:
     data.total = 0
-    bump_twice(data, amount)
+    bump_twice(data=data, amount=amount)
     data.numbers = [3, amount, 7]
     return largest(data.numbers) + data.add(1)
 
@@ -164,12 +164,12 @@ def order(data: Mut[Data]) -> None:
     """Python evaluates from left to right, also when a call changes data."""
     data.total = 1
     data.total = data.total + data.add(10)
-    require(data.total == 12, "left side first")
-    require(data.total != data.add(1), "compares the old value")
+    require(condition=data.total == 12, message="left side first")
+    require(condition=data.total != data.add(1), message="compares the old value")
     data.numbers = [0, 0, 0]
     data.total = 1
     data.numbers[data.add(1)] = data.total
-    require(data.numbers[2] == 1, "value before target")
+    require(condition=data.numbers[2] == 1, message="value before target")
 
 
 @struct
@@ -197,7 +197,7 @@ def operators(a: u64, b: u8, s: i64) -> Results:
         flipped=~s,
         smallest=min(a, 100),
         distance=abs(s),
-        wrapped=wrapping_mul(wrapping_sub(0, a), wrapping_add(a, 1)),
+        wrapped=wrapping_mul(a=wrapping_sub(a=0, b=a), b=wrapping_add(a=a, b=1)),
         between=1 < a <= LIMIT,
         member=a in (1, 2, DOUBLE_LIMIT),
         hashed=sha256("x", a),
@@ -258,7 +258,8 @@ Hash = Annotated[bytes, Exactly(32)]
 Row = Annotated[list[u8], Exactly(3)]
 CLOCK: Address = Address("SysvarC1ock11111111111111111111111111111111")
 ROWS: Annotated[list[Row], Exactly(3)] = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
-ITEMS: Annotated[list[Item], Exactly(2)] = [Item("first", 1, None), Item("second", 2, CLOCK)]
+ITEMS: Annotated[list[Item], Exactly(2)] = [Item(name="first", votes=1, voter=None),
+                                            Item(name="second", votes=2, voter=CLOCK)]
 
 
 @event
@@ -276,18 +277,19 @@ class Pieces:
 def cut(blob: Annotated[bytes, Max(20)], digest: Hash, first: u64, last: u64, status: Status) -> None:
     emit(Pieces(
         part=blob[first:last], end=blob[2:], start=digest[-4:], empty=bytes(32),
-        number=u64.from_bytes(digest[:8], "big"), is_paused=status is Status.PAUSED, is_other=status is not Status.DONE,
+        number=u64.from_bytes(bytes=digest[:8], byteorder="big"), is_paused=status is Status.PAUSED,
+        is_other=status is not Status.DONE,
     ))
 
 
 @instruction
 def number(blob: Annotated[bytes, Max(20)], is_big: bool) -> u32:
-    return u32.from_bytes(blob, "big") if is_big else u32.from_bytes(blob, "little")
+    return u32.from_bytes(bytes=blob, byteorder="big") if is_big else u32.from_bytes(bytes=blob, byteorder="little")
 
 
 @instruction
 def large_number(blob: Annotated[bytes, Max(20)]) -> u128:
-    return u128.from_bytes(blob, "little")
+    return u128.from_bytes(bytes=blob, byteorder="little")
 
 
 @instruction

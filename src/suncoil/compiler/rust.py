@@ -75,7 +75,7 @@ def generate(program: ir.Program) -> GeneratedCrate:
     )
     files = {"Cargo.toml": cargo, "src/lib.rs": _Generator(program).lib()}
     files |= {f"src/native/{module}.rs": source for module, source in program.native.items()}
-    return GeneratedCrate(name, files)
+    return GeneratedCrate(name=name, files=files)
 
 
 def write_crate(crate: GeneratedCrate, out: Path) -> None:
@@ -89,7 +89,7 @@ def write_crate(crate: GeneratedCrate, out: Path) -> None:
     for source in sorted((RUNTIME_DIR / "src").glob("*.rs")):
         files[f"{RUNTIME_CRATE}/src/{source.name}"] = source.read_text(encoding="utf-8")
     for rel, content in files.items():
-        _write_if_changed(out / rel, content)
+        _write_if_changed(path=out / rel, content=content)
     _install_lockfile(out / "Cargo.lock")
 
 
@@ -97,7 +97,7 @@ def _write_if_changed(path: Path, content: str) -> None:
     if path.exists() and path.read_text(encoding="utf-8") == content:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8")
+    path.write_text(data=content, encoding="utf-8")
 
 
 def _locked(lock_text: str) -> set[tuple[str, str]]:
@@ -111,7 +111,7 @@ def _install_lockfile(path: Path) -> None:
     template = (RUNTIME_DIR / "Cargo.lock").read_text(encoding="utf-8")
     if path.exists() and _locked(template) <= _locked(path.read_text(encoding="utf-8")):
         return
-    shutil.copyfile(RUNTIME_DIR / "Cargo.lock", path)
+    shutil.copyfile(src=RUNTIME_DIR / "Cargo.lock", dst=path)
 
 
 class _Generator:
@@ -155,7 +155,8 @@ class _Generator:
         ]
         for name, constant in self.p.constant_lists.items():
             # Written first, because it can use addresses.
-            text = ConstantWriter(self.source, self.constants, [], is_instruction=False).expr(constant)
+            text = ConstantWriter(source=self.source, constants=self.constants, loaded=[],
+                                  is_instruction=False).expr(constant)
             head += ["", "#[allow(non_upper_case_globals)]",
                      f"static {list_name(name)}: {rust_type(constant.type)} = {text};"]
         for value, name in self.constants.names.items():
@@ -172,7 +173,7 @@ class _Generator:
             self.section("The program's own Rust files")
             self.emit("pub mod native {")
             for module in self.p.native:
-                self.emit(f"pub mod {module};", 1)
+                self.emit(line=f"pub mod {module};", indent=1)
             self.emit("}")
         if self.p.accounts or self.p.structs or self.p.enums or self.p.tuples:
             self.types()
@@ -180,7 +181,8 @@ class _Generator:
             self.section("Events (Anchor layout: discriminator, then Borsh fields)")
             self.emit("pub mod events {")
             for event in self.p.events:
-                self.emit(f"pub const {ident(event.name)}: [u8; 8] = {byte_array(discriminator('event', event.name))};", 1)
+                value = byte_array(discriminator(namespace="event", name=event.name))
+                self.emit(line=f"pub const {ident(event.name)}: [u8; 8] = {value};", indent=1)
             self.emit("}")
 
     def section(self, title: str) -> None:
@@ -191,49 +193,51 @@ class _Generator:
     def types(self) -> None:
         self.section("Types (Borsh; accounts have Anchor's discriminator in front)")
         self.emit("pub mod types {")
-        self.emit("use suncoil_rt::{self as rt, Address};", 1)
-        self.emit("use super::types;", 1)
+        self.emit(line="use suncoil_rt::{self as rt, Address};", indent=1)
+        self.emit(line="use super::types;", indent=1)
         for enum in self.p.enums:
             self.emit()
-            self.emit(f"rt::enumeration!({ident(enum.name)} {{", 1)
+            self.emit(line=f"rt::enumeration!({ident(enum.name)} {{", indent=1)
             for variant in enum.variants:
-                self.emit(f"{ident(variant)} = {string(f'{enum.name}.{variant}')},", 2)
-            self.emit("});", 1)
+                self.emit(line=f"{ident(variant)} = {string(f'{enum.name}.{variant}')},", indent=2)
+            self.emit(line="});", indent=1)
         for struct in self.p.structs:
-            self.structure(struct, f"`{struct.name}`: at most {struct.size} bytes.")
+            self.structure(struct=struct, doc=f"`{struct.name}`: at most {struct.size} bytes.")
         for values in self.p.tuples:
-            self.structure(values, f"`{comment(str(values))}`, which a function returns.")
+            self.structure(struct=values, doc=f"`{comment(str(values))}`, which a function returns.")
         for a in self.p.accounts:
-            fields = StructType(a.name, tuple((f.name, f.type) for f in a.fields))
-            self.structure(fields, f"Account `{a.name}`: {a.size} bytes with the discriminator.")
+            fields = StructType(name=a.name, fields=tuple((f.name, f.type) for f in a.fields))
+            self.structure(struct=fields, doc=f"Account `{a.name}`: {a.size} bytes with the discriminator.")
             self.emit()
-            self.emit(f"impl {ident(a.name)} {{", 1)
-            self.emit(f"/// `sha256(\"account:{a.name}\")[:8]`", 2)
-            self.emit(f"pub const DISCRIMINATOR: [u8; 8] = {byte_array(discriminator('account', a.name))};", 2)
+            self.emit(line=f"impl {ident(a.name)} {{", indent=1)
+            self.emit(line=f"/// `sha256(\"account:{a.name}\")[:8]`", indent=2)
+            value = byte_array(discriminator(namespace="account", name=a.name))
+            self.emit(line=f"pub const DISCRIMINATOR: [u8; 8] = {value};", indent=2)
             if a.seeds is not None:
-                self.seeds(a, a.seeds)
-            self.emit("}", 1)
+                self.seeds(a=a, seeds=a.seeds)
+            self.emit(line="}", indent=1)
         self.emit("}")
 
     def structure(self, struct: StructType, doc: str) -> None:
         self.emit()
-        self.emit("rt::structure!(", 1)
-        self.emit(f"/// {doc}", 2)
+        self.emit(line="rt::structure!(", indent=1)
+        self.emit(line=f"/// {doc}", indent=2)
         if isinstance(struct, TupleType) and has_order(struct):
-            self.emit("#[derive(PartialOrd)]", 2)
-        self.emit(f"{ident(struct.name)} {{", 2)
+            self.emit(line="#[derive(PartialOrd)]", indent=2)
+        self.emit(line=f"{ident(struct.name)} {{", indent=2)
         for name, t in struct.fields:
-            self.emit(f"{ident(name)}: {rust_type(t)},", 3)
-        self.emit("}", 2)
-        self.emit(");", 1)
+            self.emit(line=f"{ident(name)}: {rust_type(t)},", indent=3)
+        self.emit(line="}", indent=2)
+        self.emit(line=");", indent=1)
 
     def seeds(self, a: ir.AccountDef, seeds: list[ir.Seed]) -> None:
         """``with_seeds`` passes the seeds (without the bump) to a closure, so
         the bytes of integer fields live on the stack only while it runs."""
         self.emit()
-        self.emit(f"/// Calls `f` with the PDA seeds of this account (`{a.name}.seeds()`, without the bump).", 2)
-        self.emit("#[inline(always)]", 2)
-        self.emit(f"pub fn with_seeds<R>(&self, f: impl FnOnce(&[&[u8]; {len(seeds)}]) -> R) -> R {{", 2)
+        self.emit(line=f"/// Calls `f` with the PDA seeds of this account (`{a.name}.seeds()`, without the bump).",
+                  indent=2)
+        self.emit(line="#[inline(always)]", indent=2)
+        self.emit(line=f"pub fn with_seeds<R>(&self, f: impl FnOnce(&[&[u8]; {len(seeds)}]) -> R) -> R {{", indent=2)
         parts: list[str] = []
         for i, seed in enumerate(seeds):
             if isinstance(seed, ir.SeedBytes):
@@ -242,20 +246,22 @@ class _Generator:
                 parts.append(f"self.{ident(seed.field.name)}.as_ref()")
             else:
                 size = ir.seed_size(seed.field.type)
-                self.emit(f"let seed_{i} = rt::Buffer::<{size}>::new().content(self.{ident(seed.field.name)});", 3)
+                self.emit(line=f"let seed_{i} = rt::Buffer::<{size}>::new().content(self.{ident(seed.field.name)});",
+                          indent=3)
                 parts.append(f"seed_{i}.as_slice()")
-        self.emit(f"f(&[{', '.join(parts)}])", 3)
-        self.emit("}", 2)
+        self.emit(line=f"f(&[{', '.join(parts)}])", indent=3)
+        self.emit(line="}", indent=2)
 
     def dispatch(self) -> None:
         self.section("Instructions (data: discriminator, then Borsh arguments)")
         self.emit("pub fn process_instruction(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) "
                   "-> ProgramResult {")
         for ix in self.p.instructions:
-            self.emit(f"if let Some(args) = data.strip_prefix(&{byte_array(ix.discriminator)}) {{", 1)
-            self.emit(f"return ix_{ix.name}(program_id, accounts, args);", 2)
-            self.emit("}", 1)
-        self.emit('Err(rt::fail(rt::err(rt::code::INSTRUCTION_FALLBACK_NOT_FOUND), "unknown instruction"))', 1)
+            self.emit(line=f"if let Some(args) = data.strip_prefix(&{byte_array(ix.discriminator)}) {{", indent=1)
+            self.emit(line=f"return ix_{ix.name}(program_id, accounts, args);", indent=2)
+            self.emit(line="}", indent=1)
+        self.emit(line='Err(rt::fail(rt::err(rt::code::INSTRUCTION_FALLBACK_NOT_FOUND), "unknown instruction"))',
+                  indent=1)
         self.emit("}")
 
     # ---- functions ---------------------------------------------------------
@@ -280,9 +286,10 @@ class _Generator:
         self.emit()
         result = f"Result<{rust_type(f.returns)}, rt::ProgramError>" if f.returns is not None else "ProgramResult"
         self.emit(f"fn {function_name(f)}({', '.join(params)}) -> {result} {{")
-        self.out += BodyWriter(self.source, self.constants, loaded, is_instruction=False).body(f.body, 1)
+        self.out += BodyWriter(source=self.source, constants=self.constants, loaded=loaded,
+                               is_instruction=False).body(stmts=f.body, indent=1)
         if f.returns is None:
-            self.emit("Ok(())", 1)
+            self.emit(line="Ok(())", indent=1)
         self.emit("}")
 
     # ---- instructions ------------------------------------------------------
@@ -296,49 +303,52 @@ class _Generator:
         self.arguments(ix)
         self.accounts(ix)
         if ix.rest is not None and ix.rest.account is not None:
-            self.emit(f"let d_{ix.rest.name} = rt::hold::<types::{ident(ix.rest.account.name)}>()"
-                      f".at({string(f'accounts `{ix.rest.name}`')})?;", 1)
+            self.emit(line=f"let d_{ix.rest.name} = rt::hold::<types::{ident(ix.rest.account.name)}>()"
+                           f".at({string(f'accounts `{ix.rest.name}`')})?;", indent=1)
         loaded = [a for a in ix.accounts if a.account is not None]
         payer = next((a for a in ix.accounts if a.payer), None)
         inits = [a for a in loaded if a.init]
         for a in inits:
             if payer is not None and a.account is not None and not a.account.pda:
-                self.emit(if_given(a, f"rt::create_account(&a_{payer.name}, &a_{a.name}, 8 + {data_type(a)}::SIZE, "
-                                      f"program_id){_at_account(a)};"), 1)
+                self.emit(line=if_given(
+                    p=a, statement=f"rt::create_account(&a_{payer.name}, &a_{a.name}, 8 + {data_type(a)}::SIZE, "
+                                   f"program_id){_at_account(a)};"), indent=1)
             else:
-                self.emit(f"let prefunded_{a.name} = a_{a.name}.lamports();", 1)
+                self.emit(line=f"let prefunded_{a.name} = a_{a.name}.lamports();", indent=1)
         returned = f"let returned: {rust_type(ix.returns)} = " if ix.returns is not None else ""
-        self.emit(f"{returned}'body: {{", 1)
-        self.out += BodyWriter(self.source, self.constants, loaded, is_instruction=True).body(ix.body, 2)
-        self.emit("};" if returned else "}", 1)
+        self.emit(line=f"{returned}'body: {{", indent=1)
+        self.out += BodyWriter(source=self.source, constants=self.constants, loaded=loaded,
+                               is_instruction=True).body(stmts=ix.body, indent=2)
+        self.emit(line="};" if returned else "}", indent=1)
         if ix.settles and payer is not None:
-            self.emit(f'rt::settle(&a_{payer.name}, accounts).at("creating accounts")?;', 1)
+            self.emit(line=f'rt::settle(&a_{payer.name}, accounts).at("creating accounts")?;', indent=1)
         for a in inits:
             if payer is not None and a.account is not None and a.account.pda:
-                self.when_given(a, self.create_pda(a, payer))
+                self.when_given(a=a, lines=self.create_pda(a=a, payer=payer))
         closed = {s.account.name for s in _statements(ix.body) if isinstance(s, ir.CloseAccount)}
         for a in loaded:
             if a.writable and a.name in closed:
                 given = f"{is_given(a)} && " if a.optional else ""
-                self.emit(f"if {given}a_{a.name}.data_len() != 0 {{ // not closed", 1)
-                self.emit(f"{store(a)}?;", 2)
-                self.emit("}", 1)
+                self.emit(line=f"if {given}a_{a.name}.data_len() != 0 {{ // not closed", indent=1)
+                self.emit(line=f"{store(a)}?;", indent=2)
+                self.emit(line="}", indent=1)
             elif a.writable:
-                self.emit(if_given(a, f"{store(a)}?;"), 1)
+                self.emit(line=if_given(p=a, statement=f"{store(a)}?;"), indent=1)
         if ix.returns is not None:
-            self.emit(f"rt::return_value(rt::Buffer::<{ix.returns.size}>::new().value(returned).as_slice());", 1)
-        self.emit("Ok(())", 1)
+            self.emit(line=f"rt::return_value(rt::Buffer::<{ix.returns.size}>::new().value(returned).as_slice());",
+                      indent=1)
+        self.emit(line="Ok(())", indent=1)
         self.emit("}")
 
     def when_given(self, a: ir.AccountParam, lines: Sequence[str]) -> None:
         """Emits ``lines``, which must not run without an optional account."""
         depth = 2 if a.optional else 1
         if a.optional and lines:
-            self.emit(f"if {is_given(a)} {{", 1)
+            self.emit(line=f"if {is_given(a)} {{", indent=1)
         for line in lines:
-            self.emit(line, depth)
+            self.emit(line=line, indent=depth)
         if a.optional and lines:
-            self.emit("}", 1)
+            self.emit(line="}", indent=1)
 
     def create_pda(self, a: ir.AccountParam, payer: ir.AccountParam) -> list[str]:
         """After the body, when the seed fields are set."""
@@ -355,34 +365,36 @@ class _Generator:
         return f"{pda_check(a)}{_at_account(a)};"
 
     def arguments(self, ix: ir.Instruction) -> None:
-        self.emit("let mut args = rt::Args::new(data);", 1)
+        self.emit(line="let mut args = rt::Args::new(data);", indent=1)
         for arg in ix.args:
             place = string(f"argument `{arg.name}`")
-            self.emit(f"let {'mut ' if arg.is_changed else ''}arg_{arg.name}: {rust_type(arg.type)} = args.read().at({place})?;", 1)
-        self.emit(f"args.finish().at({string(f'arguments of `{ix.name}`')})?;", 1)
+            name = f"{'mut ' if arg.is_changed else ''}arg_{arg.name}"
+            self.emit(line=f"let {name}: {rust_type(arg.type)} = args.read().at({place})?;", indent=1)
+        self.emit(line=f"args.finish().at({string(f'arguments of `{ix.name}`')})?;", indent=1)
 
     def accounts(self, ix: ir.Instruction) -> None:
         """Take the accounts apart, and check each one."""
         rest = "rest @ .." if ix.rest is not None else ".."
-        self.emit(f"let [{', '.join([*(view(a) for a in ix.accounts), rest])}] = accounts else {{", 1)
+        self.emit(line=f"let [{', '.join([*(view(a) for a in ix.accounts), rest])}] = accounts else {{", indent=1)
         names = ", ".join(a.name for a in ix.accounts)
         message = string(f"`{ix.name}` needs {len(ix.accounts)} accounts: {names}")
-        self.emit(f"return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), {message}));", 2)
-        self.emit("};", 1)
+        self.emit(line=f"return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), {message}));", indent=2)
+        self.emit(line="};", indent=1)
         if ix.accounts:
             # Views are pointers: copies refer to the same account.
             views = [view(a) for a in ix.accounts]
-            self.emit(f"let ({', '.join('mut ' + v for v in views)},) = ({', '.join('*' + v for v in views)},);", 1)
+            self.emit(line=f"let ({', '.join('mut ' + v for v in views)},) = ({', '.join('*' + v for v in views)},);",
+                      indent=1)
         for a in ix.accounts:
             self.account_checks(a)
         for x, y in _must_differ(ix.accounts):
             place = string(f"accounts `{x.name}` and `{y.name}`")
             tests = " && ".join(is_given(a) for a in (x, y) if a.optional)
             check = f"rt::check_distinct(&{view(x)}, &{view(y)}).at({place})?;"
-            self.emit(f"if {tests} {{ {check} }}" if tests else check, 1)
+            self.emit(line=f"if {tests} {{ {check} }}" if tests else check, indent=1)
 
     def account_checks(self, a: ir.AccountParam) -> None:
-        self.emit(f"// {source_param(a)}", 1)
+        self.emit(line=f"// {source_param(a)}", indent=1)
         account = f"&{view(a)}"
         checks: list[str] = []
         if a.address is not None:
@@ -395,22 +407,24 @@ class _Generator:
             checks.append(f"{KIND_CHECKS[a.kind]}({account})")
         if a.init and not a.may_exist:
             checks.append(f"rt::check_system_owned({account})")
-        self.when_given(a, [f"{check}{_at_account(a)};" for check in checks])
+        self.when_given(a=a, lines=[f"{check}{_at_account(a)};" for check in checks])
         if a.account is None:
             return
         new = f"rt::hold::<{data_type(a)}>()"
         if a.may_exist:
-            self.emit(f"let is_new_{a.name} = rt::check_system_owned({account}).is_ok();", 1)
+            self.emit(line=f"let is_new_{a.name} = rt::check_system_owned({account}).is_ok();", indent=1)
             is_empty = f"!{is_given(a)} || is_new_{a.name}" if a.optional else f"is_new_{a.name}"
-            self.emit(f"let d_{a.name} = if {is_empty} {{ {new} }} else {{ {load(a)} }}{_at_account(a)};", 1)
-            self.emit(f"if {is_given(a)} && !is_new_{a.name} {{" if a.optional else f"if !is_new_{a.name} {{", 1)
-            self.emit(self.pda_check(a), 2)
-            self.emit("}", 1)
+            self.emit(line=f"let d_{a.name} = if {is_empty} {{ {new} }} else {{ {load(a)} }}{_at_account(a)};",
+                      indent=1)
+            self.emit(line=f"if {is_given(a)} && !is_new_{a.name} {{" if a.optional else f"if !is_new_{a.name} {{",
+                      indent=1)
+            self.emit(line=self.pda_check(a), indent=2)
+            self.emit(line="}", indent=1)
             return
         loaded = f"if {is_given(a)} {{ {load(a)} }} else {{ {new} }}" if a.optional else load(a)
-        self.emit(f"let d_{a.name} = {new if a.init else loaded}{_at_account(a)};", 1)
+        self.emit(line=f"let d_{a.name} = {new if a.init else loaded}{_at_account(a)};", indent=1)
         if a.account.pda and not a.init:
-            self.emit(if_given(a, self.pda_check(a)), 1)
+            self.emit(line=if_given(p=a, statement=self.pda_check(a)), indent=1)
 
 
 def source_param(a: ir.AccountParam) -> str:
@@ -441,7 +455,8 @@ def _must_differ(accounts: list[ir.AccountParam]) -> Iterator[tuple[ir.AccountPa
             if x.account is not None and y.account is not None:
                 if x.writable or y.writable:
                     yield x, y
-            elif x.account is not None and _may_be(x, y) or y.account is not None and _may_be(y, x):
+            elif (x.account is not None and _may_be(held=x, other=y) or y.account is not None
+                  and _may_be(held=y, other=x)):
                 yield x, y
 
 

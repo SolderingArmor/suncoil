@@ -106,13 +106,14 @@ class Arena:
 
 @pytest.fixture
 def arena(chain: LocalChain) -> Arena:
-    return Arena(chain, chain.load(Path(__file__).parents[1] / "robots.py"), chain.wallet(), chain.wallet())
+    return Arena(chain=chain, program=chain.load(Path(__file__).parents[1] / "robots.py"), first=chain.wallet(),
+                 second=chain.wallet())
 
 
 def simulate(arena: Arena, codes: tuple[bytes, bytes]) -> int:
     """Runs a fight with a model next to it. Returns 0 for a draw, else the winner."""
     arena.begin(codes)
-    robots = [Model(codes[0], 2, 2), Model(codes[1], 13, 13)]
+    robots = [Model(code=codes[0], x=2, y=2), Model(code=codes[1], x=13, y=13)]
     before = [arena.chain.balance(arena.first), arena.chain.balance(arena.second)]
     steps, is_over = 0, False
     while not is_over:
@@ -138,14 +139,14 @@ def simulate(arena: Arena, codes: tuple[bytes, bytes]) -> int:
 def test_known_robots(arena: Arena) -> None:
     results = []
     for codes in ((HUNTER, SLEEPER), (SLEEPER, HUNTER), (SLEEPER, SLEEPER), (GUARD, GUARD)):
-        results.append(simulate(arena, codes))
+        results.append(simulate(arena=arena, codes=codes))
         arena.id += 1
     assert results[2:] == [0, 0]
 
 
 def test_a_robot_that_walks_and_shoots_wins(arena: Arena) -> None:
     walker = bytes([PUSH, 1, MOVE, PUSH, 2, MOVE, REST, REST, REST, SHOOT])
-    assert simulate(arena, (walker, SLEEPER)) == 1
+    assert simulate(arena=arena, codes=(walker, SLEEPER)) == 1
 
 
 def test_random_programs(arena: Arena) -> None:
@@ -154,28 +155,28 @@ def test_random_programs(arena: Arena) -> None:
     winners = set()
     for _ in range(12):
         codes = [bytes(rng.choice([rng.randrange(14), rng.choice([MOVE, SHOOT, REST, PUSH]), rng.randrange(256)])
-                       for _ in range(rng.randrange(1, 65))) for _ in range(2)]
-        winners.add(simulate(arena, (codes[0], codes[1])))
+                       for _ in range(rng.randrange(start=1, stop=65))) for _ in range(2)]
+        winners.add(simulate(arena=arena, codes=(codes[0], codes[1])))
         arena.id += 1
     assert len(winners) > 1
 
 
 def test_refused(arena: Arena) -> None:
-    with pytest.raises(TransactionFailed, match="a program is missing"):
+    with pytest.raises(expected_exception=TransactionFailed, match="a program is missing"):
         arena.program.challenge(first=arena.first, id=0, bet=1, code=b"")
     arena.program.challenge(first=arena.first, id=0, bet=5, code=GUARD)
-    with pytest.raises(TransactionFailed, match="another bet"):
+    with pytest.raises(expected_exception=TransactionFailed, match="another bet"):
         arena.program.join(second=arena.second, fight=arena.fight, bet=4, code=GUARD)
-    with pytest.raises(TransactionFailed, match="a program is missing"):
+    with pytest.raises(expected_exception=TransactionFailed, match="a program is missing"):
         arena.program.join(second=arena.second, fight=arena.fight, bet=5, code=b"")
-    with pytest.raises(TransactionFailed, match="wrong players"):
+    with pytest.raises(expected_exception=TransactionFailed, match="wrong players"):
         arena.run()
-    with pytest.raises(TransactionFailed, match="not your fight"):
+    with pytest.raises(expected_exception=TransactionFailed, match="not your fight"):
         arena.program.cancel(first=arena.second, fight=arena.fight)
     arena.program.join(second=arena.second, fight=arena.fight, bet=5, code=GUARD)
-    with pytest.raises(TransactionFailed, match="two players already"):
+    with pytest.raises(expected_exception=TransactionFailed, match="two players already"):
         arena.program.join(second=arena.first, fight=arena.fight, bet=5, code=GUARD)
-    with pytest.raises(TransactionFailed, match="has begun"):
+    with pytest.raises(expected_exception=TransactionFailed, match="has begun"):
         arena.program.cancel(first=arena.first, fight=arena.fight)
-    with pytest.raises(TransactionFailed, match="wrong players"):
+    with pytest.raises(expected_exception=TransactionFailed, match="wrong players"):
         arena.run(first=arena.second.address)

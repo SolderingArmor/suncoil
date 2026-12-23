@@ -163,13 +163,13 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_distinct(&a_batch, &a_money_safe).at("accounts `batch` and `money_safe`")?;
     let prefunded_batch = a_batch.lamports();
     'body: {
-        // require(ends_at > now(), "already over")
+        // require(condition=ends_at > now(), message="already over")
         rt::require(arg_ends_at > rt::now().at("batch_auction.py:85")?, 6000, "batch_auction.py:85: already over")?;
-        // require(token.key != money.key, "two different tokens")
+        // require(condition=token.key != money.key, message="two different tokens")
         rt::require(*a_token.address() != *a_money.address(), 6001, "batch_auction.py:86: two different tokens")?;
-        // create_token_account(creator, token_safe, batch, token)
+        // create_token_account(payer=creator, account=token_safe, owner=batch, mint=token)
         rt::token::create_account(&a_creator, &a_token_safe, &a_batch, &a_token, &p_system_program, &p_token_program, &p_token_2022_program).at("batch_auction.py:87")?;
-        // create_token_account(creator, money_safe, batch, money)
+        // create_token_account(payer=creator, account=money_safe, owner=batch, mint=money)
         rt::token::create_account(&a_creator, &a_money_safe, &a_batch, &a_money, &p_system_program, &p_token_program, &p_token_2022_program).at("batch_auction.py:88")?;
         // batch.creator = creator.key
         d_batch.creator = *a_creator.address();
@@ -224,22 +224,22 @@ fn ix_order(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     let returned: u64 = 'body: {
-        // require(now() < batch.ends_at, "too late")
+        // require(condition=now() < batch.ends_at, message="too late")
         rt::require(rt::now().at("batch_auction.py:106")? < d_batch.ends_at, 6002, "batch_auction.py:106: too late")?;
-        // require(0 < amount <= MAX_AMOUNT and limit > 0, "an amount and a price are needed")
+        // require(condition=0 < amount <= MAX_AMOUNT and limit > 0, message="an amount and a price are needed")
         rt::require(((0u64 < arg_amount) && (arg_amount <= 288230376151711744u64)) && (arg_limit > 0u64), 6003, "batch_auction.py:107: an amount and a price are needed")?;
-        // require(amount >= batch.smallest, "too small")
+        // require(condition=amount >= batch.smallest, message="too small")
         rt::require(arg_amount >= d_batch.smallest, 6004, "batch_auction.py:108: too small")?;
-        // require(safe.key == (batch.money_safe if side == Side.BUY else batch.token_safe), "wrong safe")
+        // require(condition=safe.key == (batch.money_safe if side == Side.BUY else batch.token_safe), message="wrong safe")
         rt::require(*a_safe.address() == (if arg_side == types::Side::BUY { d_batch.money_safe } else { d_batch.token_safe }), 6005, "batch_auction.py:109: wrong safe")?;
-        // batch.orders.append(Order(owner.key, side, amount, limit))
+        // batch.orders.append(Order(owner=owner.key, side=side, amount=amount, limit=limit))
         let value = types::Order { owner: *a_owner.address(), side: arg_side, amount: arg_amount, limit: arg_limit, filled: 0u64, is_settled: false };
         d_batch.orders.append(value).at("batch_auction.py:110")?;
-        // transfer_tokens(source, safe, owner, mul_div_up(amount, limit, UNIT) if side == Side.BUY else amount)
-        let amount = if arg_side == types::Side::BUY { rt::mul_div_up(arg_amount, arg_limit, 1000000u64).at("batch_auction.py:111")? } else { arg_amount };
+        // transfer_tokens(source=source, target=safe, authority=owner,
+        let amount = if arg_side == types::Side::BUY { rt::mul_div_up(arg_amount, arg_limit, 1000000u64).at("batch_auction.py:112")? } else { arg_amount };
         rt::token::transfer(&a_source, &a_safe, &a_owner, amount, &[]).at("batch_auction.py:111")?;
         // return len(batch.orders) - 1
-        break 'body (d_batch.orders.as_slice().len() as u64).py_sub(1u64).at("batch_auction.py:112")?;
+        break 'body (d_batch.orders.as_slice().len() as u64).py_sub(1u64).at("batch_auction.py:113")?;
     };
     rt::store(&mut a_batch, &types::Batch::DISCRIMINATOR, d_batch)?;
     rt::return_value(rt::Buffer::<8>::new().value(returned).as_slice());
@@ -261,8 +261,8 @@ fn ix_match_orders(program_id: &Address, accounts: &mut [AccountView], data: &[u
     let d_batch = rt::load::<types::Batch>(&a_batch, program_id, &types::Batch::DISCRIMINATOR).at("account `batch`")?;
     d_batch.with_seeds(|seeds| rt::check_pda(&a_batch, program_id, seeds, d_batch.bump)).at("account `batch`")?;
     let returned: u64 = 'body: {
-        // require(now() >= batch.ends_at and not batch.is_matched, "not now")
-        rt::require((rt::now().at("batch_auction.py:118")? >= d_batch.ends_at) && !d_batch.is_matched, 6006, "batch_auction.py:118: not now")?;
+        // require(condition=now() >= batch.ends_at and not batch.is_matched, message="not now")
+        rt::require((rt::now().at("batch_auction.py:119")? >= d_batch.ends_at) && !d_batch.is_matched, 6006, "batch_auction.py:119: not now")?;
         // batch.price, batch.traded = batch.best_price()
         let mut l_1_values: types::Tuple_1 = m_Batch_best_price(program_id, &mut *d_batch)?;
         // batch.price, batch.traded = batch.best_price()
@@ -315,36 +315,36 @@ fn ix_settle(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     'body: {
-        // require(batch.is_matched, "match the orders first")
-        rt::require(d_batch.is_matched, 6007, "batch_auction.py:132: match the orders first")?;
-        // require(token_safe.key == batch.token_safe and money_safe.key == batch.money_safe, "wrong safes")
-        rt::require((*a_token_safe.address() == d_batch.token_safe) && (*a_money_safe.address() == d_batch.money_safe), 6008, "batch_auction.py:133: wrong safes")?;
+        // require(condition=batch.is_matched, message="match the orders first")
+        rt::require(d_batch.is_matched, 6007, "batch_auction.py:133: match the orders first")?;
+        // require(condition=token_safe.key == batch.token_safe and money_safe.key == batch.money_safe, message="wrong safes")
+        rt::require((*a_token_safe.address() == d_batch.token_safe) && (*a_money_safe.address() == d_batch.money_safe), 6008, "batch_auction.py:134: wrong safes")?;
         // order = batch.orders[number]
-        let mut l_order: types::Order = *rt::item(d_batch.orders.as_slice(), arg_number).at("batch_auction.py:134")?;
-        // require(not order.is_settled, "settled already")
-        rt::require(!l_order.is_settled, 6009, "batch_auction.py:135: settled already")?;
-        // require(tokens_to.owner == order.owner and money_to.owner == order.owner, "not the owner's accounts")
-        rt::require((rt::token::account_owner(&a_tokens_to).at("batch_auction.py:136")? == l_order.owner) && (rt::token::account_owner(&a_money_to).at("batch_auction.py:136")? == l_order.owner), 6010, "batch_auction.py:136: not the owner's accounts")?;
+        let mut l_order: types::Order = *rt::item(d_batch.orders.as_slice(), arg_number).at("batch_auction.py:135")?;
+        // require(condition=not order.is_settled, message="settled already")
+        rt::require(!l_order.is_settled, 6009, "batch_auction.py:136: settled already")?;
+        // require(condition=tokens_to.owner == order.owner and money_to.owner == order.owner,
+        rt::require((rt::token::account_owner(&a_tokens_to).at("batch_auction.py:137")? == l_order.owner) && (rt::token::account_owner(&a_money_to).at("batch_auction.py:137")? == l_order.owner), 6010, "batch_auction.py:137: not the owner's accounts")?;
         // batch.orders[number].is_settled = True
-        rt::item_mut(d_batch.orders.as_mut_slice(), arg_number).at("batch_auction.py:137")?.is_settled = true;
+        rt::item_mut(d_batch.orders.as_mut_slice(), arg_number).at("batch_auction.py:139")?.is_settled = true;
         // if order.side == Side.BUY:
         let mut l_tokens: u64;
         let mut l_money: u64;
         if l_order.side == types::Side::BUY {
             // tokens = order.filled
             l_tokens = l_order.filled;
-            // money = mul_div_up(order.amount, order.limit, UNIT) - mul_div_up(order.filled, batch.price, UNIT)
-            l_money = rt::mul_div_up(l_order.amount, l_order.limit, 1000000u64).at("batch_auction.py:142")?.py_sub(rt::mul_div_up(l_order.filled, d_batch.price, 1000000u64).at("batch_auction.py:142")?).at("batch_auction.py:142")?;
+            // money = mul_div_up(a=order.amount, b=order.limit, divisor=UNIT) - mul_div_up(
+            l_money = rt::mul_div_up(l_order.amount, l_order.limit, 1000000u64).at("batch_auction.py:144")?.py_sub(rt::mul_div_up(l_order.filled, d_batch.price, 1000000u64).at("batch_auction.py:144")?).at("batch_auction.py:144")?;
         } else {
             // tokens = order.amount - order.filled
-            l_tokens = l_order.amount.py_sub(l_order.filled).at("batch_auction.py:144")?;
-            // money = mul_div(order.filled, batch.price, UNIT)
-            l_money = rt::mul_div(l_order.filled, d_batch.price, 1000000u64).at("batch_auction.py:145")?;
+            l_tokens = l_order.amount.py_sub(l_order.filled).at("batch_auction.py:147")?;
+            // money = mul_div(a=order.filled, b=batch.price, divisor=UNIT)
+            l_money = rt::mul_div(l_order.filled, d_batch.price, 1000000u64).at("batch_auction.py:148")?;
         }
-        // transfer_tokens(token_safe, tokens_to, batch, tokens)
-        d_batch.with_seeds(|seeds| rt::with_pda_signer(seeds, d_batch.bump, |signers| rt::token::transfer(&a_token_safe, &a_tokens_to, &a_batch, l_tokens, signers))).at("batch_auction.py:146")?;
-        // transfer_tokens(money_safe, money_to, batch, money)
-        d_batch.with_seeds(|seeds| rt::with_pda_signer(seeds, d_batch.bump, |signers| rt::token::transfer(&a_money_safe, &a_money_to, &a_batch, l_money, signers))).at("batch_auction.py:147")?;
+        // transfer_tokens(source=token_safe, target=tokens_to, authority=batch, amount=tokens)
+        d_batch.with_seeds(|seeds| rt::with_pda_signer(seeds, d_batch.bump, |signers| rt::token::transfer(&a_token_safe, &a_tokens_to, &a_batch, l_tokens, signers))).at("batch_auction.py:149")?;
+        // transfer_tokens(source=money_safe, target=money_to, authority=batch, amount=money)
+        d_batch.with_seeds(|seeds| rt::with_pda_signer(seeds, d_batch.bump, |signers| rt::token::transfer(&a_money_safe, &a_money_to, &a_batch, l_money, signers))).at("batch_auction.py:150")?;
     }
     rt::store(&mut a_batch, &types::Batch::DISCRIMINATOR, d_batch)?;
     Ok(())
@@ -385,12 +385,12 @@ fn ix_close(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_creator, &a_batch).at("accounts `creator` and `batch`")?;
     'body: {
-        // require(batch.creator == creator.key, "not your batch")
-        rt::require(d_batch.creator == *a_creator.address(), 6011, "batch_auction.py:156: not your batch")?;
-        // require(token_safe.key == batch.token_safe and money_safe.key == batch.money_safe, "wrong safes")
-        rt::require((*a_token_safe.address() == d_batch.token_safe) && (*a_money_safe.address() == d_batch.money_safe), 6008, "batch_auction.py:157: wrong safes")?;
-        // require(now() >= batch.ends_at and all(order.is_settled for order in batch.orders), "settle all orders first")
-        rt::require((rt::now().at("batch_auction.py:158")? >= d_batch.ends_at) && ({
+        // require(condition=batch.creator == creator.key, message="not your batch")
+        rt::require(d_batch.creator == *a_creator.address(), 6011, "batch_auction.py:159: not your batch")?;
+        // require(condition=token_safe.key == batch.token_safe and money_safe.key == batch.money_safe, message="wrong safes")
+        rt::require((*a_token_safe.address() == d_batch.token_safe) && (*a_money_safe.address() == d_batch.money_safe), 6008, "batch_auction.py:160: wrong safes")?;
+        // require(condition=now() >= batch.ends_at and all(order.is_settled for order in batch.orders),
+        rt::require((rt::now().at("batch_auction.py:161")? >= d_batch.ends_at) && ({
             let mut l_1_all: bool = true;
             let mut position = 0usize;
             while let Some(item) = d_batch.orders.as_slice().get(position) {
@@ -402,25 +402,25 @@ fn ix_close(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
                 }
             }
             l_1_all
-        }), 6012, "batch_auction.py:158: settle all orders first")?;
+        }), 6012, "batch_auction.py:161: settle all orders first")?;
         // if token_safe.amount > 0:
-        if rt::token::account_amount(&a_token_safe).at("batch_auction.py:160")? > 0u64 {
-            // transfer_tokens(token_safe, tokens_to, batch, token_safe.amount)
-            let amount = rt::token::account_amount(&a_token_safe).at("batch_auction.py:161")?;
-            d_batch.with_seeds(|seeds| rt::with_pda_signer(seeds, d_batch.bump, |signers| rt::token::transfer(&a_token_safe, &a_tokens_to, &a_batch, amount, signers))).at("batch_auction.py:161")?;
+        if rt::token::account_amount(&a_token_safe).at("batch_auction.py:164")? > 0u64 {
+            // transfer_tokens(source=token_safe, target=tokens_to, authority=batch, amount=token_safe.amount)
+            let amount = rt::token::account_amount(&a_token_safe).at("batch_auction.py:165")?;
+            d_batch.with_seeds(|seeds| rt::with_pda_signer(seeds, d_batch.bump, |signers| rt::token::transfer(&a_token_safe, &a_tokens_to, &a_batch, amount, signers))).at("batch_auction.py:165")?;
         }
         // if money_safe.amount > 0:
-        if rt::token::account_amount(&a_money_safe).at("batch_auction.py:162")? > 0u64 {
-            // transfer_tokens(money_safe, money_to, batch, money_safe.amount)
-            let amount = rt::token::account_amount(&a_money_safe).at("batch_auction.py:163")?;
-            d_batch.with_seeds(|seeds| rt::with_pda_signer(seeds, d_batch.bump, |signers| rt::token::transfer(&a_money_safe, &a_money_to, &a_batch, amount, signers))).at("batch_auction.py:163")?;
+        if rt::token::account_amount(&a_money_safe).at("batch_auction.py:166")? > 0u64 {
+            // transfer_tokens(source=money_safe, target=money_to, authority=batch, amount=money_safe.amount)
+            let amount = rt::token::account_amount(&a_money_safe).at("batch_auction.py:167")?;
+            d_batch.with_seeds(|seeds| rt::with_pda_signer(seeds, d_batch.bump, |signers| rt::token::transfer(&a_money_safe, &a_money_to, &a_batch, amount, signers))).at("batch_auction.py:167")?;
         }
-        // close_token_account(token_safe, creator, batch)
-        d_batch.with_seeds(|seeds| rt::with_pda_signer(seeds, d_batch.bump, |signers| rt::token::close(&a_token_safe, &a_creator, &a_batch, signers))).at("batch_auction.py:164")?;
-        // close_token_account(money_safe, creator, batch)
-        d_batch.with_seeds(|seeds| rt::with_pda_signer(seeds, d_batch.bump, |signers| rt::token::close(&a_money_safe, &a_creator, &a_batch, signers))).at("batch_auction.py:165")?;
-        // close_account(batch, creator)
-        rt::close(&mut a_batch, &mut a_creator).at("batch_auction.py:166")?;
+        // close_token_account(account=token_safe, target=creator, authority=batch)
+        d_batch.with_seeds(|seeds| rt::with_pda_signer(seeds, d_batch.bump, |signers| rt::token::close(&a_token_safe, &a_creator, &a_batch, signers))).at("batch_auction.py:168")?;
+        // close_token_account(account=money_safe, target=creator, authority=batch)
+        d_batch.with_seeds(|seeds| rt::with_pda_signer(seeds, d_batch.bump, |signers| rt::token::close(&a_money_safe, &a_creator, &a_batch, signers))).at("batch_auction.py:169")?;
+        // close_account(account=batch, target=creator)
+        rt::close(&mut a_batch, &mut a_creator).at("batch_auction.py:170")?;
     }
     if a_batch.data_len() != 0 { // not closed
         rt::store(&mut a_batch, &types::Batch::DISCRIMINATOR, d_batch)?;
@@ -481,9 +481,9 @@ fn m_Batch_best_price(program_id: &Address, d_self: &mut types::Batch) -> Result
     while let Some(item) = items.as_slice().get(position) {
         let mut l_price = *item;
         position += 1;
-        // bought, sold = self.volume(Side.BUY, price), self.volume(Side.SELL, price)
+        // bought, sold = self.volume(side=Side.BUY, price=price), self.volume(side=Side.SELL, price=price)
         let mut l_bought: u64 = m_Batch_volume(program_id, &mut *d_self, types::Side::BUY, l_price)?;
-        // bought, sold = self.volume(Side.BUY, price), self.volume(Side.SELL, price)
+        // bought, sold = self.volume(side=Side.BUY, price=price), self.volume(side=Side.SELL, price=price)
         let mut l_sold: u64 = m_Batch_volume(program_id, &mut *d_self, types::Side::SELL, l_price)?;
         // left_over = max(bought, sold) - min(bought, sold)
         let mut l_left_over: u64 = l_bought.max(l_sold).py_sub(l_bought.min(l_sold)).at("batch_auction.py:64")?;

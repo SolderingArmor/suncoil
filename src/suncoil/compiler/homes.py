@@ -45,7 +45,7 @@ def is_moved(home: ir.PlacePath, change: Change) -> bool:
     from .body import overlaps
 
     is_same_list = change.in_list and len(change.place) >= len(home)
-    return len(change.place) <= len(home) and overlaps(change.place, home) and not is_same_list
+    return len(change.place) <= len(home) and overlaps(a=change.place, b=home) and not is_same_list
 
 
 class Homes:
@@ -76,18 +76,19 @@ class Homes:
             pair = self.checker.lookup(value.base.name)
             return pair.part_homes.get(value.name) if pair is not None else None
         pins: list[ir.Let] = []
-        place = self.pin(value, pins)
-        return Home(place, pins) if place is not None else None
+        place = self.pin(place=value, pins=pins)
+        return Home(place=place, pins=pins) if place is not None else None
 
     def of_item(self, items: ir.Expr, item_type: ValueType, index: str, index_type: ValueType = U64) -> Home | None:
         """The home of the item at ``index``, a variable that never changes."""
         if not is_mutable(item_type) or isinstance(item_type, OptionType) or item_type.size > LARGEST:
             return None
         pins: list[ir.Let] = []
-        place = self.pin(items, pins)
+        place = self.pin(place=items, pins=pins)
         if place is None:
             return None
-        return Home(ir.Index(place, ir.Local(index, index_type, items.span), item_type, items.span), pins)
+        return Home(place=ir.Index(base=place, index=ir.Local(name=index, type=index_type, span=items.span),
+                                   type=item_type, span=items.span), pins=pins)
 
     def pin(self, place: ir.Expr, pins: list[ir.Let]) -> ir.Place | None:
         """The same place, where all indexes are constants or new variables."""
@@ -95,15 +96,16 @@ class Homes:
             case ir.Local() | ir.FieldRef():
                 return place
             case ir.StructField():
-                base = self.pin(place.base, pins)
+                base = self.pin(place=place.base, pins=pins)
                 return replace(place, base=base) if base is not None else None
             case ir.Index():
-                base = self.pin(place.base, pins)
+                base = self.pin(place=place.base, pins=pins)
                 if base is None or isinstance(place.index, ir.IntConst):
                     return replace(place, base=base) if base is not None else None
                 name = self.index_name()
-                pins.append(ir.Let(name, place.index.type, place.index, place.index.span))
-                return replace(place, base=base, index=ir.Local(name, place.index.type, place.index.span))
+                pins.append(ir.Let(name=name, type=place.index.type, value=place.index, span=place.index.span))
+                return replace(place, base=base,
+                               index=ir.Local(name=name, type=place.index.type, span=place.index.span))
         return None
 
     def declare(self, variable: Variable, statement: ir.Let) -> None:
@@ -131,7 +133,7 @@ class Homes:
         read the home between the change and the end of the statement. Returns
         what is still to do for the statement around ``s``: the value of an
         assignment can contain statements, for example those of a ``lambda``."""
-        outer = Pending(self.written, self.allowed, self.statement)
+        outer = Pending(written=self.written, allowed=self.allowed, statement=self.statement)
         is_simple = isinstance(s, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Expr, ReturnValue))
         self.statement = s if is_simple else None
         self.written = []
@@ -167,7 +169,8 @@ class Homes:
         """True if the change of the copy ``name`` can be written back."""
         if variable.home is None or (is_part and variable.has_shared_parts):
             return False
-        if node not in self.allowed and (self.statement is None or self.reads_home(self.statement, name, variable)):
+        if (node not in self.allowed
+            and (self.statement is None or self.reads_home(node=self.statement, name=name, variable=variable))):
             return False
         self.written.append((name, node))
         self.open_changes += 1
@@ -188,8 +191,9 @@ class Homes:
                 inner.append(root.slice)
             root = root.value
         if not isinstance(root, ast.Name):
-            return any(self.reads_home(child, name, variable) for child in ast.iter_child_nodes(node))
-        if any(self.reads_home(index, name, variable) for index in inner):
+            return any(self.reads_home(node=child, name=name, variable=variable)
+                       for child in ast.iter_child_nodes(node))
+        if any(self.reads_home(node=index, name=name, variable=variable) for index in inner):
             return True
         if root.id == name:
             return False
@@ -203,7 +207,7 @@ class Homes:
             return False
         place = checker.quiet_value(node) if isinstance(node, ast.expr) else None
         path = path_of(place) if place is not None else None
-        return path is None or any(overlaps(path, home) for home in self.all_homes(variable))
+        return path is None or any(overlaps(a=path, b=home) for home in self.all_homes(variable))
 
     def all_homes(self, variable: Variable | None) -> list[ir.PlacePath]:
         """Where the object is, and where the object around it is."""
@@ -261,7 +265,7 @@ class Homes:
         self.open_changes -= len(written)
         out: list[ir.Stmt] = []
         for name, node in dict(written).items():
-            out += self.store(name, node, changes_before, stale_before)
+            out += self.store(name=name, node=node, changes_before=changes_before, stale_before=stale_before)
         return out
 
     def store(
@@ -274,19 +278,21 @@ class Homes:
         names, out = [name], list[ir.Stmt]()
         variable = checker.lookup(name)
         # Then only `name` may change the object, not the names before it.
-        is_twin = variable is not None and self.is_twin(name, variable)
+        is_twin = variable is not None and self.is_twin(name=name, variable=variable)
         while variable is not None and variable.home is not None:
             home = variable.home
             path = path_of(home.place)
             assert path is not None
             is_twin = is_twin and isinstance(home.place, ir.Local)
-            if not self.can_store(name, variable, node, changes, names, stale_before) \
-                    or not is_twin and not checker.check_mutable(home.place, node, is_home=True):
+            if (not self.can_store(name=name, variable=variable, node=node, changes=changes, names=names,
+                                   stale_before=stale_before)
+                or not is_twin and not checker.check_mutable(place=home.place, node=node, is_home=True)):
                 return []
             home.is_used = True
             self.writes.append((name, node))
             checker.copy_reads.append((name, (), node))
-            out.append(ir.Assign(home.place, ir.Local(name, variable.type, home.place.span), home.place.span))
+            out.append(ir.Assign(target=home.place, value=ir.Local(name=name, type=variable.type, span=home.place.span),
+                                 span=home.place.span))
             own = ("", name)
             inner = [replace(change, place=(*path, *change.place[2:])) for change in changes if change.place[:2] == own]
             root = ir.root(home.place)
@@ -319,10 +325,10 @@ class Homes:
         others = [change for change in changes if change.place[0] != "" or change.place[1] not in names]
         is_changed = any(origin.after_change(change) is not None for origin in variable.origins for change in others)
         if is_changed or any(entry[0] == name for entry in stale_before):
-            checker.out_of_date(name, node)
+            checker.out_of_date(name=name, node=node)
             return False
         if name in checker.flow.moved:
-            self.moved(name, node)
+            self.moved(name=name, node=node)
             return False
         return True
 
@@ -334,11 +340,14 @@ class Homes:
         path = path_of(variable.home.place)
         assert path is not None
         self.checker.diag.error(
-            "SC0411", f"`{shown_name(name)}` may not be at `{describe_path(path)}` any more, so it cannot be changed here",
-            node, hint="change it before the list gets, loses or moves items, or before the variable gets another value")
+            code="SC0411",
+            message=f"`{shown_name(name)}` may not be at `{describe_path(path)}` any more, "
+                    "so it cannot be changed here",
+            node=node,
+            hint="change it before the list gets, loses or moves items, or before the variable gets another value")
 
     def check_next_round(self, before: int, names_outside: set[str], moved_before: frozenset[str]) -> None:
         """What a round of a loop moves is moved in the next round."""
         for name, node in self.writes[before:]:
             if name in names_outside and name in self.checker.flow.moved and name not in moved_before:
-                self.moved(name, node)
+                self.moved(name=name, node=node)

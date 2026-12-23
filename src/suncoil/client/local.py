@@ -37,7 +37,7 @@ class LocalChain(Chain):
         self.attacker: Attacker | None = None
         """The underlying LiteSVM, for what this class does not cover."""
         assert self.payer is not None
-        self.airdrop(self.payer, sol(1_000_000))
+        self.airdrop(address=self.payer, lamports=sol(1_000_000))
 
     # ---- accounts ----
 
@@ -52,14 +52,16 @@ class LocalChain(Chain):
         """Put any account on the chain, for example a copy from mainnet or a
         forged one to test the program's checks."""
         owner = Pubkey(bytes(account.owner))
-        self.vm.set_account(_pubkey(address), Account(account.lamports, account.data, owner, account.executable))
+        self.vm.set_account(
+            address=_pubkey(address),
+            account=Account(lamports=account.lamports, data=account.data, owner=owner, executable=account.executable))
 
     def minimum_balance(self, size: int) -> int:
         return self.vm.minimum_balance_for_rent_exemption(size)
 
     def airdrop(self, address: AddressLike, lamports: int) -> None:
-        account = self.account(address) or AccountInfo(0, SYSTEM_PROGRAM)
-        self.set_account(address, replace(account, lamports=account.lamports + lamports))
+        account = self.account(address) or AccountInfo(lamports=0, owner=SYSTEM_PROGRAM)
+        self.set_account(address=address, account=replace(account, lamports=account.lamports + lamports))
 
     # ---- time ----
 
@@ -88,8 +90,10 @@ class LocalChain(Chain):
     def _send(self, instructions: Sequence[Instruction], signers: Sequence[Keypair], fee_payer: Keypair | None,
               lookup_tables: Sequence[LookupTable], simulate: bool) -> Receipt:
         if self.attacker is not None and not simulate:
-            self.attacker.attack(instructions, signers, fee_payer, lookup_tables)
-        return super()._send(instructions, signers, fee_payer, lookup_tables, simulate)
+            self.attacker.attack(instructions=instructions, signers=signers, fee_payer=fee_payer,
+                                 lookup_tables=lookup_tables)
+        return super()._send(instructions=instructions, signers=signers, fee_payer=fee_payer,
+                             lookup_tables=lookup_tables, simulate=simulate)
 
     def latest_blockhash(self) -> bytes:
         return bytes(self.vm.latest_blockhash())
@@ -108,14 +112,15 @@ class LocalChain(Chain):
             inner: Any = getattr(failure, "err", failure)
             code = getattr(inner, "code", None)
             error = "the program failed" if code is not None else explain(_name(inner))
-        return Outcome(list(meta.logs()), meta.compute_units_consumed(), meta.fee(), returned, error, code)
+        return Outcome(logs=list(meta.logs()), units=meta.compute_units_consumed(), fee=meta.fee(), returned=returned,
+                       error=error, code=code)
 
     # ---- programs ----
 
     def deploy(self, path: str | Path, address: AddressLike | None = None) -> Address:
         """Put a compiled program (``.so``) on the chain."""
         target = to_address(address) if address is not None else Keypair().address
-        self.vm.add_program(Pubkey(bytes(target)), Path(path).read_bytes())
+        self.vm.add_program(program_id=Pubkey(bytes(target)), program_bytes=Path(path).read_bytes())
         return target
 
     def _deploy_source(self, path: Path, address: Address | None) -> tuple[dict[str, Any], Address]:
@@ -124,9 +129,9 @@ class LocalChain(Chain):
         from ..compiler.idl import generate_idl
 
         program = compile_file(path)
-        result = build(program, output_folder(path))
-        deployed = self.deploy(result.so_path, address)
-        return generate_idl(program, str(deployed)), deployed
+        result = build(program=program, out=output_folder(path))
+        deployed = self.deploy(path=result.so_path, address=address)
+        return generate_idl(program=program, address=str(deployed)), deployed
 
 
 def _pubkey(address: AddressLike) -> Pubkey:
@@ -134,11 +139,12 @@ def _pubkey(address: AddressLike) -> Pubkey:
 
 
 def _info(account: Account) -> AccountInfo:
-    return AccountInfo(account.lamports, Address(bytes(account.owner)), bytes(account.data), account.executable)
+    return AccountInfo(lamports=account.lamports, owner=Address(bytes(account.owner)), data=bytes(account.data),
+                       executable=account.executable)
 
 
 def _name(failure: object) -> str:
     """``InstructionErrorFieldless.MissingRequiredSignature`` without the
     first part; for errors with details, the name of the class."""
-    text = str(failure).rsplit(".", 1)[-1]
+    text = str(failure).rsplit(sep=".", maxsplit=1)[-1]
     return text if text.isidentifier() else type(failure).__name__.removeprefix("TransactionError")

@@ -46,9 +46,9 @@ def buy(buyer: Mut[Signer], profile: Mut[Profile], referrer: Mut[Profile] | None
     profile.points += price
     if referrer is None:
         return 0
-    require(referrer.owner != buyer.key, "nobody refers themselves")
+    require(condition=referrer.owner != buyer.key, message="nobody refers themselves")
     referrer.add(price // 20)
-    return reward(referrer, price // 20)
+    return reward(profile=referrer, points=price // 20)
 
 
 @instruction
@@ -69,9 +69,9 @@ def write_note(payer: Payer, note: Init[Note] | None, profile: InitIfNeeded[Prof
 @instruction
 def pay(payer: Mut[Signer], target: Mut[Wallet] | None, fallback: Mut[AnyAccount], helper: Signer | None, amount: u64) -> u64:
     if target is not None and helper is not None:
-        transfer_lamports(payer, target, amount)
+        transfer_lamports(source=payer, target=target, amount=amount)
         return 1 if helper.key == payer.key else 2
-    transfer_lamports(payer, fallback, amount)
+    transfer_lamports(source=payer, target=fallback, amount=amount)
     return 3 if helper is None else 4
 
 
@@ -88,8 +88,8 @@ def look(tokens: TokenAccount | None, wallet: Wallet | None, memo: MemoProgram |
 def drop_note(author: Mut[Signer], note: Mut[Note] | None) -> None:
     if note is None:
         return
-    require(note.author == author.key, "only the author")
-    close_account(note, author)
+    require(condition=note.author == author.key, message="only the author")
+    close_account(account=note, target=author)
 
 
 @instruction
@@ -97,5 +97,5 @@ def call_with(program: Program, profile: Mut[Profile] | None, rest: list[AnyAcco
     """The called program may change what this one holds."""
     if profile is not None:
         profile.points += 1
-    invoke(program, accounts=[*rest], data=(data,))
+    invoke(program=program, accounts=[*rest], data=(data,))
     return 0 if profile is None else profile.points

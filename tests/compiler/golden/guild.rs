@@ -141,7 +141,7 @@ fn ix_found(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::check_distinct(&a_founder, &a_guild).at("accounts `founder` and `guild`")?;
     let prefunded_guild = a_guild.lamports();
     'body: {
-        // require(name.strip() == name and len(name) >= 3, "use a name of three letters or more")
+        // require(condition=name.strip() == name and len(name) >= 3, message="use a name of three letters or more")
         rt::require((rt::strip::<24, true, true>(arg_name.as_str()).at("guild.py:72")? == arg_name) && (rt::characters(arg_name.as_str()) >= 3u64), 6001, "guild.py:72: use a name of three letters or more")?;
         // guild.founder = founder.key
         d_guild.founder = *a_founder.address();
@@ -227,7 +227,7 @@ fn ix_remove(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         }
         // del guild.members[member]
         { let key = arg_member; d_guild.members.remove(&key).at("guild.py:96")? };
-        // require(any(role == Role.LEADER for role in guild.members.values()), "a guild needs a leader")
+        // require(condition=any(role == Role.LEADER for role in guild.members.values()), message="a guild needs a leader")
         rt::require({
             let mut l_1_any: bool = false;
             let mut position = 0usize;
@@ -265,7 +265,7 @@ fn ix_give_leadership(program_id: &Address, accounts: &mut [AccountView], data: 
     let d_guild = rt::load::<types::Guild>(&a_guild, program_id, &types::Guild::DISCRIMINATOR).at("account `guild`")?;
     d_guild.with_seeds(|seeds| rt::check_pda(&a_guild, program_id, seeds, d_guild.bump)).at("account `guild`")?;
     'body: {
-        // require(guild.role_of(leader.key) == Role.LEADER, "only the leader")
+        // require(condition=guild.role_of(leader.key) == Role.LEADER, message="only the leader")
         rt::require(({ let value_0 = *a_leader.address(); m_Guild_role_of(program_id, &mut *d_guild, value_0)? }) == types::Role::LEADER, 6005, "guild.py:102: only the leader")?;
         // guild.role_of(member)
         m_Guild_role_of(program_id, &mut *d_guild, arg_member)?;
@@ -326,7 +326,7 @@ fn ix_propose(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
         let mut l_number: u32 = d_guild.next_payment;
         // guild.next_payment += 1
         d_guild.next_payment = d_guild.next_payment.py_add(1u32).at("guild.py:116")?;
-        // guild.payments[number] = Payment(receiver, amount, now() + 7 * DAY, {signer.key})
+        // guild.payments[number] = Payment(receiver=receiver, amount=amount, ends_at=now() + 7 * DAY, voters={signer.key})
         let value = types::Payment { receiver: arg_receiver, amount: arg_amount, ends_at: rt::now().at("guild.py:117")?.py_add(604800i64).at("guild.py:117")?, voters: { let mut set = <rt::Set<Address, 12> as rt::Value>::ZERO; let key = *a_signer.address(); set.add(key).at("guild.py:117")?; set } };
         d_guild.payments.put(l_number, value).at("guild.py:117")?;
         // return number
@@ -359,13 +359,13 @@ fn ix_vote(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     let returned: u64 = 'body: {
         // guild.role_of(signer.key)
         { let value_0 = *a_signer.address(); m_Guild_role_of(program_id, &mut *d_guild, value_0)? };
-        // require(number in guild.payments, "no such payment")
+        // require(condition=number in guild.payments, message="no such payment")
         rt::require(d_guild.payments.has(&arg_number), 6007, "guild.py:125: no such payment")?;
         // payment = guild.payments[number]
         let mut l_payment: types::Payment = *d_guild.payments.at(&arg_number).at("guild.py:126")?;
-        // require((payment.receiver, payment.amount) == (receiver, amount), "another payment")
+        // require(condition=(payment.receiver, payment.amount) == (receiver, amount), message="another payment")
         rt::require((types::Tuple_2 { item_0: l_payment.receiver, item_1: l_payment.amount }) == (types::Tuple_2 { item_0: arg_receiver, item_1: arg_amount }), 6008, "guild.py:127: another payment")?;
-        // require(signer.key not in payment.voters, "you have voted")
+        // require(condition=signer.key not in payment.voters, message="you have voted")
         rt::require(!l_payment.voters.has(&(*a_signer.address())), 6009, "guild.py:128: you have voted")?;
         // guild.payments[number].voters.add(signer.key)
         let value_0 = *a_signer.address();
@@ -397,17 +397,17 @@ fn ix_pay(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     rt::check_writable(&a_receiver).at("account `receiver`")?;
     rt::check_distinct(&a_guild, &a_receiver).at("accounts `guild` and `receiver`")?;
     'body: {
-        // require(number in guild.payments, "no such payment")
+        // require(condition=number in guild.payments, message="no such payment")
         rt::require(d_guild.payments.has(&arg_number), 6007, "guild.py:135: no such payment")?;
         // payment = guild.payments.pop(number)
         let mut l_payment: types::Payment = { let key = arg_number; d_guild.payments.remove(&key).at("guild.py:136")? };
-        // require(now() < payment.ends_at, "too late")
+        // require(condition=now() < payment.ends_at, message="too late")
         rt::require(rt::now().at("guild.py:137")? < l_payment.ends_at, 6010, "guild.py:137: too late")?;
-        // require(payment.receiver == receiver.key, "wrong receiver")
+        // require(condition=payment.receiver == receiver.key, message="wrong receiver")
         rt::require(l_payment.receiver == *a_receiver.address(), 6011, "guild.py:138: wrong receiver")?;
-        // require(guild.votes_for(payment) * 2 > guild.all_votes, "not enough votes")
+        // require(condition=guild.votes_for(payment) * 2 > guild.all_votes, message="not enough votes")
         rt::require(m_Guild_votes_for(program_id, &mut *d_guild, l_payment)?.py_mul(2u64).at("guild.py:139")? > m_Guild_all_votes(program_id, &mut *d_guild)?, 6012, "guild.py:139: not enough votes")?;
-        // transfer_lamports(guild, receiver, payment.amount)
+        // transfer_lamports(source=guild, target=receiver, amount=payment.amount)
         let amount = l_payment.amount;
         rt::withdraw(&mut a_guild, &mut a_receiver, amount).at("guild.py:140")?;
     }

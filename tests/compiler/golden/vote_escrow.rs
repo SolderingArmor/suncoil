@@ -144,7 +144,7 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         d_escrow.safe = *a_safe.address();
         // escrow.started_at = now()
         d_escrow.started_at = rt::now().at("vote_escrow.py:87")?;
-        // create_token_account(payer, safe, escrow, mint)
+        // create_token_account(payer=payer, account=safe, owner=escrow, mint=mint)
         rt::token::create_account(&a_payer, &a_safe, &a_escrow, &a_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("vote_escrow.py:88")?;
     }
     // escrow: created at the PDA of `Escrow.seeds()`
@@ -226,9 +226,9 @@ fn ix_lock(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_distinct(&a_escrow, &a_lock).at("accounts `escrow` and `lock`")?;
     let prefunded_lock = a_lock.lamports();
     'body: {
-        // require(escrow.safe == safe.key, "wrong safe")
+        // require(condition=escrow.safe == safe.key, message="wrong safe")
         rt::require(d_escrow.safe == *a_safe.address(), 6001, "vote_escrow.py:106: wrong safe")?;
-        // require(amount > 0 and 1 <= weeks < MAX_WEEKS, "some tokens, for 1 to 103 weeks")
+        // require(condition=amount > 0 and 1 <= weeks < MAX_WEEKS, message="some tokens, for 1 to 103 weeks")
         rt::require((arg_amount > 0u64) && ((1u64 <= arg_weeks) && (arg_weeks < 104u64)), 6002, "vote_escrow.py:107: some tokens, for 1 to 103 weeks")?;
         // escrow.check_time()
         m_Escrow_check_time(program_id, &mut *d_escrow)?;
@@ -251,7 +251,7 @@ fn ix_lock(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
         // escrow.ending[lock.end_week % MAX_WEEKS] += amount
         let l_1 = d_lock.end_week.py_mod(104u64).at("vote_escrow.py:117")?;
         *rt::item_mut(d_escrow.ending.as_mut_slice(), l_1).at("vote_escrow.py:117")? = (*rt::item(d_escrow.ending.as_slice(), l_1).at("vote_escrow.py:117")?).py_add(arg_amount).at("vote_escrow.py:117")?;
-        // transfer_tokens(source, safe, owner, amount)
+        // transfer_tokens(source=source, target=safe, authority=owner, amount=amount)
         rt::token::transfer(&a_source, &a_safe, &a_owner, arg_amount, &[]).at("vote_escrow.py:118")?;
     }
     // lock: created at the PDA of `Lock.seeds()`
@@ -289,7 +289,7 @@ fn ix_pay_income(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     'body: {
-        // require(escrow.safe == safe.key, "wrong safe")
+        // require(condition=escrow.safe == safe.key, message="wrong safe")
         rt::require(d_escrow.safe == *a_safe.address(), 6001, "vote_escrow.py:126: wrong safe")?;
         // escrow.check_time()
         m_Escrow_check_time(program_id, &mut *d_escrow)?;
@@ -299,7 +299,7 @@ fn ix_pay_income(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
         // escrow.unclaimed[escrow.week % KEPT] += amount
         let l_1 = d_escrow.week.py_mod(52u64).at("vote_escrow.py:129")?;
         *rt::item_mut(d_escrow.unclaimed.as_mut_slice(), l_1).at("vote_escrow.py:129")? = (*rt::item(d_escrow.unclaimed.as_slice(), l_1).at("vote_escrow.py:129")?).py_add(arg_amount).at("vote_escrow.py:129")?;
-        // transfer_tokens(source, safe, payer, amount)
+        // transfer_tokens(source=source, target=safe, authority=payer, amount=amount)
         rt::token::transfer(&a_source, &a_safe, &a_payer, arg_amount, &[]).at("vote_escrow.py:130")?;
     }
     rt::store(&mut a_escrow, &types::Escrow::DISCRIMINATOR, d_escrow)?;
@@ -338,9 +338,9 @@ fn ix_claim(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_escrow, &a_lock).at("accounts `escrow` and `lock`")?;
     let returned: u64 = 'body: {
-        // require(lock.owner == owner.key and lock.escrow == address_of(escrow), "not your lock")
+        // require(condition=lock.owner == owner.key and lock.escrow == address_of(escrow), message="not your lock")
         rt::require((d_lock.owner == *a_owner.address()) && (d_lock.escrow == *a_escrow.address()), 6003, "vote_escrow.py:138: not your lock")?;
-        // require(escrow.safe == safe.key, "wrong safe")
+        // require(condition=escrow.safe == safe.key, message="wrong safe")
         rt::require(d_escrow.safe == *a_safe.address(), 6001, "vote_escrow.py:139: wrong safe")?;
         // escrow.check_time()
         m_Escrow_check_time(program_id, &mut *d_escrow)?;
@@ -354,7 +354,7 @@ fn ix_claim(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
             let mut l_place: u64 = l_week.py_mod(52u64).at("vote_escrow.py:144")?;
             // if escrow.powers[place] > 0:
             if *rt::item(d_escrow.powers.as_slice(), l_place).at("vote_escrow.py:145")? > 0u128 {
-                // part = u64(mul_div(u128(escrow.income[place]), lock.power(week), escrow.powers[place]))
+                // part = u64(mul_div(a=u128(escrow.income[place]), b=lock.power(week), divisor=escrow.powers[place]))
                 let mut l_part: u64 = rt::convert::<_, u64>(rt::mul_div(rt::convert::<_, u128>(*rt::item(d_escrow.income.as_slice(), l_place).at("vote_escrow.py:146")?).at("vote_escrow.py:146")?, m_Lock_power(program_id, &mut *d_lock, l_week)?, rt::divisor(*rt::item(d_escrow.powers.as_slice(), l_place).at("vote_escrow.py:146")?)).at("vote_escrow.py:146")?).at("vote_escrow.py:146")?;
                 // escrow.unclaimed[place] -= part
                 *rt::item_mut(d_escrow.unclaimed.as_mut_slice(), l_place).at("vote_escrow.py:147")? = (*rt::item(d_escrow.unclaimed.as_slice(), l_place).at("vote_escrow.py:147")?).py_sub(l_part).at("vote_escrow.py:147")?;
@@ -364,7 +364,7 @@ fn ix_claim(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
         }
         // lock.next_claim = max(lock.next_claim, escrow.week)
         d_lock.next_claim = d_lock.next_claim.max(d_escrow.week);
-        // transfer_tokens(safe, target, escrow, total)
+        // transfer_tokens(source=safe, target=target, authority=escrow, amount=total)
         d_escrow.with_seeds(|seeds| rt::with_pda_signer(seeds, d_escrow.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_escrow, l_total, signers))).at("vote_escrow.py:150")?;
         // return total
         break 'body l_total;
@@ -410,20 +410,20 @@ fn ix_unlock(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_distinct(&a_owner, &a_lock).at("accounts `owner` and `lock`")?;
     rt::check_distinct(&a_escrow, &a_lock).at("accounts `escrow` and `lock`")?;
     'body: {
-        // require(lock.owner == owner.key and lock.escrow == address_of(escrow), "not your lock")
+        // require(condition=lock.owner == owner.key and lock.escrow == address_of(escrow), message="not your lock")
         rt::require((d_lock.owner == *a_owner.address()) && (d_lock.escrow == *a_escrow.address()), 6003, "vote_escrow.py:159: not your lock")?;
-        // require(escrow.safe == safe.key, "wrong safe")
+        // require(condition=escrow.safe == safe.key, message="wrong safe")
         rt::require(d_escrow.safe == *a_safe.address(), 6001, "vote_escrow.py:160: wrong safe")?;
         // escrow.check_time()
         m_Escrow_check_time(program_id, &mut *d_escrow)?;
-        // require(escrow.week >= lock.end_week, "still locked")
+        // require(condition=escrow.week >= lock.end_week, message="still locked")
         rt::require(d_escrow.week >= d_lock.end_week, 6004, "vote_escrow.py:162: still locked")?;
-        // require(lock.next_claim >= lock.end_week, "claim the income first")
+        // require(condition=lock.next_claim >= lock.end_week, message="claim the income first")
         rt::require(d_lock.next_claim >= d_lock.end_week, 6005, "vote_escrow.py:163: claim the income first")?;
-        // transfer_tokens(safe, target, escrow, lock.amount)
+        // transfer_tokens(source=safe, target=target, authority=escrow, amount=lock.amount)
         let amount = d_lock.amount;
         d_escrow.with_seeds(|seeds| rt::with_pda_signer(seeds, d_escrow.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_escrow, amount, signers))).at("vote_escrow.py:164")?;
-        // close_account(lock, owner)
+        // close_account(account=lock, target=owner)
         rt::close(&mut a_lock, &mut a_owner).at("vote_escrow.py:165")?;
     }
     rt::store(&mut a_escrow, &types::Escrow::DISCRIMINATOR, d_escrow)?;
@@ -487,7 +487,7 @@ fn m_Escrow_next_week(program_id: &Address, d_self: &mut types::Escrow) -> Progr
 // ---- def check_time(self) -> None: ----
 
 fn m_Escrow_check_time(program_id: &Address, d_self: &mut types::Escrow) -> ProgramResult {
-    // require(self.week == self.this_week, "send `update` first")
+    // require(condition=self.week == self.this_week, message="send `update` first")
     rt::require(({ let left = d_self.week; left }) == m_Escrow_this_week(program_id, &mut *d_self)?, 6000, "vote_escrow.py:62: send `update` first")?;
     Ok(())
 }

@@ -28,8 +28,9 @@ class MintInfo:
         """Read the data of a mint."""
         if len(data) < MINT_SIZE or len(data) == TOKEN_ACCOUNT_SIZE:
             raise ValueError("this account is not a mint")
-        supply = int.from_bytes(data[36:44], "little")
-        return cls(supply, data[44], _optional_address(data, 0), _optional_address(data, 46))
+        supply = int.from_bytes(bytes=data[36:44], byteorder="little")
+        return cls(supply=supply, decimals=data[44], mint_authority=_optional_address(data=data, offset=0),
+                   freeze_authority=_optional_address(data=data, offset=46))
 
 
 @dataclass(frozen=True)
@@ -52,9 +53,9 @@ class TokenAccountInfo:
         return cls(
             mint=Address(data[:32]),
             owner=Address(data[32:64]),
-            amount=int.from_bytes(data[64:72], "little"),
+            amount=int.from_bytes(bytes=data[64:72], byteorder="little"),
             delegate=Address(data[76:108]) if has_delegate else None,
-            delegated_amount=int.from_bytes(data[121:129], "little"),
+            delegated_amount=int.from_bytes(bytes=data[121:129], byteorder="little"),
             is_frozen=data[108] == 2,
         )
 
@@ -69,49 +70,50 @@ def initialize_mint(mint: AddressLike, authority: AddressLike, decimals: int, fr
     """Turn a new account of the token program into a mint."""
     freeze = b"\0" if freeze_authority is None else b"\1" + to_address(freeze_authority)
     data = bytes([20, decimals]) + to_address(authority) + freeze
-    return Instruction(to_address(token_program), [_writable(mint)], data)
+    return Instruction(program=to_address(token_program), accounts=[_writable(mint)], data=data)
 
 
 def create_token_account(payer: AddressLike, owner: AddressLike, mint: AddressLike,
                          token_program: AddressLike = TOKEN_PROGRAM) -> Instruction:
     """Create the associated token account of ``owner``, if it is missing."""
-    account = token_address(owner, mint, token_program)
-    accounts = [AccountMeta(to_address(payer), True, True), _writable(account), *(
+    account = token_address(owner=owner, mint=mint, token_program=token_program)
+    accounts = [AccountMeta(address=to_address(payer), signer=True, writable=True), _writable(account), *(
         AccountMeta(to_address(a)) for a in (owner, mint, SYSTEM_PROGRAM, token_program))]
-    return Instruction(ASSOCIATED_TOKEN_PROGRAM, accounts, b"\1").with_keypairs([payer])
+    return Instruction(program=ASSOCIATED_TOKEN_PROGRAM, accounts=accounts, data=b"\1").with_keypairs([payer])
 
 
 def mint_tokens(mint: AddressLike, target: AddressLike, authority: AddressLike, amount: int,
                 token_program: AddressLike = TOKEN_PROGRAM) -> Instruction:
     """Create tokens in the token account ``target``."""
-    return _call(token_program, 7, mint, target, authority, amount)
+    return _call(program=token_program, tag=7, first=mint, second=target, authority=authority, amount=amount)
 
 
 def transfer_tokens(source: AddressLike, target: AddressLike, authority: AddressLike, amount: int,
                     token_program: AddressLike = TOKEN_PROGRAM) -> Instruction:
     """Move tokens between two token accounts."""
-    return _call(token_program, 3, source, target, authority, amount)
+    return _call(program=token_program, tag=3, first=source, second=target, authority=authority, amount=amount)
 
 
 def set_mint_authority(mint: AddressLike, authority: AddressLike, new_authority: AddressLike | None,
                        token_program: AddressLike = TOKEN_PROGRAM) -> Instruction:
     """Let somebody else create tokens; with None, nobody ever again."""
     new = b"\0" if new_authority is None else b"\1" + to_address(new_authority)
-    accounts = [_writable(mint), AccountMeta(to_address(authority), signer=True)]
-    return Instruction(to_address(token_program), accounts, bytes([6, 0]) + new).with_keypairs([authority])
+    accounts = [_writable(mint), AccountMeta(address=to_address(authority), signer=True)]
+    return Instruction(program=to_address(token_program), accounts=accounts,
+                       data=bytes([6, 0]) + new).with_keypairs([authority])
 
 
 def _call(program: AddressLike, tag: int, first: AddressLike, second: AddressLike, authority: AddressLike,
           amount: int) -> Instruction:
-    accounts = [_writable(first), _writable(second), AccountMeta(to_address(authority), signer=True)]
-    data = bytes([tag]) + amount.to_bytes(8, "little")
-    return Instruction(to_address(program), accounts, data).with_keypairs([authority])
+    accounts = [_writable(first), _writable(second), AccountMeta(address=to_address(authority), signer=True)]
+    data = bytes([tag]) + amount.to_bytes(length=8, byteorder="little")
+    return Instruction(program=to_address(program), accounts=accounts, data=data).with_keypairs([authority])
 
 
 def _writable(account: AddressLike) -> AccountMeta:
-    return AccountMeta(to_address(account), writable=True)
+    return AccountMeta(address=to_address(account), writable=True)
 
 
 def _optional_address(data: bytes, offset: int) -> Address | None:
-    is_set = int.from_bytes(data[offset:offset + 4], "little")
+    is_set = int.from_bytes(bytes=data[offset:offset + 4], byteorder="little")
     return Address(data[offset + 4:offset + 36]) if is_set else None

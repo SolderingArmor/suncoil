@@ -183,9 +183,9 @@ fn ix_create_pool(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     rt::check_distinct(&a_pool, &a_locked).at("accounts `pool` and `locked`")?;
     let prefunded_pool = a_pool.lamports();
     'body: {
-        // require(loan_mint.key != collateral_mint.key, "two different tokens are needed")
+        // require(condition=loan_mint.key != collateral_mint.key, message="two different tokens are needed")
         rt::require(*a_loan_mint.address() != *a_collateral_mint.address(), 6001, "lending.py:104: two different tokens are needed")?;
-        // require(rate < ONE // 1_000_000, "that would be more than 0.0001 % in a second")
+        // require(condition=rate < ONE // 1_000_000, message="that would be more than 0.0001 % in a second")
         rt::require(arg_rate < 1000u64, 6002, "lending.py:105: that would be more than 0.0001 % in a second")?;
         // pool.admin = admin.key
         d_pool.admin = *a_admin.address();
@@ -203,9 +203,9 @@ fn ix_create_pool(program_id: &Address, accounts: &mut [AccountView], data: &[u8
         d_pool.rate = arg_rate;
         // pool.updated_at = now()
         d_pool.updated_at = rt::now().at("lending.py:113")?;
-        // create_token_account(admin, pot, pool, loan_mint)
+        // create_token_account(payer=admin, account=pot, owner=pool, mint=loan_mint)
         rt::token::create_account(&a_admin, &a_pot, &a_pool, &a_loan_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("lending.py:114")?;
-        // create_token_account(admin, locked, pool, collateral_mint)
+        // create_token_account(payer=admin, account=locked, owner=pool, mint=collateral_mint)
         rt::token::create_account(&a_admin, &a_locked, &a_pool, &a_collateral_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("lending.py:115")?;
     }
     // pool: created at the PDA of `Pool.seeds()`
@@ -256,13 +256,13 @@ fn ix_lend(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_distinct(&a_pool, &a_deposit).at("accounts `pool` and `deposit`")?;
     let prefunded_deposit = a_deposit.lamports();
     'body: {
-        // require(pot.key == pool.pot, "wrong pot")
+        // require(condition=pot.key == pool.pot, message="wrong pot")
         rt::require(*a_pot.address() == d_pool.pot, 6003, "lending.py:123: wrong pot")?;
         // pool.add_interest()
         m_Pool_add_interest(program_id, &mut *d_pool)?;
-        // shares = mul_div(u128(amount), pool.shares + FREE_SHARES, pool.units())
+        // shares = mul_div(a=u128(amount), b=pool.shares + FREE_SHARES, divisor=pool.units())
         let mut l_shares: u128 = rt::mul_div(rt::convert::<_, u128>(arg_amount).at("lending.py:125")?, d_pool.shares.py_add(1000u128).at("lending.py:125")?, rt::divisor(m_Pool_units(program_id, &mut *d_pool)?)).at("lending.py:125")?;
-        // require(shares > 0, "too little")
+        // require(condition=shares > 0, message="too little")
         rt::require(l_shares > 0u128, 6004, "lending.py:126: too little")?;
         // deposit.pool = address_of(pool)
         d_deposit.pool = *a_pool.address();
@@ -274,7 +274,7 @@ fn ix_lend(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
         d_pool.shares = d_pool.shares.py_add(l_shares).at("lending.py:130")?;
         // pool.cash += amount
         d_pool.cash = d_pool.cash.py_add(arg_amount).at("lending.py:131")?;
-        // transfer_tokens(source, pot, lender, amount)
+        // transfer_tokens(source=source, target=pot, authority=lender, amount=amount)
         rt::token::transfer(&a_source, &a_pot, &a_lender, arg_amount, &[]).at("lending.py:132")?;
     }
     // deposit: created at the PDA of `Deposit.seeds()`
@@ -321,15 +321,15 @@ fn ix_withdraw(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_pool, &a_deposit).at("accounts `pool` and `deposit`")?;
     let returned: u64 = 'body: {
-        // require(deposit.pool == address_of(pool) and deposit.lender == lender.key, "not your deposit")
+        // require(condition=deposit.pool == address_of(pool) and deposit.lender == lender.key, message="not your deposit")
         rt::require((d_deposit.pool == *a_pool.address()) && (d_deposit.lender == *a_lender.address()), 6005, "lending.py:141: not your deposit")?;
-        // require(pot.key == pool.pot, "wrong pot")
+        // require(condition=pot.key == pool.pot, message="wrong pot")
         rt::require(*a_pot.address() == d_pool.pot, 6003, "lending.py:142: wrong pot")?;
         // pool.add_interest()
         m_Pool_add_interest(program_id, &mut *d_pool)?;
-        // amount = u64(mul_div(shares, pool.units(), pool.shares + FREE_SHARES))
+        // amount = u64(mul_div(a=shares, b=pool.units(), divisor=pool.shares + FREE_SHARES))
         let mut l_amount: u64 = rt::convert::<_, u64>(rt::mul_div(arg_shares, m_Pool_units(program_id, &mut *d_pool)?, rt::divisor(d_pool.shares.py_add(1000u128).at("lending.py:144")?)).at("lending.py:144")?).at("lending.py:144")?;
-        // require(amount <= pool.cash, "too much is lent out; try less, or later")
+        // require(condition=amount <= pool.cash, message="too much is lent out; try less, or later")
         rt::require(l_amount <= d_pool.cash, 6006, "lending.py:145: too much is lent out; try less, or later")?;
         // deposit.shares -= shares
         d_deposit.shares = d_deposit.shares.py_sub(arg_shares).at("lending.py:146")?;
@@ -337,7 +337,7 @@ fn ix_withdraw(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
         d_pool.shares = d_pool.shares.py_sub(arg_shares).at("lending.py:147")?;
         // pool.cash -= amount
         d_pool.cash = d_pool.cash.py_sub(l_amount).at("lending.py:148")?;
-        // transfer_tokens(pot, target, pool, amount)
+        // transfer_tokens(source=pot, target=target, authority=pool, amount=amount)
         d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer(&a_pot, &a_target, &a_pool, l_amount, signers))).at("lending.py:149")?;
         // return amount
         break 'body l_amount;
@@ -389,7 +389,7 @@ fn ix_lock(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_distinct(&a_pool, &a_loan).at("accounts `pool` and `loan`")?;
     let prefunded_loan = a_loan.lamports();
     'body: {
-        // require(locked.key == pool.locked, "wrong account for collateral")
+        // require(condition=locked.key == pool.locked, message="wrong account for collateral")
         rt::require(*a_locked.address() == d_pool.locked, 6007, "lending.py:158: wrong account for collateral")?;
         // loan.pool = address_of(pool)
         d_loan.pool = *a_pool.address();
@@ -397,7 +397,7 @@ fn ix_lock(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
         d_loan.borrower = *a_borrower.address();
         // loan.collateral += amount
         d_loan.collateral = d_loan.collateral.py_add(arg_amount).at("lending.py:161")?;
-        // transfer_tokens(source, locked, borrower, amount)
+        // transfer_tokens(source=source, target=locked, authority=borrower, amount=amount)
         rt::token::transfer(&a_source, &a_locked, &a_borrower, arg_amount, &[]).at("lending.py:162")?;
     }
     // loan: created at the PDA of `Loan.seeds()`
@@ -449,9 +449,9 @@ fn ix_unlock(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_distinct(&a_pool, &a_feed).at("accounts `pool` and `feed`")?;
     rt::check_distinct(&a_loan, &a_feed).at("accounts `loan` and `feed`")?;
     'body: {
-        // require(loan.pool == address_of(pool) and loan.borrower == borrower.key, "not your loan")
+        // require(condition=loan.pool == address_of(pool) and loan.borrower == borrower.key, message="not your loan")
         rt::require((d_loan.pool == *a_pool.address()) && (d_loan.borrower == *a_borrower.address()), 6008, "lending.py:170: not your loan")?;
-        // require(locked.key == pool.locked, "wrong account for collateral")
+        // require(condition=locked.key == pool.locked, message="wrong account for collateral")
         rt::require(*a_locked.address() == d_pool.locked, 6007, "lending.py:171: wrong account for collateral")?;
         // pool.add_interest()
         m_Pool_add_interest(program_id, &mut *d_pool)?;
@@ -461,13 +461,13 @@ fn ix_unlock(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         let mut l_owed: u64 = { let value_0 = d_loan.debt_shares; m_Pool_debt_of(program_id, &mut *d_pool, value_0)? };
         // if owed > 0:
         if l_owed > 0u64 {
-            // price = price_of(oracle, feed, pool)
+            // price = price_of(oracle=oracle, feed=feed, pool=pool)
             let mut l_price: u64 = f_price_of(program_id, a_oracle, a_feed, a_pool, &mut *d_pool)?;
-            // require(is_covered(owed, loan.collateral, price, BORROW_LIMIT), "the loan needs this collateral")
+            // require(condition=is_covered(owed=owed, collateral=loan.collateral, price=price, percent=BORROW_LIMIT),
             rt::require({ let value_1 = d_loan.collateral; f_is_covered(program_id, l_owed, value_1, l_price, 75u64)? }, 6009, "lending.py:177: the loan needs this collateral")?;
         }
-        // transfer_tokens(locked, target, pool, amount)
-        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer(&a_locked, &a_target, &a_pool, arg_amount, signers))).at("lending.py:178")?;
+        // transfer_tokens(source=locked, target=target, authority=pool, amount=amount)
+        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer(&a_locked, &a_target, &a_pool, arg_amount, signers))).at("lending.py:179")?;
     }
     rt::store(&mut a_pool, &types::Pool::DISCRIMINATOR, d_pool)?;
     rt::store(&mut a_loan, &types::Loan::DISCRIMINATOR, d_loan)?;
@@ -513,30 +513,30 @@ fn ix_borrow(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_distinct(&a_pool, &a_feed).at("accounts `pool` and `feed`")?;
     rt::check_distinct(&a_loan, &a_feed).at("accounts `loan` and `feed`")?;
     'body: {
-        // require(loan.pool == address_of(pool) and loan.borrower == borrower.key, "not your loan")
-        rt::require((d_loan.pool == *a_pool.address()) && (d_loan.borrower == *a_borrower.address()), 6008, "lending.py:186: not your loan")?;
-        // require(pot.key == pool.pot, "wrong pot")
-        rt::require(*a_pot.address() == d_pool.pot, 6003, "lending.py:187: wrong pot")?;
-        // require(amount > 0 and amount <= pool.cash, "the pot does not have that much")
-        rt::require((arg_amount > 0u64) && (arg_amount <= d_pool.cash), 6010, "lending.py:188: the pot does not have that much")?;
+        // require(condition=loan.pool == address_of(pool) and loan.borrower == borrower.key, message="not your loan")
+        rt::require((d_loan.pool == *a_pool.address()) && (d_loan.borrower == *a_borrower.address()), 6008, "lending.py:187: not your loan")?;
+        // require(condition=pot.key == pool.pot, message="wrong pot")
+        rt::require(*a_pot.address() == d_pool.pot, 6003, "lending.py:188: wrong pot")?;
+        // require(condition=amount > 0 and amount <= pool.cash, message="the pot does not have that much")
+        rt::require((arg_amount > 0u64) && (arg_amount <= d_pool.cash), 6010, "lending.py:189: the pot does not have that much")?;
         // pool.add_interest()
         m_Pool_add_interest(program_id, &mut *d_pool)?;
-        // shares = u128(amount) if pool.debt == 0 else mul_div_up(u128(amount), pool.debt_shares, pool.debt)
-        let mut l_shares: u128 = if d_pool.debt == 0u128 { rt::convert::<_, u128>(arg_amount).at("lending.py:190")? } else { rt::mul_div_up(rt::convert::<_, u128>(arg_amount).at("lending.py:190")?, d_pool.debt_shares, rt::divisor(d_pool.debt)).at("lending.py:190")? };
+        // shares = u128(amount) if pool.debt == 0 else mul_div_up(a=u128(amount), b=pool.debt_shares, divisor=pool.debt)
+        let mut l_shares: u128 = if d_pool.debt == 0u128 { rt::convert::<_, u128>(arg_amount).at("lending.py:191")? } else { rt::mul_div_up(rt::convert::<_, u128>(arg_amount).at("lending.py:191")?, d_pool.debt_shares, rt::divisor(d_pool.debt)).at("lending.py:191")? };
         // pool.debt += u128(amount)
-        d_pool.debt = d_pool.debt.py_add(rt::convert::<_, u128>(arg_amount).at("lending.py:191")?).at("lending.py:191")?;
+        d_pool.debt = d_pool.debt.py_add(rt::convert::<_, u128>(arg_amount).at("lending.py:192")?).at("lending.py:192")?;
         // pool.debt_shares += shares
-        d_pool.debt_shares = d_pool.debt_shares.py_add(l_shares).at("lending.py:192")?;
+        d_pool.debt_shares = d_pool.debt_shares.py_add(l_shares).at("lending.py:193")?;
         // pool.cash -= amount
-        d_pool.cash = d_pool.cash.py_sub(arg_amount).at("lending.py:193")?;
+        d_pool.cash = d_pool.cash.py_sub(arg_amount).at("lending.py:194")?;
         // loan.debt_shares += shares
-        d_loan.debt_shares = d_loan.debt_shares.py_add(l_shares).at("lending.py:194")?;
-        // price = price_of(oracle, feed, pool)
+        d_loan.debt_shares = d_loan.debt_shares.py_add(l_shares).at("lending.py:195")?;
+        // price = price_of(oracle=oracle, feed=feed, pool=pool)
         let mut l_price: u64 = f_price_of(program_id, a_oracle, a_feed, a_pool, &mut *d_pool)?;
-        // require(is_covered(pool.debt_of(loan.debt_shares), loan.collateral, price, BORROW_LIMIT), "lock more collateral")
-        rt::require({ let value_0 = { let value_0 = d_loan.debt_shares; m_Pool_debt_of(program_id, &mut *d_pool, value_0)? }; let value_1 = d_loan.collateral; f_is_covered(program_id, value_0, value_1, l_price, 75u64)? }, 6011, "lending.py:196: lock more collateral")?;
-        // transfer_tokens(pot, target, pool, amount)
-        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer(&a_pot, &a_target, &a_pool, arg_amount, signers))).at("lending.py:197")?;
+        // require(condition=is_covered(owed=pool.debt_of(loan.debt_shares), collateral=loan.collateral, price=price,
+        rt::require({ let value_0 = { let value_0 = d_loan.debt_shares; m_Pool_debt_of(program_id, &mut *d_pool, value_0)? }; let value_1 = d_loan.collateral; f_is_covered(program_id, value_0, value_1, l_price, 75u64)? }, 6011, "lending.py:197: lock more collateral")?;
+        // transfer_tokens(source=pot, target=target, authority=pool, amount=amount)
+        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer(&a_pot, &a_target, &a_pool, arg_amount, signers))).at("lending.py:199")?;
     }
     rt::store(&mut a_pool, &types::Pool::DISCRIMINATOR, d_pool)?;
     rt::store(&mut a_loan, &types::Loan::DISCRIMINATOR, d_loan)?;
@@ -576,18 +576,18 @@ fn ix_repay(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_pool, &a_loan).at("accounts `pool` and `loan`")?;
     let returned: u64 = 'body: {
-        // require(loan.pool == address_of(pool), "loan of another pool")
-        rt::require(d_loan.pool == *a_pool.address(), 6012, "lending.py:205: loan of another pool")?;
-        // require(pot.key == pool.pot, "wrong pot")
-        rt::require(*a_pot.address() == d_pool.pot, 6003, "lending.py:206: wrong pot")?;
+        // require(condition=loan.pool == address_of(pool), message="loan of another pool")
+        rt::require(d_loan.pool == *a_pool.address(), 6012, "lending.py:207: loan of another pool")?;
+        // require(condition=pot.key == pool.pot, message="wrong pot")
+        rt::require(*a_pot.address() == d_pool.pot, 6003, "lending.py:208: wrong pot")?;
         // pool.add_interest()
         m_Pool_add_interest(program_id, &mut *d_pool)?;
         // amount = min(at_most, pool.debt_of(loan.debt_shares))
         let mut l_amount: u64 = arg_at_most.min({ let value_0 = d_loan.debt_shares; m_Pool_debt_of(program_id, &mut *d_pool, value_0)? });
-        // loan.debt_shares -= pool.take_back(loan.debt_shares, amount)
-        d_loan.debt_shares = d_loan.debt_shares.py_sub({ let value_0 = d_loan.debt_shares; m_Pool_take_back(program_id, &mut *d_pool, value_0, l_amount)? }).at("lending.py:209")?;
-        // transfer_tokens(source, pot, payer, amount)
-        rt::token::transfer(&a_source, &a_pot, &a_payer, l_amount, &[]).at("lending.py:210")?;
+        // loan.debt_shares -= pool.take_back(loan_shares=loan.debt_shares, amount=amount)
+        d_loan.debt_shares = d_loan.debt_shares.py_sub({ let value_0 = d_loan.debt_shares; m_Pool_take_back(program_id, &mut *d_pool, value_0, l_amount)? }).at("lending.py:211")?;
+        // transfer_tokens(source=source, target=pot, authority=payer, amount=amount)
+        rt::token::transfer(&a_source, &a_pot, &a_payer, l_amount, &[]).at("lending.py:212")?;
         // return amount
         break 'body l_amount;
     };
@@ -643,45 +643,45 @@ fn ix_liquidate(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     rt::check_distinct(&a_pool, &a_feed).at("accounts `pool` and `feed`")?;
     rt::check_distinct(&a_loan, &a_feed).at("accounts `loan` and `feed`")?;
     let returned: u64 = 'body: {
-        // require(loan.pool == address_of(pool), "loan of another pool")
-        rt::require(d_loan.pool == *a_pool.address(), 6012, "lending.py:223: loan of another pool")?;
-        // require(pot.key == pool.pot and locked.key == pool.locked, "wrong token accounts of the pool")
-        rt::require((*a_pot.address() == d_pool.pot) && (*a_locked.address() == d_pool.locked), 6013, "lending.py:224: wrong token accounts of the pool")?;
+        // require(condition=loan.pool == address_of(pool), message="loan of another pool")
+        rt::require(d_loan.pool == *a_pool.address(), 6012, "lending.py:225: loan of another pool")?;
+        // require(condition=pot.key == pool.pot and locked.key == pool.locked, message="wrong token accounts of the pool")
+        rt::require((*a_pot.address() == d_pool.pot) && (*a_locked.address() == d_pool.locked), 6013, "lending.py:226: wrong token accounts of the pool")?;
         // pool.add_interest()
         m_Pool_add_interest(program_id, &mut *d_pool)?;
-        // price = price_of(oracle, feed, pool)
+        // price = price_of(oracle=oracle, feed=feed, pool=pool)
         let mut l_price: u64 = f_price_of(program_id, a_oracle, a_feed, a_pool, &mut *d_pool)?;
         // owed = pool.debt_of(loan.debt_shares)
         let mut l_owed: u64 = { let value_0 = d_loan.debt_shares; m_Pool_debt_of(program_id, &mut *d_pool, value_0)? };
-        // require(not is_covered(owed, loan.collateral, price, LIQUIDATION_LIMIT), "this loan is covered")
-        rt::require(!({ let value_1 = d_loan.collateral; f_is_covered(program_id, l_owed, value_1, l_price, 80u64)? }), 6014, "lending.py:228: this loan is covered")?;
+        // require(condition=not is_covered(owed=owed, collateral=loan.collateral, price=price, percent=LIQUIDATION_LIMIT),
+        rt::require(!({ let value_1 = d_loan.collateral; f_is_covered(program_id, l_owed, value_1, l_price, 80u64)? }), 6014, "lending.py:230: this loan is covered")?;
         // amount = min(at_most, owed - owed // 2)
-        let mut l_amount: u64 = arg_at_most.min(l_owed.py_sub(l_owed.py_floordiv(2u64).at("lending.py:230")?).at("lending.py:230")?);
-        // worth = mul_div(u128(amount) * u128(100 + BONUS), u128(ONE), u128(price) * 100)
-        let mut l_worth: u128 = rt::mul_div(rt::convert::<_, u128>(l_amount).at("lending.py:231")?.py_mul(105u128).at("lending.py:231")?, 1000000000u128, rt::divisor(rt::convert::<_, u128>(l_price).at("lending.py:231")?.py_mul(100u128).at("lending.py:231")?)).at("lending.py:231")?;
+        let mut l_amount: u64 = arg_at_most.min(l_owed.py_sub(l_owed.py_floordiv(2u64).at("lending.py:233")?).at("lending.py:233")?);
+        // worth = mul_div(a=u128(amount) * u128(100 + BONUS), b=u128(ONE), divisor=u128(price) * 100)
+        let mut l_worth: u128 = rt::mul_div(rt::convert::<_, u128>(l_amount).at("lending.py:234")?.py_mul(105u128).at("lending.py:234")?, 1000000000u128, rt::divisor(rt::convert::<_, u128>(l_price).at("lending.py:234")?.py_mul(100u128).at("lending.py:234")?)).at("lending.py:234")?;
         // seized = u64(min(worth, u128(loan.collateral)))
-        let mut l_seized: u64 = rt::convert::<_, u64>(l_worth.min(rt::convert::<_, u128>(d_loan.collateral).at("lending.py:232")?)).at("lending.py:232")?;
-        // require(seized >= at_least, "the price has changed")
-        rt::require(l_seized >= arg_at_least, 6015, "lending.py:233: the price has changed")?;
-        // loan.debt_shares -= pool.take_back(loan.debt_shares, amount)
-        d_loan.debt_shares = d_loan.debt_shares.py_sub({ let value_0 = d_loan.debt_shares; m_Pool_take_back(program_id, &mut *d_pool, value_0, l_amount)? }).at("lending.py:234")?;
+        let mut l_seized: u64 = rt::convert::<_, u64>(l_worth.min(rt::convert::<_, u128>(d_loan.collateral).at("lending.py:235")?)).at("lending.py:235")?;
+        // require(condition=seized >= at_least, message="the price has changed")
+        rt::require(l_seized >= arg_at_least, 6015, "lending.py:236: the price has changed")?;
+        // loan.debt_shares -= pool.take_back(loan_shares=loan.debt_shares, amount=amount)
+        d_loan.debt_shares = d_loan.debt_shares.py_sub({ let value_0 = d_loan.debt_shares; m_Pool_take_back(program_id, &mut *d_pool, value_0, l_amount)? }).at("lending.py:237")?;
         // loan.collateral -= seized
-        d_loan.collateral = d_loan.collateral.py_sub(l_seized).at("lending.py:235")?;
+        d_loan.collateral = d_loan.collateral.py_sub(l_seized).at("lending.py:238")?;
         // if loan.collateral == 0 and loan.debt_shares > 0:
         if (d_loan.collateral == 0u64) && (d_loan.debt_shares > 0u128) {
             // lost = pool.debt_of(loan.debt_shares)
             let mut l_lost: u64 = { let value_0 = d_loan.debt_shares; m_Pool_debt_of(program_id, &mut *d_pool, value_0)? };
             // pool.debt_shares -= loan.debt_shares
-            d_pool.debt_shares = d_pool.debt_shares.py_sub(d_loan.debt_shares).at("lending.py:240")?;
+            d_pool.debt_shares = d_pool.debt_shares.py_sub(d_loan.debt_shares).at("lending.py:243")?;
             // pool.debt = 0 if pool.debt_shares == 0 else pool.debt - min(pool.debt, u128(lost))
-            d_pool.debt = if d_pool.debt_shares == 0u128 { 0u128 } else { d_pool.debt.py_sub(d_pool.debt.min(rt::convert::<_, u128>(l_lost).at("lending.py:241")?)).at("lending.py:241")? };
+            d_pool.debt = if d_pool.debt_shares == 0u128 { 0u128 } else { d_pool.debt.py_sub(d_pool.debt.min(rt::convert::<_, u128>(l_lost).at("lending.py:244")?)).at("lending.py:244")? };
             // loan.debt_shares = 0
             d_loan.debt_shares = 0u128;
         }
-        // transfer_tokens(source, pot, liquidator, amount)
-        rt::token::transfer(&a_source, &a_pot, &a_liquidator, l_amount, &[]).at("lending.py:243")?;
-        // transfer_tokens(locked, target, pool, seized)
-        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer(&a_locked, &a_target, &a_pool, l_seized, signers))).at("lending.py:244")?;
+        // transfer_tokens(source=source, target=pot, authority=liquidator, amount=amount)
+        rt::token::transfer(&a_source, &a_pot, &a_liquidator, l_amount, &[]).at("lending.py:246")?;
+        // transfer_tokens(source=locked, target=target, authority=pool, amount=seized)
+        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer(&a_locked, &a_target, &a_pool, l_seized, signers))).at("lending.py:247")?;
         // return seized
         break 'body l_seized;
     };
@@ -696,7 +696,7 @@ fn ix_liquidate(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
 fn m_Pool_add_interest(program_id: &Address, d_self: &mut types::Pool) -> ProgramResult {
     // passed = u128(now() - self.updated_at)
     let mut l_passed: u128 = rt::convert::<_, u128>(rt::now().at("lending.py:44")?.py_sub(d_self.updated_at).at("lending.py:44")?).at("lending.py:44")?;
-    // self.debt += mul_div_up(self.debt, u128(self.rate) * passed, u128(ONE))
+    // self.debt += mul_div_up(a=self.debt, b=u128(self.rate) * passed, divisor=u128(ONE))
     d_self.debt = d_self.debt.py_add(rt::mul_div_up(d_self.debt, rt::convert::<_, u128>(d_self.rate).at("lending.py:45")?.py_mul(l_passed).at("lending.py:45")?, 1000000000u128).at("lending.py:45")?).at("lending.py:45")?;
     // self.updated_at = now()
     d_self.updated_at = rt::now().at("lending.py:46")?;
@@ -713,7 +713,7 @@ fn m_Pool_units(program_id: &Address, d_self: &mut types::Pool) -> Result<u128, 
 // ---- def debt_of(self, shares: u128) -> u64: ----
 
 fn m_Pool_debt_of(program_id: &Address, d_self: &mut types::Pool, arg_shares: u128) -> Result<u64, rt::ProgramError> {
-    // return 0 if shares == 0 else u64(mul_div_up(shares, self.debt, self.debt_shares))
+    // return 0 if shares == 0 else u64(mul_div_up(a=shares, b=self.debt, divisor=self.debt_shares))
     return Ok(if arg_shares == 0u128 { 0u64 } else { rt::convert::<_, u64>(rt::mul_div_up(arg_shares, d_self.debt, rt::divisor(d_self.debt_shares)).at("lending.py:54")?).at("lending.py:54")? });
 }
 
@@ -722,7 +722,7 @@ fn m_Pool_debt_of(program_id: &Address, d_self: &mut types::Pool, arg_shares: u1
 fn m_Pool_take_back(program_id: &Address, d_self: &mut types::Pool, arg_loan_shares: u128, arg_amount: u64) -> Result<u128, rt::ProgramError> {
     // owed = self.debt_of(loan_shares)
     let mut l_owed: u64 = m_Pool_debt_of(program_id, &mut *d_self, arg_loan_shares)?;
-    // shares = loan_shares if amount == owed else mul_div(u128(amount), self.debt_shares, self.debt)
+    // shares = loan_shares if amount == owed else mul_div(a=u128(amount), b=self.debt_shares, divisor=self.debt)
     let mut l_shares: u128 = if arg_amount == l_owed { arg_loan_shares } else { rt::mul_div(rt::convert::<_, u128>(arg_amount).at("lending.py:59")?, d_self.debt_shares, rt::divisor(d_self.debt)).at("lending.py:59")? };
     // self.debt_shares -= shares
     d_self.debt_shares = d_self.debt_shares.py_sub(l_shares).at("lending.py:60")?;
@@ -737,19 +737,19 @@ fn m_Pool_take_back(program_id: &Address, d_self: &mut types::Pool, arg_loan_sha
 // ---- def price_of(oracle: Program, feed: AnyAccount, pool: Pool) -> u64: ----
 
 fn f_price_of(program_id: &Address, mut a_oracle: AccountView, mut a_feed: AccountView, mut a_pool: AccountView, d_pool: &mut types::Pool) -> Result<u64, rt::ProgramError> {
-    // require(feed.key == pool.feed, "wrong price feed")
+    // require(condition=feed.key == pool.feed, message="wrong price feed")
     rt::require(*a_feed.address() == d_pool.feed, 6000, "lending.py:89: wrong price feed")?;
-    // invoke(oracle, accounts=[readonly(feed)], data=discriminator("global:price"))
+    // invoke(program=oracle, accounts=[readonly(feed)], data=discriminator("global:price"))
     let data = rt::Buffer::<8>::new().value(*b"\x81U\xef\xe5=\xe1\xda\x14");
     rt::invoke(&a_oracle, [rt::Pass::new(&a_feed, false, false)], data.as_slice(), &[]).at("lending.py:90")?;
-    // return returned_value(oracle, u64)
+    // return returned_value(program=oracle, type=u64)
     return Ok(rt::returned_value::<u64, 8>(a_oracle.address()).at("lending.py:91")?);
 }
 
 // ---- def is_covered(owed: u64, collateral: u64, price: u64, percent: u64) -> bool: ----
 
 fn f_is_covered(program_id: &Address, arg_owed: u64, arg_collateral: u64, arg_price: u64, arg_percent: u64) -> Result<bool, rt::ProgramError> {
-    // value = mul_div(u128(collateral), u128(price), u128(ONE))
+    // value = mul_div(a=u128(collateral), b=u128(price), divisor=u128(ONE))
     let mut l_value: u128 = rt::mul_div(rt::convert::<_, u128>(arg_collateral).at("lending.py:95")?, rt::convert::<_, u128>(arg_price).at("lending.py:95")?, 1000000000u128).at("lending.py:95")?;
     // return u128(owed) * 100 <= value * u128(percent)
     return Ok(rt::convert::<_, u128>(arg_owed).at("lending.py:96")?.py_mul(100u128).at("lending.py:96")? <= l_value.py_mul(rt::convert::<_, u128>(arg_percent).at("lending.py:96")?).at("lending.py:96")?);

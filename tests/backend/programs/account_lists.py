@@ -44,7 +44,7 @@ def add(owner: Signer, total: Mut[Total], boxes: list[Mut[Box]], amount: u64, st
     """Leaves a round in every possible way."""
     seen: u64 = 0
     for i, box in enumerate(boxes):
-        require(box.owner == owner.key, "not your box")
+        require(condition=box.owner == owner.key, message="not your box")
         box.add(amount)
         seen += 1
         if box.number == 1:
@@ -83,16 +83,16 @@ def summary(boxes: list[Mut[Box]], limit: u64) -> u64:
 @instruction
 def collect(owner: Mut[Signer], boxes: list[Mut[Box]], amount: u64) -> None:
     for box in boxes:
-        require(box.owner == owner.key, "not your box")
+        require(condition=box.owner == owner.key, message="not your box")
         box.value += 1
-        transfer_lamports(box, owner, amount)
+        transfer_lamports(source=box, target=owner, amount=amount)
 
 
 @instruction
 def balances(mint: Mint, accounts: list[TokenAccount]) -> u64:
     total: u64 = 0
     for tokens in accounts:
-        require(tokens.mint == mint.key, "wrong mint")
+        require(condition=tokens.mint == mint.key, message="wrong mint")
         total += tokens.amount
     first = accounts[0]
     return total * 10 + first.amount
@@ -103,7 +103,7 @@ def count_votes(owners: list[Signer]) -> u64:
     votes: u64 = 0
     for i, voter in enumerate(owners):
         for j, other in enumerate(owners):
-            require(i == j or voter.key != other.key, "voted twice")
+            require(condition=i == j or voter.key != other.key, message="voted twice")
         votes += 1
     return votes
 
@@ -113,4 +113,4 @@ def mixed(total: Mut[Total], totals: list[Mut[Total]]) -> None:
     for other in totals:
         total.value += other.value
         other.value = 0
-        require(address_of(other) != address_of(total), "impossible")
+        require(condition=address_of(other) != address_of(total), message="impossible")

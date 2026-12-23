@@ -20,112 +20,113 @@ class Vault:
         """A method can also use the account that it belongs to."""
         print(f"from {address_of(self)}")
         self.deposited -= amount
-        transfer_lamports(self, target, amount)
+        transfer_lamports(source=self, target=target, amount=amount)
 
 
 def pay(source: Mut[Vault], target: Mut[Wallet], amount: u64) -> None:
     source.deposited -= amount
-    transfer_lamports(source, target, amount)
+    transfer_lamports(source=source, target=target, amount=amount)
 
 
 @instruction
 def open(owner: Payer, vault: Init[Vault], amount: u64) -> None:
     vault.owner = owner.key
     vault.deposited = amount
-    transfer_lamports(owner, vault, amount)
+    transfer_lamports(source=owner, target=vault, amount=amount)
 
 
 @instruction
 def deposit(owner: Mut[Signer], vault: Mut[Vault], amount: u64) -> None:
-    require(vault.owner == owner.key, "not your vault")
-    transfer_lamports(owner, vault, amount)
+    require(condition=vault.owner == owner.key, message="not your vault")
+    transfer_lamports(source=owner, target=vault, amount=amount)
     vault.deposited += amount
 
 
 @instruction
 def withdraw(owner: Mut[Signer], vault: Mut[Vault], amount: u64) -> None:
-    require(vault.owner == owner.key, "not your vault")
-    pay(vault, owner, amount)
+    require(condition=vault.owner == owner.key, message="not your vault")
+    pay(source=vault, target=owner, amount=amount)
 
 
 @instruction
 def drain(owner: Mut[Signer], vault: Mut[Vault]) -> None:
     """Takes too much: the vault would lose its rent."""
-    require(vault.owner == owner.key, "not your vault")
-    transfer_lamports(vault, owner, lamports_of(vault))
+    require(condition=vault.owner == owner.key, message="not your vault")
+    transfer_lamports(source=vault, target=owner, amount=lamports_of(vault))
 
 
 @instruction
 def close(owner: Mut[Signer], vault: Mut[Vault], really: bool) -> None:
-    require(vault.owner == owner.key, "not your vault")
+    require(condition=vault.owner == owner.key, message="not your vault")
     vault.deposited = 0
     if really:
-        close_account(vault, owner)
+        close_account(account=vault, target=owner)
 
 
 @instruction
 def pot_in(player: Mut[Signer], pot: Mut[Wallet], amount: u64) -> None:
-    require(pot.key == find_address("pot", player.key), "wrong pot")
-    transfer_lamports(player, pot, amount)
+    require(condition=pot.key == find_address("pot", player.key), message="wrong pot")
+    transfer_lamports(source=player, target=pot, amount=amount)
 
 
 @instruction
 def pot_out(player: Mut[Signer], pot: Mut[Wallet], amount: u64) -> None:
-    transfer_lamports(pot, player, amount, seeds=("pot", player.key))
+    transfer_lamports(source=pot, target=player, amount=amount, seeds=("pot", player.key))
 
 
 @instruction
 def create_raw(payer: Payer, data: Mut[Signer], size: u64) -> None:
     """At the address of a new keypair."""
-    create_account(payer, data, size)
+    create_account(payer=payer, account=data, size=size)
 
 
 @instruction
 def create_raw_pda(payer: Payer, data: Mut[AnyAccount], size: u64, number: u64) -> None:
-    create_account(payer, data, size, seeds=("raw", number))
-    write(data, size - 8, number)
-    require(read(data, size - 8, u64) == number and owner_of(data) == program_id(), "not written")
+    create_account(payer=payer, account=data, size=size, seeds=("raw", number))
+    write(account=data, offset=size - 8, value=number)
+    require(condition=read(account=data, offset=size - 8, type=u64) == number and owner_of(data) == program_id(),
+            message="not written")
 
 
 @instruction
 def grow(data: Mut[AnyAccount], size: u64) -> None:
-    resize(data, size)
+    resize(account=data, size=size)
 
 
 @instruction
 def facts(vault: Vault, other: AnyAccount, who: Signer) -> None:
-    require(owner_of(vault) == program_id(), "owner")
-    require(data_size(vault) == 49, "size")
-    require(lamports_of(vault) >= minimum_balance(49), "balance")
-    require(address_of(vault) == find_address("vault", vault.owner), "address")
-    require(not is_signer(other) and not is_writable(other) and is_signer(who), "rights")
+    require(condition=owner_of(vault) == program_id(), message="owner")
+    require(condition=data_size(vault) == 49, message="size")
+    require(condition=lamports_of(vault) >= minimum_balance(49), message="balance")
+    require(condition=address_of(vault) == find_address("vault", vault.owner), message="address")
+    require(condition=not is_signer(other) and not is_writable(other) and is_signer(who), message="rights")
 
 
 @instruction
 def move(owner: Mut[Signer], payer: Payer, old: Mut[Vault], new: Init[Vault], amount: u64, others: list[Mut[AnyAccount]]) -> None:
     """Takes lamports out of an account, and creates another one."""
-    require(old.owner == owner.key, "not your vault")
+    require(condition=old.owner == owner.key, message="not your vault")
     new.owner = payer.key
     new.deposited = amount
-    transfer_lamports(old, new, amount)
+    transfer_lamports(source=old, target=new, amount=amount)
     for other in others:
-        transfer_lamports(old, other, amount)
-    close_account(old, owner)
+        transfer_lamports(source=old, target=other, amount=amount)
+    close_account(account=old, target=owner)
 
 
 @instruction
 def share(source: Mut[Signer], amount: u64, targets: list[Mut[AnyAccount]]) -> None:
     each = amount // len(targets)
     for target in targets:
-        transfer_lamports(source, target, each)
+        transfer_lamports(source=source, target=target, amount=each)
     first = targets[0]
-    transfer_lamports(source, first, amount % len(targets))
+    transfer_lamports(source=source, target=first, amount=amount % len(targets))
 
 
 @instruction
 def send(owner: Mut[Signer], vault: Mut[Vault], amount: u64) -> None:
-    require(vault.owner == owner.key, "not your vault")
-    vault.send(owner, amount)
+    require(condition=vault.owner == owner.key, message="not your vault")
+    vault.send(target=owner, amount=amount)
 
 
 @instruction

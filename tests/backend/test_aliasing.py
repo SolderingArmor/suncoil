@@ -25,29 +25,29 @@ def balance(program: Program, vault: Keypair | Address) -> object:
 
 
 def test_fixed_address_of_a_program_account(chain: LocalChain, aliasing: Program, vault: Keypair) -> None:
-    with fails(2012, "account `vault`"):
+    with fails(code=2012, message="account `vault`"):
         aliasing.fixed(vault=vault)
-    with fails(2012, "account `vault`"):
+    with fails(code=2012, message="account `vault`"):
         aliasing.fixed_change(vault=vault)
     address = Address("US517G5965aydkZ46HS38QLi7UQiSojurfbQfKCELFx")
     account = chain.account(vault.address)
     assert account is not None
-    chain.set_account(address, account)
+    chain.set_account(address=address, account=account)
     assert aliasing.fixed().returned == 100
 
 
 def test_change_by_a_call_in_a_helper(aliasing: Program, vault: Keypair) -> None:
     assert aliasing.take_in_helper(vault=vault, me=aliasing, amount=30).returned == 71
-    assert balance(aliasing, vault) == 71
+    assert balance(program=aliasing, vault=vault) == 71
 
 
 def test_same_account_as_signer(aliasing: Program, vault: Keypair) -> None:
-    with fails(2040, "accounts `vault` and `user`"):
+    with fails(code=2040, message="accounts `vault` and `user`"):
         aliasing.take_as_signer(vault=vault, user=vault, me=aliasing, amount=30)
 
 
 def test_same_account_read_only_and_writable(aliasing: Program, vault: Keypair) -> None:
-    with fails(2040, "accounts `vault` and `target`"):
+    with fails(code=2040, message="accounts `vault` and `target`"):
         aliasing.take_as_any(vault=vault, target=vault.address, me=aliasing, amount=30)
     with fails(2040):
         aliasing.take_from_list(vault=vault, me=aliasing, amount=30, others=[vault.address])
@@ -55,12 +55,12 @@ def test_same_account_read_only_and_writable(aliasing: Program, vault: Keypair) 
 
 def test_same_account_in_a_list_that_is_passed_on(aliasing: Program, vault: Keypair) -> None:
     assert aliasing.take_with_list(vault=vault, me=aliasing, amount=30, others=[vault.address]).returned == 70
-    assert balance(aliasing, vault) == 70
+    assert balance(program=aliasing, vault=vault) == 70
 
 
 def test_payer_does_not_become_an_account(chain: LocalChain, aliasing: Program) -> None:
     wallet = chain.wallet()
-    with fails(2040, "accounts `payer` and `vault`"):
+    with fails(code=2040, message="accounts `payer` and `vault`"):
         aliasing.make(payer=wallet, vault=wallet, balance=1)
 
 

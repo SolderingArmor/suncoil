@@ -89,9 +89,9 @@ fn ix_open_shop(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     rt::check_distinct(&a_shop, &a_coin).at("accounts `shop` and `coin`")?;
     let prefunded_shop = a_shop.lamports();
     'body: {
-        // require(price > 0, "the price must be positive")
+        // require(condition=price > 0, message="the price must be positive")
         rt::require(arg_price > 0u64, 6000, "coin.py:21: the price must be positive")?;
-        // create_mint(creator, coin, address_of(shop), 0)
+        // create_mint(payer=creator, mint=coin, authority=address_of(shop), decimals=0)
         let authority = *a_shop.address();
         rt::token::create_mint(&a_creator, &a_coin, authority, 0u8, None, &p_token_program, &[]).at("coin.py:22")?;
         // shop.coin = coin.key
@@ -139,14 +139,14 @@ fn ix_buy(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     rt::check_distinct(&a_buyer, &a_shop).at("accounts `buyer` and `shop`")?;
     rt::check_distinct(&a_shop, &a_tokens).at("accounts `shop` and `tokens`")?;
     'body: {
-        // require(shop.coin == coin.key, "wrong coin")
+        // require(condition=shop.coin == coin.key, message="wrong coin")
         rt::require(d_shop.coin == *a_coin.address(), 6001, "coin.py:29: wrong coin")?;
-        // create_token_account(buyer, tokens, buyer, coin)
+        // create_token_account(payer=buyer, account=tokens, owner=buyer, mint=coin)
         rt::token::create_account(&a_buyer, &a_tokens, &a_buyer, &a_coin, &p_system_program, &p_token_program, &p_token_2022_program).at("coin.py:30")?;
-        // transfer_lamports(buyer, shop, amount * shop.price)
+        // transfer_lamports(source=buyer, target=shop, amount=amount * shop.price)
         let amount = arg_amount.py_mul(d_shop.price).at("coin.py:31")?;
         rt::transfer(&a_buyer, &a_shop, amount, &[]).at("coin.py:31")?;
-        // mint_tokens(coin, tokens, shop, amount)
+        // mint_tokens(mint=coin, target=tokens, authority=shop, amount=amount)
         d_shop.with_seeds(|seeds| rt::with_pda_signer(seeds, d_shop.bump, |signers| rt::token::mint(&a_coin, &a_tokens, &a_shop, arg_amount, signers))).at("coin.py:32")?;
     }
     rt::store(&mut a_shop, &types::Shop::DISCRIMINATOR, d_shop)?;
@@ -183,11 +183,11 @@ fn ix_sell(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_seller, &a_shop).at("accounts `seller` and `shop`")?;
     'body: {
-        // require(shop.coin == coin.key, "wrong coin")
+        // require(condition=shop.coin == coin.key, message="wrong coin")
         rt::require(d_shop.coin == *a_coin.address(), 6001, "coin.py:37: wrong coin")?;
-        // burn_tokens(tokens, coin, seller, amount)
+        // burn_tokens(source=tokens, mint=coin, authority=seller, amount=amount)
         rt::token::burn(&a_tokens, &a_coin, &a_seller, arg_amount, &[]).at("coin.py:38")?;
-        // transfer_lamports(shop, seller, amount * shop.price)
+        // transfer_lamports(source=shop, target=seller, amount=amount * shop.price)
         let amount = arg_amount.py_mul(d_shop.price).at("coin.py:39")?;
         rt::withdraw(&mut a_shop, &mut a_seller, amount).at("coin.py:39")?;
     }

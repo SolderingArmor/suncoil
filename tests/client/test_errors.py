@@ -21,7 +21,7 @@ class FakeCluster(Cluster):
     them, of which the last one stays."""
 
     def __init__(self, **answers: Any) -> None:
-        super().__init__("http://localhost:1", payer=Keypair())
+        super().__init__(url="http://localhost:1", payer=Keypair())
         self.asked: list[str] = []
         self.answers = {"getLatestBlockhash": {"value": {"blockhash": base58.encode(bytes(32))}},
                         "getBlockHeight": 100, "sendTransaction": base58.encode(bytes(64)), **answers}
@@ -37,15 +37,15 @@ class FakeCluster(Cluster):
 
     def pay(self) -> None:
         assert self.payer is not None
-        self.send(transfer(self.payer, Keypair(), 1))
+        self.send(transfer(source=self.payer, target=Keypair(), lamports=1))
 
 
 @pytest.fixture(autouse=True)
 def no_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
     """Time passes only when somebody sleeps."""
     clock = [0.0]
-    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    monkeypatch.setattr(target=time, name="monotonic", value=lambda: clock[0])
+    monkeypatch.setattr(target=time, name="sleep", value=lambda seconds: clock.__setitem__(0, clock[0] + seconds))
 
 
 CONFIRMED = {"value": [{"confirmationStatus": "confirmed"}]}
@@ -55,7 +55,7 @@ DONE = {"meta": {"err": None, "fee": 5000}}
 
 def test_lost_transaction_expires() -> None:
     cluster = FakeCluster(getSignatureStatuses=UNKNOWN, getBlockHeight=[100, 251])
-    with pytest.raises(TransactionExpired, match="did not run, you can send it again") as failure:
+    with pytest.raises(expected_exception=TransactionExpired, match="did not run, you can send it again") as failure:
         cluster.pay()
     assert failure.value.signature is None
 
@@ -69,7 +69,8 @@ def test_transaction_in_the_last_block() -> None:
 def test_unknown_result() -> None:
     """Sending it again could pay twice."""
     cluster = FakeCluster(getSignatureStatuses=UNKNOWN)
-    with pytest.raises(RpcError, match="It may have run: look it up before you send it again") as failure:
+    with pytest.raises(expected_exception=RpcError,
+                       match="It may have run: look it up before you send it again") as failure:
         cluster.pay()
     assert failure.value.signature is not None
     assert not isinstance(failure.value, TransactionExpired)
@@ -78,7 +79,7 @@ def test_unknown_result() -> None:
 
 def test_no_answer_to_sending() -> None:
     cluster = FakeCluster(sendTransaction=RpcError("connection lost"))
-    with pytest.raises(RpcError, match="connection lost. It may have run") as failure:
+    with pytest.raises(expected_exception=RpcError, match="connection lost. It may have run") as failure:
         cluster.pay()
     assert failure.value.signature is not None
 
@@ -88,7 +89,7 @@ def test_interruption_while_waiting() -> None:
     cluster.pay()
 
 
-@pytest.mark.parametrize("reason, text", [
+@pytest.mark.parametrize(argnames="reason, text", argvalues=[
     ("AccountNotFound", "the wallet that pays the fee has no SOL"),
     ({"InsufficientFundsForRent": {"account_index": 0}}, "less SOL than the rent"),
     ({"InstructionError": [0, "ProgramFailedToComplete"]}, "needs more compute units"),
@@ -96,13 +97,14 @@ def test_interruption_while_waiting() -> None:
     ({"InstructionError": [0, "InvalidAccountData"]}, "invalid account data"),
 ])
 def test_rejected(reason: object, text: str) -> None:
-    cluster = FakeCluster(sendTransaction=RpcError("simulation failed", -32002, {"err": reason, "logs": []}))
-    with pytest.raises(TransactionFailed, match=text):
+    cluster = FakeCluster(sendTransaction=RpcError(message="simulation failed", code=-32002,
+                                                   data={"err": reason, "logs": []}))
+    with pytest.raises(expected_exception=TransactionFailed, match=text):
         cluster.pay()
 
 
 def test_wrong_cluster() -> None:
-    with pytest.raises(ValueError, match="unknown cluster 'devnett': use localhost, devnet"):
+    with pytest.raises(expected_exception=ValueError, match="unknown cluster 'devnett': use localhost, devnet"):
         Cluster("devnett")
 
 
@@ -116,7 +118,7 @@ def test_broken_keypair_files_stay_secret(tmp_path: Path) -> None:
     path = tmp_path / "id.json"
     for content in ("[1, 2]", "[123456", '"secret"', "[999]"):
         path.write_text(content)
-        with pytest.raises(ValueError, match="is not a keypair file") as failure:
+        with pytest.raises(expected_exception=ValueError, match="is not a keypair file") as failure:
             Keypair.load(path)
         assert "secret" not in str(failure.value) and "123456" not in str(failure.value)
 
@@ -124,5 +126,5 @@ def test_broken_keypair_files_stay_secret(tmp_path: Path) -> None:
 def test_wrong_idl(tmp_path: Path, chain: LocalChain) -> None:
     path = tmp_path / "x.json"
     path.write_text(json.dumps({"name": "old"}))
-    with pytest.raises(ProjectError, match="is not an IDL"):
+    with pytest.raises(expected_exception=ProjectError, match="is not an IDL"):
         chain.load(path)

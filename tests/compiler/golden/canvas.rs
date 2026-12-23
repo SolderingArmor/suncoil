@@ -139,7 +139,7 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_distinct(&a_canvas, &a_pixels).at("accounts `canvas` and `pixels`")?;
     let prefunded_canvas = a_canvas.lamports();
     'body: {
-        // require(title != "" and wait >= 0, "a title, and a time to wait")
+        // require(condition=title != "" and wait >= 0, message="a title, and a time to wait")
         rt::require((arg_title != rt::Text::<32>::of("")) && (arg_wait >= 0i64), 6000, "canvas.py:58: a title, and a time to wait")?;
         // canvas.owner = owner.key
         d_canvas.owner = *a_owner.address();
@@ -151,7 +151,7 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         d_canvas.wait = arg_wait;
         // canvas.price = price
         d_canvas.price = arg_price;
-        // create_account(owner, pixels, STEP, seeds=("pixels", address_of(canvas)))
+        // create_account(payer=owner, account=pixels, size=STEP, seeds=("pixels", address_of(canvas)))
         let seed_1 = *a_canvas.address();
         let seeds = [b"pixels".as_slice(), seed_1.as_ref()];
         let bump = rt::find_bump(&a_pixels, program_id, &seeds).at("canvas.py:64, account `pixels`")?;
@@ -186,18 +186,18 @@ fn ix_grow(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_distinct(&a_payer, &a_canvas).at("accounts `payer` and `canvas`")?;
     rt::check_distinct(&a_canvas, &a_pixels).at("accounts `canvas` and `pixels`")?;
     let returned: u64 = 'body: {
-        // require(canvas.pixels == pixels.key, "another picture")
+        // require(condition=canvas.pixels == pixels.key, message="another picture")
         rt::require(d_canvas.pixels == *a_pixels.address(), 6001, "canvas.py:70: another picture")?;
         // size = min(data_size(pixels) + STEP, BYTES)
         let mut l_size: u64 = (a_pixels.data_len() as u64).py_add(10240u64).at("canvas.py:71")?.min(32768u64);
-        // require(size > data_size(pixels), "it has its full size")
+        // require(condition=size > data_size(pixels), message="it has its full size")
         rt::require(l_size > (a_pixels.data_len() as u64), 6002, "canvas.py:72: it has its full size")?;
         // rent = minimum_balance(size)
         let mut l_rent: u64 = rt::minimum_balance(l_size).at("canvas.py:73")?;
-        // transfer_lamports(payer, pixels, max(rent, lamports_of(pixels)) - lamports_of(pixels))
+        // transfer_lamports(source=payer, target=pixels, amount=max(rent, lamports_of(pixels)) - lamports_of(pixels))
         let amount = l_rent.max(a_pixels.lamports()).py_sub(a_pixels.lamports()).at("canvas.py:74")?;
         rt::transfer(&a_payer, &a_pixels, amount, &[]).at("canvas.py:74")?;
-        // resize(pixels, size)
+        // resize(account=pixels, size=size)
         rt::resize(&mut a_pixels, l_size).at("canvas.py:75")?;
         // return size
         break 'body l_size;
@@ -245,11 +245,11 @@ fn ix_paint(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::check_distinct(&a_pixels, &a_painter).at("accounts `pixels` and `painter`")?;
     let prefunded_painter = a_painter.lamports();
     let returned: u8 = 'body: {
-        // require(canvas.pixels == pixels.key, "another picture")
+        // require(condition=canvas.pixels == pixels.key, message="another picture")
         rt::require(d_canvas.pixels == *a_pixels.address(), 6001, "canvas.py:96: another picture")?;
-        // require(not canvas.is_frozen, "this picture is finished")
+        // require(condition=not canvas.is_frozen, message="this picture is finished")
         rt::require(!d_canvas.is_frozen, 6003, "canvas.py:97: this picture is finished")?;
-        // require(color < 16, "there are 16 colors")
+        // require(condition=color < 16, message="there are 16 colors")
         rt::require(arg_color < 16u8, 6004, "canvas.py:98: there are 16 colors")?;
         // painter.canvas = address_of(canvas)
         d_painter.canvas = *a_canvas.address();
@@ -257,13 +257,13 @@ fn ix_paint(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
         d_painter.person = *a_person.address();
         // if pays:
         if arg_pays {
-            // require(canvas.price > 0, "here everybody has to wait")
+            // require(condition=canvas.price > 0, message="here everybody has to wait")
             rt::require(d_canvas.price > 0u64, 6005, "canvas.py:102: here everybody has to wait")?;
-            // transfer_lamports(person, canvas, canvas.price)
+            // transfer_lamports(source=person, target=canvas, amount=canvas.price)
             let amount = d_canvas.price;
             rt::transfer(&a_person, &a_canvas, amount, &[]).at("canvas.py:103")?;
         } else {
-            // require(now() >= painter.next_at, "wait a moment")
+            // require(condition=now() >= painter.next_at, message="wait a moment")
             rt::require(rt::now().at("canvas.py:105")? >= d_painter.next_at, 6006, "canvas.py:105: wait a moment")?;
             // painter.next_at = now() + canvas.wait
             d_painter.next_at = rt::now().at("canvas.py:106")?.py_add(d_canvas.wait).at("canvas.py:106")?;
@@ -272,9 +272,9 @@ fn ix_paint(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
         d_painter.painted = d_painter.painted.py_add(1u64).at("canvas.py:107")?;
         // canvas.painted += 1
         d_canvas.painted = d_canvas.painted.py_add(1u64).at("canvas.py:108")?;
-        // emit(Painted(person.key, x, y, color))
+        // emit(Painted(painter=person.key, x=x, y=y, color=color))
         rt::emit(rt::Buffer::<43>::new().value(events::Painted).value(*a_person.address()).value(arg_x).value(arg_y).value(arg_color).as_slice());
-        // return put(pixels, x, y, color)
+        // return put(pixels=pixels, x=x, y=y, color=color)
         break 'body f_put(program_id, a_pixels, arg_x, arg_y, arg_color)?;
     };
     // painter: created at the PDA of `Painter.seeds()`
@@ -312,11 +312,11 @@ fn ix_stamp(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::check_writable(&a_pixels).at("account `pixels`")?;
     rt::check_distinct(&a_canvas, &a_pixels).at("accounts `canvas` and `pixels`")?;
     'body: {
-        // require(canvas.owner == owner.key and canvas.pixels == pixels.key, "not your picture")
+        // require(condition=canvas.owner == owner.key and canvas.pixels == pixels.key, message="not your picture")
         rt::require((d_canvas.owner == *a_owner.address()) && (d_canvas.pixels == *a_pixels.address()), 6007, "canvas.py:119: not your picture")?;
-        // require(not canvas.is_frozen, "this picture is finished")
+        // require(condition=not canvas.is_frozen, message="this picture is finished")
         rt::require(!d_canvas.is_frozen, 6003, "canvas.py:120: this picture is finished")?;
-        // require(width > 0 and len(colors) % u64(width) == 0, "rows of the same length")
+        // require(condition=width > 0 and len(colors) % u64(width) == 0, message="rows of the same length")
         rt::require((arg_width > 0u8) && ((arg_colors.as_slice().len() as u64).py_mod(rt::divisor(rt::convert::<_, u64>(arg_width).at("canvas.py:121")?)).at("canvas.py:121")? == 0u64), 6008, "canvas.py:121: rows of the same length")?;
         // for i, color in enumerate(colors):
         let mut position = 0usize;
@@ -329,7 +329,7 @@ fn ix_stamp(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
                 // continue
                 continue;
             }
-            // require(color < 16, "there are 16 colors")
+            // require(condition=color < 16, message="there are 16 colors")
             rt::require(l_color < 16u8, 6004, "canvas.py:125: there are 16 colors")?;
             // down, right = divmod(i, u64(width))
             let mut l_1_divided: u64 = l_i;
@@ -339,7 +339,7 @@ fn ix_stamp(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
             let mut l_down: u64 = l_1_divided.py_floordiv(rt::divisor(l_2_divided)).at("canvas.py:126")?;
             // down, right = divmod(i, u64(width))
             let mut l_right: u64 = l_1_divided.py_mod(rt::divisor(l_2_divided)).at("canvas.py:126")?;
-            // put(pixels, u8(u64(x) + right), u8(u64(y) + down), color)
+            // put(pixels=pixels, x=u8(u64(x) + right), y=u8(u64(y) + down), color=color)
             { let value_1 = rt::convert::<_, u8>(rt::convert::<_, u64>(arg_x).at("canvas.py:127")?.py_add(l_right).at("canvas.py:127")?).at("canvas.py:127")?; let value_2 = rt::convert::<_, u8>(rt::convert::<_, u64>(arg_y).at("canvas.py:127")?.py_add(l_down).at("canvas.py:127")?).at("canvas.py:127")?; f_put(program_id, a_pixels, value_1, value_2, l_color)? };
         }
     }
@@ -363,9 +363,9 @@ fn ix_count_color(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     d_canvas.with_seeds(|seeds| rt::check_pda(&a_canvas, program_id, seeds, d_canvas.bump)).at("account `canvas`")?;
     // pixels: AnyAccount
     let returned: u64 = 'body: {
-        // require(canvas.pixels == pixels.key, "another picture")
+        // require(condition=canvas.pixels == pixels.key, message="another picture")
         rt::require(d_canvas.pixels == *a_pixels.address(), 6001, "canvas.py:133: another picture")?;
-        // row = read(pixels, u64(y) * SIZE // 2, Row)
+        // row = read(account=pixels, offset=u64(y) * SIZE // 2, type=Row)
         let mut l_row: [u8; 128] = rt::read::<[u8; 128]>(&a_pixels, rt::convert::<_, u64>(arg_y).at("canvas.py:134")?.py_mul(256u64).at("canvas.py:134")?.py_floordiv(2u64).at("canvas.py:134")?).at("canvas.py:134")?;
         // return sum(u64(both & 0x0F == color) + u64(both >> 4 == color) for both in row)
         break 'body ({
@@ -400,7 +400,7 @@ fn ix_freeze(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     let d_canvas = rt::load::<types::Canvas>(&a_canvas, program_id, &types::Canvas::DISCRIMINATOR).at("account `canvas`")?;
     d_canvas.with_seeds(|seeds| rt::check_pda(&a_canvas, program_id, seeds, d_canvas.bump)).at("account `canvas`")?;
     'body: {
-        // require(canvas.owner == owner.key, "not your picture")
+        // require(condition=canvas.owner == owner.key, message="not your picture")
         rt::require(d_canvas.owner == *a_owner.address(), 6007, "canvas.py:141: not your picture")?;
         // canvas.is_frozen = True
         d_canvas.is_frozen = true;
@@ -429,9 +429,9 @@ fn ix_withdraw(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
     d_canvas.with_seeds(|seeds| rt::check_pda(&a_canvas, program_id, seeds, d_canvas.bump)).at("account `canvas`")?;
     rt::check_distinct(&a_owner, &a_canvas).at("accounts `owner` and `canvas`")?;
     'body: {
-        // require(canvas.owner == owner.key, "not your picture")
+        // require(condition=canvas.owner == owner.key, message="not your picture")
         rt::require(d_canvas.owner == *a_owner.address(), 6007, "canvas.py:147: not your picture")?;
-        // transfer_lamports(canvas, owner, amount)
+        // transfer_lamports(source=canvas, target=owner, amount=amount)
         rt::withdraw(&mut a_canvas, &mut a_owner, arg_amount).at("canvas.py:148")?;
     }
     rt::store(&mut a_canvas, &types::Canvas::DISCRIMINATOR, d_canvas)?;
@@ -443,16 +443,16 @@ fn ix_withdraw(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
 fn f_put(program_id: &Address, mut a_pixels: AccountView, arg_x: u8, arg_y: u8, arg_color: u8) -> Result<u8, rt::ProgramError> {
     // place = u64(y) * SIZE // 2 + u64(x) // 2
     let mut l_place: u64 = rt::convert::<_, u64>(arg_y).at("canvas.py:81")?.py_mul(256u64).at("canvas.py:81")?.py_floordiv(2u64).at("canvas.py:81")?.py_add(rt::convert::<_, u64>(arg_x).at("canvas.py:81")?.py_floordiv(2u64).at("canvas.py:81")?).at("canvas.py:81")?;
-    // old = read(pixels, place, u8)
+    // old = read(account=pixels, offset=place, type=u8)
     let mut l_old: u8 = rt::read::<u8>(&a_pixels, l_place).at("canvas.py:82")?;
     // if x % 2 == 0:
     if arg_x.py_mod(2u8).at("canvas.py:83")? == 0u8 {
-        // write(pixels, place, old & 0xF0 | color)
+        // write(account=pixels, offset=place, value=old & 0xF0 | color)
         rt::write(&mut a_pixels, l_place, rt::Buffer::<1>::new().value((l_old & 240u8) | arg_color).as_slice()).at("canvas.py:84")?;
         // return old & 0x0F
         return Ok(l_old & 15u8);
     }
-    // write(pixels, place, old & 0x0F | color << 4)
+    // write(account=pixels, offset=place, value=old & 0x0F | color << 4)
     rt::write(&mut a_pixels, l_place, rt::Buffer::<1>::new().value((l_old & 15u8) | arg_color.py_shl(4u32).at("canvas.py:86")?).as_slice()).at("canvas.py:86")?;
     // return old >> 4
     return Ok(l_old.py_shr(4u32));

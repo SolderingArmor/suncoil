@@ -18,7 +18,7 @@ def loans(chain: LocalChain) -> Program:
 
 @pytest.fixture
 def pool(chain: LocalChain, loans: Program) -> Address:
-    return new_pool(chain, loans)
+    return new_pool(chain=chain, loans=loans)
 
 
 @pytest.fixture
@@ -31,7 +31,7 @@ def new_pool(chain: LocalChain, loans: Program) -> Address:
     owner = chain.wallet()
     loans.create(owner=owner)
     address: Address = loans.Pool.address(owner=owner)
-    chain.transfer(owner, address, sol(50))
+    chain.transfer(source=owner, target=address, lamports=sol(50))
     return address
 
 
@@ -45,14 +45,14 @@ def test_loan(chain: LocalChain, loans: Program, pool: Address, alice: Keypair) 
 
 
 def test_attacks(chain: LocalChain, loans: Program, pool: Address, alice: Keypair) -> None:
-    other_pool = new_pool(chain, loans)
+    other_pool = new_pool(chain=chain, loans=loans)
     borrow = loans.borrow.instruction(borrower=alice, pool=pool, amount=LOAN)
     small = loans.borrow.instruction(borrower=alice, pool=pool, amount=sol(1))
     repay = loans.repay.instruction(borrower=alice, pool=pool)
     repay_other = loans.repay.instruction(borrower=alice, pool=other_pool)
     # The same data and accounts, but another program.
-    fake_repay = Instruction(TOKEN_PROGRAM, repay.accounts, repay.data)
-    no_accounts = Instruction(loans.address, [], repay.data)
+    fake_repay = Instruction(program=TOKEN_PROGRAM, accounts=repay.accounts, data=repay.data)
+    no_accounts = Instruction(program=loans.address, accounts=[], data=repay.data)
     attacks: list[tuple[str, list[Instruction]]] = [
         ("must repay this pool", [borrow]),
         ("must repay this pool", [borrow, repay, memo("last")]),
@@ -61,11 +61,11 @@ def test_attacks(chain: LocalChain, loans: Program, pool: Address, alice: Keypai
         ("must repay this pool", [borrow, fake_repay]),
         ("must repay this pool", [borrow, no_accounts]),
         ("repay the first loan first", [small, borrow, repay]),
-        ("insufficient lamports", [borrow, transfer(alice, Keypair(), sol(10)), repay]),
+        ("insufficient lamports", [borrow, transfer(source=alice, target=Keypair(), lamports=sol(10)), repay]),
     ]
     before = chain.balance(pool)
     for reason, instructions in attacks:
-        with pytest.raises(TransactionFailed, match=reason):
+        with pytest.raises(expected_exception=TransactionFailed, match=reason):
             chain.send(*instructions)
     assert chain.balance(pool) == before
 
@@ -77,7 +77,7 @@ def test_withdraw(chain: LocalChain, loans: Program) -> None:
     chain.transfer(source=owner, target=pool, lamports=sol(50))
     pool_before, owner_before = chain.balance(pool), chain.balance(owner)
 
-    with pytest.raises(TransactionFailed, match="not your pool"):
+    with pytest.raises(expected_exception=TransactionFailed, match="not your pool"):
         loans.withdraw(owner=chain.wallet(), pool=pool, amount=1)
     assert chain.balance(pool) == pool_before
 
@@ -97,6 +97,6 @@ def test_no_withdrawal_during_a_loan(chain: LocalChain, loans: Program) -> None:
     borrow = loans.borrow.instruction(borrower=owner, pool=pool, amount=LOAN)
     withdraw = loans.withdraw.instruction(owner=owner, pool=pool, amount=1)
     repay = loans.repay.instruction(borrower=owner, pool=pool)
-    with pytest.raises(TransactionFailed, match="not during a loan"):
+    with pytest.raises(expected_exception=TransactionFailed, match="not during a loan"):
         chain.send(borrow, withdraw, repay)
     assert chain.balance(pool) == pool_before

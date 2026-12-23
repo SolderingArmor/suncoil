@@ -30,12 +30,12 @@ class Counter:
 def run({params}) -> None:
 """
     src += "".join(f"    {line}\n" for line in body.strip("\n").splitlines())
-    return compile_source(src, "test.py").instructions[0]
+    return compile_source(source=src, path="test.py").instructions[0]
 
 
-@pytest.mark.parametrize("path", PROGRAMS, ids=[p.stem for p in PROGRAMS])
+@pytest.mark.parametrize(argnames="path", argvalues=PROGRAMS, ids=[p.stem for p in PROGRAMS])
 def test_examples_match_golden_ir(path: Path) -> None:
-    check_golden(f"{path.stem}.ir", format_program(compile_file(path)))
+    check_golden(name=f"{path.stem}.ir", text=format_program(compile_file(path)))
 
 
 def test_account_layout() -> None:
@@ -57,7 +57,7 @@ def noop(a: Signer) -> None:
 
 
 def test_init_adds_payer_and_system_program() -> None:
-    i = compile_body("counter.count = 0", params="payer: Payer, counter: Init[Counter]")
+    i = compile_body(body="counter.count = 0", params="payer: Payer, counter: Init[Counter]")
     names = [(a.name, a.signer, a.writable, a.init, a.payer, a.implicit) for a in i.accounts]
     assert names == [
         ("payer", True, True, False, True, False),
@@ -67,7 +67,7 @@ def test_init_adds_payer_and_system_program() -> None:
 
 
 def test_read_only_account_flags() -> None:
-    i = compile_body("require(counter.count > 0, 'empty')", params="counter: Counter")
+    i = compile_body(body="require(counter.count > 0, 'empty')", params="counter: Counter")
     (acc,) = i.accounts
     assert (acc.signer, acc.writable, acc.init) == (False, False, False)
 
@@ -75,7 +75,7 @@ def test_read_only_account_flags() -> None:
 def test_literal_adapts_to_context() -> None:
     i = compile_body("counter.small = 255\ncounter.delta = -5")
     a, b = i.body
-    assert isinstance(a, ir.Assign) and a.value == ir.IntConst(255, INT_TYPES["u8"], a.value.span)
+    assert isinstance(a, ir.Assign) and a.value == ir.IntConst(value=255, type=INT_TYPES["u8"], span=a.value.span)
     assert isinstance(b, ir.Assign) and isinstance(b.value, ir.IntConst) and b.value.value == -5
 
 
@@ -151,7 +151,7 @@ def b(s: Signer, n: u64) -> None:
 
 
 def test_signer_key_and_address_args() -> None:
-    (s,) = compile_body("counter.authority = new_owner", params="counter: Mut[Counter], new_owner: Address").body
+    (s,) = compile_body(body="counter.authority = new_owner", params="counter: Mut[Counter], new_owner: Address").body
     assert isinstance(s, ir.Assign) and s.value.type == ADDRESS
 
 
@@ -202,7 +202,7 @@ def close(owner: Signer, vault: Mut[Vault]) -> None:
 
 
 def test_pda_account() -> None:
-    p = compile_source(PDA_SRC, "test.py")
+    p = compile_source(source=PDA_SRC, path="test.py")
     (v,) = p.accounts
     assert v.pda
     assert [(f.name, f.implicit) for f in v.fields] == [
@@ -215,7 +215,7 @@ def test_pda_account() -> None:
 
 
 def test_pda_init_does_not_sign_and_payer_is_writable() -> None:
-    create, close = compile_source(PDA_SRC, "test.py").instructions
+    create, close = compile_source(source=PDA_SRC, path="test.py").instructions
     flags = [(a.name, a.signer, a.writable, a.init, a.payer) for a in create.accounts]
     assert flags[:2] == [("payer", True, True, False, True), ("vault", False, True, True, False)]
     # Seed fields can be written when the account is created; the bump can be read.
@@ -224,7 +224,7 @@ def test_pda_init_does_not_sign_and_payer_is_writable() -> None:
 
 
 def test_payer_without_init() -> None:
-    i = compile_body("require(payer.key == counter.authority, 'x')", params="payer: Payer, counter: Counter")
+    i = compile_body(body="require(payer.key == counter.authority, 'x')", params="payer: Payer, counter: Counter")
     assert [(a.name, a.signer, a.writable, a.payer) for a in i.accounts] == [
         ("payer", True, True, True), ("counter", False, False, False)]
 
@@ -256,7 +256,7 @@ def check(oracle: Oracle, one: Hash, two: Hashes, maybe: Hash | None) -> None:
     assert instruction.accounts[0].address is not None
 
 
-@pytest.mark.parametrize("operator", ["+", "*", "|", "-"])
+@pytest.mark.parametrize(argnames="operator", argvalues=["+", "*", "|", "-"])
 def test_long_expressions_are_checked_quickly(operator: str) -> None:
     """Each operator looks at the type of its sides once, not at each level."""
     terms = f" {operator} ".join(["a"] * 50)

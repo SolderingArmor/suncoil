@@ -36,7 +36,7 @@ class Span:
         end_col = getattr(node, "end_col_offset", None)
         if end_col is None:
             end_col = col + 1
-        return Span(line, col, end_line, end_col, getattr(node, "suncoil_file", ""))
+        return Span(line=line, col=col, end_line=end_line, end_col=end_col, file=getattr(node, "suncoil_file", ""))
 
 
 @dataclass(frozen=True)
@@ -79,7 +79,7 @@ class CompileError(Exception):
     def render(self, folder: Path = Path()) -> str:
         """Every diagnostic, with excerpts of the source. ``folder`` is where
         the program is, so that editors and terminals can open the files."""
-        return "\n\n".join(d.render(str(folder / d.span.file), self.sources.get(d.span.file, ""))
+        return "\n\n".join(d.render(path=str(folder / d.span.file), source=self.sources.get(d.span.file, ""))
                            for d in self.diagnostics)
 
 
@@ -91,7 +91,7 @@ class Diagnostics:
 
     def error(self, code: str, message: str, node: ast.AST | Span, hint: str | None = None) -> None:
         span = node if isinstance(node, Span) else Span.of(node)
-        found = Diagnostic(code, message, span, hint)
+        found = Diagnostic(code=code, message=message, span=span, hint=hint)
         if found not in self.items:  # code that classes inherit is checked for each of them
             self.items.append(found)
 

@@ -37,24 +37,24 @@ def create(
     safe: Mut[AnyAccount], total: u64, starts_at: i64, ends_at: i64,
 ) -> None:
     """Moves the tokens into ``safe``, a token account of the schedule."""
-    require(starts_at < ends_at, "the end must be after the start")
+    require(condition=starts_at < ends_at, message="the end must be after the start")
     schedule.funder = funder.key
     schedule.receiver = receiver.key
     schedule.mint = mint.key
     schedule.total = total
     schedule.starts_at = starts_at
     schedule.ends_at = ends_at
-    create_token_account(funder, safe, schedule, mint)
-    transfer_tokens(source, safe, funder, total)
+    create_token_account(payer=funder, account=safe, owner=schedule, mint=mint)
+    transfer_tokens(source=source, target=safe, authority=funder, amount=total)
 
 
 @instruction
 def claim(receiver: Signer, schedule: Mut[Schedule], safe: Mut[TokenAccount], target: Mut[TokenAccount]) -> u64:
     """Pays out what was released since the last time; returns the amount."""
-    require(schedule.receiver == receiver.key, "not your tokens")
-    require(safe.owner == address_of(schedule) and safe.mint == schedule.mint, "wrong safe")
+    require(condition=schedule.receiver == receiver.key, message="not your tokens")
+    require(condition=safe.owner == address_of(schedule) and safe.mint == schedule.mint, message="wrong safe")
     amount = schedule.released() - schedule.claimed
-    require(amount > 0, "nothing to claim yet")
+    require(condition=amount > 0, message="nothing to claim yet")
     schedule.claimed += amount
-    transfer_tokens(safe, target, schedule, amount)
+    transfer_tokens(source=safe, target=target, authority=schedule, amount=amount)
     return amount

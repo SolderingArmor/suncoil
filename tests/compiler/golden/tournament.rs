@@ -140,7 +140,7 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_distinct(&a_host, &a_tournament).at("accounts `host` and `tournament`")?;
     let prefunded_tournament = a_tournament.lamports();
     'body: {
-        // require(size in (4, 8, 16, 32, 64), "4, 8, 16, 32 or 64 players")
+        // require(condition=size in (4, 8, 16, 32, 64), message="4, 8, 16, 32 or 64 players")
         rt::require((arg_size == 4u8) || (arg_size == 8u8) || (arg_size == 16u8) || (arg_size == 32u8) || (arg_size == 64u8), 6002, "tournament.py:74: 4, 8, 16, 32 or 64 players")?;
         // tournament.host = host.key
         d_tournament.host = *a_host.address();
@@ -180,14 +180,14 @@ fn ix_enter(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::check_system_program(&p_system_program).at("account `system_program`")?;
     rt::check_distinct(&a_player, &a_tournament).at("accounts `player` and `tournament`")?;
     'body: {
-        // require(len(tournament.players) < tournament.size, "it is full")
+        // require(condition=len(tournament.players) < tournament.size, message="it is full")
         rt::require((d_tournament.players.as_slice().len() as u64) < rt::convert::<_, u64>(d_tournament.size).at("tournament.py:84")?, 6003, "tournament.py:84: it is full")?;
-        // require(player.key not in tournament.players, "you are in already")
+        // require(condition=player.key not in tournament.players, message="you are in already")
         rt::require(!d_tournament.players.as_slice().contains(&(*a_player.address())), 6004, "tournament.py:85: you are in already")?;
         // tournament.players.append(player.key)
         let value = *a_player.address();
         d_tournament.players.append(value).at("tournament.py:86")?;
-        // transfer_lamports(player, tournament, tournament.price)
+        // transfer_lamports(source=player, target=tournament, amount=tournament.price)
         let amount = d_tournament.price;
         rt::transfer(&a_player, &a_tournament, amount, &[]).at("tournament.py:87")?;
         // if len(tournament.players) == tournament.size:
@@ -219,11 +219,11 @@ fn ix_leave(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     d_tournament.with_seeds(|seeds| rt::check_pda(&a_tournament, program_id, seeds, d_tournament.bump)).at("account `tournament`")?;
     rt::check_distinct(&a_player, &a_tournament).at("accounts `player` and `tournament`")?;
     'body: {
-        // require(len(tournament.players) < tournament.size, "it is full")
+        // require(condition=len(tournament.players) < tournament.size, message="it is full")
         rt::require((d_tournament.players.as_slice().len() as u64) < rt::convert::<_, u64>(d_tournament.size).at("tournament.py:95")?, 6003, "tournament.py:95: it is full")?;
         // del tournament.players[tournament.place(player.key)]
         { let index = { let value_0 = *a_player.address(); m_Tournament_place(program_id, &mut *d_tournament, value_0)? }; d_tournament.players.pop_at(index).at("tournament.py:96")? };
-        // transfer_lamports(tournament, player, tournament.price)
+        // transfer_lamports(source=tournament, target=player, amount=tournament.price)
         let amount = d_tournament.price;
         rt::withdraw(&mut a_tournament, &mut a_player, amount).at("tournament.py:97")?;
     }
@@ -249,13 +249,13 @@ fn ix_start(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::check_address(&a_slot_hashes, &ADDRESS_1).at("account `slot_hashes`")?;
     rt::check_distinct(&a_tournament, &a_slot_hashes).at("accounts `tournament` and `slot_hashes`")?;
     'body: {
-        // require(len(tournament.players) == tournament.size, "it is not full")
+        // require(condition=len(tournament.players) == tournament.size, message="it is not full")
         rt::require((d_tournament.players.as_slice().len() as u64) == rt::convert::<_, u64>(d_tournament.size).at("tournament.py:104")?, 6005, "tournament.py:104: it is not full")?;
-        // require(not tournament.is_running, "it runs already")
+        // require(condition=not tournament.is_running, message="it runs already")
         rt::require(!m_Tournament_is_running(program_id, &mut *d_tournament)?, 6006, "tournament.py:105: it runs already")?;
-        // newest = read(slot_hashes, 8, u64)
+        // newest = read(account=slot_hashes, offset=8, type=u64)
         let mut l_newest: u64 = rt::read::<u64>(&a_slot_hashes, 8u64).at("tournament.py:106")?;
-        // require(newest >= tournament.draw_slot, "a moment, please")
+        // require(condition=newest >= tournament.draw_slot, message="a moment, please")
         rt::require(l_newest >= d_tournament.draw_slot, 6007, "tournament.py:107: a moment, please")?;
         // if newest - tournament.draw_slot > 400:
         if l_newest.py_sub(d_tournament.draw_slot).at("tournament.py:108")? > 400u64 {
@@ -264,20 +264,20 @@ fn ix_start(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
             // return
             break 'body;
         }
-        // place = min(newest - tournament.draw_slot, read(slot_hashes, 0, u64) - 1)
+        // place = min(newest - tournament.draw_slot, read(account=slot_hashes, offset=0, type=u64) - 1)
         let mut l_place: u64 = l_newest.py_sub(d_tournament.draw_slot).at("tournament.py:112")?.min(rt::read::<u64>(&a_slot_hashes, 0u64).at("tournament.py:112")?.py_sub(1u64).at("tournament.py:112")?);
-        // while read(slot_hashes, 8 + 40 * place, u64) < tournament.draw_slot:
+        // while read(account=slot_hashes, offset=8 + 40 * place, type=u64) < tournament.draw_slot:
         while rt::read::<u64>(&a_slot_hashes, 8u64.py_add(40u64.py_mul(l_place).at("tournament.py:113")?).at("tournament.py:113")?).at("tournament.py:113")? < d_tournament.draw_slot {
             // place -= 1
             l_place = l_place.py_sub(1u64).at("tournament.py:114")?;
         }
-        // luck = read(slot_hashes, 16 + 40 * place, Address)
+        // luck = read(account=slot_hashes, offset=16 + 40 * place, type=Address)
         let mut l_luck: Address = rt::read::<Address>(&a_slot_hashes, 16u64.py_add(40u64.py_mul(l_place).at("tournament.py:115")?).at("tournament.py:115")?).at("tournament.py:115")?;
         // count = len(tournament.players)
         let mut l_count: u64 = d_tournament.players.as_slice().len() as u64;
         // for i in range(count - 1, 0, -1):
         for mut l_i in rt::count_down(l_count.py_sub(1u64).at("tournament.py:118")?, 0u64, 1) {
-            // other = u64.from_bytes(sha256(luck, i)[:8], "little") % (i + 1)
+            // other = u64.from_bytes(bytes=sha256(luck, i)[:8], byteorder="little") % (i + 1)
             let mut l_other: u64 = rt::from_bytes::<u64>(rt::slice_exactly::<u8, 8>(rt::sha256(rt::Buffer::<40>::new().content(l_luck).content(l_i).as_slice()).as_slice(), 0u64).as_slice(), false).at("tournament.py:119")?.py_mod(rt::divisor(l_i.py_add(1u64).at("tournament.py:119")?)).at("tournament.py:119")?;
             // tournament.players[i], tournament.players[other] = tournament.players[other], tournament.players[i]
             let mut l_1_value: Address = *rt::item(d_tournament.players.as_slice(), l_other).at("tournament.py:120")?;
@@ -348,11 +348,11 @@ fn ix_report(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         let mut l_1_home: u8 = arg_number;
         // match = tournament.matches[number]
         let mut l_match: types::Match = *rt::item(d_tournament.matches.as_slice(), l_1_home).at("tournament.py:133")?;
-        // require(match.winner is None, "this match is over")
+        // require(condition=match.winner is None, message="this match is over")
         rt::require(l_match.winner.is_none(), 6008, "tournament.py:134: this match is over")?;
-        // require(match.first is not None and match.second is not None, "the players are not known yet")
+        // require(condition=match.first is not None and match.second is not None, message="the players are not known yet")
         rt::require(!l_match.first.is_none() && !l_match.second.is_none(), 6009, "tournament.py:135: the players are not known yet")?;
-        // require(best in (match.first, match.second), "the winner did not play in this match")
+        // require(condition=best in (match.first, match.second), message="the winner did not play in this match")
         rt::require((Some(l_best) == l_match.first) || (Some(l_best) == l_match.second), 6010, "tournament.py:136: the winner did not play in this match")?;
         // if place == match.first:
         if Some(l_place) == l_match.first {
@@ -375,7 +375,7 @@ fn ix_report(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
             // return False
             break 'body false;
         }
-        // tournament.finish_match(number, best)
+        // tournament.finish_match(number=number, winner=best)
         m_Tournament_finish_match(program_id, &mut *d_tournament, arg_number, l_best)?;
         // return True
         break 'body true;
@@ -408,11 +408,11 @@ fn ix_decide(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         let mut l_best: u8 = m_Tournament_place(program_id, &mut *d_tournament, arg_winner)?;
         // match = tournament.matches[number]
         let mut l_match: types::Match = *rt::item(d_tournament.matches.as_slice(), arg_number).at("tournament.py:156")?;
-        // require(match.winner is None, "this match is over")
+        // require(condition=match.winner is None, message="this match is over")
         rt::require(l_match.winner.is_none(), 6008, "tournament.py:157: this match is over")?;
-        // require(match.first is not None and match.second is not None, "the players are not known yet")
+        // require(condition=match.first is not None and match.second is not None, message="the players are not known yet")
         rt::require(!l_match.first.is_none() && !l_match.second.is_none(), 6009, "tournament.py:158: the players are not known yet")?;
-        // require(best in (match.first, match.second), "the winner did not play in this match")
+        // require(condition=best in (match.first, match.second), message="the winner did not play in this match")
         rt::require((Some(l_best) == l_match.first) || (Some(l_best) == l_match.second), 6010, "tournament.py:159: the winner did not play in this match")?;
         // both = match.first_says is not None and match.second_says is not None
         let mut l_both: bool = !l_match.first_says.is_none() && !l_match.second_says.is_none();
@@ -420,16 +420,16 @@ fn ix_decide(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         let mut l_is_late: bool = rt::now().at("tournament.py:161")? >= l_match.ends_at;
         // if sender.key == tournament.referee:
         if *a_sender.address() == d_tournament.referee {
-            // require(both or is_late, "the players still have time")
+            // require(condition=both or is_late, message="the players still have time")
             rt::require(l_both || l_is_late, 6012, "tournament.py:163: the players still have time")?;
             // elif now() < match.ends_at + 7 * PATIENCE or best != match.first:
         } else if (rt::now().at("tournament.py:164")? < l_match.ends_at.py_add(604800i64).at("tournament.py:164")?) || (Some(l_best) != l_match.first) {
-            // require(is_late and not both, "only the referee")
+            // require(condition=is_late and not both, message="only the referee")
             rt::require(l_is_late && !l_both, 6013, "tournament.py:165: only the referee")?;
-            // require(best in (match.first_says, match.second_says), "nobody has said this")
+            // require(condition=best in (match.first_says, match.second_says), message="nobody has said this")
             rt::require((Some(l_best) == l_match.first_says) || (Some(l_best) == l_match.second_says), 6014, "tournament.py:166: nobody has said this")?;
         }
-        // tournament.finish_match(number, best)
+        // tournament.finish_match(number=number, winner=best)
         m_Tournament_finish_match(program_id, &mut *d_tournament, arg_number, l_best)?;
     }
     rt::store(&mut a_tournament, &types::Tournament::DISCRIMINATOR, d_tournament)?;
@@ -466,7 +466,7 @@ fn ix_pay(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     rt::check_distinct(&a_tournament, &a_third).at("accounts `tournament` and `third`")?;
     rt::check_distinct(&a_tournament, &a_fourth).at("accounts `tournament` and `fourth`")?;
     'body: {
-        // require(tournament.is_running, "it has not started")
+        // require(condition=tournament.is_running, message="it has not started")
         rt::require(m_Tournament_is_running(program_id, &mut *d_tournament)?, 6015, "tournament.py:176: it has not started")?;
         // best = tournament.matches[1].winner
         let mut l_best: Option<u8> = rt::item(d_tournament.matches.as_slice(), 1u64).at("tournament.py:177")?.winner;
@@ -479,9 +479,9 @@ fn ix_pay(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
         let mut l_places: [Option<u8>; 4] = [l_best, Some(m_Tournament_loser(program_id, &mut *d_tournament, 1u8)?), Some(m_Tournament_loser(program_id, &mut *d_tournament, 2u8)?), Some(m_Tournament_loser(program_id, &mut *d_tournament, 3u8)?)];
         // keys = [first.key, second.key, third.key, fourth.key]
         let mut l_keys: [Address; 4] = [*a_first.address(), *a_second.address(), *a_third.address(), *a_fourth.address()];
-        // require(host.key == tournament.host, "wrong host")
+        // require(condition=host.key == tournament.host, message="wrong host")
         rt::require(*a_host.address() == d_tournament.host, 6017, "tournament.py:182: wrong host")?;
-        // require(all(tournament.players[place] == key for place, key in zip(places, keys)), "wrong winners")
+        // require(condition=all(tournament.players[place] == key for place, key in zip(places, keys)),
         rt::require({
             let mut l_1_all: bool = true;
             for mut l_2_index in 0u64..(l_places.as_slice().len() as u64).min(l_keys.as_slice().len() as u64) {
@@ -495,22 +495,22 @@ fn ix_pay(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
             l_1_all
         }, 6018, "tournament.py:183: wrong winners")?;
         // total = tournament.price * len(tournament.players)
-        let mut l_total: u64 = d_tournament.price.py_mul(d_tournament.players.as_slice().len() as u64).at("tournament.py:184")?;
-        // small, middle = mul_div(total, 10, 100), mul_div(total, 30, 100)
-        let mut l_small: u64 = rt::mul_div(l_total, 10u64, 100u64).at("tournament.py:185")?;
-        // small, middle = mul_div(total, 10, 100), mul_div(total, 30, 100)
-        let mut l_middle: u64 = rt::mul_div(l_total, 30u64, 100u64).at("tournament.py:185")?;
-        // transfer_lamports(tournament, fourth, small)
-        rt::withdraw(&mut a_tournament, &mut a_fourth, l_small).at("tournament.py:186")?;
-        // transfer_lamports(tournament, third, small)
-        rt::withdraw(&mut a_tournament, &mut a_third, l_small).at("tournament.py:187")?;
-        // transfer_lamports(tournament, second, middle)
-        rt::withdraw(&mut a_tournament, &mut a_second, l_middle).at("tournament.py:188")?;
-        // transfer_lamports(tournament, first, total - 2 * small - middle)
-        let amount = l_total.py_sub(2u64.py_mul(l_small).at("tournament.py:189")?).at("tournament.py:189")?.py_sub(l_middle).at("tournament.py:189")?;
-        rt::withdraw(&mut a_tournament, &mut a_first, amount).at("tournament.py:189")?;
-        // close_account(tournament, host)
-        rt::close(&mut a_tournament, &mut a_host).at("tournament.py:190")?;
+        let mut l_total: u64 = d_tournament.price.py_mul(d_tournament.players.as_slice().len() as u64).at("tournament.py:185")?;
+        // small, middle = mul_div(a=total, b=10, divisor=100), mul_div(a=total, b=30, divisor=100)
+        let mut l_small: u64 = rt::mul_div(l_total, 10u64, 100u64).at("tournament.py:186")?;
+        // small, middle = mul_div(a=total, b=10, divisor=100), mul_div(a=total, b=30, divisor=100)
+        let mut l_middle: u64 = rt::mul_div(l_total, 30u64, 100u64).at("tournament.py:186")?;
+        // transfer_lamports(source=tournament, target=fourth, amount=small)
+        rt::withdraw(&mut a_tournament, &mut a_fourth, l_small).at("tournament.py:187")?;
+        // transfer_lamports(source=tournament, target=third, amount=small)
+        rt::withdraw(&mut a_tournament, &mut a_third, l_small).at("tournament.py:188")?;
+        // transfer_lamports(source=tournament, target=second, amount=middle)
+        rt::withdraw(&mut a_tournament, &mut a_second, l_middle).at("tournament.py:189")?;
+        // transfer_lamports(source=tournament, target=first, amount=total - 2 * small - middle)
+        let amount = l_total.py_sub(2u64.py_mul(l_small).at("tournament.py:190")?).at("tournament.py:190")?.py_sub(l_middle).at("tournament.py:190")?;
+        rt::withdraw(&mut a_tournament, &mut a_first, amount).at("tournament.py:190")?;
+        // close_account(account=tournament, target=host)
+        rt::close(&mut a_tournament, &mut a_host).at("tournament.py:191")?;
     }
     if a_tournament.data_len() != 0 { // not closed
         rt::store(&mut a_tournament, &types::Tournament::DISCRIMINATOR, d_tournament)?;
@@ -537,12 +537,12 @@ fn ix_cancel(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     d_tournament.with_seeds(|seeds| rt::check_pda(&a_tournament, program_id, seeds, d_tournament.bump)).at("account `tournament`")?;
     rt::check_distinct(&a_host, &a_tournament).at("accounts `host` and `tournament`")?;
     'body: {
-        // require(tournament.host == host.key, "not your tournament")
-        rt::require(d_tournament.host == *a_host.address(), 6019, "tournament.py:195: not your tournament")?;
-        // require(not tournament.players, "there are players")
-        rt::require(!((d_tournament.players.as_slice().len() as u64) > 0u64), 6020, "tournament.py:196: there are players")?;
-        // close_account(tournament, host)
-        rt::close(&mut a_tournament, &mut a_host).at("tournament.py:197")?;
+        // require(condition=tournament.host == host.key, message="not your tournament")
+        rt::require(d_tournament.host == *a_host.address(), 6019, "tournament.py:196: not your tournament")?;
+        // require(condition=not tournament.players, message="there are players")
+        rt::require(!((d_tournament.players.as_slice().len() as u64) > 0u64), 6020, "tournament.py:197: there are players")?;
+        // close_account(account=tournament, target=host)
+        rt::close(&mut a_tournament, &mut a_host).at("tournament.py:198")?;
     }
     if a_tournament.data_len() != 0 { // not closed
         rt::store(&mut a_tournament, &types::Tournament::DISCRIMINATOR, d_tournament)?;
@@ -560,7 +560,7 @@ fn m_Tournament_is_running(program_id: &Address, d_self: &mut types::Tournament)
 // ---- def place(self, player: Address) -> u8: ----
 
 fn m_Tournament_place(program_id: &Address, d_self: &mut types::Tournament, arg_player: Address) -> Result<u8, rt::ProgramError> {
-    // require(player in self.players, "not a player")
+    // require(condition=player in self.players, message="not a player")
     rt::require(d_self.players.as_slice().contains(&arg_player), 6000, "tournament.py:50: not a player")?;
     // return u8(self.players.index(player))
     return Ok(rt::convert::<_, u8>({ let item = arg_player; rt::position(d_self.players.as_slice(), &item).at("tournament.py:51")? }).at("tournament.py:51")?);

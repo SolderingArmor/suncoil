@@ -22,7 +22,7 @@ def state(chain: LocalChain, evaluation: Program) -> Keypair:
     return state
 
 
-@pytest.mark.parametrize("instruction, expected", [
+@pytest.mark.parametrize(argnames="instruction, expected", argvalues=[
     ("write_grid", {"n": 2, "grid": [[0, 9, 0], [0, 0, 0], [0, 0, 0]]}),
     ("value_before_index", {"n": 1, "items": [10, 5, 30]}),
     ("index_before_added", {"n": 1, "items": [11, 20, 30]}),

@@ -88,7 +88,7 @@ def index_reads_the_list(state: Mut[State]) -> None:
     state.kept[len(state.kept) - 1] = 5
     state.kept[len(state.kept) - 2] += state.kept[len(state.kept) - 1]
     state.items[state.last() - 30] = state.items[state.items[1] - 19]
-    state.pairs.append(Pair(1, 2))
+    state.pairs.append(Pair(a=1, b=2))
     state.pairs[len(state.pairs) - 1].b += 5
 
 

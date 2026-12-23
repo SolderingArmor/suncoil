@@ -115,8 +115,8 @@ class Dicts:
         if self.type_at(node) is None and self.view(node) is None:
             return node
         name = self.idioms.temporary("item")
-        generator = ast.comprehension(ast.Name(name, ast.Store()), node, [], 0)
-        return placed(ast.ListComp(ast.Name(name, ast.Load()), [generator]), node)
+        generator = ast.comprehension(target=ast.Name(id=name, ctx=ast.Store()), iter=node, ifs=[], is_async=0)
+        return placed(new=ast.ListComp(elt=ast.Name(id=name, ctx=ast.Load()), generators=[generator]), like=node)
 
     # ---- new ones ----------------------------------------------------------
 
@@ -126,23 +126,23 @@ class Dicts:
         is_dict = isinstance(t, DictType)
         match node:
             case ast.Dict() if is_dict:
-                return self.dict_new(node, t) or False
+                return self.dict_new(node=node, t=t) or False
             case ast.Set() if not is_dict:
-                return self.set_new(node.elts, t, node) or False
+                return self.set_new(items=node.elts, t=t, node=node) or False
             case ast.DictComp() if is_dict:
-                return self.comprehension(node, t) or False
+                return self.comprehension(node=node, t=t) or False
             case ast.SetComp() if not is_dict:
-                return self.comprehension(node, t) or False
+                return self.comprehension(node=node, t=t) or False
             case ast.BinOp() if type(node.op) in _CHANGES:
-                return self.combined(node, t) or False
-            case ast.Call() if self.idioms.is_call(node, "dict" if is_dict else "set"):
-                return self.converted(node, t) or False
+                return self.combined(node=node, t=t) or False
+            case ast.Call() if self.idioms.is_call(node=node, name="dict" if is_dict else "set"):
+                return self.converted(node=node, t=t) or False
         return None
 
     def is_display(self, node: ast.expr) -> bool:
         """True for a new dict or set that does not say its type."""
         return isinstance(node, (ast.Set, ast.Dict, ast.SetComp, ast.DictComp)) \
-            or self.idioms.is_call(node, "set") or self.idioms.is_call(node, "dict")
+            or self.idioms.is_call(node=node, name="set") or self.idioms.is_call(node=node, name="dict")
 
     def display(self, node: ast.expr, like: Collection) -> ir.Expr | None:
         """Another operand: ``{1, 2}`` gets the type of ``like``, with room
@@ -150,13 +150,13 @@ class Dicts:
         size = len(node.elts) if isinstance(node, ast.Set) else len(node.keys) if isinstance(node, ast.Dict) else None
         if size is not None:
             has_more = isinstance(node, ast.Dict) and None in node.keys
-            return self.checker.expect(node, replace(like, max=like.max if has_more else size))
+            return self.checker.expect(node=node, t=replace(like, max=like.max if has_more else size))
         if self.is_display(node):
             has_own_type = isinstance(node, ast.Call) and len(node.args) == 1 and self.type_at(node.args[0]) is not None
-            return self.checker.known(node) if has_own_type else self.checker.expect(node, like)
+            return self.checker.known(node) if has_own_type else self.checker.expect(node=node, t=like)
         if isinstance(node, (ast.List, ast.ListComp, ast.Tuple)):
             hint = f"write `set({ast.unparse(node)})`" if isinstance(like, SetType) else "write it as `{key: value}`"
-            self.diag.error("SC0305", f"expected {like}, found a list", node, hint=hint)
+            self.diag.error(code="SC0305", message=f"expected {like}, found a list", node=node, hint=hint)
             return None
         return self.checker.known(node)
 
@@ -165,38 +165,41 @@ class Dicts:
         assert isinstance(t, DictType)
         span = Span.of(node)
         if None not in node.keys and len(node.keys) > t.max:
-            self.diag.error("SC0306", f"{len(node.keys)} keys do not fit {t}", node)
+            self.diag.error(code="SC0306", message=f"{len(node.keys)} keys do not fit {t}", node=node)
             return None
         keys: list[ir.Expr] = []
         values: list[ir.Expr] = []
-        target = ir.Local(self.idioms.temporary("dict"), t, span)
-        steps: list[ir.Stmt] = [ir.Let(target.name, t, ir.CollectionNew(t, [], [], span), span)]
+        target = ir.Local(name=self.idioms.temporary("dict"), type=t, span=span)
+        steps: list[ir.Stmt] = [ir.Let(name=target.name, type=t,
+                                       value=ir.CollectionNew(type=t, keys=[], values=[], span=span), span=span)]
         for key_node, value_node in zip(node.keys, node.values):
             if key_node is None:
-                others = self.display(value_node, t)
-                if others is None or not self.fits(others, t, value_node) or not self.can_share(t, value_node):
+                others = self.display(node=value_node, like=t)
+                if (others is None or not self.fits(value=others, t=t, node=value_node)
+                    or not self.can_share(t=t, node=value_node)):
                     return None
-                steps.append(ir.CollectionChange("update", target, [others], span))
+                steps.append(ir.CollectionChange(name="update", items=target, args=[others], span=span))
                 continue
-            key = self.checker.expect(key_node, t.key)
-            value = self.checker.expect(value_node, t.value)
-            if key is None or value is None or not self.idioms.is_new(value, value_node):
+            key = self.checker.expect(node=key_node, t=t.key)
+            value = self.checker.expect(node=value_node, t=t.value)
+            if key is None or value is None or not self.idioms.is_new(value=value, node=value_node):
                 return None
             keys.append(key)
             values.append(value)
-            steps.append(ir.CollectionChange("put", target, [key, value], span))
+            steps.append(ir.CollectionChange(name="put", items=target, args=[key, value], span=span))
         if None in node.keys:
-            return ir.Compute(steps, target, t, span)
-        return ir.CollectionNew(t, keys, values, span)
+            return ir.Compute(stmts=steps, result=target, type=t, span=span)
+        return ir.CollectionNew(type=t, keys=keys, values=values, span=span)
 
     def set_new(self, items: list[ast.expr], t: ValueType, node: ast.expr) -> ir.Expr | None:
         assert isinstance(t, SetType)
         if len(items) > t.max:
-            self.diag.error("SC0306", f"{len(items)} items do not fit {t}", node)
+            self.diag.error(code="SC0306", message=f"{len(items)} items do not fit {t}", node=node)
             return None
-        checked = [self.checker.expect(item, t.item) for item in items]
+        checked = [self.checker.expect(node=item, t=t.item) for item in items]
         found = [item for item in checked if item is not None]
-        return ir.CollectionNew(t, found, [], Span.of(node)) if len(found) == len(checked) else None
+        return (ir.CollectionNew(type=t, keys=found, values=[], span=Span.of(node)) if len(found) == len(checked)
+                else None)
 
     @staticmethod
     def is_filter(target: ast.expr, value: ast.expr) -> bool:
@@ -226,75 +229,83 @@ class Dicts:
             known: list[ValueType] = []
             if found:
                 known = [found[0].key, found[0].value] if isinstance(found[0], DictType) else [found[0].item]
-            values = [checker.expect(part, known[i]) if known else checker.value(part) for i, part in enumerate(parts)]
+            values = [checker.expect(node=part, t=known[i]) if known else checker.value(part) for i,
+                      part in enumerate(parts)]
             args = [value for value in values if value is not None]
-            is_shared = len(args) == 2 and not is_filter and not self.idioms.is_new(args[1], parts[1])
+            is_shared = len(args) == 2 and not is_filter and not self.idioms.is_new(value=args[1], node=parts[1])
             if len(args) < len(parts) or is_shared:
                 return None
             if not found:
                 if not is_hashable(args[0].type):
-                    self.diag.error("SC0301", f"{args[0].type} cannot be a key", parts[0])
+                    self.diag.error(code="SC0301", message=f"{args[0].type} cannot be a key", node=parts[0])
                     return None
-                found.append(DictType(args[0].type, args[1].type, limit) if len(args) == 2 else SetType(args[0].type, limit))
+                found.append(DictType(key=args[0].type, value=args[1].type, max=limit) if len(args) == 2
+                             else SetType(item=args[0].type, max=limit))
             method = "put" if len(args) == 2 else "add"
-            return ir.CollectionChange(method, ir.Local(name, found[0], span), args, span)
+            return ir.CollectionChange(name=method, items=ir.Local(name=name, type=found[0], span=span), args=args,
+                                       span=span)
 
-        item = ast.Tuple([node.key, node.value], ast.Load()) if isinstance(node, ast.DictComp) else node.elt
-        steps = self.idioms.looped(placed(ast.GeneratorExp(item, node.generators), node), add)
+        item = ast.Tuple(elts=[node.key, node.value], ctx=ast.Load()) if isinstance(node, ast.DictComp) else node.elt
+        steps = self.idioms.looped(source=placed(new=ast.GeneratorExp(elt=item, generators=node.generators), like=node),
+                                   step=add)
         if steps is None or not found:
             return None
         result = found[0]
-        return ir.Compute([ir.Let(name, result, ir.CollectionNew(result, [], [], span), span), *steps],
-                          ir.Local(name, result, span), result, span)
+        return ir.Compute(stmts=[ir.Let(name=name, type=result,
+                                        value=ir.CollectionNew(type=result, keys=[], values=[], span=span), span=span),
+                                 *steps],
+                          result=ir.Local(name=name, type=result, span=span), type=result, span=span)
 
     def small_set(self, node: ast.Set) -> ir.Expr | None:
         """``{a, b, c}`` that no variable keeps: its values give the type."""
-        values = self.idioms.display(placed(ast.List(node.elts, ast.Load()), node))
+        values = self.idioms.display(placed(new=ast.List(elts=node.elts, ctx=ast.Load()), like=node))
         if values is None:
             return None
         assert isinstance(values.type, ArrayType)
-        return self.set_new(node.elts, SetType(values.type.item, values.type.count), node)
+        return self.set_new(items=node.elts, t=SetType(item=values.type.item, max=values.type.count), node=node)
 
     def cannot_infer(self, node: ast.expr) -> None:
-        is_dict = isinstance(node, (ast.Dict, ast.DictComp)) or self.idioms.is_call(node, "dict")
+        is_dict = isinstance(node, (ast.Dict, ast.DictComp)) or self.idioms.is_call(node=node, name="dict")
         kind, example = ("dict", "dict[u8, u64]") if is_dict else ("set", "set[u64]")
-        self.diag.error("SC0307", f"cannot infer the type of this {kind}", node,
+        self.diag.error(code="SC0307", message=f"cannot infer the type of this {kind}", node=node,
                         hint=f"annotate the variable, e.g. `items: Annotated[{example}, Max(10)] = ...`")
 
     def converted(self, node: ast.Call, t: Collection | None) -> ir.Expr | None:
         """``set(items)`` and ``dict(items)``"""
-        is_dict = self.idioms.is_call(node, "dict")
+        is_dict = self.idioms.is_call(node=node, name="dict")
         if len(node.args) > 1 or node.keywords:
-            self.diag.error("SC0409", f"{'dict' if is_dict else 'set'}(...) takes one value to copy", node,
+            self.diag.error(code="SC0409", message=f"{'dict' if is_dict else 'set'}(...) takes one value to copy",
+                            node=node,
                             hint="write the keys and values in braces: `{key: value}`" if is_dict else None)
             return None
         if not node.args:
             if t is None:
                 self.cannot_infer(node)
                 return None
-            return ir.CollectionNew(t, [], [], Span.of(node))
+            return ir.CollectionNew(type=t, keys=[], values=[], span=Span.of(node))
         source = node.args[0]
         if self.type_at(source) is not None and isinstance(self.type_at(source), DictType) == is_dict:
-            return self.copy(source, t, node)
+            return self.copy(source=source, t=t, node=node)
         item: ast.expr
         if isinstance(source, (ast.GeneratorExp, ast.ListComp)):
             item, generators = source.elt, source.generators
         elif is_dict:
             names = [self.idioms.temporary(what) for what in ("key", "value")]
-            target = ast.Tuple([ast.Name(name, ast.Store()) for name in names], ast.Store())
-            item = ast.Tuple([ast.Name(name, ast.Load()) for name in names], ast.Load())
-            generators = [ast.comprehension(target, source, [], 0)]
+            target = ast.Tuple(elts=[ast.Name(id=name, ctx=ast.Store()) for name in names], ctx=ast.Store())
+            item = ast.Tuple(elts=[ast.Name(id=name, ctx=ast.Load()) for name in names], ctx=ast.Load())
+            generators = [ast.comprehension(target=target, iter=source, ifs=[], is_async=0)]
         else:
             name = self.idioms.temporary("item")
-            item = ast.Name(name, ast.Load())
-            generators = [ast.comprehension(ast.Name(name, ast.Store()), source, [], 0)]
+            item = ast.Name(id=name, ctx=ast.Load())
+            generators = [ast.comprehension(target=ast.Name(id=name, ctx=ast.Store()), iter=source, ifs=[], is_async=0)]
         if not is_dict:
-            return self.comprehension(placed(ast.SetComp(item, generators), node), t)
+            return self.comprehension(node=placed(new=ast.SetComp(elt=item, generators=generators), like=node), t=t)
         if not isinstance(item, ast.Tuple) or len(item.elts) != 2:
-            self.diag.error("SC0409", "dict(...) takes pairs of a key and a value", node,
+            self.diag.error(code="SC0409", message="dict(...) takes pairs of a key and a value", node=node,
                             hint="for example: {item.key: item.value for item in items}")
             return None
-        return self.comprehension(placed(ast.DictComp(item.elts[0], item.elts[1], generators), node), t)
+        return self.comprehension(node=placed(new=ast.DictComp(key=item.elts[0], value=item.elts[1],
+                                                               generators=generators), like=node), t=t)
 
     def copy(self, source: ast.expr, t: Collection | None, node: ast.AST) -> ir.Expr | None:
         """``items.copy()``, as a ``t`` if that is needed"""
@@ -302,16 +313,16 @@ class Dicts:
         if items is None:
             return None
         assert isinstance(items.type, (DictType, SetType))
-        if not self.can_share(items.type, node):
+        if not self.can_share(t=items.type, node=node):
             return None
-        copied = ir.Copied(items, items.type, Span.of(node))
-        return self.with_room(copied, t) if t is not None and same_content(items.type, t) else copied
+        copied = ir.Copied(value=items, type=items.type, span=Span.of(node))
+        return self.with_room(value=copied, t=t) if t is not None and same_content(a=items.type, b=t) else copied
 
     def can_share(self, t: ValueType, node: ast.AST) -> bool:
         """An error if a copy would have the same lists or structs."""
         if not isinstance(t, DictType) or not is_mutable(t.value):
             return True
-        self.diag.error("SC0411", f"each {t.value} would be the same object in two dicts", node,
+        self.diag.error(code="SC0411", message=f"each {t.value} would be the same object in two dicts", node=node,
                         hint="copy them, too: `deepcopy(items)`")
         return False
 
@@ -320,15 +331,18 @@ class Dicts:
         """``value`` as a ``t``, which fails if there is no room."""
         if value.type == t:
             return value
-        target = ir.Local("1_fitted", t, value.span)
-        return ir.Compute([ir.Let(target.name, t, ir.CollectionNew(t, [], [], value.span), value.span),
-                           ir.CollectionChange("update", target, [value], value.span)], target, t, value.span)
+        target = ir.Local(name="1_fitted", type=t, span=value.span)
+        return ir.Compute(stmts=[ir.Let(name=target.name, type=t,
+                                        value=ir.CollectionNew(type=t, keys=[], values=[], span=value.span),
+                                        span=value.span),
+                                 ir.CollectionChange(name="update", items=target, args=[value], span=value.span)],
+                          result=target, type=t, span=value.span)
 
     def fits(self, value: ir.Expr, t: ValueType, node: ast.AST) -> bool:
         """An error if ``value`` has other keys or values than ``t``."""
-        if same_content(value.type, t):
+        if same_content(a=value.type, b=t):
             return True
-        self.diag.error("SC0305", f"expected {t}, found {value.type}", node)
+        self.diag.error(code="SC0305", message=f"expected {t}, found {value.type}", node=node)
         return False
 
     # ---- operators ---------------------------------------------------------
@@ -348,60 +362,64 @@ class Dicts:
             assert isinstance(plain, ir.Expr)
             left = plain
         else:
-            left = self.display(node.left, like)
+            left = self.display(node=node.left, like=like)
         before = len(self.checker.object_changes)
-        right = self.display(node.right, like) if left is not None else None
-        if left is None or right is None or not self.checker.check_operand_kept(left, before, node):
+        right = self.display(node=node.right, like=like) if left is not None else None
+        if left is None or right is None or not self.checker.check_operand_kept(value=left, before=before, node=node):
             return None
-        op = self.operation(node.op, left.type, node)
-        if op is None or not self.fits(right, left.type, node.right) or (t is not None and not self.fits(left, t, node.left)):
+        op = self.operation(op=node.op, t=left.type, node=node)
+        if (op is None or not self.fits(value=right, t=left.type, node=node.right)
+            or (t is not None and not self.fits(value=left, t=t, node=node.left))):
             return None
         assert isinstance(left.type, (DictType, SetType)) and isinstance(right.type, (DictType, SetType))
-        if not self.can_share(left.type, node):
+        if not self.can_share(t=left.type, node=node):
             return None
         grows = op in ("update", "toggle")
         room = (t or replace(left.type, max=left.type.max + right.type.max)) if grows else left.type
-        target = ir.Local(self.idioms.temporary("dict"), room, span)
-        steps: list[ir.Stmt] = [ir.Let(target.name, room, self.with_room(left, room), span),
-                                ir.CollectionChange(op, target, [right], span)]
-        result = ir.Compute(steps, target, room, span)
-        return result if t is None else self.with_room(result, t)
+        target = ir.Local(name=self.idioms.temporary("dict"), type=room, span=span)
+        steps: list[ir.Stmt] = [ir.Let(name=target.name, type=room, value=self.with_room(value=left, t=room),
+                                       span=span),
+                                ir.CollectionChange(name=op, items=target, args=[right], span=span)]
+        result = ir.Compute(stmts=steps, result=target, type=room, span=span)
+        return result if t is None else self.with_room(value=result, t=t)
 
     def operation(self, op: ast.operator, t: ValueType, node: ast.AST) -> str | None:
         """The method of the runtime for an operator, or None after an error."""
         method = _CHANGES.get(type(op))
         if method is None or (isinstance(t, DictType) and method != "update"):
-            self.diag.error("SC0302", f"this operator does not work with {t}", node,
+            self.diag.error(code="SC0302", message=f"this operator does not work with {t}", node=node,
                             hint="dicts have `|`; sets have `|`, `&`, `-` and `^`")
             return None
         return method
 
     def assigned(self, items: ir.Expr, op: ast.operator, value: ast.expr, node: ast.AugAssign) -> ir.Stmt | None:
         """``items |= value``"""
-        method = self.operation(op, items.type, node)
-        return self.change(items, method, value, node.target, node) if method is not None else None
+        method = self.operation(op=op, t=items.type, node=node)
+        return (self.change(items=items, method=method, value=value, target=node.target, node=node)
+                if method is not None else None)
 
     def change(self, items: ir.Expr, method: str, value: ast.expr, target: ast.expr, node: ast.AST) -> ir.Stmt | None:
         """Changes ``items`` by another dict or set."""
         assert isinstance(items.type, (DictType, SetType))
-        others = self.display(value, items.type)
-        if others is None or not self.fits(others, items.type, value) or not self.can_share(items.type, value) \
-                or not self.checker.check_mutable(items, target):
+        others = self.display(node=value, like=items.type)
+        if (others is None or not self.fits(value=others, t=items.type, node=value)
+            or not self.can_share(t=items.type, node=value)
+            or not self.checker.check_mutable(place=items, node=target)):
             return None
-        self.checker.changed(items, in_list=True)
-        return ir.CollectionChange(method, items, [others], Span.of(node))
+        self.checker.changed(place=items, in_list=True)
+        return ir.CollectionChange(name=method, items=items, args=[others], span=Span.of(node))
 
     def compared(self, op: ir.CompareKind, left: ir.Expr, right: ir.Expr, node: ast.Compare) -> ir.Expr | None:
         """``==`` does not depend on the order; ``<=`` is "is a subset of"."""
         span = Span.of(node)
         if op in (ir.CompareKind.EQ, ir.CompareKind.NE):
-            return ir.Compare(op, left, right, span)
+            return ir.Compare(op=op, left=left, right=right, span=span)
         if isinstance(left.type, DictType):
-            self.diag.error("SC0302", f"{left.type} values can only be compared with == and !=", node)
+            self.diag.error(code="SC0302", message=f"{left.type} values can only be compared with == and !=", node=node)
             return None
         method, is_swapped = _SUBSET[op]
         items, other = (right, left) if is_swapped else (left, right)
-        return ir.CollectionCall(method, items, [other], BOOL, span)
+        return ir.CollectionCall(name=method, items=items, args=[other], type=BOOL, span=span)
 
     # ---- items -------------------------------------------------------------
 
@@ -411,7 +429,8 @@ class Dicts:
         assert isinstance(node.func, ast.Attribute)
         value = node.func.value
         if is_twice and any(isinstance(part, (ast.Call, ast.NamedExpr)) for part in ast.walk(value)):
-            self.diag.error("SC0102", f"`{node.func.attr}` needs a dict whose place is a simple value", value,
+            self.diag.error(code="SC0102", message=f"`{node.func.attr}` needs a dict whose place is a simple value",
+                            node=value,
                             hint="assign the index or key to a variable first")
             return None
         self.checker.bases.add(value)
@@ -420,45 +439,48 @@ class Dicts:
     def arguments(self, node: ast.Call, name: str, t: ValueType) -> dict[str, ast.expr] | None:
         needed, others = (_DICT_METHODS if isinstance(t, DictType) else _SET_METHODS)[name]
         if node.keywords:
-            self.diag.error("SC0409", f"`{name}` takes its arguments without a name", node.keywords[0])
+            self.diag.error(code="SC0409", message=f"`{name}` takes its arguments without a name",
+                            node=node.keywords[0])
             return None
-        return self.checker.bind(node, name, needed, others)
+        return self.checker.bind(call=node, what=name, params=needed, optional=others)
 
     def put(self, items: ir.Expr, key: ir.Expr, value: ir.Expr, node: ast.AST) -> ir.Stmt:
         """``items[key] = value``"""
         assert isinstance(items.type, DictType)
-        checker, place = self.checker, ir.Index(items, key, items.type.value, Span.of(node))
-        checker.store_part(place, value)
-        self.replaced(items, node)
+        checker, place = self.checker, ir.Index(base=items, index=key, type=items.type.value, span=Span.of(node))
+        checker.store_part(place=place, value=value)
+        self.replaced(items=items, node=node)
         checker.changed(place)
-        checker.changed(items, in_list=True)
-        return ir.Assign(place, value, Span.of(node))
+        checker.changed(place=items, in_list=True)
+        return ir.Assign(target=place, value=value, span=Span.of(node))
 
     def replaced(self, items: ir.Expr, node: ast.AST) -> None:
         """Another object may be at a key now."""
         path = self.checker.place_path(items)
         if path is not None and isinstance(items.type, DictType) and is_mutable(items.type.value):
-            self.checker.check_replaced((*path, "*"), node)
+            self.checker.check_replaced(path=(*path, "*"), node=node)
 
     def removed(self, items: ir.Expr, key: ir.Expr | None, node: ast.AST) -> ir.Pop:
         """Removes a key. Values of other keys stay where they are."""
         assert isinstance(items.type, (DictType, SetType))
-        self.replaced(items, node)
-        self.checker.changed(items, in_list=True)
+        self.replaced(items=items, node=node)
+        self.checker.changed(place=items, in_list=True)
         t = items.type.value if isinstance(items.type, DictType) else items.type.item
-        return ir.Pop(items, t, Span.of(node), key)
+        return ir.Pop(items=items, type=t, span=Span.of(node), index=key)
 
     def delete(self, target: ast.Subscript, node: ast.Delete) -> ir.Stmt | None:
         """``del items[key]``"""
         self.checker.bases.add(target.value)
         items = self.checker.known(target.value)
-        if items is None or not self.checker.check_mutable(items, target.value):
+        if items is None or not self.checker.check_mutable(place=items, node=target.value):
             return None
         if not isinstance(items.type, DictType):
-            self.diag.error("SC0303", f"{items.type} has no items with a key", target, hint="use `items.discard(value)`")
+            self.diag.error(code="SC0303", message=f"{items.type} has no items with a key", node=target,
+                            hint="use `items.discard(value)`")
             return None
-        key = self.checker.expect(target.slice, items.type.key)
-        return ir.ExprStmt(self.removed(items, key, node), Span.of(node)) if key is not None else None
+        key = self.checker.expect(node=target.slice, t=items.type.key)
+        return (ir.ExprStmt(value=self.removed(items=items, key=key, node=node), span=Span.of(node)) if key is not None
+                else None)
 
     # ---- methods -----------------------------------------------------------
 
@@ -467,148 +489,166 @@ class Dicts:
         assert isinstance(node.func, ast.Attribute)
         span = Span.of(node)
         if name in ("get", "copy", "keys", "values", "items", "isdisjoint", *_OPERATORS, *_COMPARISONS):
-            self.diag.error("SC0101", "this expression has no effect", node, hint="did you mean to assign it to a variable?")
+            self.diag.error(code="SC0101", message="this expression has no effect", node=node,
+                            hint="did you mean to assign it to a variable?")
             return None
         if name in ("pop", "popitem", "setdefault"):
-            value = self.call(node, name)
-            return ir.ExprStmt(value, span) if value is not None else None
+            value = self.call(node=node, name=name)
+            return ir.ExprStmt(value=value, span=span) if value is not None else None
         items = self.items_of(node)
-        bound = self.arguments(node, name, items.type) if items is not None else None
+        bound = self.arguments(node=node, name=name, t=items.type) if items is not None else None
         if items is None or bound is None:
             return None
         if name in _UPDATES:
-            return self.update(items, name, bound["other"], node)
-        if not self.checker.check_mutable(items, node.func.value):
+            return self.update(items=items, name=name, other=bound["other"], node=node)
+        if not self.checker.check_mutable(place=items, node=node.func.value):
             return None
         if name == "clear":
-            self.replaced(items, node)
-            self.checker.changed(items, in_list=True)
-            return ir.Clear(items, span)
+            self.replaced(items=items, node=node)
+            self.checker.changed(place=items, in_list=True)
+            return ir.Clear(items=items, span=span)
         assert isinstance(items.type, SetType)
-        item = self.checker.expect(bound["item"], items.type.item)
+        item = self.checker.expect(node=bound["item"], t=items.type.item)
         if item is None:
             return None
         if name == "remove":
-            return ir.ExprStmt(self.removed(items, item, node), span)
-        self.checker.changed(items, in_list=True)
-        return ir.CollectionChange(name, items, [item], span)
+            return ir.ExprStmt(value=self.removed(items=items, key=item, node=node), span=span)
+        self.checker.changed(place=items, in_list=True)
+        return ir.CollectionChange(name=name, items=items, args=[item], span=span)
 
     def update(self, items: ir.Expr, name: str, other: ast.expr, node: ast.Call) -> ir.Stmt | None:
         """``items.update(other)``. A set also takes a list."""
         assert isinstance(node.func, ast.Attribute)
         is_other = self.is_display(other) or self.type_at(other) is not None
         if is_other or isinstance(items.type, DictType):
-            return self.change(items, _UPDATES[name], other, node.func.value, node)
+            return self.change(items=items, method=_UPDATES[name], value=other, target=node.func.value, node=node)
         if name != "update":
-            values: ast.expr = placed(ast.Call(ast.Name("set", ast.Load()), [other], []), other)
-            return self.change(items, _UPDATES[name], values, node.func.value, node)
+            values: ast.expr = placed(new=ast.Call(func=ast.Name(id="set", ctx=ast.Load()), args=[other], keywords=[]),
+                                      like=other)
+            return self.change(items=items, method=_UPDATES[name], value=values, target=node.func.value, node=node)
         item = self.idioms.temporary("item")
-        add = ast.Expr(ast.Call(ast.Attribute(node.func.value, "add", ast.Load()), [ast.Name(item, ast.Load())], []))
+        add = ast.Expr(ast.Call(func=ast.Attribute(value=node.func.value, attr="add", ctx=ast.Load()),
+                                args=[ast.Name(id=item, ctx=ast.Load())], keywords=[]))
         source, generators = other, []
         if isinstance(other, (ast.GeneratorExp, ast.ListComp)):
             add.value.args = [other.elt]  # type: ignore[attr-defined]  # it is the call above
             generators = list(self.idioms.with_own_names(other).generators)
         body: ast.stmt = add
-        for generator in reversed(generators or [ast.comprehension(ast.Name(item, ast.Store()), source, [], 0)]):
+        for generator in reversed(generators
+                                  or [ast.comprehension(target=ast.Name(id=item, ctx=ast.Store()), iter=source, ifs=[],
+                                                        is_async=0)]):
             for condition in reversed(generator.ifs):
-                body = ast.If(condition, [body], [])
-            body = ast.For(generator.target, generator.iter, [body], [])
+                body = ast.If(test=condition, body=[body], orelse=[])
+            body = ast.For(target=generator.target, iter=generator.iter, body=[body], orelse=[])
         errors = len(self.diag.items)
-        steps = self.checker.block([placed(body, node)])
+        steps = self.checker.block([placed(new=body, like=node)])
         span = Span.of(node)
-        return ir.If(ir.BoolConst(True, span), steps, [], span) if len(self.diag.items) == errors else None
+        return (ir.If(cond=ir.BoolConst(value=True, span=span), then=steps, else_=[], span=span)
+                if len(self.diag.items) == errors else None)
 
     def call(self, node: ast.Call, name: str) -> ir.Expr | None:
         """A method whose result is used."""
         assert isinstance(node.func, ast.Attribute)
         span, checker = Span.of(node), self.checker
         t = self.type_at(node.func.value)
-        bound = self.arguments(node, name, t) if t is not None else None
+        bound = self.arguments(node=node, name=name, t=t) if t is not None else None
         if t is None or bound is None:
             return None
         if name in ("keys", "values", "items"):
-            self.diag.error("SC0102", f"`{ast.unparse(node)}` changes with the dict, so it cannot be a value here", node,
+            self.diag.error(code="SC0102",
+                            message=f"`{ast.unparse(node)}` changes with the dict, so it cannot be a value here",
+                            node=node,
                             hint=f"loop over it, or make a list: `list({ast.unparse(node)})`")
             return None
         if name == "copy":
-            return self.copy(node.func.value, None, node)
+            return self.copy(source=node.func.value, t=None, node=node)
         if name in _OPERATORS:
-            return self.combined(placed(ast.BinOp(node.func.value, _OPERATORS[name], bound["other"]), node), None)
+            return self.combined(node=placed(new=ast.BinOp(left=node.func.value, op=_OPERATORS[name],
+                                                           right=bound["other"]), like=node), t=None)
         if name in _COMPARISONS:
-            compared = checker.compare(placed(ast.Compare(node.func.value, [_COMPARISONS[name]], [bound["other"]]), node))
+            compared = checker.compare(placed(new=ast.Compare(left=node.func.value, ops=[_COMPARISONS[name]],
+                                                              comparators=[bound["other"]]), like=node))
             return compared if isinstance(compared, ir.Expr) else None
         if name == "isdisjoint":
             items = self.items_of(node)
             before = len(checker.object_changes)
-            other = self.display(bound["other"], t) if items is not None else None
-            if items is None or other is None or not self.fits(other, t, bound["other"]) \
-                    or not checker.check_operand_kept(items, before, node):
+            other = self.display(node=bound["other"], like=t) if items is not None else None
+            if items is None or other is None or not self.fits(value=other, t=t, node=bound["other"]) \
+                    or not checker.check_operand_kept(value=items, before=before, node=node):
                 return None
-            return ir.CollectionCall("is_disjoint", items, [other], BOOL, span)
+            return ir.CollectionCall(name="is_disjoint", items=items, args=[other], type=BOOL, span=span)
         if isinstance(t, SetType) and name == "pop":
             items = self.items_of(node)
-            return self.removed(items, None, node) if items is not None and checker.check_mutable(items, node.func.value) else None
+            return (self.removed(items=items, key=None, node=node) if items is not None
+                    and checker.check_mutable(place=items, node=node.func.value) else None)
         if not isinstance(t, DictType):
-            self.diag.error("SC0409", f"`{ast.unparse(node.func)}` does not return a value", node)
+            self.diag.error(code="SC0409", message=f"`{ast.unparse(node.func)}` does not return a value", node=node)
             return None
         if name in ("update", "clear"):
-            self.diag.error("SC0409", f"`{ast.unparse(node.func)}` does not return a value", node)
+            self.diag.error(code="SC0409", message=f"`{ast.unparse(node.func)}` does not return a value", node=node)
             return None
-        return self.lookup(node, name, t, bound)
+        return self.lookup(node=node, name=name, t=t, bound=bound)
 
     def lookup(self, node: ast.Call, name: str, t: DictType, bound: dict[str, ast.expr]) -> ir.Expr | None:
         """``get``, ``pop``, ``popitem`` and ``setdefault``"""
         assert isinstance(node.func, ast.Attribute)
         checker, span = self.checker, Span.of(node)
         is_single = (name == "get" and not is_mutable(t.value)) or (name == "pop" and "default" not in bound)
-        items = self.items_of(node, is_twice=not is_single)
-        if items is None or (name != "get" and not checker.check_mutable(items, node.func.value)):
+        items = self.items_of(node=node, is_twice=not is_single)
+        if items is None or (name != "get" and not checker.check_mutable(place=items, node=node.func.value)):
             return None
         steps: list[ir.Stmt] = []
         if name == "popitem":
-            key = self.kept("key", ir.CollectionCall("last_key", items, [], t.key, span, can_fail=True), steps)
-            value = self.kept("value", self.removed(items, key, node), steps)
+            key = self.kept(
+                what="key",
+                value=ir.CollectionCall(name="last_key", items=items, args=[], type=t.key, span=span, can_fail=True),
+                steps=steps)
+            value = self.kept(what="value", value=self.removed(items=items, key=key, node=node), steps=steps)
             pair = checker.fe.tuple_type((t.key, t.value))
-            return ir.Compute(steps, ir.StructNew(pair, [key, value], span), pair, span)
-        found_key = checker.expect(bound["key"], t.key)
+            return ir.Compute(stmts=steps, result=ir.StructNew(type=pair, values=[key, value], span=span), type=pair,
+                              span=span)
+        found_key = checker.expect(node=bound["key"], t=t.key)
         if found_key is None:
             return None
         if name == "pop" and "default" not in bound:
-            return self.removed(items, found_key, node)
+            return self.removed(items=items, key=found_key, node=node)
         is_none = self.has_no_default(node) and not isinstance(t.value, OptionType)
-        default = checker.expect(bound["default"], t.value) if "default" in bound and not is_none else None
+        default = checker.expect(node=bound["default"], t=t.value) if "default" in bound and not is_none else None
         if default is None and not is_none:
             if "default" in bound:
                 return None
             assert isinstance(t.value, OptionType)
-            default = ir.NoneConst(t.value, span)
+            default = ir.NoneConst(type=t.value, span=span)
         if is_single:
             if default is None:
-                return ir.CollectionCall("get", items, [found_key], OptionType(t.value), span)
-            return ir.CollectionCall("get_or", items, [found_key, default], t.value, span)
-        key = self.kept("key", found_key, steps)
-        other = self.kept("default", default, steps) if default is not None else None
-        is_there = ir.Contains(key, items, span)
-        place = ir.Index(items, key, t.value, span)
+                return ir.CollectionCall(name="get", items=items, args=[found_key], type=OptionType(t.value), span=span)
+            return ir.CollectionCall(name="get_or", items=items, args=[found_key, default], type=t.value, span=span)
+        key = self.kept(what="key", value=found_key, steps=steps)
+        other = self.kept(what="default", value=default, steps=steps) if default is not None else None
+        is_there = ir.Contains(item=key, items=items, span=span)
+        place = ir.Index(base=items, index=key, type=t.value, span=span)
         if name == "setdefault":
             assert other is not None
-            if not self.idioms.is_new(default or other, bound["default"]):
+            if not self.idioms.is_new(value=default or other, node=bound["default"]):
                 return None
-            put = self.put(items, key, other, node)
-            steps.append(ir.If(ir.Not(is_there, span), [put], [], span))
-            return ir.Compute(steps, place, t.value, span)
-        result = self.removed(items, key, node) if name == "pop" else place
+            put = self.put(items=items, key=key, value=other, node=node)
+            steps.append(ir.If(cond=ir.Not(operand=is_there, span=span), then=[put], else_=[], span=span))
+            return ir.Compute(stmts=steps, result=place, type=t.value, span=span)
+        result = self.removed(items=items, key=key, node=node) if name == "pop" else place
         if other is None:
             option = OptionType(t.value)
-            choice = ir.IfExpr(is_there, ir.Some(result, option, span), ir.NoneConst(option, span), option, span)
-            return ir.Compute(steps, choice, option, span)
-        return ir.Compute(steps, ir.IfExpr(is_there, result, other, t.value, span), t.value, span)
+            choice = ir.IfExpr(cond=is_there, then=ir.Some(value=result, type=option, span=span),
+                               else_=ir.NoneConst(type=option, span=span), type=option, span=span)
+            return ir.Compute(stmts=steps, result=choice, type=option, span=span)
+        return ir.Compute(stmts=steps,
+                          result=ir.IfExpr(cond=is_there, then=result, else_=other, type=t.value, span=span),
+                          type=t.value, span=span)
 
     def kept(self, what: str, value: ir.Expr, steps: list[ir.Stmt]) -> ir.Local:
         """``value`` in a variable that one of ``steps`` defines."""
         name = self.idioms.temporary(what)
-        steps.append(self.checker.new_variable(name, value))
-        return ir.Local(name, value.type, value.span)
+        steps.append(self.checker.new_variable(name=name, value=value))
+        return ir.Local(name=name, type=value.type, span=value.span)
 
     # ---- loops -------------------------------------------------------------
 
@@ -633,23 +673,29 @@ class Dicts:
             places = [(*o.place, "*") for o in checker.origins(items) if not o.part] if is_mutable(t.value) else []
             if kind != "keys":
                 key_name, value_name, value_type = self.idioms.temporary("key"), name, t.value
-                variable = Variable(t.value, fresh=False, origins=[Origin((), place) for place in places])
-                home = variable.home = checker.homes.of_item(items, t.value, key_name, t.key)
+                variable = Variable(type=t.value, fresh=False,
+                                    origins=[Origin(part=(), place=place) for place in places])
+                home = variable.home = checker.homes.of_item(items=items, item_type=t.value, index=key_name,
+                                                             index_type=t.key)
             if kind == "items":
                 value_name = self.idioms.temporary("value")
                 pair = checker.fe.tuple_type((t.key, t.value))
-                variable = Variable(pair, fresh=False, origins=[Origin(("item_1",), place) for place in places])
+                variable = Variable(type=pair, fresh=False,
+                                    origins=[Origin(part=("item_1",), place=place) for place in places])
                 variable.part_homes = {"item_1": home} if home is not None else {}
-                values: list[ir.Expr] = [ir.Local(key_name, t.key, span), ir.Local(value_name, t.value, span)]
-                first = [ir.Let(name, pair, ir.StructNew(pair, values, span), span)]
-        checked = checker.loop_body(body, {name: variable, **counter}, reads_before=reads_before)
+                values: list[ir.Expr] = [ir.Local(name=key_name, type=t.key, span=span),
+                                         ir.Local(name=value_name, type=t.value, span=span)]
+                first = [ir.Let(name=name, type=pair, value=ir.StructNew(type=pair, values=values, span=span),
+                                span=span)]
+        checked = checker.loop_body(stmts=body, variables={name: variable, **counter}, reads_before=reads_before)
         checker.iterated = checker.iterated[:-1] if path is not None else checker.iterated
         changes = [change for change, _ in checker.object_changes[before:]]
         can_change = path is not None and any(
-            len(change.place) <= len(path) and overlaps(change.place, path) for change in changes)
+            len(change.place) <= len(path) and overlaps(a=change.place, b=path) for change in changes)
         index = next(iter(counter), None)
-        loop = ir.ForEach(key_name, items, key_type, [*first, *checked], span, index, False,
-                          value_name if value_type is not None else None, can_change)
+        loop = ir.ForEach(name=key_name, items=items, type=key_type, body=[*first, *checked], span=span, index=index,
+                          is_reversed=False,
+                          value_name=value_name if value_type is not None else None, can_change=can_change)
         if home is not None:
             checker.homes.pinned[id(loop)] = (loop, home)
         return loop

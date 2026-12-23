@@ -136,7 +136,7 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_distinct(&a_pool, &a_rewards_in).at("accounts `pool` and `rewards_in`")?;
     let prefunded_pool = a_pool.lamports();
     'body: {
-        // require(stake_mint.key != reward_mint.key, "two different tokens are needed")
+        // require(condition=stake_mint.key != reward_mint.key, message="two different tokens are needed")
         rt::require(*a_stake_mint.address() != *a_reward_mint.address(), 6000, "staking.py:62: two different tokens are needed")?;
         // pool.admin = admin.key
         d_pool.admin = *a_admin.address();
@@ -148,9 +148,9 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         d_pool.staked_in = *a_staked_in.address();
         // pool.rewards_in = rewards_in.key
         d_pool.rewards_in = *a_rewards_in.address();
-        // create_token_account(admin, staked_in, pool, stake_mint)
+        // create_token_account(payer=admin, account=staked_in, owner=pool, mint=stake_mint)
         rt::token::create_account(&a_admin, &a_staked_in, &a_pool, &a_stake_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("staking.py:68")?;
-        // create_token_account(admin, rewards_in, pool, reward_mint)
+        // create_token_account(payer=admin, account=rewards_in, owner=pool, mint=reward_mint)
         rt::token::create_account(&a_admin, &a_rewards_in, &a_pool, &a_reward_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("staking.py:69")?;
     }
     // pool: created at the PDA of `Pool.seeds()`
@@ -187,9 +187,9 @@ fn ix_fund(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     'body: {
-        // require(pool.admin == admin.key, "only the admin")
+        // require(condition=pool.admin == admin.key, message="only the admin")
         rt::require(d_pool.admin == *a_admin.address(), 6001, "staking.py:76: only the admin")?;
-        // require(rewards_in.key == pool.rewards_in, "wrong account for rewards")
+        // require(condition=rewards_in.key == pool.rewards_in, message="wrong account for rewards")
         rt::require(*a_rewards_in.address() == d_pool.rewards_in, 6002, "staking.py:77: wrong account for rewards")?;
         // pool.update()
         m_Pool_update(program_id, &mut *d_pool)?;
@@ -201,7 +201,7 @@ fn ix_fund(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
         d_pool.updated_at = rt::now().at("staking.py:81")?;
         // pool.ends_at = now() + WEEK
         d_pool.ends_at = rt::now().at("staking.py:82")?.py_add(604800i64).at("staking.py:82")?;
-        // transfer_tokens(source, rewards_in, admin, amount)
+        // transfer_tokens(source=source, target=rewards_in, authority=admin, amount=amount)
         rt::token::transfer(&a_source, &a_rewards_in, &a_admin, arg_amount, &[]).at("staking.py:83")?;
     }
     rt::store(&mut a_pool, &types::Pool::DISCRIMINATOR, d_pool)?;
@@ -250,7 +250,7 @@ fn ix_stake(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::check_distinct(&a_pool, &a_position).at("accounts `pool` and `position`")?;
     let prefunded_position = a_position.lamports();
     'body: {
-        // require(staked_in.key == pool.staked_in, "wrong account for stakes")
+        // require(condition=staked_in.key == pool.staked_in, message="wrong account for stakes")
         rt::require(*a_staked_in.address() == d_pool.staked_in, 6003, "staking.py:91: wrong account for stakes")?;
         // pool.update()
         m_Pool_update(program_id, &mut *d_pool)?;
@@ -264,7 +264,7 @@ fn ix_stake(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
         d_position.amount = d_position.amount.py_add(arg_amount).at("staking.py:96")?;
         // pool.staked += amount
         d_pool.staked = d_pool.staked.py_add(arg_amount).at("staking.py:97")?;
-        // transfer_tokens(source, staked_in, owner, amount)
+        // transfer_tokens(source=source, target=staked_in, authority=owner, amount=amount)
         rt::token::transfer(&a_source, &a_staked_in, &a_owner, arg_amount, &[]).at("staking.py:98")?;
     }
     // position: created at the PDA of `Stake.seeds()`
@@ -311,9 +311,9 @@ fn ix_unstake(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_pool, &a_position).at("accounts `pool` and `position`")?;
     'body: {
-        // require(position.pool == address_of(pool) and position.owner == owner.key, "not your stake")
+        // require(condition=position.pool == address_of(pool) and position.owner == owner.key, message="not your stake")
         rt::require((d_position.pool == *a_pool.address()) && (d_position.owner == *a_owner.address()), 6004, "staking.py:107: not your stake")?;
-        // require(staked_in.key == pool.staked_in, "wrong account for stakes")
+        // require(condition=staked_in.key == pool.staked_in, message="wrong account for stakes")
         rt::require(*a_staked_in.address() == d_pool.staked_in, 6003, "staking.py:108: wrong account for stakes")?;
         // pool.update()
         m_Pool_update(program_id, &mut *d_pool)?;
@@ -323,7 +323,7 @@ fn ix_unstake(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
         d_position.amount = d_position.amount.py_sub(arg_amount).at("staking.py:111")?;
         // pool.staked -= amount
         d_pool.staked = d_pool.staked.py_sub(arg_amount).at("staking.py:112")?;
-        // transfer_tokens(staked_in, target, pool, amount)
+        // transfer_tokens(source=staked_in, target=target, authority=pool, amount=amount)
         d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer(&a_staked_in, &a_target, &a_pool, arg_amount, signers))).at("staking.py:113")?;
     }
     rt::store(&mut a_pool, &types::Pool::DISCRIMINATOR, d_pool)?;
@@ -363,9 +363,9 @@ fn ix_claim(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_pool, &a_position).at("accounts `pool` and `position`")?;
     let returned: u64 = 'body: {
-        // require(position.pool == address_of(pool) and position.owner == owner.key, "not your stake")
+        // require(condition=position.pool == address_of(pool) and position.owner == owner.key, message="not your stake")
         rt::require((d_position.pool == *a_pool.address()) && (d_position.owner == *a_owner.address()), 6004, "staking.py:120: not your stake")?;
-        // require(rewards_in.key == pool.rewards_in, "wrong account for rewards")
+        // require(condition=rewards_in.key == pool.rewards_in, message="wrong account for rewards")
         rt::require(*a_rewards_in.address() == d_pool.rewards_in, 6002, "staking.py:121: wrong account for rewards")?;
         // pool.update()
         m_Pool_update(program_id, &mut *d_pool)?;
@@ -375,7 +375,7 @@ fn ix_claim(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
         let mut l_amount: u64 = d_position.earned;
         // position.earned = 0
         d_position.earned = 0u64;
-        // transfer_tokens(rewards_in, target, pool, amount)
+        // transfer_tokens(source=rewards_in, target=target, authority=pool, amount=amount)
         d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer(&a_rewards_in, &a_target, &a_pool, l_amount, signers))).at("staking.py:126")?;
         // return amount
         break 'body l_amount;
@@ -395,7 +395,7 @@ fn m_Pool_update(program_id: &Address, d_self: &mut types::Pool) -> ProgramResul
     if (l_until > d_self.updated_at) && (d_self.staked > 0u64) {
         // added = self.rate * u128(until - self.updated_at) // u128(self.staked)
         let mut l_added: u128 = d_self.rate.py_mul(rt::convert::<_, u128>(l_until.py_sub(d_self.updated_at).at("staking.py:34")?).at("staking.py:34")?).at("staking.py:34")?.py_floordiv(rt::divisor(rt::convert::<_, u128>(d_self.staked).at("staking.py:34")?)).at("staking.py:34")?;
-        // self.per_token = wrapping_add(self.per_token, added)
+        // self.per_token = wrapping_add(a=self.per_token, b=added)
         d_self.per_token = d_self.per_token.wrapping_add(l_added);
     }
     // self.updated_at = max(self.updated_at, until)
@@ -406,7 +406,7 @@ fn m_Pool_update(program_id: &Address, d_self: &mut types::Pool) -> ProgramResul
 // ---- def update(self, per_token: u128) -> None: ----
 
 fn m_Stake_update(program_id: &Address, d_self: &mut types::Stake, arg_per_token: u128) -> ProgramResult {
-    // self.earned += u64(mul_div(u128(self.amount), wrapping_sub(per_token, self.per_token), SCALE))
+    // self.earned += u64(mul_div(a=u128(self.amount), b=wrapping_sub(a=per_token, b=self.per_token), divisor=SCALE))
     d_self.earned = d_self.earned.py_add(rt::convert::<_, u64>(rt::mul_div(rt::convert::<_, u128>(d_self.amount).at("staking.py:52")?, arg_per_token.wrapping_sub(d_self.per_token), 18446744073709551616u128).at("staking.py:52")?).at("staking.py:52")?).at("staking.py:52")?;
     // self.per_token = per_token
     d_self.per_token = arg_per_token;

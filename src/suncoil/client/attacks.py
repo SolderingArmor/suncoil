@@ -123,19 +123,20 @@ class Attacker:
         try:
             for index, instruction in enumerate(instructions):
                 program = self.chain.programs.get(instruction.program)
-                idl = instruction_idl(program, instruction) if program is not None else None
+                idl = instruction_idl(program=program, instruction=instruction) if program is not None else None
                 if program is None or idl is None:
                     continue
                 key = (str(program.idl["metadata"]["name"]), str(idl["name"]))
-                sender = Sender(self.chain, instructions, index, signers, fee_payer)
-                if self.report.rounds[key] >= ROUNDS or not sender.works(Attempt("", instruction)):
+                sender = Sender(chain=self.chain, instructions=instructions, index=index, signers=signers,
+                                fee_payer=fee_payer)
+                if self.report.rounds[key] >= ROUNDS or not sender.works(Attempt(text="", instruction=instruction)):
                     continue
                 self.report.rounds[key] += 1
                 self.report.signers[".".join(key)] = {account["name"] for account in idl["accounts"] if account.get("signer")}
-                for attempt in [*self.attempts(sender, idl), *self.worthless_tokens(sender, idl)]:
-                    self.judge(sender, ".".join(key), attempt)
-                for attempt in self.damages(sender, len(program.idl["instructions"])):
-                    self.look_for_crash(sender, ".".join(key), attempt)
+                for attempt in [*self.attempts(sender=sender, idl=idl), *self.worthless_tokens(sender=sender, idl=idl)]:
+                    self.judge(sender=sender, name=".".join(key), attempt=attempt)
+                for attempt in self.damages(sender=sender, count=len(program.idl["instructions"])):
+                    self.look_for_crash(sender=sender, name=".".join(key), attempt=attempt)
         finally:
             self.is_busy = False
 
@@ -176,46 +177,54 @@ class Attacker:
                 continue
             is_declared = is_named and bool(idl["accounts"][place].get("signer"))
             if account.signer:
-                yield from self.other_signers(sender, place, name, is_declared)
+                yield from self.other_signers(sender=sender, place=place, name=name, is_declared=is_declared)
             elif info is not None:
-                yield from self.other_accounts(sender, place, name, info)
+                yield from self.other_accounts(sender=sender, place=place, name=name, info=info)
 
     def other_signers(self, sender: Sender, place: int, name: str, is_declared: bool) -> Iterator[Attempt]:
         """Without the signature, and with the one of a stranger."""
         account = sender.instruction.accounts[place]
-        if is_declared and not sender.signs_elsewhere(account.address, place):
-            yield Attempt(f"`{name}` does not have to sign", sender.changed(place, replace(account, signer=False)), is_problem=True)
+        if is_declared and not sender.signs_elsewhere(address=account.address, place=place):
+            yield Attempt(text=f"`{name}` does not have to sign",
+                          instruction=sender.changed(place=place, account=replace(account, signer=False)),
+                          is_problem=True)
         info = self.chain.account(account.address)
         if info is not None:
-            rich = {self.stranger.address: AccountInfo(sol(1000), SYSTEM_PROGRAM)}
-            yield Attempt(f"anybody can be `{name}`", sender.changed(place, replace(account, address=self.stranger.address)),
-                          [self.stranger], rich)
+            rich = {self.stranger.address: AccountInfo(lamports=sol(1000), owner=SYSTEM_PROGRAM)}
+            yield Attempt(
+                text=f"anybody can be `{name}`",
+                instruction=sender.changed(place=place, account=replace(account, address=self.stranger.address)),
+                signers=[self.stranger], accounts=rich)
 
     def other_accounts(self, sender: Sender, place: int, name: str, info: AccountInfo) -> Iterator[Attempt]:
         """An account of a stranger, or a forged one."""
         account = sender.instruction.accounts[place]
         address = Keypair(self.random.randbytes(32)).address
-        changed = sender.changed(place, replace(account, address=address))
+        changed = sender.changed(place=place, account=replace(account, address=address))
         if info.owner == SYSTEM_PROGRAM and not info.data:
-            yield Attempt(f"any wallet can be `{name}`", changed, accounts={address: info})
+            yield Attempt(text=f"any wallet can be `{name}`", instruction=changed, accounts={address: info})
             return
         if info.data:
-            yield Attempt(f"a copy that belongs to another program can be `{name}`", changed,
+            yield Attempt(text=f"a copy that belongs to another program can be `{name}`", instruction=changed,
                           accounts={address: replace(info, owner=self.foreign_program)})
         if is_token_account(info):
             if not is_of_wallet(info):  # people may use any of their own
-                yield Attempt(f"another token account of the same owner can be `{name}`", changed, accounts={address: info})
+                yield Attempt(text=f"another token account of the same owner can be `{name}`", instruction=changed,
+                              accounts={address: info})
             data = bytearray(info.data)
             data[TOKEN_OWNER] = bytes(self.stranger.address)
-            yield Attempt(f"tokens of anybody can be `{name}`", changed, accounts={address: replace(info, data=bytes(data))})
-        if info.owner == sender.instruction.program and self.belongs_to_others(sender, account.address):
+            yield Attempt(text=f"tokens of anybody can be `{name}`", instruction=changed,
+                          accounts={address: replace(info, data=bytes(data))})
+        if info.owner == sender.instruction.program and self.belongs_to_others(sender=sender, address=account.address):
             used = {other.address for other in sender.instruction.accounts}
             others = [other for other, found in self.chain.program_accounts(info.owner).items()
                       if other not in used and found.data[:8] == info.data[:8]]
             for other in others[:3]:
-                yield Attempt(f"another one can be `{name}`", sender.changed(place, replace(account, address=other)))
-            for other, twin in self.twins(sender.instruction.program, address, info):
-                yield Attempt(f"another one can be `{name}`", sender.changed(place, replace(account, address=other)),
+                yield Attempt(text=f"another one can be `{name}`",
+                              instruction=sender.changed(place=place, account=replace(account, address=other)))
+            for other, twin in self.twins(program=sender.instruction.program, free=address, info=info):
+                yield Attempt(text=f"another one can be `{name}`",
+                              instruction=sender.changed(place=place, account=replace(account, address=other)),
                               accounts={other: twin})
 
     def belongs_to_others(self, sender: Sender, address: Address) -> bool:
@@ -283,7 +292,8 @@ class Attacker:
             places = [names[i] if i < len(names) else f"account {i + 1}" for i, meta in enumerate(sender.instruction.accounts)
                       if meta.address in changed or meta.address == mint]
             text = ", ".join(f"`{place}`" for place in places)
-            yield Attempt(f"worthless tokens can be in {text}", replace(sender.instruction, accounts=metas), accounts=changed)
+            yield Attempt(text=f"worthless tokens can be in {text}",
+                          instruction=replace(sender.instruction, accounts=metas), accounts=changed)
 
     # ---- damaged data ----
 
@@ -291,13 +301,16 @@ class Attacker:
         """Random bytes in the arguments and in the program's accounts."""
         instruction = sender.instruction
         for _ in range(DAMAGES):
-            yield Attempt("a damaged argument", replace(instruction, data=instruction.data[:8] + self.damaged(instruction.data[8:])))
+            yield Attempt(
+                text="a damaged argument",
+                instruction=replace(instruction, data=instruction.data[:8] + self.damaged(instruction.data[8:])))
         for account in instruction.accounts:
             info = self.chain.account(account.address)
             if info is None or info.executable or not info.data or info.owner in (SYSTEM_PROGRAM, SYSVAR_OWNER):
                 continue
             for _ in range(DAMAGES):
-                yield Attempt("a damaged account", instruction, accounts={account.address: replace(info, data=self.damaged(info.data))})
+                yield Attempt(text="a damaged account", instruction=instruction,
+                              accounts={account.address: replace(info, data=self.damaged(info.data))})
 
     def damaged(self, data: bytes) -> bytes:
         """Some bytes are others, or the end is missing, or there is more."""
@@ -305,9 +318,9 @@ class Attacker:
         if chosen == 0:
             return data[:self.random.randrange(len(data) + 1)]
         if chosen == 1:
-            return data + self.random.randbytes(self.random.randrange(1, 40))
+            return data + self.random.randbytes(self.random.randrange(start=1, stop=40))
         damaged = bytearray(data)
-        for _ in range(self.random.randrange(1, 6) if data else 0):
+        for _ in range(self.random.randrange(start=1, stop=6) if data else 0):
             place = self.random.randrange(len(data))
             size = self.random.choice([1, 1, 2, 4, 8])
             damaged[place:place + size] = self.random.choice([b"\xff" * size, bytes(size), self.random.randbytes(size)])[:len(data) - place]
@@ -355,13 +368,13 @@ class Sender:
         """Simulates it, with other accounts on the chain for a moment."""
         before = {address: self.chain.account(address) for address in attempt.accounts}
         for address, info in attempt.accounts.items():
-            self.chain.set_account(address, info)
+            self.chain.set_account(address=address, account=info)
         instructions = [*self.instructions[:self.index], attempt.instruction, *self.instructions[self.index + 1:]]
         try:
             self.chain.simulate(*instructions, signers=[*self.signers, *attempt.signers], fee_payer=self.fee_payer)
         finally:
             for address, old in before.items():
-                self.chain.set_account(address, old or AccountInfo(0, SYSTEM_PROGRAM))
+                self.chain.set_account(address=address, account=old or AccountInfo(lamports=0, owner=SYSTEM_PROGRAM))
 
 
 def is_token_account(info: AccountInfo) -> bool:

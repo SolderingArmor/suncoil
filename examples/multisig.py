@@ -39,10 +39,11 @@ class Proposal:
 @instruction
 def create_group(creator: Payer, group: Init[Group], id: u64, owners: Annotated[list[Address], Max(10)],
                  threshold: u8) -> None:
-    require(threshold > 0 and u64(threshold) <= len(owners), "the threshold must be between 1 and the owners")
+    require(condition=threshold > 0 and u64(threshold) <= len(owners),
+            message="the threshold must be between 1 and the owners")
     for i in range(len(owners)):
         for j in range(i):
-            require(owners[i] != owners[j], "an owner is listed twice")
+            require(condition=owners[i] != owners[j], message="an owner is listed twice")
     group.creator = creator.key
     group.id = id
     group.owners = owners
@@ -54,7 +55,7 @@ def propose(
     owner: Payer, group: Mut[Group], proposal: Init[Proposal], program: Address,
     accounts: Annotated[list[Address], Max(16)], data: Annotated[bytes, Max(512)],
 ) -> None:
-    require(owner.key in group.owners, "not an owner")
+    require(condition=owner.key in group.owners, message="not an owner")
     proposal.group = address_of(group)
     proposal.number = group.proposals
     proposal.program = program
@@ -66,9 +67,9 @@ def propose(
 
 @instruction
 def approve(owner: Signer, group: Group, proposal: Mut[Proposal]) -> None:
-    require(proposal.group == address_of(group), "proposal of another group")
-    require(owner.key in group.owners, "not an owner")
-    require(owner.key not in proposal.approvals, "already approved")
+    require(condition=proposal.group == address_of(group), message="proposal of another group")
+    require(condition=owner.key in group.owners, message="not an owner")
+    require(condition=owner.key not in proposal.approvals, message="already approved")
     proposal.approvals.append(owner.key)
 
 
@@ -79,14 +80,14 @@ def execute(
 ) -> None:
     """Runs an approved proposal; anyone may send this. ``wallet`` is the
     group's shared wallet, which signs the call."""
-    require(proposal.group == address_of(group), "proposal of another group")
-    require(len(proposal.approvals) >= u64(group.threshold), "not enough approvals")
-    require(program.key == proposal.program, "wrong program")
-    require(proposer.key == proposal.approvals[0], "the rent goes back to the proposer")
-    require(len(accounts) == len(proposal.accounts), "wrong number of accounts")
+    require(condition=proposal.group == address_of(group), message="proposal of another group")
+    require(condition=len(proposal.approvals) >= u64(group.threshold), message="not enough approvals")
+    require(condition=program.key == proposal.program, message="wrong program")
+    require(condition=proposer.key == proposal.approvals[0], message="the rent goes back to the proposer")
+    require(condition=len(accounts) == len(proposal.accounts), message="wrong number of accounts")
     for i in range(len(accounts)):
         given = accounts[i]
-        require(given.key == proposal.accounts[i], "wrong account")
-    invoke(program, accounts=[*accounts], data=raw(proposal.data), authority=wallet,
+        require(condition=given.key == proposal.accounts[i], message="wrong account")
+    invoke(program=program, accounts=[*accounts], data=raw(proposal.data), authority=wallet,
            seeds=("wallet", address_of(group)))
-    close_account(proposal, proposer)
+    close_account(account=proposal, target=proposer)

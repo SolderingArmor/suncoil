@@ -23,7 +23,7 @@ def program_at(transaction: Transaction, index: u64) -> Address:
 @instruction
 def account_at(transaction: Transaction, index: u64, position: u8) -> Address:
     found = transaction.instructions[index]
-    require(len(found.accounts) > 0, "no accounts")
+    require(condition=len(found.accounts) > 0, message="no accounts")
     return found.accounts[position]
 
 
@@ -31,7 +31,7 @@ def account_at(transaction: Transaction, index: u64, position: u8) -> Address:
 def byte_at(transaction: Transaction, index: u64, offset: u64) -> u8:
     found = transaction.instructions[index]
     print(f"size {data_size(found)}")
-    return read(found, offset, u8)
+    return read(account=found, offset=offset, type=u8)
 
 
 @instruction
@@ -54,18 +54,19 @@ def markers(transaction: Transaction, third: Address) -> u64:
 
 @instruction
 def count_markers(transaction: Transaction, third: AnyAccount) -> u64:
-    return markers(transaction, third.key)
+    return markers(transaction=transaction, third=third.key)
 
 
 @instruction
 def only_directly(transaction: Transaction) -> None:
     """Refuses to be called by other programs."""
-    require(transaction.instructions[transaction.current_index].program == program_id(), "do not call this")
+    require(condition=transaction.instructions[transaction.current_index].program == program_id(),
+            message="do not call this")
 
 
 @instruction
 def call_it(program: Program, transaction: AnyAccount, data: Annotated[bytes, Max(8)]) -> None:
-    invoke(program, accounts=[transaction], data=raw(data))
+    invoke(program=program, accounts=[transaction], data=raw(data))
 
 
 @instruction

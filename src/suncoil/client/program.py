@@ -38,9 +38,11 @@ class Program:
         self.errors = {e["code"]: e.get("msg") or e["name"] for e in idl.get("errors", [])}
         extra = idl["metadata"].get("suncoil", {})
         self.instructions = {
-            i["name"]: InstructionCall(self, i, extra.get("rest", {}).get(i["name"])) for i in idl["instructions"]}
+            i["name"]: InstructionCall(program=self, idl=i, rest=extra.get("rest", {}).get(i["name"]))
+            for i in idl["instructions"]}
         self.accounts = {
-            a["name"]: AccountType(self, a["name"], bytes(a["discriminator"]), extra.get("seeds", {}).get(a["name"]))
+            a["name"]: AccountType(program=self, name=a["name"], discriminator=bytes(a["discriminator"]),
+                                   seeds=extra.get("seeds", {}).get(a["name"]))
             for a in idl.get("accounts", [])}
         self._events = {bytes(e["discriminator"]): e["name"] for e in idl.get("events", [])}
 
@@ -58,7 +60,7 @@ class Program:
         if name in self.codec.types:
             return Record
         known = [*self.instructions, *self.accounts, *self.codec.types]
-        raise AttributeError(f"{self.name} has no `{name}`{_suggestion(name, known)}")
+        raise AttributeError(f"{self.name} has no `{name}`{_suggestion(name=name, known=known)}")
 
     def __dir__(self) -> list[str]:
         return [*super().__dir__(), *self.instructions, *self.accounts, *self.codec.types]
@@ -73,8 +75,9 @@ class Program:
         if account is None:
             raise LookupError(f"there is no account at {to_address(address)}")
         if name not in self.codec.types:
-            raise LookupError(f"{self.name} has no struct `{name}`{_suggestion(name, list(self.codec.types))}")
-        record, _ = self.codec.decode({"defined": {"name": name}}, account.data, offset)
+            raise LookupError(
+                f"{self.name} has no struct `{name}`{_suggestion(name=name, known=list(self.codec.types))}")
+        record, _ = self.codec.decode(t={"defined": {"name": name}}, data=account.data, offset=offset)
         assert isinstance(record, Record)
         return record
 
@@ -83,7 +86,7 @@ class Program:
         name = self._events.get(data[:8])
         if name is None:
             return None
-        fields, _ = self.codec.decode({"defined": {"name": name}}, data, 8)
+        fields, _ = self.codec.decode(t={"defined": {"name": name}}, data=data, offset=8)
         return Record({"event": name, **fields})
 
 
@@ -117,11 +120,11 @@ class InstructionCall:
         """Send the instruction in a transaction of its own. Keypairs passed
         as accounts sign it. Two more options are ``signers=[keypair]`` for
         other signatures, and ``fee_payer=keypair``."""
-        return self._send(values, simulate=False)
+        return self._send(given=values, simulate=False)
 
     def simulate(self, /, **values: Any) -> Receipt:
         """Run the instruction without changing the chain."""
-        return self._send(values, simulate=True)
+        return self._send(given=values, simulate=True)
 
     def _names(self) -> list[str]:
         """The names of the program's own parameters."""
@@ -142,8 +145,9 @@ class InstructionCall:
         if returns is None or receipt.returned is None:
             return receipt
         # Solana cuts zero bytes at the end of returned data.
-        returned, _ = self._program.codec.decode(returns, receipt.returned + bytes(1024))
-        return Receipt(receipt.signature, receipt.logs, receipt.units, receipt.fee, receipt.events, returned)
+        returned, _ = self._program.codec.decode(t=returns, data=receipt.returned + bytes(1024))
+        return Receipt(signature=receipt.signature, logs=receipt.logs, units=receipt.units, fee=receipt.fee,
+                       events=receipt.events, returned=returned)
 
     def instruction(self, /, **values: Any) -> Instruction:
         """The instruction alone, to send several in one transaction:
@@ -152,23 +156,26 @@ class InstructionCall:
         known = self._names()
         for given in values:
             if given not in known:
-                raise TypeError(f"{name} has no parameter `{given}`{_suggestion(given, known)}\nusage: {self.usage}")
+                raise TypeError(
+                    f"{name} has no parameter `{given}`{_suggestion(name=given, known=known)}\nusage: {self.usage}")
         for arg in self._idl["args"]:
             if arg["name"] not in values:
                 raise TypeError(f"{name} needs `{arg['name']}` ({_type_text(arg['type'])})\nusage: {self.usage}")
         codec = self._program.codec
         data = bytes(self._idl["discriminator"])
         for arg in self._idl["args"]:
-            data += codec.encode(arg["type"], values[arg["name"]], arg["name"])
-        accounts = [AccountMeta(address, bool(a.get("signer")) and not self._is_missing(a, values),
-                                bool(a.get("writable")) and not self._is_missing(a, values))
+            data += codec.encode(t=arg["type"], value=values[arg["name"]], what=arg["name"])
+        accounts = [AccountMeta(address=address,
+                                signer=bool(a.get("signer")) and not self._is_missing(account=a, values=values),
+                                writable=bool(a.get("writable")) and not self._is_missing(account=a, values=values))
                     for a, address in zip(self._idl["accounts"], self._addresses(values).values())]
         if self._rest:
             for item in values.get(self._rest["name"], ()):
                 accounts.append(item if isinstance(item, AccountMeta) else AccountMeta(
-                    to_address(item, self._rest["name"]), isinstance(item, Keypair), bool(self._rest["writable"])))
+                    address=to_address(value=item, what=self._rest["name"]), signer=isinstance(item, Keypair),
+                    writable=bool(self._rest["writable"])))
         flat = [v for value in values.values() for v in (value if isinstance(value, (list, tuple)) else [value])]
-        return Instruction(self._program.address, accounts, data).with_keypairs(flat)
+        return Instruction(program=self._program.address, accounts=accounts, data=data).with_keypairs(flat)
 
     def _addresses(self, values: Mapping[str, Any]) -> dict[str, Address]:
         """The address of every account, in order."""
@@ -180,13 +187,13 @@ class InstructionCall:
                 path = seed.get("path", "")
                 if seed["kind"] == "account" and path in pdas and path not in found:
                     find_pda(path)
-            found[name] = self._derive(pdas[name], values, found, name)
+            found[name] = self._derive(pda=pdas[name], values=values, found=found, name=name)
 
         for a in self._idl["accounts"]:
-            if self._is_missing(a, values):
+            if self._is_missing(account=a, values=values):
                 found[a["name"]] = self._program.address  # this stands for None
             elif a["name"] in values:
-                found[a["name"]] = to_address(values[a["name"]], a["name"])
+                found[a["name"]] = to_address(value=values[a["name"]], what=a["name"])
             elif "address" in a:
                 found[a["name"]] = Address(a["address"])
         for a in self._idl["accounts"]:
@@ -211,7 +218,7 @@ class InstructionCall:
             if seed["kind"] == "const":
                 seeds.append(bytes(seed["value"]))
             elif seed["kind"] == "arg" and path in types:
-                seeds.append(seed_bytes(self._program.codec, types[path], values[path]))
+                seeds.append(seed_bytes(codec=self._program.codec, t=types[path], value=values[path]))
             elif path in found:
                 seeds.append(found[path])
             else:
@@ -246,7 +253,7 @@ class AccountType:
         if set(fields) != set(names):
             raise TypeError(f"{self.name}.address takes {', '.join(names) or 'no fields'}")
         seeds = [bytes(s["value"]) if s["kind"] == "const"
-                 else seed_bytes(self._program.codec, s["type"], fields[s["path"]]) for s in self.seeds]
+                 else seed_bytes(codec=self._program.codec, t=s["type"], value=fields[s["path"]]) for s in self.seeds]
         return Address.derive_with_bump(self._program.address, *seeds)
 
     def at(self, address: AddressLike) -> Record:
@@ -275,14 +282,15 @@ class AccountType:
 
     def decode(self, data: bytes) -> Record:
         """The fields in an account's data."""
-        record, _ = self._program.codec.decode({"defined": {"name": self.name}}, data, 8)
+        record, _ = self._program.codec.decode(t={"defined": {"name": self.name}}, data=data, offset=8)
         assert isinstance(record, Record)
         return record
 
     def encode(self, /, **fields: Any) -> bytes:
         """The data of an account with these fields, for ``set_account`` in
         tests. Text and lists with room to grow need padding with zeros."""
-        return self.discriminator + self._program.codec.encode({"defined": {"name": self.name}}, fields, self.name)
+        return (self.discriminator
+                + self._program.codec.encode(t={"defined": {"name": self.name}}, value=fields, what=self.name))
 
     def __repr__(self) -> str:
         return f"<account type {self.name} of {self._program.name}>"
@@ -290,7 +298,7 @@ class AccountType:
 
 def seed_bytes(codec: Codec, t: Any, value: Any) -> bytes:
     """A value as a seed: like Borsh, but text and bytes without length."""
-    encoded = codec.encode(t, value, "seed")
+    encoded = codec.encode(t=t, value=value, what="seed")
     return encoded[4:] if t in ("string", "bytes") else encoded
 
 
@@ -310,5 +318,5 @@ def _type_text(t: Any) -> str:
 
 
 def _suggestion(name: str, known: Iterable[str]) -> str:
-    close = difflib.get_close_matches(name, list(known), n=1)
+    close = difflib.get_close_matches(word=name, possibilities=list(known), n=1)
     return f"; did you mean `{close[0]}`?" if close else ""

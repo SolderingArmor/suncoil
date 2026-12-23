@@ -39,14 +39,14 @@ def with_account(i: Instruction, index: int, **changes: Any) -> Instruction:
 def line_of(program: str, text: str) -> str:
     """``name.py:12``: the first line that contains ``text``."""
     lines = (PROGRAMS / program).read_text(encoding="utf-8").splitlines()
-    return f"{program}:{next(i for i, line in enumerate(lines, 1) if text in line)}"
+    return f"{program}:{next(i for i, line in enumerate(lines, start=1) if text in line)}"
 
 
 def tamper(chain: LocalChain, address: Address, change: Callable[[bytes], bytes], target: Address | None = None) -> None:
     """Rewrite an account's data, or put the result at another address."""
     account = chain.account(address)
     assert account is not None
-    chain.set_account(target or address, replace(account, data=change(account.data)))
+    chain.set_account(address=target or address, account=replace(account, data=change(account.data)))
 
 
 __all__ = ["PROGRAMS", "ROOT", "Program", "fails", "line_of", "tamper", "with_account"]

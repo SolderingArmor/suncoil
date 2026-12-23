@@ -174,9 +174,9 @@ fn ix_create_pool(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     rt::check_distinct(&a_pool, &a_vault_b).at("accounts `pool` and `vault_b`")?;
     let prefunded_pool = a_pool.lamports();
     'body: {
-        // require(mint_a.key < mint_b.key, "pass the mint with the smaller address first")
+        // require(condition=mint_a.key < mint_b.key, message="pass the mint with the smaller address first")
         rt::require(*a_mint_a.address() < *a_mint_b.address(), 6000, "concentrated_pool.py:178: pass the mint with the smaller address first")?;
-        // require(fee < 100_000 and abs(first_tick) < FARTHEST, "wrong settings")
+        // require(condition=fee < 100_000 and abs(first_tick) < FARTHEST, message="wrong settings")
         rt::require((arg_fee < 100000u32) && (rt::abs(arg_first_tick).at("concentrated_pool.py:179")? < 200000i32), 6001, "concentrated_pool.py:179: wrong settings")?;
         // pool.mint_a = mint_a.key
         d_pool.mint_a = *a_mint_a.address();
@@ -190,9 +190,9 @@ fn ix_create_pool(program_id: &Address, accounts: &mut [AccountView], data: &[u8
         d_pool.fee = arg_fee;
         // pool.root_price = root_price_of(first_tick)
         d_pool.root_price = f_root_price_of(program_id, arg_first_tick)?;
-        // create_token_account(payer, vault_a, pool, mint_a)
+        // create_token_account(payer=payer, account=vault_a, owner=pool, mint=mint_a)
         rt::token::create_account(&a_payer, &a_vault_a, &a_pool, &a_mint_a, &p_system_program, &p_token_program, &p_token_2022_program).at("concentrated_pool.py:186")?;
-        // create_token_account(payer, vault_b, pool, mint_b)
+        // create_token_account(payer=payer, account=vault_b, owner=pool, mint=mint_b)
         rt::token::create_account(&a_payer, &a_vault_b, &a_pool, &a_mint_b, &p_system_program, &p_token_program, &p_token_2022_program).at("concentrated_pool.py:187")?;
     }
     // pool: created at the PDA of `Pool.seeds()`
@@ -253,11 +253,11 @@ fn ix_add(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     rt::check_distinct(&a_pool, &a_position).at("accounts `pool` and `position`")?;
     let prefunded_position = a_position.lamports();
     let returned: types::Amounts = 'body: {
-        // require(vault_a.key == pool.vault_a and vault_b.key == pool.vault_b, "wrong vaults")
+        // require(condition=vault_a.key == pool.vault_a and vault_b.key == pool.vault_b, message="wrong vaults")
         rt::require((*a_vault_a.address() == d_pool.vault_a) && (*a_vault_b.address() == d_pool.vault_b), 6002, "concentrated_pool.py:197: wrong vaults")?;
-        // require(-FARTHEST <= lower < upper <= FARTHEST, "wrong range")
+        // require(condition=-FARTHEST <= lower < upper <= FARTHEST, message="wrong range")
         rt::require(((-200000i32) <= arg_lower) && (arg_lower < arg_upper) && (arg_upper <= 200000i32), 6003, "concentrated_pool.py:198: wrong range")?;
-        // require(liquidity > 0, "nothing to add")
+        // require(condition=liquidity > 0, message="nothing to add")
         rt::require(arg_liquidity > 0u64, 6004, "concentrated_pool.py:199: nothing to add")?;
         // position.pool = address_of(pool)
         d_position.pool = *a_pool.address();
@@ -271,7 +271,7 @@ fn ix_add(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
         let mut l_low: u64 = m_Pool_use_tick(program_id, &mut *d_pool, arg_lower)?;
         // high = pool.use_tick(upper)
         let mut l_high: u64 = m_Pool_use_tick(program_id, &mut *d_pool, arg_upper)?;
-        // position.collect(pool.fees_between(low, high))
+        // position.collect(pool.fees_between(lower=low, upper=high))
         { let value_0 = m_Pool_fees_between(program_id, &mut *d_pool, l_low, l_high)?; m_Position_collect(program_id, &mut *d_position, value_0)? };
         // position.liquidity += liquidity
         d_position.liquidity = d_position.liquidity.py_add(arg_liquidity).at("concentrated_pool.py:208")?;
@@ -288,14 +288,14 @@ fn ix_add(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
             // pool.liquidity += liquidity
             d_pool.liquidity = d_pool.liquidity.py_add(arg_liquidity).at("concentrated_pool.py:214")?;
         }
-        // paid = amounts(pool, lower, upper, liquidity, True)
+        // paid = amounts(pool=pool, lower=lower, upper=upper, liquidity=liquidity, is_paid_in=True)
         let mut l_paid: types::Amounts = f_amounts(program_id, a_pool, &mut *d_pool, arg_lower, arg_upper, arg_liquidity, true)?;
-        // require(paid.a <= most_a and paid.b <= most_b, "the price has changed")
+        // require(condition=paid.a <= most_a and paid.b <= most_b, message="the price has changed")
         rt::require((l_paid.a <= arg_most_a) && (l_paid.b <= arg_most_b), 6005, "concentrated_pool.py:217: the price has changed")?;
-        // transfer_tokens(user_a, vault_a, owner, paid.a)
+        // transfer_tokens(source=user_a, target=vault_a, authority=owner, amount=paid.a)
         let amount = l_paid.a;
         rt::token::transfer(&a_user_a, &a_vault_a, &a_owner, amount, &[]).at("concentrated_pool.py:218")?;
-        // transfer_tokens(user_b, vault_b, owner, paid.b)
+        // transfer_tokens(source=user_b, target=vault_b, authority=owner, amount=paid.b)
         let amount = l_paid.b;
         rt::token::transfer(&a_user_b, &a_vault_b, &a_owner, amount, &[]).at("concentrated_pool.py:219")?;
         // return paid
@@ -354,17 +354,17 @@ fn ix_remove(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_pool, &a_position).at("accounts `pool` and `position`")?;
     let returned: types::Amounts = 'body: {
-        // require(position.owner == owner.key and position.pool == address_of(pool), "not your position")
+        // require(condition=position.owner == owner.key and position.pool == address_of(pool), message="not your position")
         rt::require((d_position.owner == *a_owner.address()) && (d_position.pool == *a_pool.address()), 6006, "concentrated_pool.py:230: not your position")?;
-        // require(vault_a.key == pool.vault_a and vault_b.key == pool.vault_b, "wrong vaults")
+        // require(condition=vault_a.key == pool.vault_a and vault_b.key == pool.vault_b, message="wrong vaults")
         rt::require((*a_vault_a.address() == d_pool.vault_a) && (*a_vault_b.address() == d_pool.vault_b), 6002, "concentrated_pool.py:231: wrong vaults")?;
-        // require(0 < position.liquidity and liquidity <= position.liquidity, "not enough")
+        // require(condition=0 < position.liquidity and liquidity <= position.liquidity, message="not enough")
         rt::require((0u64 < d_position.liquidity) && (arg_liquidity <= d_position.liquidity), 6007, "concentrated_pool.py:232: not enough")?;
         // low = pool.use_tick(position.lower)
         let mut l_low: u64 = { let value_0 = d_position.lower; m_Pool_use_tick(program_id, &mut *d_pool, value_0)? };
         // high = pool.use_tick(position.upper)
         let mut l_high: u64 = { let value_0 = d_position.upper; m_Pool_use_tick(program_id, &mut *d_pool, value_0)? };
-        // position.collect(pool.fees_between(low, high))
+        // position.collect(pool.fees_between(lower=low, upper=high))
         { let value_0 = m_Pool_fees_between(program_id, &mut *d_pool, l_low, l_high)?; m_Position_collect(program_id, &mut *d_position, value_0)? };
         // position.liquidity -= liquidity
         d_position.liquidity = d_position.liquidity.py_sub(arg_liquidity).at("concentrated_pool.py:237")?;
@@ -385,9 +385,9 @@ fn ix_remove(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         m_Pool_drop_unused(program_id, &mut *d_pool, l_high)?;
         // pool.drop_unused(low)
         m_Pool_drop_unused(program_id, &mut *d_pool, l_low)?;
-        // paid = amounts(pool, position.lower, position.upper, liquidity, False)
+        // paid = amounts(pool=pool, lower=position.lower, upper=position.upper, liquidity=liquidity, is_paid_in=False)
         let mut l_paid: types::Amounts = { let value_1 = d_position.lower; let value_2 = d_position.upper; f_amounts(program_id, a_pool, &mut *d_pool, value_1, value_2, arg_liquidity, false)? };
-        // require(paid.a >= least_a and paid.b >= least_b, "the price has changed")
+        // require(condition=paid.a >= least_a and paid.b >= least_b, message="the price has changed")
         rt::require((l_paid.a >= arg_least_a) && (l_paid.b >= arg_least_b), 6005, "concentrated_pool.py:248: the price has changed")?;
         // paid.a += position.owed_a
         l_paid.a = l_paid.a.py_add(d_position.owed_a).at("concentrated_pool.py:249")?;
@@ -397,10 +397,10 @@ fn ix_remove(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         d_position.owed_a = 0u64;
         // position.owed_b = 0
         d_position.owed_b = 0u64;
-        // transfer_tokens(vault_a, user_a, pool, paid.a)
+        // transfer_tokens(source=vault_a, target=user_a, authority=pool, amount=paid.a)
         let amount = l_paid.a;
         d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer(&a_vault_a, &a_user_a, &a_pool, amount, signers))).at("concentrated_pool.py:253")?;
-        // transfer_tokens(vault_b, user_b, pool, paid.b)
+        // transfer_tokens(source=vault_b, target=user_b, authority=pool, amount=paid.b)
         let amount = l_paid.b;
         d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer(&a_vault_b, &a_user_b, &a_pool, amount, signers))).at("concentrated_pool.py:254")?;
         // return paid
@@ -451,10 +451,10 @@ fn ix_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
         let mut l_is_up: bool = *a_vault_in.address() == d_pool.vault_b;
         // if is_up:
         if l_is_up {
-            // require(vault_out.key == pool.vault_a, "wrong vaults")
+            // require(condition=vault_out.key == pool.vault_a, message="wrong vaults")
             rt::require(*a_vault_out.address() == d_pool.vault_a, 6002, "concentrated_pool.py:265: wrong vaults")?;
         } else {
-            // require(vault_in.key == pool.vault_a and vault_out.key == pool.vault_b, "wrong vaults")
+            // require(condition=vault_in.key == pool.vault_a and vault_out.key == pool.vault_b, message="wrong vaults")
             rt::require((*a_vault_in.address() == d_pool.vault_a) && (*a_vault_out.address() == d_pool.vault_b), 6002, "concentrated_pool.py:267: wrong vaults")?;
         }
         // left = amount
@@ -463,7 +463,7 @@ fn ix_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
         let mut l_received: u64 = 0u64;
         // while left > 0:
         while l_left > 0u64 {
-            // require(pool.below < len(pool.ticks) if is_up else pool.below > 0, "not enough liquidity")
+            // require(condition=pool.below < len(pool.ticks) if is_up else pool.below > 0, message="not enough liquidity")
             rt::require(if l_is_up { d_pool.below < (d_pool.ticks.as_slice().len() as u64) } else { d_pool.below > 0u64 }, 6008, "concentrated_pool.py:273: not enough liquidity")?;
             // next_tick = pool.below if is_up else pool.below - 1
             let mut l_next_tick: u64 = if l_is_up { d_pool.below } else { d_pool.below.py_sub(1u64).at("concentrated_pool.py:274")? };
@@ -473,69 +473,69 @@ fn ix_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
             let mut l_start: u128 = d_pool.root_price;
             // liquidity = pool.liquidity
             let mut l_liquidity: u64 = d_pool.liquidity;
-            // needed = amount_b(liquidity, start, end, True) if is_up else amount_a(liquidity, end, start, True)
+            // needed = (amount_b(liquidity=liquidity, low=start, high=end, is_paid_in=True) if is_up
             let mut l_needed: u128 = if l_is_up { f_amount_b(program_id, l_liquidity, l_start, l_end, true)? } else { f_amount_a(program_id, l_liquidity, l_end, l_start, true)? };
-            // after_fee = mul_div(left, u64(1_000_000 - pool.fee), 1_000_000)
-            let mut l_after_fee: u64 = rt::mul_div(l_left, rt::convert::<_, u64>(1000000u32.py_sub(d_pool.fee).at("concentrated_pool.py:279")?).at("concentrated_pool.py:279")?, 1000000u64).at("concentrated_pool.py:279")?;
+            // after_fee = mul_div(a=left, b=u64(1_000_000 - pool.fee), divisor=1_000_000)
+            let mut l_after_fee: u64 = rt::mul_div(l_left, rt::convert::<_, u64>(1000000u32.py_sub(d_pool.fee).at("concentrated_pool.py:280")?).at("concentrated_pool.py:280")?, 1000000u64).at("concentrated_pool.py:280")?;
             // fee: u64 = 0
             let mut l_fee: u64 = 0u64;
             // if u128(after_fee) >= needed:
-            if rt::convert::<_, u128>(l_after_fee).at("concentrated_pool.py:281")? >= l_needed {
+            if rt::convert::<_, u128>(l_after_fee).at("concentrated_pool.py:282")? >= l_needed {
                 // paid = u64(needed)
-                let mut l_paid: u64 = rt::convert::<_, u64>(l_needed).at("concentrated_pool.py:282")?;
-                // fee = min(mul_div_up(paid, u64(pool.fee), u64(1_000_000 - pool.fee)), left - paid)
-                l_fee = rt::mul_div_up(l_paid, rt::convert::<_, u64>(d_pool.fee).at("concentrated_pool.py:283")?, rt::divisor(rt::convert::<_, u64>(1000000u32.py_sub(d_pool.fee).at("concentrated_pool.py:283")?).at("concentrated_pool.py:283")?)).at("concentrated_pool.py:283")?.min(l_left.py_sub(l_paid).at("concentrated_pool.py:283")?);
+                let mut l_paid: u64 = rt::convert::<_, u64>(l_needed).at("concentrated_pool.py:283")?;
+                // fee = min(mul_div_up(a=paid, b=u64(pool.fee), divisor=u64(1_000_000 - pool.fee)), left - paid)
+                l_fee = rt::mul_div_up(l_paid, rt::convert::<_, u64>(d_pool.fee).at("concentrated_pool.py:284")?, rt::divisor(rt::convert::<_, u64>(1000000u32.py_sub(d_pool.fee).at("concentrated_pool.py:284")?).at("concentrated_pool.py:284")?)).at("concentrated_pool.py:284")?.min(l_left.py_sub(l_paid).at("concentrated_pool.py:284")?);
                 // left -= paid + fee
-                l_left = l_left.py_sub(l_paid.py_add(l_fee).at("concentrated_pool.py:284")?).at("concentrated_pool.py:284")?;
+                l_left = l_left.py_sub(l_paid.py_add(l_fee).at("concentrated_pool.py:285")?).at("concentrated_pool.py:285")?;
                 // pool.root_price = end
                 d_pool.root_price = l_end;
             } else {
                 // fee = left - after_fee
-                l_fee = l_left.py_sub(l_after_fee).at("concentrated_pool.py:287")?;
+                l_fee = l_left.py_sub(l_after_fee).at("concentrated_pool.py:288")?;
                 // left = 0
                 l_left = 0u64;
                 // if is_up:
                 if l_is_up {
-                    // pool.root_price = start + mul_div(u128(after_fee), ONE, u128(liquidity))
-                    d_pool.root_price = l_start.py_add(rt::mul_div(rt::convert::<_, u128>(l_after_fee).at("concentrated_pool.py:290")?, 18446744073709551616u128, rt::divisor(rt::convert::<_, u128>(l_liquidity).at("concentrated_pool.py:290")?)).at("concentrated_pool.py:290")?).at("concentrated_pool.py:290")?;
+                    // pool.root_price = start + mul_div(a=u128(after_fee), b=ONE, divisor=u128(liquidity))
+                    d_pool.root_price = l_start.py_add(rt::mul_div(rt::convert::<_, u128>(l_after_fee).at("concentrated_pool.py:291")?, 18446744073709551616u128, rt::divisor(rt::convert::<_, u128>(l_liquidity).at("concentrated_pool.py:291")?)).at("concentrated_pool.py:291")?).at("concentrated_pool.py:291")?;
                 } else {
                     // virtual = u128(liquidity) * ONE
-                    let mut l_virtual: u128 = rt::convert::<_, u128>(l_liquidity).at("concentrated_pool.py:292")?.py_mul(18446744073709551616u128).at("concentrated_pool.py:292")?;
-                    // pool.root_price = max(mul_div_up(virtual, 1, virtual // start + u128(after_fee)), end)
-                    d_pool.root_price = rt::mul_div_up(l_virtual, 1u128, rt::divisor(l_virtual.py_floordiv(rt::divisor(l_start)).at("concentrated_pool.py:293")?.py_add(rt::convert::<_, u128>(l_after_fee).at("concentrated_pool.py:293")?).at("concentrated_pool.py:293")?)).at("concentrated_pool.py:293")?.max(l_end);
+                    let mut l_virtual: u128 = rt::convert::<_, u128>(l_liquidity).at("concentrated_pool.py:293")?.py_mul(18446744073709551616u128).at("concentrated_pool.py:293")?;
+                    // pool.root_price = max(mul_div_up(a=virtual, b=1, divisor=virtual // start + u128(after_fee)), end)
+                    d_pool.root_price = rt::mul_div_up(l_virtual, 1u128, rt::divisor(l_virtual.py_floordiv(rt::divisor(l_start)).at("concentrated_pool.py:294")?.py_add(rt::convert::<_, u128>(l_after_fee).at("concentrated_pool.py:294")?).at("concentrated_pool.py:294")?)).at("concentrated_pool.py:294")?.max(l_end);
                 }
             }
             // reached = pool.root_price
             let mut l_reached: u128 = d_pool.root_price;
-            // given = amount_a(liquidity, start, reached, False) if is_up else amount_b(liquidity, reached, start, False)
+            // given = (amount_a(liquidity=liquidity, low=start, high=reached, is_paid_in=False) if is_up
             let mut l_given: u128 = if l_is_up { f_amount_a(program_id, l_liquidity, l_start, l_reached, false)? } else { f_amount_b(program_id, l_liquidity, l_reached, l_start, false)? };
             // received += u64(given)
-            l_received = l_received.py_add(rt::convert::<_, u64>(l_given).at("concentrated_pool.py:296")?).at("concentrated_pool.py:296")?;
+            l_received = l_received.py_add(rt::convert::<_, u64>(l_given).at("concentrated_pool.py:298")?).at("concentrated_pool.py:298")?;
             // if liquidity > 0:
             if l_liquidity > 0u64 {
-                // growth = mul_div(u128(fee), ONE, u128(liquidity))
-                let mut l_growth: u128 = rt::mul_div(rt::convert::<_, u128>(l_fee).at("concentrated_pool.py:298")?, 18446744073709551616u128, rt::divisor(rt::convert::<_, u128>(l_liquidity).at("concentrated_pool.py:298")?)).at("concentrated_pool.py:298")?;
+                // growth = mul_div(a=u128(fee), b=ONE, divisor=u128(liquidity))
+                let mut l_growth: u128 = rt::mul_div(rt::convert::<_, u128>(l_fee).at("concentrated_pool.py:300")?, 18446744073709551616u128, rt::divisor(rt::convert::<_, u128>(l_liquidity).at("concentrated_pool.py:300")?)).at("concentrated_pool.py:300")?;
                 // if is_up:
                 if l_is_up {
-                    // pool.fees_b = wrapping_add(pool.fees_b, growth)
+                    // pool.fees_b = wrapping_add(a=pool.fees_b, b=growth)
                     d_pool.fees_b = d_pool.fees_b.wrapping_add(l_growth);
                 } else {
-                    // pool.fees_a = wrapping_add(pool.fees_a, growth)
+                    // pool.fees_a = wrapping_add(a=pool.fees_a, b=growth)
                     d_pool.fees_a = d_pool.fees_a.wrapping_add(l_growth);
                 }
             }
             // if reached == end:
             if l_reached == l_end {
-                // pool.cross(next_tick, is_up)
+                // pool.cross(position=next_tick, is_up=is_up)
                 m_Pool_cross(program_id, &mut *d_pool, l_next_tick, l_is_up)?;
             }
         }
-        // require(received > 0 and received >= at_least, "the price has changed")
-        rt::require((l_received > 0u64) && (l_received >= arg_at_least), 6005, "concentrated_pool.py:306: the price has changed")?;
-        // transfer_tokens(source, vault_in, user, amount)
-        rt::token::transfer(&a_source, &a_vault_in, &a_user, arg_amount, &[]).at("concentrated_pool.py:307")?;
-        // transfer_tokens(vault_out, target, pool, received)
-        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer(&a_vault_out, &a_target, &a_pool, l_received, signers))).at("concentrated_pool.py:308")?;
+        // require(condition=received > 0 and received >= at_least, message="the price has changed")
+        rt::require((l_received > 0u64) && (l_received >= arg_at_least), 6005, "concentrated_pool.py:308: the price has changed")?;
+        // transfer_tokens(source=source, target=vault_in, authority=user, amount=amount)
+        rt::token::transfer(&a_source, &a_vault_in, &a_user, arg_amount, &[]).at("concentrated_pool.py:309")?;
+        // transfer_tokens(source=vault_out, target=target, authority=pool, amount=received)
+        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer(&a_vault_out, &a_target, &a_pool, l_received, signers))).at("concentrated_pool.py:310")?;
         // return received
         break 'body l_received;
     };
@@ -583,13 +583,13 @@ fn m_Pool_fees_between(program_id: &Address, d_self: &mut types::Pool, arg_lower
     let mut l_below: types::Tick = *rt::item(d_self.ticks.as_slice(), arg_lower).at("concentrated_pool.py:80")?;
     // above = self.ticks[upper]
     let mut l_above: types::Tick = *rt::item(d_self.ticks.as_slice(), arg_upper).at("concentrated_pool.py:81")?;
-    // below_a = below.fees_a if lower < self.below else wrapping_sub(self.fees_a, below.fees_a)
+    // below_a = below.fees_a if lower < self.below else wrapping_sub(a=self.fees_a, b=below.fees_a)
     let mut l_below_a: u128 = if arg_lower < d_self.below { l_below.fees_a } else { d_self.fees_a.wrapping_sub(l_below.fees_a) };
-    // below_b = below.fees_b if lower < self.below else wrapping_sub(self.fees_b, below.fees_b)
+    // below_b = below.fees_b if lower < self.below else wrapping_sub(a=self.fees_b, b=below.fees_b)
     let mut l_below_b: u128 = if arg_lower < d_self.below { l_below.fees_b } else { d_self.fees_b.wrapping_sub(l_below.fees_b) };
-    // above_a = above.fees_a if upper >= self.below else wrapping_sub(self.fees_a, above.fees_a)
+    // above_a = above.fees_a if upper >= self.below else wrapping_sub(a=self.fees_a, b=above.fees_a)
     let mut l_above_a: u128 = if arg_upper >= d_self.below { l_above.fees_a } else { d_self.fees_a.wrapping_sub(l_above.fees_a) };
-    // above_b = above.fees_b if upper >= self.below else wrapping_sub(self.fees_b, above.fees_b)
+    // above_b = above.fees_b if upper >= self.below else wrapping_sub(a=self.fees_b, b=above.fees_b)
     let mut l_above_b: u128 = if arg_upper >= d_self.below { l_above.fees_b } else { d_self.fees_b.wrapping_sub(l_above.fees_b) };
     // return Fees(
     return Ok(types::Fees { a: d_self.fees_a.wrapping_sub(l_below_a).wrapping_sub(l_above_a), b: d_self.fees_b.wrapping_sub(l_below_b).wrapping_sub(l_above_b) });
@@ -616,9 +616,9 @@ fn m_Pool_drop_unused(program_id: &Address, d_self: &mut types::Pool, arg_positi
 fn m_Pool_cross(program_id: &Address, d_self: &mut types::Pool, arg_position: u64, arg_is_up: bool) -> ProgramResult {
     // net = self.ticks[position].net
     let mut l_net: i128 = rt::item(d_self.ticks.as_slice(), arg_position).at("concentrated_pool.py:99")?.net;
-    // self.ticks[position].fees_a = wrapping_sub(self.fees_a, self.ticks[position].fees_a)
+    // self.ticks[position].fees_a = wrapping_sub(a=self.fees_a, b=self.ticks[position].fees_a)
     rt::item_mut(d_self.ticks.as_mut_slice(), arg_position).at("concentrated_pool.py:100")?.fees_a = d_self.fees_a.wrapping_sub(rt::item(d_self.ticks.as_slice(), arg_position).at("concentrated_pool.py:100")?.fees_a);
-    // self.ticks[position].fees_b = wrapping_sub(self.fees_b, self.ticks[position].fees_b)
+    // self.ticks[position].fees_b = wrapping_sub(a=self.fees_b, b=self.ticks[position].fees_b)
     rt::item_mut(d_self.ticks.as_mut_slice(), arg_position).at("concentrated_pool.py:101")?.fees_b = d_self.fees_b.wrapping_sub(rt::item(d_self.ticks.as_slice(), arg_position).at("concentrated_pool.py:101")?.fees_b);
     // if is_up:
     if arg_is_up {
@@ -638,9 +638,9 @@ fn m_Pool_cross(program_id: &Address, d_self: &mut types::Pool, arg_position: u6
 // ---- def collect(self, fees: Fees) -> None: ----
 
 fn m_Position_collect(program_id: &Address, d_self: &mut types::Position, arg_fees: types::Fees) -> ProgramResult {
-    // self.owed_a += u64(mul_div(wrapping_sub(fees.a, self.seen_a), u128(self.liquidity), ONE))
+    // self.owed_a += u64(mul_div(a=wrapping_sub(a=fees.a, b=self.seen_a), b=u128(self.liquidity), divisor=ONE))
     d_self.owed_a = d_self.owed_a.py_add(rt::convert::<_, u64>(rt::mul_div(arg_fees.a.wrapping_sub(d_self.seen_a), rt::convert::<_, u128>(d_self.liquidity).at("concentrated_pool.py:126")?, 18446744073709551616u128).at("concentrated_pool.py:126")?).at("concentrated_pool.py:126")?).at("concentrated_pool.py:126")?;
-    // self.owed_b += u64(mul_div(wrapping_sub(fees.b, self.seen_b), u128(self.liquidity), ONE))
+    // self.owed_b += u64(mul_div(a=wrapping_sub(a=fees.b, b=self.seen_b), b=u128(self.liquidity), divisor=ONE))
     d_self.owed_b = d_self.owed_b.py_add(rt::convert::<_, u64>(rt::mul_div(arg_fees.b.wrapping_sub(d_self.seen_b), rt::convert::<_, u128>(d_self.liquidity).at("concentrated_pool.py:127")?, 18446744073709551616u128).at("concentrated_pool.py:127")?).at("concentrated_pool.py:127")?).at("concentrated_pool.py:127")?;
     // self.seen_a = fees.a
     d_self.seen_a = arg_fees.a;
@@ -662,14 +662,14 @@ fn f_root_price_of(program_id: &Address, arg_index: i32) -> Result<u128, rt::Pro
     while l_exponent > 0i32 {
         // if exponent % 2 == 1:
         if l_exponent.py_mod(2i32).at("concentrated_pool.py:138")? == 1i32 {
-            // price = mul_div(price, factor, ONE)
+            // price = mul_div(a=price, b=factor, divisor=ONE)
             l_price = rt::mul_div(l_price, l_factor, 18446744073709551616u128).at("concentrated_pool.py:139")?;
         }
         // exponent //= 2
         l_exponent = l_exponent.py_floordiv(2i32).at("concentrated_pool.py:140")?;
         // if exponent > 0:
         if l_exponent > 0i32 {
-            // factor = mul_div(factor, factor, ONE)
+            // factor = mul_div(a=factor, b=factor, divisor=ONE)
             l_factor = rt::mul_div(l_factor, l_factor, 18446744073709551616u128).at("concentrated_pool.py:142")?;
         }
     }
@@ -682,10 +682,10 @@ fn f_root_price_of(program_id: &Address, arg_index: i32) -> Result<u128, rt::Pro
 fn f_amount_a(program_id: &Address, arg_liquidity: u64, arg_low: u128, arg_high: u128, arg_is_paid_in: bool) -> Result<u128, rt::ProgramError> {
     // if is_paid_in:
     if arg_is_paid_in {
-        // return mul_div_up(mul_div_up(u128(liquidity) * ONE, high - low, high), 1, low)
+        // return mul_div_up(a=mul_div_up(a=u128(liquidity) * ONE, b=high - low, divisor=high), b=1, divisor=low)
         return Ok(rt::mul_div_up(rt::mul_div_up(rt::convert::<_, u128>(arg_liquidity).at("concentrated_pool.py:151")?.py_mul(18446744073709551616u128).at("concentrated_pool.py:151")?, arg_high.py_sub(arg_low).at("concentrated_pool.py:151")?, rt::divisor(arg_high)).at("concentrated_pool.py:151")?, 1u128, rt::divisor(arg_low)).at("concentrated_pool.py:151")?);
     }
-    // return mul_div(u128(liquidity) * ONE, high - low, high) // low
+    // return mul_div(a=u128(liquidity) * ONE, b=high - low, divisor=high) // low
     return Ok(rt::mul_div(rt::convert::<_, u128>(arg_liquidity).at("concentrated_pool.py:152")?.py_mul(18446744073709551616u128).at("concentrated_pool.py:152")?, arg_high.py_sub(arg_low).at("concentrated_pool.py:152")?, rt::divisor(arg_high)).at("concentrated_pool.py:152")?.py_floordiv(rt::divisor(arg_low)).at("concentrated_pool.py:152")?);
 }
 
@@ -694,10 +694,10 @@ fn f_amount_a(program_id: &Address, arg_liquidity: u64, arg_low: u128, arg_high:
 fn f_amount_b(program_id: &Address, arg_liquidity: u64, arg_low: u128, arg_high: u128, arg_is_paid_in: bool) -> Result<u128, rt::ProgramError> {
     // if is_paid_in:
     if arg_is_paid_in {
-        // return mul_div_up(u128(liquidity), high - low, ONE)
+        // return mul_div_up(a=u128(liquidity), b=high - low, divisor=ONE)
         return Ok(rt::mul_div_up(rt::convert::<_, u128>(arg_liquidity).at("concentrated_pool.py:157")?, arg_high.py_sub(arg_low).at("concentrated_pool.py:157")?, 18446744073709551616u128).at("concentrated_pool.py:157")?);
     }
-    // return mul_div(u128(liquidity), high - low, ONE)
+    // return mul_div(a=u128(liquidity), b=high - low, divisor=ONE)
     return Ok(rt::mul_div(rt::convert::<_, u128>(arg_liquidity).at("concentrated_pool.py:158")?, arg_high.py_sub(arg_low).at("concentrated_pool.py:158")?, 18446744073709551616u128).at("concentrated_pool.py:158")?);
 }
 

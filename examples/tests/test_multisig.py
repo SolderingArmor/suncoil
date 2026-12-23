@@ -19,10 +19,10 @@ def test_two_of_three_send_sol(chain: LocalChain, multisig: Program) -> None:
     multisig.create_group(creator=owners[0], id=1, owners=owners, threshold=2)
     group = multisig.Group.address(creator=owners[0], id=1)
     wallet = Address.derive(multisig.address, "wallet", group)
-    chain.airdrop(wallet, sol(5))
+    chain.airdrop(address=wallet, lamports=sol(5))
 
     receiver = Keypair().address
-    payment = transfer(wallet, receiver, sol(5))
+    payment = transfer(source=wallet, target=receiver, lamports=sol(5))
     proposal = multisig.Proposal.address(group=group, number=0)
     multisig.propose(owner=owners[0], group=group, proposal=proposal, program=payment.program,
                      accounts=[meta.address for meta in payment.accounts], data=payment.data)
@@ -34,15 +34,15 @@ def test_two_of_three_send_sol(chain: LocalChain, multisig: Program) -> None:
         multisig.execute(group=group, wallet=wallet, proposal=proposal, proposer=owners[0].address,
                          program=SYSTEM_PROGRAM, accounts=accounts)
 
-    with pytest.raises(TransactionFailed, match="not enough approvals"):
+    with pytest.raises(expected_exception=TransactionFailed, match="not enough approvals"):
         execute(accounts)
-    with pytest.raises(TransactionFailed, match="already approved"):
+    with pytest.raises(expected_exception=TransactionFailed, match="already approved"):
         multisig.approve(owner=owners[0], group=group, proposal=proposal)
-    with pytest.raises(TransactionFailed, match="not an owner"):
+    with pytest.raises(expected_exception=TransactionFailed, match="not an owner"):
         multisig.approve(owner=chain.wallet(), group=group, proposal=proposal)
     multisig.approve(owner=owners[2], group=group, proposal=proposal)
-    with pytest.raises(TransactionFailed, match="wrong account"):
-        execute([accounts[0], AccountMeta(Keypair().address, writable=True)])
+    with pytest.raises(expected_exception=TransactionFailed, match="wrong account"):
+        execute([accounts[0], AccountMeta(address=Keypair().address, writable=True)])
     execute(accounts)
     assert chain.balance(receiver) == sol(5)
     with pytest.raises(TransactionFailed):  # the proposal is closed, so it cannot run twice
@@ -51,9 +51,9 @@ def test_two_of_three_send_sol(chain: LocalChain, multisig: Program) -> None:
 
 def test_group_rules(chain: LocalChain, multisig: Program) -> None:
     alice, bob = chain.wallet(), chain.wallet()
-    with pytest.raises(TransactionFailed, match="listed twice"):
+    with pytest.raises(expected_exception=TransactionFailed, match="listed twice"):
         multisig.create_group(creator=alice, id=1, owners=[alice, bob, alice], threshold=2)
-    with pytest.raises(TransactionFailed, match="threshold"):
+    with pytest.raises(expected_exception=TransactionFailed, match="threshold"):
         multisig.create_group(creator=alice, id=1, owners=[alice, bob], threshold=3)
 
 
@@ -64,8 +64,8 @@ def test_a_proposal_of_another_group(chain: LocalChain, multisig: Program) -> No
     multisig.create_group(creator=mallory, id=1, owners=[mallory], threshold=1)
     group, own = (multisig.Group.address(creator=person, id=1) for person in (alice, mallory))
     wallet = Address.derive(multisig.address, "wallet", group)
-    chain.airdrop(wallet, sol(5))
-    payment = transfer(wallet, mallory, sol(5))
+    chain.airdrop(address=wallet, lamports=sol(5))
+    payment = transfer(source=wallet, target=mallory, lamports=sol(5))
     proposal = multisig.Proposal.address(group=own, number=0)
     multisig.propose(owner=mallory, group=own, proposal=proposal, program=payment.program,
                      accounts=[meta.address for meta in payment.accounts], data=payment.data)
@@ -75,10 +75,10 @@ def test_a_proposal_of_another_group(chain: LocalChain, multisig: Program) -> No
         multisig.execute(group=group, wallet=Address.derive(multisig.address, "wallet", group), proposal=proposal,
                          proposer=mallory.address, program=program, accounts=accounts)
 
-    with pytest.raises(TransactionFailed, match="proposal of another group"):
-        execute(group, SYSTEM_PROGRAM, accounts)
-    with pytest.raises(TransactionFailed, match="wrong program"):
-        execute(own, multisig.address, accounts)
-    with pytest.raises(TransactionFailed, match="wrong number of accounts"):
-        execute(own, SYSTEM_PROGRAM, accounts[:1])
+    with pytest.raises(expected_exception=TransactionFailed, match="proposal of another group"):
+        execute(group=group, program=SYSTEM_PROGRAM, accounts=accounts)
+    with pytest.raises(expected_exception=TransactionFailed, match="wrong program"):
+        execute(group=own, program=multisig.address, accounts=accounts)
+    with pytest.raises(expected_exception=TransactionFailed, match="wrong number of accounts"):
+        execute(group=own, program=SYSTEM_PROGRAM, accounts=accounts[:1])
     assert chain.balance(wallet) == sol(5)

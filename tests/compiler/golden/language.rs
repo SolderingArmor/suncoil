@@ -503,7 +503,7 @@ fn ix_helpers(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     let returned: u64 = 'body: {
         // data.total = 0
         d_data.total = 0u64;
-        // bump_twice(data, amount)
+        // bump_twice(data=data, amount=amount)
         f_bump_twice(program_id, a_data, &mut *d_data, arg_amount)?;
         // data.numbers = [3, amount, 7]
         d_data.numbers = rt::List::<u64, 8>::of(&[3u64, arg_amount, 7u64]);
@@ -533,9 +533,9 @@ fn ix_order(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
         d_data.total = 1u64;
         // data.total = data.total + data.add(10)
         d_data.total = d_data.total.py_add(m_Data_add(program_id, &mut *d_data, 10u64)?).at("language.py:166")?;
-        // require(data.total == 12, "left side first")
+        // require(condition=data.total == 12, message="left side first")
         rt::require(d_data.total == 12u64, 6001, "language.py:167: left side first")?;
-        // require(data.total != data.add(1), "compares the old value")
+        // require(condition=data.total != data.add(1), message="compares the old value")
         rt::require(({ let left = d_data.total; left }) != m_Data_add(program_id, &mut *d_data, 1u64)?, 6002, "language.py:168: compares the old value")?;
         // data.numbers = [0, 0, 0]
         d_data.numbers = rt::List::<u64, 8>::of(&[0u64, 0u64, 0u64]);
@@ -545,7 +545,7 @@ fn ix_order(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
         let value = d_data.total;
         let l_1 = m_Data_add(program_id, &mut *d_data, 1u64)?;
         *rt::item_mut(d_data.numbers.as_mut_slice(), l_1).at("language.py:171")? = value;
-        // require(data.numbers[2] == 1, "value before target")
+        // require(condition=data.numbers[2] == 1, message="value before target")
         rt::require(*rt::item(d_data.numbers.as_slice(), 2u64).at("language.py:172")? == 1u64, 6003, "language.py:172: value before target")?;
     }
     rt::store(&mut a_data, &types::Data::DISCRIMINATOR, d_data)?;
@@ -743,7 +743,7 @@ fn ix_cut(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     };
     'body: {
         // emit(Pieces(
-        rt::emit(rt::Buffer::<102>::new().value(events::Pieces).value({ let start = arg_first; let stop = arg_last; rt::slice::<u8, 20>(arg_blob.as_slice(), start, stop) }).value({ let items = { let start = 2u64; let stop = u64::MAX; rt::slice::<u8, 18>(arg_blob.as_slice(), start, stop) }; let start = 0u64; let stop = u64::MAX; rt::slice::<u8, 20>(items.as_slice(), start, stop) }).value(rt::slice_exactly::<u8, 4>(arg_digest.as_slice(), 28u64)).value(*b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00").value(rt::from_bytes::<u64>(rt::slice_exactly::<u8, 8>(arg_digest.as_slice(), 0u64).as_slice(), true).at("language.py:279")?).value(arg_status == types::Status::PAUSED).value(arg_status != types::Status::DONE).as_slice());
+        rt::emit(rt::Buffer::<102>::new().value(events::Pieces).value({ let start = arg_first; let stop = arg_last; rt::slice::<u8, 20>(arg_blob.as_slice(), start, stop) }).value({ let items = { let start = 2u64; let stop = u64::MAX; rt::slice::<u8, 18>(arg_blob.as_slice(), start, stop) }; let start = 0u64; let stop = u64::MAX; rt::slice::<u8, 20>(items.as_slice(), start, stop) }).value(rt::slice_exactly::<u8, 4>(arg_digest.as_slice(), 28u64)).value(*b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00").value(rt::from_bytes::<u64>(rt::slice_exactly::<u8, 8>(arg_digest.as_slice(), 0u64).as_slice(), true).at("language.py:280")?).value(arg_status == types::Status::PAUSED).value(arg_status != types::Status::DONE).as_slice());
     }
     Ok(())
 }
@@ -760,8 +760,8 @@ fn ix_number(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`number` needs 0 accounts: "));
     };
     let returned: u32 = 'body: {
-        // return u32.from_bytes(blob, "big") if is_big else u32.from_bytes(blob, "little")
-        break 'body if arg_is_big { rt::from_bytes::<u32>(arg_blob.as_slice(), true).at("language.py:285")? } else { rt::from_bytes::<u32>(arg_blob.as_slice(), false).at("language.py:285")? };
+        // return u32.from_bytes(bytes=blob, byteorder="big") if is_big else u32.from_bytes(bytes=blob, byteorder="little")
+        break 'body if arg_is_big { rt::from_bytes::<u32>(arg_blob.as_slice(), true).at("language.py:287")? } else { rt::from_bytes::<u32>(arg_blob.as_slice(), false).at("language.py:287")? };
     };
     rt::return_value(rt::Buffer::<4>::new().value(returned).as_slice());
     Ok(())
@@ -778,8 +778,8 @@ fn ix_large_number(program_id: &Address, accounts: &mut [AccountView], data: &[u
         return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`large_number` needs 0 accounts: "));
     };
     let returned: u128 = 'body: {
-        // return u128.from_bytes(blob, "little")
-        break 'body rt::from_bytes::<u128>(arg_blob.as_slice(), false).at("language.py:290")?;
+        // return u128.from_bytes(bytes=blob, byteorder="little")
+        break 'body rt::from_bytes::<u128>(arg_blob.as_slice(), false).at("language.py:292")?;
     };
     rt::return_value(rt::Buffer::<16>::new().value(returned).as_slice());
     Ok(())
@@ -798,7 +798,7 @@ fn ix_table(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     };
     let returned: u8 = 'body: {
         // return ROWS[row][column]
-        break 'body *rt::item(rt::item(LIST_ROWS.as_slice(), arg_row).at("language.py:295")?.as_slice(), arg_column).at("language.py:295")?;
+        break 'body *rt::item(rt::item(LIST_ROWS.as_slice(), arg_row).at("language.py:297")?.as_slice(), arg_column).at("language.py:297")?;
     };
     rt::return_value(rt::Buffer::<1>::new().value(returned).as_slice());
     Ok(())
@@ -821,13 +821,13 @@ fn ix_rename(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     let d_data = rt::load::<types::Data>(&a_data, program_id, &types::Data::DISCRIMINATOR).at("account `data`")?;
     let returned: bool = 'body: {
         // data.title = name
-        d_data.title = rt::fitted::<20>(arg_name.as_str()).at("language.py:301")?;
+        d_data.title = rt::fitted::<20>(arg_name.as_str()).at("language.py:303")?;
         // data.items = [deepcopy(ITEMS[index])]
-        d_data.items = rt::List::<types::Item, 4>::of(&[*rt::item(LIST_ITEMS.as_slice(), arg_index).at("language.py:302")?]);
+        d_data.items = rt::List::<types::Item, 4>::of(&[*rt::item(LIST_ITEMS.as_slice(), arg_index).at("language.py:304")?]);
         // data.items[0].votes += 1
-        rt::item_mut(d_data.items.as_mut_slice(), 0u64).at("language.py:303")?.votes = rt::item(d_data.items.as_slice(), 0u64).at("language.py:303")?.votes.py_add(1u32).at("language.py:303")?;
+        rt::item_mut(d_data.items.as_mut_slice(), 0u64).at("language.py:305")?.votes = rt::item(d_data.items.as_slice(), 0u64).at("language.py:305")?.votes.py_add(1u32).at("language.py:305")?;
         // return data.title == name and data.items[0].name != name
-        break 'body (d_data.title == rt::fitted::<20>(arg_name.as_str()).at("language.py:304")?) && (rt::item(d_data.items.as_slice(), 0u64).at("language.py:304")?.name != rt::fitted::<12>(arg_name.as_str()).at("language.py:304")?);
+        break 'body (d_data.title == rt::fitted::<20>(arg_name.as_str()).at("language.py:306")?) && (rt::item(d_data.items.as_slice(), 0u64).at("language.py:306")?.name != rt::fitted::<12>(arg_name.as_str()).at("language.py:306")?);
     };
     rt::store(&mut a_data, &types::Data::DISCRIMINATOR, d_data)?;
     rt::return_value(rt::Buffer::<1>::new().value(returned).as_slice());

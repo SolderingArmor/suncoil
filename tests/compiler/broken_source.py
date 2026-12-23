@@ -17,7 +17,7 @@ WORDS = ["def", "class", "return", "if", "for", "in", "(", ")", "[", "]", ":", "
 def damaged_text(source: str, rng: random.Random) -> str:
     """Changes characters and lines. Often it is no Python any more."""
     lines = source.splitlines(keepends=True)
-    for _ in range(rng.randrange(1, 4)):
+    for _ in range(rng.randrange(start=1, stop=4)):
         place = rng.randrange(len(lines))
         match rng.randrange(6):
             case 0:
@@ -34,7 +34,7 @@ def damaged_text(source: str, rng: random.Random) -> str:
                 lines[place] = lines[place][:cut] + rng.choice(WORDS) + lines[place][cut:]
             case _:
                 cut = rng.randrange(len(lines[place]) + 1)
-                lines[place] = lines[place][:cut] + lines[place][cut + rng.randrange(1, 5):]
+                lines[place] = lines[place][:cut] + lines[place][cut + rng.randrange(start=1, stop=5):]
         if not lines:
             break
     return "".join(lines)
@@ -44,8 +44,8 @@ def damaged_tree(source: str, rng: random.Random) -> str | None:
     """Changes parts of the syntax tree. The result is Python, but rarely a
     good program. None if it cannot be written as text."""
     tree = ast.parse(source)
-    for _ in range(rng.randrange(1, 4)):
-        change(tree, rng)
+    for _ in range(rng.randrange(start=1, stop=4)):
+        change(tree=tree, rng=rng)
     try:
         text = ast.unparse(tree)
         ast.parse(text)
@@ -77,7 +77,7 @@ def change(tree: ast.AST, rng: random.Random) -> None:
     elif index is not None and kind == 2:
         rng.shuffle(getattr(node, name))
     else:
-        new = replacement(old, found, rng)
+        new = replacement(old=old, found=found, rng=rng)
         if new is None:
             return
         if index is None:
@@ -91,12 +91,18 @@ def replacement(old: ast.AST, found: list[tuple[ast.AST, str, int | None]], rng:
     if isinstance(old, ast.expr) and rng.random() < 0.4:
         inner = [part for part in ast.walk(old) if isinstance(part, ast.expr)]
         choices: list[ast.expr] = [
-            ast.Constant(rng.choice(VALUES)), ast.Name(rng.choice(NAMES), ast.Load()), deepcopy(rng.choice(inner)),
-            ast.Tuple([deepcopy(old), deepcopy(old)], ast.Load()), ast.List([deepcopy(old)], ast.Load()),
-            ast.Call(deepcopy(old), [], []), ast.Subscript(deepcopy(old), ast.Constant(0), ast.Load()),
-            ast.Attribute(deepcopy(old), "key", ast.Load()), ast.Starred(deepcopy(old), ast.Load()),
-            ast.Lambda(ast.arguments([], [], None, [], [], None, []), deepcopy(old)),
-            ast.IfExp(deepcopy(old), deepcopy(old), ast.Constant(None)), ast.UnaryOp(ast.USub(), deepcopy(old)),
+            ast.Constant(rng.choice(VALUES)), ast.Name(id=rng.choice(NAMES), ctx=ast.Load()),
+            deepcopy(rng.choice(inner)),
+            ast.Tuple(elts=[deepcopy(old), deepcopy(old)], ctx=ast.Load()),
+            ast.List(elts=[deepcopy(old)], ctx=ast.Load()),
+            ast.Call(func=deepcopy(old), args=[], keywords=[]),
+            ast.Subscript(value=deepcopy(old), slice=ast.Constant(0), ctx=ast.Load()),
+            ast.Attribute(value=deepcopy(old), attr="key", ctx=ast.Load()),
+            ast.Starred(value=deepcopy(old), ctx=ast.Load()),
+            ast.Lambda(args=ast.arguments(posonlyargs=[], args=[], vararg=None, kwonlyargs=[], kw_defaults=[],
+                                          kwarg=None, defaults=[]), body=deepcopy(old)),
+            ast.IfExp(test=deepcopy(old), body=deepcopy(old), orelse=ast.Constant(value=None)),
+            ast.UnaryOp(op=ast.USub(), operand=deepcopy(old)),
         ]
         return rng.choice(choices)
     base = next((kind for kind in (ast.expr, ast.stmt, ast.operator, ast.cmpop, ast.unaryop, ast.boolop, ast.pattern)

@@ -41,7 +41,7 @@ def open_market(
     judge: Payer, market: Init[Market], coin: Mint, safe: Mut[AnyAccount], yes: Mut[AnyAccount], no: Mut[AnyAccount],
     id: u64, question: Annotated[str, Max(200)], ends_at: i64,
 ) -> None:
-    require(ends_at > now(), "the end must be in the future")
+    require(condition=ends_at > now(), message="the end must be in the future")
     market.judge = judge.key
     market.id = id
     market.question = question
@@ -50,9 +50,11 @@ def open_market(
     market.yes = yes.key
     market.no = no.key
     market.ends_at = ends_at
-    create_token_account(judge, safe, market, coin)
-    create_mint(judge, yes, address_of(market), coin.decimals, name="Yes", symbol="YES", seeds=("yes", address_of(market)))
-    create_mint(judge, no, address_of(market), coin.decimals, name="No", symbol="NO", seeds=("no", address_of(market)))
+    create_token_account(payer=judge, account=safe, owner=market, mint=coin)
+    create_mint(payer=judge, mint=yes, authority=address_of(market), decimals=coin.decimals, name="Yes", symbol="YES",
+                seeds=("yes", address_of(market)))
+    create_mint(payer=judge, mint=no, authority=address_of(market), decimals=coin.decimals, name="No", symbol="NO",
+                seeds=("no", address_of(market)))
 
 
 @instruction
@@ -60,13 +62,14 @@ def buy_pairs(
     buyer: Payer, market: Market, safe: Mut[TokenAccount], source: Mut[TokenAccount], yes: Mut[Mint], no: Mut[Mint],
     my_yes: Mut[AnyAccount], my_no: Mut[AnyAccount], amount: u64,
 ) -> None:
-    require(safe.key == market.safe and yes.key == market.yes and no.key == market.no, "accounts of another market")
-    require(market.answer == Answer.OPEN and now() < market.ends_at, "the market is closed")
-    create_token_account(buyer, my_yes, buyer, yes)
-    create_token_account(buyer, my_no, buyer, no)
-    transfer_tokens(source, safe, buyer, amount)
-    mint_tokens(yes, my_yes, market, amount)
-    mint_tokens(no, my_no, market, amount)
+    require(condition=safe.key == market.safe and yes.key == market.yes and no.key == market.no,
+            message="accounts of another market")
+    require(condition=market.answer == Answer.OPEN and now() < market.ends_at, message="the market is closed")
+    create_token_account(payer=buyer, account=my_yes, owner=buyer, mint=yes)
+    create_token_account(payer=buyer, account=my_no, owner=buyer, mint=no)
+    transfer_tokens(source=source, target=safe, authority=buyer, amount=amount)
+    mint_tokens(mint=yes, target=my_yes, authority=market, amount=amount)
+    mint_tokens(mint=no, target=my_no, authority=market, amount=amount)
 
 
 @instruction
@@ -75,26 +78,27 @@ def sell_pairs(
     my_yes: Mut[TokenAccount], my_no: Mut[TokenAccount], amount: u64,
 ) -> None:
     """A pair is worth one coin at any time, whatever the answer is."""
-    require(safe.key == market.safe and yes.key == market.yes and no.key == market.no, "accounts of another market")
-    burn_tokens(my_yes, yes, seller, amount)
-    burn_tokens(my_no, no, seller, amount)
-    transfer_tokens(safe, target, market, amount)
+    require(condition=safe.key == market.safe and yes.key == market.yes and no.key == market.no,
+            message="accounts of another market")
+    burn_tokens(source=my_yes, mint=yes, authority=seller, amount=amount)
+    burn_tokens(source=my_no, mint=no, authority=seller, amount=amount)
+    transfer_tokens(source=safe, target=target, authority=market, amount=amount)
 
 
 @instruction
 def decide(judge: Signer, market: Mut[Market], answer: Answer) -> None:
-    require(market.judge == judge.key, "only the judge")
-    require(now() >= market.ends_at, "too early")
-    require(market.answer == Answer.OPEN, "decided already")
-    require(answer != Answer.OPEN, "this is not an answer")
+    require(condition=market.judge == judge.key, message="only the judge")
+    require(condition=now() >= market.ends_at, message="too early")
+    require(condition=market.answer == Answer.OPEN, message="decided already")
+    require(condition=answer != Answer.OPEN, message="this is not an answer")
     market.answer = answer
 
 
 @instruction
 def give_up(market: Mut[Market]) -> None:
     """If the judge does not decide, anybody can end the market."""
-    require(market.answer == Answer.OPEN, "decided already")
-    require(now() >= market.ends_at + PATIENCE, "the judge still has time")
+    require(condition=market.answer == Answer.OPEN, message="decided already")
+    require(condition=now() >= market.ends_at + PATIENCE, message="the judge still has time")
     market.answer = Answer.UNKNOWN
 
 
@@ -104,14 +108,14 @@ def redeem(
     tokens: Mut[TokenAccount], amount: u64,
 ) -> u64:
     """Returns the coins that ``amount`` YES or NO tokens are worth."""
-    require(safe.key == market.safe, "accounts of another market")
-    require(token.key == market.yes or token.key == market.no, "tokens of another market")
-    require(market.answer != Answer.OPEN, "there is no answer yet")
+    require(condition=safe.key == market.safe, message="accounts of another market")
+    require(condition=token.key == market.yes or token.key == market.no, message="tokens of another market")
+    require(condition=market.answer != Answer.OPEN, message="there is no answer yet")
     coins: u64 = 0
     if market.answer == Answer.UNKNOWN:
         coins = amount // 2
     elif (market.answer == Answer.YES) == (token.key == market.yes):
         coins = amount
-    burn_tokens(tokens, token, owner, amount)
-    transfer_tokens(safe, target, market, coins)
+    burn_tokens(source=tokens, mint=token, authority=owner, amount=amount)
+    transfer_tokens(source=safe, target=target, authority=market, amount=coins)
     return coins

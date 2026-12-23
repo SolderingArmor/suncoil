@@ -32,7 +32,8 @@ class _ClassNames(ast.NodeTransformer):
 
     def visit_Name(self, node: ast.Name) -> ast.expr:
         if node.id in self.names and isinstance(node.ctx, ast.Load):
-            return placed(ast.Attribute(ast.Name(self.cls, ast.Load()), node.id, ast.Load()), node)
+            return placed(new=ast.Attribute(value=ast.Name(id=self.cls, ctx=ast.Load()), attr=node.id, ctx=ast.Load()),
+                          like=node)
         return node
 
 
@@ -52,7 +53,8 @@ class _Super(ast.NodeTransformer):
             return node
         if node.attr not in self.names:
             self.names.append(node.attr)
-        return placed(ast.Attribute(placed(ast.Name("self", ast.Load()), node), f"{self.base}_{node.attr}", node.ctx), node)
+        return placed(new=ast.Attribute(value=placed(new=ast.Name(id="self", ctx=ast.Load()), like=node),
+                                        attr=f"{self.base}_{node.attr}", ctx=node.ctx), like=node)
 
 
 class _OwnClass(ast.NodeTransformer):
@@ -63,7 +65,7 @@ class _OwnClass(ast.NodeTransformer):
         self.cls = cls
 
     def visit_Name(self, node: ast.Name) -> ast.expr:
-        return placed(ast.Name(self.cls, node.ctx), node) if node.id == self.parameter else node
+        return placed(new=ast.Name(id=self.cls, ctx=node.ctx), like=node) if node.id == self.parameter else node
 
 
 def is_constant(stmt: ast.stmt) -> bool:
@@ -79,7 +81,7 @@ def is_constant(stmt: ast.stmt) -> bool:
 def with_full_names(cls: ast.ClassDef) -> ast.ClassDef:
     """``cls`` with ``Vault.LIMIT`` wherever its body says ``LIMIT``."""
     known: set[str] = set()
-    full_names = _ClassNames(cls.name, known)
+    full_names = _ClassNames(cls=cls.name, names=known)
     body: list[ast.stmt] = []
     for stmt in cls.body:
         if isinstance(stmt, ast.FunctionDef):
@@ -100,7 +102,7 @@ def class_method(fn: ast.FunctionDef, cls: str) -> ast.FunctionDef:
     """A ``@classmethod`` as a function that names its class."""
     new = deepcopy(fn)
     parameter = new.args.args.pop(0).arg
-    renamed = _OwnClass(parameter, cls)
+    renamed = _OwnClass(parameter=parameter, cls=cls)
     new.body = [renamed.visit(stmt) for stmt in new.body]
     return new
 
@@ -133,7 +135,7 @@ def inherited(cls: ast.ClassDef, base: ast.ClassDef) -> ast.ClassDef:
     that dataclasses give them: those of the base come first."""
     own = [deepcopy(stmt) for stmt in cls.body]
     methods = {stmt.name: stmt for stmt in base.body if isinstance(stmt, ast.FunctionDef)}
-    supers = _Super(base.name, set(methods))
+    supers = _Super(base=base.name, methods=set(methods))
     own = [supers.visit(stmt) if isinstance(stmt, ast.FunctionDef) else stmt for stmt in own]
     called: list[ast.stmt] = []
     for called_name in supers.names:

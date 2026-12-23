@@ -29,7 +29,7 @@ ADDRESS = "6B2kQwpH1NSoaDKZ5xqqdGWv7m7fEXFKvbGNJpJCJ3Tk"
 ALICE = Keypair(bytes(range(32))).address
 BOB = Keypair(bytes(range(1, 33))).address
 
-node = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+node = pytest.mark.skipif(condition=shutil.which("node") is None, reason="node not installed")
 
 # The types of @solana/kit that instructions have to fit.
 KIT_TYPES = """
@@ -44,7 +44,7 @@ export interface KitInstruction {
 
 
 def idl_of(path: Path) -> dict[str, Any]:
-    return generate_idl(compile_file(path), ADDRESS)
+    return generate_idl(program=compile_file(path), address=ADDRESS)
 
 
 def python_client(path: Path) -> Program:
@@ -55,7 +55,7 @@ def python_client(path: Path) -> Program:
             return None
 
     chain: Chain = NoChain()  # type: ignore[assignment]
-    return Program(idl_of(path), chain, Address(ADDRESS))
+    return Program(idl=idl_of(path), chain=chain, address=Address(ADDRESS))
 
 
 def run_node(folder: Path, script: str) -> Any:
@@ -63,7 +63,7 @@ def run_node(folder: Path, script: str) -> Any:
     file = folder / "script.ts"
     file.write_text("const show = (value: unknown) => console.log(JSON.stringify(value, (_, v) => "
                     "typeof v === 'bigint' ? `${v}n` : v instanceof Uint8Array ? [...v] : v));\n" + script)
-    r = subprocess.run(["node", "--no-warnings", str(file)], capture_output=True, text=True, timeout=60)
+    r = subprocess.run(args=["node", "--no-warnings", str(file)], capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stderr
     return json.loads(r.stdout)
 
@@ -80,7 +80,7 @@ def as_json(i: Instruction) -> dict[str, Any]:
 def test_instructions_match_python(tmp_path: Path) -> None:
     for path in (ROOT / "examples/voting.py", TEST_PROGRAMS / "language.py", TEST_PROGRAMS / "calls.py"):
         (tmp_path / f"{path.stem}.ts").write_text(generate_typescript(idl_of(path)))
-    result = run_node(tmp_path, f"""
+    result = run_node(folder=tmp_path, script=f"""
 import * as voting from "./voting.ts";
 import * as language from "./language.ts";
 import * as calls from "./calls.ts";
@@ -105,7 +105,7 @@ show([
         language.set_values.instruction(
             data=ALICE, status="DONE", blob=b"\x00\xff", maybe=2**64 - 1, big=2**128 - 1, signed=-(2**127),
             grid=[1, 2, 3, 65535], best={"name": "é", "votes": 3, "voter": None}),
-        Instruction(BOB, short.accounts, short.data),
+        Instruction(program=BOB, accounts=short.accounts, data=short.data),
     ]
     assert result[:4] == [as_json(i) for i in expected]
     assert result[4]["accounts"][-2:] == [{"address": str(BOB), "role": 2}, {"address": str(ALICE), "role": 0}]
@@ -123,7 +123,7 @@ def test_accounts_events_and_errors(tmp_path: Path) -> None:
     event = f"Program data: {base64.b64encode(content).decode()}"
     logs = [f"Program {ADDRESS} invoke [1]", f"Program {BOB} invoke [2]", event, f"Program {BOB} success", event,
             f"Program {ADDRESS} consumed 5 of 10 compute units", f"Program {ADDRESS} success"]
-    result = run_node(tmp_path, f"""
+    result = run_node(folder=tmp_path, script=f"""
 import {{ accounts, errors, events }} from "./voting.ts";
 let problem = "";
 try {{ accounts.Vote.decode(Uint8Array.from({list(data)})); }} catch (error) {{ problem = String(error); }}
@@ -150,7 +150,7 @@ def test_dicts_and_sets_match_python(tmp_path: Path) -> None:
     team = {"lead": ALICE, "points": {"é": 7}}
     data = program.Board.encode(owner=ALICE, shares={BOB: 2**60}, roles={ALICE: "ADMIN"}, banned={BOB}, teams={1: team},
                                 rounds=[{3}, set()], extra={"x": True})
-    result = run_node(tmp_path, f"""
+    result = run_node(folder=tmp_path, script=f"""
 import {{ accounts, instructions, Role }} from "./dicts.ts";
 const alice = "{ALICE}" as any, bob = "{BOB}" as any;
 const board = accounts.Board.decode(Uint8Array.from({list(data)}));
@@ -174,7 +174,7 @@ show([
 def test_optional_accounts_match_python(tmp_path: Path) -> None:
     path = TEST_PROGRAMS / "optional.py"
     (tmp_path / "optional.ts").write_text(generate_typescript(idl_of(path)))
-    result = run_node(tmp_path, f"""
+    result = run_node(folder=tmp_path, script=f"""
 import {{ instructions }} from "./optional.ts";
 const alice = "{ALICE}", bob = "{BOB}";
 show([
@@ -200,7 +200,7 @@ show([
 def test_addresses_match_python(tmp_path: Path) -> None:
     (tmp_path / "vault.ts").write_text(generate_typescript(idl_of(ROOT / "examples/vault.py")))
     owners = [Keypair(bytes([n]) * 32).address for n in range(40)] + [Address(bytes(32)), Address(b"\xff" * 32)]
-    result = run_node(tmp_path, f"""
+    result = run_node(folder=tmp_path, script=f"""
 import {{ accounts, addressBytes }} from "./vault.ts";
 const bad = ["", "0", "z".repeat(44), "1".repeat(33), "l" + "{ALICE}".slice(1)].map((text) => {{
     try {{ addressBytes(text); return "accepted"; }} catch {{ return "rejected"; }}
@@ -213,7 +213,7 @@ show([bad, await Promise.all(owners.map((owner) => accounts.Vault.address({{ own
 
 
 @node
-@pytest.mark.parametrize(("call", "problem"), [
+@pytest.mark.parametrize(argnames=("call", "problem"), argvalues=[
     ("vault.instructions.deposit({ owner: alice, amount: -1 })", "RangeError: -1 does not fit in u64"),
     ("vault.instructions.deposit({ owner: alice, amount: 2n ** 64n })", "does not fit in u64"),
     ("vault.instructions.deposit({ owner: alice, amount: 1.5 })", "RangeError"),
@@ -221,7 +221,7 @@ show([bad, await Promise.all(owners.map((owner) => accounts.Vault.address({{ own
 ])
 def test_bad_input_is_rejected(tmp_path: Path, call: str, problem: str) -> None:
     (tmp_path / "vault.ts").write_text(generate_typescript(idl_of(ROOT / "examples/vault.py")))
-    result = run_node(tmp_path, f"""
+    result = run_node(folder=tmp_path, script=f"""
 import * as vault from "./vault.ts";
 const alice = "{ALICE}";
 show(await {call}.then(() => "accepted", (error) => String(error)));
@@ -229,7 +229,7 @@ show(await {call}.then(() => "accepted", (error) => String(error)));
     assert problem in result
 
 
-@pytest.mark.skipif(shutil.which("tsc") is None, reason="tsc not installed")
+@pytest.mark.skipif(condition=shutil.which("tsc") is None, reason="tsc not installed")
 def test_types(tmp_path: Path) -> None:
     """Every client is valid under strict rules, and fits @solana/kit."""
     for path in FILES:
@@ -247,9 +247,9 @@ export const missing = instructions.vote({{ voter: signer, poll: "{BOB}" }});
 export const wrong = instructions.createPoll({{ author: signer, id: "1", question: "?", endsAt: 1 }});
 """)
     r = subprocess.run(
-        ["tsc", "--noEmit", "--strict", "--noUncheckedIndexedAccess", "--exactOptionalPropertyTypes", "--target",
-         "es2022", "--lib", "es2022,dom,dom.iterable", "--module", "esnext", "--moduleResolution", "bundler",
-         *map(str, sorted(tmp_path.glob("*.ts")))], capture_output=True, text=True, timeout=120)
+        args=["tsc", "--noEmit", "--strict", "--noUncheckedIndexedAccess", "--exactOptionalPropertyTypes", "--target",
+              "es2022", "--lib", "es2022,dom,dom.iterable", "--module", "esnext", "--moduleResolution", "bundler",
+              *map(str, sorted(tmp_path.glob("*.ts")))], capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stdout
 
 
@@ -257,5 +257,5 @@ def test_unsupported_idl() -> None:
     idl = idl_of(ROOT / "examples/vault.py")
     idl["types"].append({"name": "Shape", "type": {"kind": "enum", "variants": [
         {"name": "Circle", "fields": [{"name": "radius", "type": "u64"}]}]}})
-    with pytest.raises(UnsupportedIdl, match="variants with values, as in `Shape`"):
+    with pytest.raises(expected_exception=UnsupportedIdl, match="variants with values, as in `Shape`"):
         generate_typescript(idl)

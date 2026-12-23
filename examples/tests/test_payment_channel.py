@@ -33,8 +33,8 @@ class Line:
 
     def voucher(self, total: int, app: Keypair | None = None, channel: Address | None = None) -> Instruction:
         signer = app or self.app
-        message = b"voucher" + bytes(channel or self.address) + total.to_bytes(8, "little")
-        return signature_check(signer, message, signer.sign(message))
+        message = b"voucher" + bytes(channel or self.address) + total.to_bytes(length=8, byteorder="little")
+        return signature_check(signer=signer, message=message, signature=signer.sign(message))
 
     def call(self, total: int, receiver: Address | None = None) -> Instruction:
         call: Instruction = self.program.collect.instruction(channel=self.address, receiver=receiver or self.receiver, total=total)
@@ -48,7 +48,7 @@ class Line:
 @pytest.fixture
 def line(chain: LocalChain) -> Line:
     program = chain.load(Path(__file__).parents[1] / "payment_channel.py")
-    found = Line(chain, program, chain.wallet(), Keypair(), chain.wallet().address)
+    found = Line(chain=chain, program=program, payer=chain.wallet(), app=Keypair(), receiver=chain.wallet().address)
     found.open()
     return found
 
@@ -59,9 +59,9 @@ def test_only_the_last_voucher_counts(line: Line) -> None:
     line.collect(sol(3))
     assert line.chain.balance(line.receiver) == before + sol(3)
     for old in (sol(1), sol(3)):
-        with pytest.raises(TransactionFailed, match="an old voucher"):
+        with pytest.raises(expected_exception=TransactionFailed, match="an old voucher"):
             line.collect(old)
-    with pytest.raises(TransactionFailed, match="more than the deposit"):
+    with pytest.raises(expected_exception=TransactionFailed, match="more than the deposit"):
         line.collect(sol(6))
     line.program.add(payer=line.payer, channel=line.address, amount=sol(1))
     line.collect(sol(6))
@@ -72,28 +72,29 @@ def test_wrong_vouchers(line: Line) -> None:
     refused = [
         [line.call(5)],  # without a signature
         [line.voucher(4), line.call(5)],
-        [line.voucher(5, app=Keypair()), line.call(5)],
-        [line.voucher(5, channel=Keypair().address), line.call(5)],
+        [line.voucher(total=5, app=Keypair()), line.call(5)],
+        [line.voucher(total=5, channel=Keypair().address), line.call(5)],
         [line.call(5), line.voucher(5)],
     ]
     for instructions in refused:
-        with pytest.raises(TransactionFailed, match="not a voucher of this channel|the signature is missing"):
+        with pytest.raises(expected_exception=TransactionFailed,
+                           match="not a voucher of this channel|the signature is missing"):
             line.chain.send(*instructions)
-    with pytest.raises(TransactionFailed, match="wrong receiver"):
-        line.chain.send(line.voucher(5), line.call(5, receiver=line.payer.address))
+    with pytest.raises(expected_exception=TransactionFailed, match="wrong receiver"):
+        line.chain.send(line.voucher(5), line.call(total=5, receiver=line.payer.address))
 
 
 def test_the_receiver_has_a_day(line: Line) -> None:
     def close(sender: Keypair) -> None:
         line.program.close(sender=sender, channel=line.address, payer=line.payer.address)
 
-    with pytest.raises(TransactionFailed, match="can still collect"):
+    with pytest.raises(expected_exception=TransactionFailed, match="can still collect"):
         close(line.payer)
-    with pytest.raises(TransactionFailed, match="not your channel"):
+    with pytest.raises(expected_exception=TransactionFailed, match="not your channel"):
         line.program.stop(payer=line.chain.wallet(), channel=line.address)
     line.program.stop(payer=line.payer, channel=line.address)
     line.chain.advance(seconds=DAY - 1)
-    with pytest.raises(TransactionFailed, match="can still collect"):
+    with pytest.raises(expected_exception=TransactionFailed, match="can still collect"):
         close(line.payer)
     line.collect(sol(2))
     line.chain.advance(seconds=1)
@@ -107,11 +108,11 @@ def test_a_voucher_is_never_valid_in_a_new_channel(chain: LocalChain, line: Line
     line.open()
     old, address = line.voucher(sol(2)), line.address
     line.program.close(sender=receiver, channel=address, payer=line.payer.address)
-    with pytest.raises(TransactionFailed, match="not the next number"):
+    with pytest.raises(expected_exception=TransactionFailed, match="not the next number"):
         line.open()
     new = replace(line, number=2)
     new.open()
-    with pytest.raises(TransactionFailed, match="not a voucher of this channel"):
+    with pytest.raises(expected_exception=TransactionFailed, match="not a voucher of this channel"):
         chain.send(old, new.call(sol(2)))
 
 
@@ -137,5 +138,5 @@ def test_random_payments(chain: LocalChain, line: Line) -> None:
 def test_stopping_twice_does_not_move_the_end(line: Line) -> None:
     line.program.stop(payer=line.payer, channel=line.address)
     line.chain.advance(seconds=1, slots=1)
-    with pytest.raises(TransactionFailed, match="stopped already"):
+    with pytest.raises(expected_exception=TransactionFailed, match="stopped already"):
         line.program.stop(payer=line.payer, channel=line.address)

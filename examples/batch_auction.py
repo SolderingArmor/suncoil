@@ -60,7 +60,7 @@ class Batch:
         good, the one with less left over on both sides."""
         best: tuple[u64, u64, u64] = (0, 0, 0)
         for price in sorted({order.limit for order in self.orders}):
-            bought, sold = self.volume(Side.BUY, price), self.volume(Side.SELL, price)
+            bought, sold = self.volume(side=Side.BUY, price=price), self.volume(side=Side.SELL, price=price)
             left_over = max(bought, sold) - min(bought, sold)
             option = (min(bought, sold), 2 ** 64 - 1 - left_over, price)
             best = max(best, option)
@@ -82,10 +82,10 @@ def create(
     creator: Payer, batch: Init[Batch], token: Mint, money: Mint, token_safe: Mut[AnyAccount],
     money_safe: Mut[AnyAccount], id: u64, ends_at: i64, smallest: u64,
 ) -> None:
-    require(ends_at > now(), "already over")
-    require(token.key != money.key, "two different tokens")
-    create_token_account(creator, token_safe, batch, token)
-    create_token_account(creator, money_safe, batch, money)
+    require(condition=ends_at > now(), message="already over")
+    require(condition=token.key != money.key, message="two different tokens")
+    create_token_account(payer=creator, account=token_safe, owner=batch, mint=token)
+    create_token_account(payer=creator, account=money_safe, owner=batch, mint=money)
     batch.creator = creator.key
     batch.id = id
     batch.token = token.key
@@ -103,19 +103,20 @@ def order(
 ) -> u64:
     """Pays the tokens, or the money at the highest price. Returns the number
     of the order."""
-    require(now() < batch.ends_at, "too late")
-    require(0 < amount <= MAX_AMOUNT and limit > 0, "an amount and a price are needed")
-    require(amount >= batch.smallest, "too small")
-    require(safe.key == (batch.money_safe if side == Side.BUY else batch.token_safe), "wrong safe")
-    batch.orders.append(Order(owner.key, side, amount, limit))
-    transfer_tokens(source, safe, owner, mul_div_up(amount, limit, UNIT) if side == Side.BUY else amount)
+    require(condition=now() < batch.ends_at, message="too late")
+    require(condition=0 < amount <= MAX_AMOUNT and limit > 0, message="an amount and a price are needed")
+    require(condition=amount >= batch.smallest, message="too small")
+    require(condition=safe.key == (batch.money_safe if side == Side.BUY else batch.token_safe), message="wrong safe")
+    batch.orders.append(Order(owner=owner.key, side=side, amount=amount, limit=limit))
+    transfer_tokens(source=source, target=safe, authority=owner,
+                    amount=mul_div_up(a=amount, b=limit, divisor=UNIT) if side == Side.BUY else amount)
     return len(batch.orders) - 1
 
 
 @instruction
 def match_orders(batch: Mut[Batch]) -> u64:
     """Finds the price, and returns it. Anybody may call it, once."""
-    require(now() >= batch.ends_at and not batch.is_matched, "not now")
+    require(condition=now() >= batch.ends_at and not batch.is_matched, message="not now")
     batch.price, batch.traded = batch.best_price()
     batch.is_matched = True
     batch.fill(Side.BUY)
@@ -129,22 +130,24 @@ def settle(
     money_to: Mut[TokenAccount], number: u64,
 ) -> None:
     """Pays what was traded, and returns the rest. Anybody may call it."""
-    require(batch.is_matched, "match the orders first")
-    require(token_safe.key == batch.token_safe and money_safe.key == batch.money_safe, "wrong safes")
+    require(condition=batch.is_matched, message="match the orders first")
+    require(condition=token_safe.key == batch.token_safe and money_safe.key == batch.money_safe, message="wrong safes")
     order = batch.orders[number]
-    require(not order.is_settled, "settled already")
-    require(tokens_to.owner == order.owner and money_to.owner == order.owner, "not the owner's accounts")
+    require(condition=not order.is_settled, message="settled already")
+    require(condition=tokens_to.owner == order.owner and money_to.owner == order.owner,
+            message="not the owner's accounts")
     batch.orders[number].is_settled = True
 
     if order.side == Side.BUY:
         # Rounded up for buyers and down for sellers, so there is always enough.
         tokens = order.filled
-        money = mul_div_up(order.amount, order.limit, UNIT) - mul_div_up(order.filled, batch.price, UNIT)
+        money = mul_div_up(a=order.amount, b=order.limit, divisor=UNIT) - mul_div_up(
+            a=order.filled, b=batch.price, divisor=UNIT)
     else:
         tokens = order.amount - order.filled
-        money = mul_div(order.filled, batch.price, UNIT)
-    transfer_tokens(token_safe, tokens_to, batch, tokens)
-    transfer_tokens(money_safe, money_to, batch, money)
+        money = mul_div(a=order.filled, b=batch.price, divisor=UNIT)
+    transfer_tokens(source=token_safe, target=tokens_to, authority=batch, amount=tokens)
+    transfer_tokens(source=money_safe, target=money_to, authority=batch, amount=money)
 
 
 @instruction
@@ -153,14 +156,15 @@ def close(
     tokens_to: Mut[TokenAccount], money_to: Mut[TokenAccount],
 ) -> None:
     """The creator gets the rent, and the last units that rounding left."""
-    require(batch.creator == creator.key, "not your batch")
-    require(token_safe.key == batch.token_safe and money_safe.key == batch.money_safe, "wrong safes")
-    require(now() >= batch.ends_at and all(order.is_settled for order in batch.orders), "settle all orders first")
+    require(condition=batch.creator == creator.key, message="not your batch")
+    require(condition=token_safe.key == batch.token_safe and money_safe.key == batch.money_safe, message="wrong safes")
+    require(condition=now() >= batch.ends_at and all(order.is_settled for order in batch.orders),
+            message="settle all orders first")
     # Not empty if somebody sent tokens here, who could else block this.
     if token_safe.amount > 0:
-        transfer_tokens(token_safe, tokens_to, batch, token_safe.amount)
+        transfer_tokens(source=token_safe, target=tokens_to, authority=batch, amount=token_safe.amount)
     if money_safe.amount > 0:
-        transfer_tokens(money_safe, money_to, batch, money_safe.amount)
-    close_token_account(token_safe, creator, batch)
-    close_token_account(money_safe, creator, batch)
-    close_account(batch, creator)
+        transfer_tokens(source=money_safe, target=money_to, authority=batch, amount=money_safe.amount)
+    close_token_account(account=token_safe, target=creator, authority=batch)
+    close_token_account(account=money_safe, target=creator, authority=batch)
+    close_account(account=batch, target=creator)

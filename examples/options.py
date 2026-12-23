@@ -35,7 +35,7 @@ class Option:
         return ("option", self.writer, self.number)
 
     def check_safes(self, tokens: TokenAccount, money: TokenAccount) -> None:
-        require(tokens.key == self.token_safe and money.key == self.money_safe, "wrong safes")
+        require(condition=tokens.key == self.token_safe and money.key == self.money_safe, message="wrong safes")
 
 
 @instruction
@@ -45,11 +45,11 @@ def write_option(
     expires_at: i64,
 ) -> None:
     """``source`` pays the tokens for a call, or the money for a put."""
-    require(token_mint.key != money_mint.key, "two different tokens are needed")
-    require(size > 0 and strike > 0 and premium > 0, "size, strike and premium must be more than 0")
-    require(expires_at > now(), "that is in the past")
-    create_token_account(writer, token_safe, option, token_mint)
-    create_token_account(writer, money_safe, option, money_mint)
+    require(condition=token_mint.key != money_mint.key, message="two different tokens are needed")
+    require(condition=size > 0 and strike > 0 and premium > 0, message="size, strike and premium must be more than 0")
+    require(condition=expires_at > now(), message="that is in the past")
+    create_token_account(payer=writer, account=token_safe, owner=option, mint=token_mint)
+    create_token_account(payer=writer, account=money_safe, owner=option, mint=money_mint)
     option.writer = writer.key
     option.number = number
     option.kind = kind
@@ -63,25 +63,26 @@ def write_option(
     option.expires_at = expires_at
     match kind:
         case Kind.CALL:
-            transfer_tokens(source, token_safe, writer, size)
+            transfer_tokens(source=source, target=token_safe, authority=writer, amount=size)
         case Kind.PUT:
-            transfer_tokens(source, money_safe, writer, strike)
+            transfer_tokens(source=source, target=money_safe, authority=writer, amount=strike)
 
 
 @instruction
 def buy(buyer: Signer, option: Mut[Option], source: Mut[TokenAccount], target: Mut[TokenAccount]) -> None:
     """An option never changes after it was written, so the buyer gets what
     they have seen."""
-    require(option.holder is None, "sold already")
-    require(now() < option.expires_at, "this option has expired")
-    require(target.owner == option.writer and target.mint == option.money_mint, "the premium belongs to the writer")
+    require(condition=option.holder is None, message="sold already")
+    require(condition=now() < option.expires_at, message="this option has expired")
+    require(condition=target.owner == option.writer and target.mint == option.money_mint,
+            message="the premium belongs to the writer")
     option.holder = buyer.key
-    transfer_tokens(source, target, buyer, option.premium)
+    transfer_tokens(source=source, target=target, authority=buyer, amount=option.premium)
 
 
 @instruction
 def give(holder: Signer, option: Mut[Option], new_holder: Address) -> None:
-    require(option.holder == holder.key, "not your option")
+    require(condition=option.holder == holder.key, message="not your option")
     option.holder = new_holder
 
 
@@ -92,18 +93,18 @@ def exercise(
 ) -> None:
     """The holder pays into a safe, not to the writer: so the writer cannot
     stop this by closing an account."""
-    require(option.holder == holder.key, "not your option")
-    require(not option.is_exercised, "exercised already")
-    require(now() < option.expires_at, "this option has expired")
-    option.check_safes(token_safe, money_safe)
+    require(condition=option.holder == holder.key, message="not your option")
+    require(condition=not option.is_exercised, message="exercised already")
+    require(condition=now() < option.expires_at, message="this option has expired")
+    option.check_safes(tokens=token_safe, money=money_safe)
     option.is_exercised = True
     match option.kind:
         case Kind.CALL:
-            transfer_tokens(holder_money, money_safe, holder, option.strike)
-            transfer_tokens(token_safe, holder_tokens, option, option.size)
+            transfer_tokens(source=holder_money, target=money_safe, authority=holder, amount=option.strike)
+            transfer_tokens(source=token_safe, target=holder_tokens, authority=option, amount=option.size)
         case Kind.PUT:
-            transfer_tokens(holder_tokens, token_safe, holder, option.size)
-            transfer_tokens(money_safe, holder_money, option, option.strike)
+            transfer_tokens(source=holder_tokens, target=token_safe, authority=holder, amount=option.size)
+            transfer_tokens(source=money_safe, target=holder_money, authority=option, amount=option.strike)
 
 
 @instruction
@@ -113,14 +114,14 @@ def finish(
 ) -> None:
     """Everything in the safes goes to the writer once nobody has a right to
     it: after the option was used, has expired, or before it was sold."""
-    require(option.writer == writer.key, "not your option")
+    require(condition=option.writer == writer.key, message="not your option")
     is_over = option.is_exercised or option.holder is None or now() >= option.expires_at
-    require(is_over, "the holder can still use this option")
-    option.check_safes(token_safe, money_safe)
+    require(condition=is_over, message="the holder can still use this option")
+    option.check_safes(tokens=token_safe, money=money_safe)
     if token_safe.amount > 0:
-        transfer_tokens(token_safe, writer_tokens, option, token_safe.amount)
+        transfer_tokens(source=token_safe, target=writer_tokens, authority=option, amount=token_safe.amount)
     if money_safe.amount > 0:
-        transfer_tokens(money_safe, writer_money, option, money_safe.amount)
-    close_token_account(token_safe, writer, option)
-    close_token_account(money_safe, writer, option)
-    close_account(option, writer)
+        transfer_tokens(source=money_safe, target=writer_money, authority=option, amount=money_safe.amount)
+    close_token_account(account=token_safe, target=writer, authority=option)
+    close_token_account(account=money_safe, target=writer, authority=option)
+    close_account(account=option, target=writer)

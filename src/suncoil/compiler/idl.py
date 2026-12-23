@@ -27,13 +27,13 @@ SPEC = "0.1.0"
 
 def generate_idl(program: ir.Program, address: str = "", version: str = "0.1.0") -> Json:
     """The IDL of ``program``, deployed at ``address``."""
-    types = [_struct(a.name, [(f.name, f.type) for f in a.fields]) for a in program.accounts]
-    types += [_struct(s.name, list(s.fields)) for s in program.structs]
-    types += [_struct(e.name, [(f.name, f.type) for f in e.fields]) for e in program.events]
+    types = [_struct(name=a.name, fields=[(f.name, f.type) for f in a.fields]) for a in program.accounts]
+    types += [_struct(name=s.name, fields=list(s.fields)) for s in program.structs]
+    types += [_struct(name=e.name, fields=[(f.name, f.type) for f in e.fields]) for e in program.events]
     types += [{"name": e.name, "type": {"kind": "enum", "variants": [{"name": v} for v in e.variants]}}
               for e in program.enums]
     entries = _entry_types(program)
-    types += [_struct(mark, [("key", t.key), ("value", t.value)]) for mark, t in entries.items()]
+    types += [_struct(name=mark, fields=[("key", t.key), ("value", t.value)]) for mark, t in entries.items()]
     extra: Json = {
         "seeds": {a.name: [_seed(s) for s in a.seeds] for a in program.accounts if a.seeds is not None},
         "rest": {i.name: {"name": i.rest.name, "writable": i.rest.writable}
@@ -43,7 +43,7 @@ def generate_idl(program: ir.Program, address: str = "", version: str = "0.1.0")
         extra["types"] = {
             "fields": {name: _own_types(fields) for name, fields in _fields_of_types(program) if _own_types(fields)},
             "args": {i.name: own for i in program.instructions if (own := _own_types((a.name, a.type) for a in i.args))},
-            "returns": {i.name: idl_type(i.returns, is_own=True) for i in program.instructions
+            "returns": {i.name: idl_type(t=i.returns, is_own=True) for i in program.instructions
                         if i.returns is not None and _has_own_type(i.returns)},
             "entries": list(entries),
         }
@@ -51,13 +51,14 @@ def generate_idl(program: ir.Program, address: str = "", version: str = "0.1.0")
         "address": address,
         "metadata": {"name": program.name, "version": version, "spec": SPEC, "suncoil": extra},
         "instructions": [_instruction(i) for i in program.instructions],
-        "accounts": [{"name": a.name, "discriminator": list(discriminator("account", a.name))}
+        "accounts": [{"name": a.name, "discriminator": list(discriminator(namespace="account", name=a.name))}
                      for a in program.accounts],
-        "events": [{"name": e.name, "discriminator": list(discriminator("event", e.name))} for e in program.events],
+        "events": [{"name": e.name, "discriminator": list(discriminator(namespace="event", name=e.name))}
+                   for e in program.events],
         "errors": [{"code": e.code, "name": _error_name(e.message), "msg": e.message} for e in program.errors],
         "types": types,
     }
-    named: Json = _replaced(idl, _entry_names(entries, {t["name"] for t in types}))
+    named: Json = _replaced(value=idl, names=_entry_names(entries=entries, taken={t["name"] for t in types}))
     return named
 
 
@@ -77,9 +78,9 @@ def _entry_names(entries: dict[str, DictType], taken: set[str]) -> dict[str, str
 def _replaced(value: Any, names: dict[str, str]) -> Any:
     """``value`` with a name for each mark in it."""
     if isinstance(value, dict):
-        return {key: _replaced(item, names) for key, item in value.items()}
+        return {key: _replaced(value=item, names=names) for key, item in value.items()}
     if isinstance(value, list):
-        return [_replaced(item, names) for item in value]
+        return [_replaced(value=item, names=names) for item in value]
     return names.get(value, value) if isinstance(value, str) else value
 
 
@@ -128,7 +129,7 @@ def _has_own_type(t: ValueType) -> bool:
 
 
 def _own_types(fields: Iterable[tuple[str, ValueType]]) -> Json:
-    return {name: idl_type(t, is_own=True) for name, t in fields if _has_own_type(t)}
+    return {name: idl_type(t=t, is_own=True) for name, t in fields if _has_own_type(t)}
 
 
 def _entry_types(program: ir.Program) -> dict[str, DictType]:
@@ -184,17 +185,17 @@ def idl_type(t: ValueType, is_own: bool = False) -> Any:
         case TextType():
             return "string"
         case ListType():
-            return "bytes" if t.is_bytes else {"vec": idl_type(t.item, is_own)}
+            return "bytes" if t.is_bytes else {"vec": idl_type(t=t.item, is_own=is_own)}
         case SetType():
-            return {"set" if is_own else "vec": idl_type(t.item, is_own)}
+            return {"set" if is_own else "vec": idl_type(t=t.item, is_own=is_own)}
         case DictType() if is_own:
-            return {"dict": [idl_type(t.key, is_own), idl_type(t.value, is_own)]}
+            return {"dict": [idl_type(t=t.key, is_own=is_own), idl_type(t=t.value, is_own=is_own)]}
         case DictType():
             return {"vec": {"defined": {"name": _mark(t)}}}
         case ArrayType():
-            return {"array": [idl_type(t.item, is_own), t.count]}
+            return {"array": [idl_type(t=t.item, is_own=is_own), t.count]}
         case OptionType():
-            return {"option": idl_type(t.item, is_own)}
+            return {"option": idl_type(t=t.item, is_own=is_own)}
         case StructType() | EnumType():
             return {"defined": {"name": t.name}}
 
@@ -225,7 +226,7 @@ def _instruction(i: ir.Instruction) -> Json:
     if i.doc:
         entry["docs"] = i.doc.splitlines()
     entry["discriminator"] = list(i.discriminator)
-    entry["accounts"] = [_account(i, a) for a in i.accounts]
+    entry["accounts"] = [_account(i=i, a=a) for a in i.accounts]
     entry["args"] = _fields([(a.name, a.type) for a in i.args])
     if i.returns is not None:
         entry["returns"] = idl_type(i.returns)
@@ -253,7 +254,7 @@ def _account(i: ir.Instruction, a: ir.AccountParam) -> Json:
         entry["address"] = base58.encode(a.address)
     elif a.kind in _FIXED_ADDRESSES:
         entry["address"] = _FIXED_ADDRESSES[a.kind]
-    seeds = _known_seeds(i, a)
+    seeds = _known_seeds(i=i, a=a)
     if seeds is not None:
         entry["pda"] = {"seeds": seeds}
     return entry
@@ -265,7 +266,7 @@ def _known_seeds(i: ir.Instruction, a: ir.AccountParam) -> list[Json] | None:
     the address on their own."""
     if a.account is None or a.account.seeds is None:
         return None
-    known = _assigned_fields(i, a) if a.init else _required_fields(i, a)
+    known = _assigned_fields(i=i, a=a) if a.init else _required_fields(i=i, a=a)
     seeds: list[Json] = []
     for seed in a.account.seeds:
         if isinstance(seed, ir.SeedBytes):
@@ -284,7 +285,7 @@ def _source(value: ir.Expr) -> Json | None:
         case ir.Arg():
             return {"kind": "arg", "path": value.param.name}
         case ir.IntConst():
-            data = value.value.to_bytes(value.type.size, "little", signed=value.type.signed)
+            data = value.value.to_bytes(length=value.type.size, byteorder="little", signed=value.type.signed)
             return {"kind": "const", "value": list(data)}
         case ir.AddressConst():
             return {"kind": "const", "value": list(value.value)}

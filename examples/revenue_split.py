@@ -26,7 +26,7 @@ class Split:
         """What cannot be shared equally waits for the next time."""
         total = u64(sum(self.shares.values()))
         for member, share in self.shares.items():
-            part = mul_div(income, u64(share), total)
+            part = mul_div(a=income, b=u64(share), divisor=total)
             self.owed[member] = self.owed.get(member, 0) + part
 
 
@@ -38,9 +38,9 @@ def new_income(split: Split) -> u64:
 
 
 def check_shares(shares: Shares) -> None:
-    require(len(shares) > 0, "somebody has to get the money")
-    require(all(share > 0 for share in shares.values()), "a share cannot be zero")
-    require(sum(u64(share) for share in shares.values()) <= 10_000, "too many shares")
+    require(condition=len(shares) > 0, message="somebody has to get the money")
+    require(condition=all(share > 0 for share in shares.values()), message="a share cannot be zero")
+    require(condition=sum(u64(share) for share in shares.values()) <= 10_000, message="too many shares")
 
 
 @instruction
@@ -53,7 +53,7 @@ def create(manager: Payer, split: Init[Split], id: u64, shares: Shares) -> None:
 
 @instruction
 def change_shares(manager: Signer, split: Mut[Split], shares: Shares) -> None:
-    require(split.manager == manager.key, "only the manager")
+    require(condition=split.manager == manager.key, message="only the manager")
     check_shares(shares)
     split.share_income(new_income(split))
     split.shares = shares
@@ -66,8 +66,8 @@ def take(split: Mut[Split], member: Mut[AnyAccount]) -> u64:
     """Anybody may ask for it; the money goes to the member."""
     split.share_income(new_income(split))
     amount = split.owed.pop(member.key, 0)
-    require(amount > 0, "nothing to take")
-    transfer_lamports(split, member, amount)
+    require(condition=amount > 0, message="nothing to take")
+    transfer_lamports(source=split, target=member, amount=amount)
     return amount
 
 
@@ -77,7 +77,7 @@ def take_all(split: Mut[Split], members: list[Mut[AnyAccount]]) -> u64:
     before = sum(split.owed.values())
     for member in members:
         if (amount := split.owed.pop(member.key, 0)) > 0:
-            transfer_lamports(split, member, amount)
+            transfer_lamports(source=split, target=member, amount=amount)
     return before - sum(split.owed.values())
 
 
@@ -88,4 +88,4 @@ def balance_of(split: Split, member: Address) -> u64:
     if member not in split.shares:
         return waiting
     total = u64(sum(split.shares.values()))
-    return waiting + mul_div(new_income(split), u64(split.shares[member]), total)
+    return waiting + mul_div(a=new_income(split), b=u64(split.shares[member]), divisor=total)

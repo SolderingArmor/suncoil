@@ -44,9 +44,9 @@ class Game:
 
     def drop(self, column: u64) -> u64:
         """Puts the mark on top of the column and returns its cell."""
-        require(column < WIDTH, "there are seven columns")
+        require(condition=column < WIDTH, message="there are seven columns")
         row = self.board[column::7].find(".")
-        require(row >= 0, "this column is full")
+        require(condition=row >= 0, message="this column is full")
         cell = u64(row) * WIDTH + column
         self.board = self.board[:cell] + self.mark + self.board[cell + 1:]
         return cell
@@ -67,16 +67,16 @@ def lines_through(board: Board, cell: u64) -> tuple[Board, Board, Board, Board]:
     return (
         board[column::7],
         board[row * WIDTH:(row + 1) * WIDTH],
-        diagonal(cell - down_left * 8, 8, min(HEIGHT - row, WIDTH - column) + down_left),
-        diagonal(cell - down_right * 6, 6, min(HEIGHT - row, column + 1) + down_right),
+        diagonal(start=cell - down_left * 8, step=8, count=min(HEIGHT - row, WIDTH - column) + down_left),
+        diagonal(start=cell - down_right * 6, step=6, count=min(HEIGHT - row, column + 1) + down_right),
     )
 
 
 def pay_winner(game: Mut[Game], winner: Address, host: Mut[AnyAccount], guest: Mut[AnyAccount]) -> None:
     if winner == host.key:
-        transfer_lamports(game, host, game.stake * 2)
+        transfer_lamports(source=game, target=host, amount=game.stake * 2)
     else:
-        transfer_lamports(game, guest, game.stake * 2)
+        transfer_lamports(source=game, target=guest, amount=game.stake * 2)
 
 
 @instruction
@@ -85,54 +85,54 @@ def create(host: Payer, game: Init[Game], id: u64, stake: u64) -> None:
     game.id = id
     game.stake = stake
     game.board = "." * CELLS
-    transfer_lamports(host, game, stake)
+    transfer_lamports(source=host, target=game, amount=stake)
 
 
 @instruction
 def join(guest: Mut[Signer], game: Mut[Game], stake: u64) -> None:
-    require(game.guest is None, "there is a guest already")
-    require(game.host != guest.key, "play with somebody else")
-    require(game.stake == stake, "another stake")
+    require(condition=game.guest is None, message="there is a guest already")
+    require(condition=game.host != guest.key, message="play with somebody else")
+    require(condition=game.stake == stake, message="another stake")
     game.guest = guest.key
     game.moved_at = now()
-    transfer_lamports(guest, game, stake)
+    transfer_lamports(source=guest, target=game, amount=stake)
 
 
 @instruction
 def move(player: Signer, game: Mut[Game], host: Mut[AnyAccount], guest: Mut[AnyAccount], column: u8) -> bool:
     """Returns True if this move ends the game."""
-    require(game.player() == player.key, "not your turn")
-    require(host.key == game.host and guest.key == game.guest, "wrong players")
-    require(now() < game.moved_at + TIME_TO_MOVE, "too late")
+    require(condition=game.player() == player.key, message="not your turn")
+    require(condition=host.key == game.host and guest.key == game.guest, message="wrong players")
+    require(condition=now() < game.moved_at + TIME_TO_MOVE, message="too late")
     four = game.mark * 4
     cell = game.drop(u64(column))
-    down, across, rising, falling = lines_through(game.board, cell)
+    down, across, rising, falling = lines_through(board=game.board, cell=cell)
     print("\n".join([game.board[start:start + 7] for start in range(35, -1, -7)]))
 
     if four in down or four in across or four in rising or four in falling:
-        pay_winner(game, player.key, host, guest)
+        pay_winner(game=game, winner=player.key, host=host, guest=guest)
     elif "." not in game.board:
-        transfer_lamports(game, guest, game.stake)  # a draw
+        transfer_lamports(source=game, target=guest, amount=game.stake)  # a draw
     else:
         game.moves += 1
         game.moved_at = now()
         return False
-    close_account(game, host)
+    close_account(account=game, target=host)
     return True
 
 
 @instruction
 def claim(game: Mut[Game], host: Mut[AnyAccount], guest: Mut[AnyAccount]) -> None:
     """The other player did not move in time. Anybody may call it."""
-    require(host.key == game.host and guest.key == game.guest, "wrong players")
-    require(now() >= game.moved_at + TIME_TO_MOVE, "there is still time")
+    require(condition=host.key == game.host and guest.key == game.guest, message="wrong players")
+    require(condition=now() >= game.moved_at + TIME_TO_MOVE, message="there is still time")
     late = game.player()
-    pay_winner(game, guest.key if late == game.host else host.key, host, guest)
-    close_account(game, host)
+    pay_winner(game=game, winner=guest.key if late == game.host else host.key, host=host, guest=guest)
+    close_account(account=game, target=host)
 
 
 @instruction
 def cancel(host: Mut[Signer], game: Mut[Game]) -> None:
-    require(game.host == host.key, "not your game")
-    require(game.guest is None, "the game has begun")
-    close_account(game, host)
+    require(condition=game.host == host.key, message="not your game")
+    require(condition=game.guest is None, message="the game has begun")
+    close_account(account=game, target=host)

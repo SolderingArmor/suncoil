@@ -71,7 +71,7 @@ class _Generator:
         self.extra: Json = idl["metadata"].get("suncoil", {})
         runtime = RUNTIME.read_text(encoding="utf-8")
         declared = r"^(?:export )?(?:async )?(?:type|interface|class|function|const) (\w+)"
-        self.reserved = _GLOBAL_NAMES | set(re.findall(declared, runtime, re.MULTILINE))
+        self.reserved = _GLOBAL_NAMES | set(re.findall(pattern=declared, string=runtime, flags=re.MULTILINE))
         self.runtime = runtime
         self.out: list[str] = []
 
@@ -89,7 +89,7 @@ class _Generator:
         ]
         done: set[str] = set()
         for type_name in self.definitions:
-            self.definition(type_name, done)
+            self.definition(name=type_name, done=done)
         self.instructions()
         self.events()
         self.errors()
@@ -175,7 +175,7 @@ class _Generator:
         entries = self.idl["instructions"]
         inputs = {i["name"]: f"{_pascal_case(i['name'])}Input" for i in entries}
         for i in entries:
-            self.input_type(i, inputs[i["name"]])
+            self.input_type(i=i, type_name=inputs[i["name"]])
         self.out += [
             "// ---- Instructions ----",
             "",
@@ -184,7 +184,7 @@ class _Generator:
         ]
         names = _member_names(inputs)
         for i in entries:
-            self.instruction(i, names[i["name"]], inputs[i["name"]])
+            self.instruction(i=i, name=names[i["name"]], input_type=inputs[i["name"]])
         self.out += ["};", ""]
 
     def rest(self, i: Json) -> Json | None:
@@ -203,7 +203,7 @@ class _Generator:
             known = "address" in a or "pda" in a or a["name"] == "token_program" or a.get("optional")
             rights = [word for word in ("writable", "signer") if a.get(word)]
             note = "optional" if a.get("optional") else "found automatically" if "pda" in a else "has a default" if known else ""
-            self.out += _comment([", ".join([*rights, note] if note else rights)], "    ")
+            self.out += _comment(lines=[", ".join([*rights, note] if note else rights)], indent="    ")
             self.out.append(f"    {names[a['name']]}{'?' if known else ''}: AddressLike{' | null' if a.get('optional') else ''};")
         self.out += [f"    {names[a['name']]}: Input<{self.type(a['type'])}>;" for a in i["args"]]
         rest = self.rest(i)
@@ -213,7 +213,7 @@ class _Generator:
 
     def instruction(self, i: Json, name: str, input_type: str) -> None:
         names = self.parameter_names(i)
-        self.out += _comment(i.get("docs", []), "    ")
+        self.out += _comment(lines=i.get("docs", []), indent="    ")
         used = bool(names)
         self.out += [
             f"    async {name}(input: {self.type_name(input_type)}{'' if used else ' = {}'}, "
@@ -221,7 +221,8 @@ class _Generator:
         ]
         variables = {a["name"]: f"account{n}" for n, a in enumerate(i["accounts"])}
         for a in _by_dependency(i["accounts"]):
-            self.out.append(f"        const {variables[a['name']]} = {self.address(i, a, names, variables)};")
+            self.out.append(
+                f"        const {variables[a['name']]} = {self.address(i=i, a=a, names=names, variables=variables)};")
         self.out += [f"        const data: number[] = [{', '.join(map(str, i['discriminator']))}];"]
         self.out += [f"        {self.codec(a['type'])}.write(data, input.{names[a['name']]});" for a in i["args"]]
         self.out += ["        return {", "            programAddress: addressText(program),", "            accounts: ["]
@@ -247,7 +248,7 @@ class _Generator:
                 if s["kind"] == "const":
                     return _byte_array(s["value"])
                 if s["kind"] == "arg":
-                    return self.seed(types[s["path"]], f"input.{names[s['path']]}")
+                    return self.seed(t=types[s["path"]], value=f"input.{names[s['path']]}")
                 return f"addressBytes({variables[s['path']]})"
 
             program = a["pda"].get("program")
@@ -286,7 +287,7 @@ class _Generator:
             kind = f"{{ {shape} }}" if fields else "Record<string, never>"
             if seeds is not None:
                 values = ", ".join(_byte_array(s["value"]) if s["kind"] == "const"
-                                   else self.seed(s["type"], f"fields.{members[s['path']]}") for s in seeds)
+                                   else self.seed(t=s["type"], value=f"fields.{members[s['path']]}") for s in seeds)
                 create += f",\n        ({'fields' if fields else ''}) => [{values}]"
             type_arguments = f"{self.type_name(name)}, {kind if seeds is not None else 'never'}"
             self.out.append(f"    {name}: new AccountType<{type_arguments}>({create}),")
@@ -314,7 +315,7 @@ class _Generator:
     def errors(self) -> None:
         self.out += [*_comment(["What the program's own error codes mean."]),
                      "export const errors: Readonly<Record<number, string>> = {"]
-        self.out += [f"    {e['code']}: {json.dumps(e.get('msg') or e['name'], ensure_ascii=False)},"
+        self.out += [f"    {e['code']}: {json.dumps(obj=e.get('msg') or e['name'], ensure_ascii=False)},"
                      for e in self.idl.get("errors", [])]
         self.out += ["};", ""]
 

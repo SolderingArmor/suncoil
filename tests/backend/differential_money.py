@@ -97,9 +97,9 @@ class MoneyWriter(Writer):
 
     def function(self, number: int) -> str:
         self.scopes, self.lines, self.names = [{"x": "u64", "y": "u64"}], [], 0
-        self.block(self.rng.randrange(2, 7), 1)
+        self.block(count=self.rng.randrange(start=2, stop=7), depth=1)
         head = f"\n@instruction\ndef run_{number}({PARAMETERS}) -> u64:\n"
-        return head + "\n".join(self.lines) + f"\n    return {self.number('u64', 1)}\n"
+        return head + "\n".join(self.lines) + f"\n    return {self.number(t='u64', depth=1)}\n"
 
     def statement(self, depth: int) -> None:
         choices: list[Callable[[int], None]] = [
@@ -115,7 +115,8 @@ class MoneyWriter(Writer):
         kind = self.rng.random()
         if kind < 0.6:
             return str(self.rng.choice([0, 1, 2, 5, 10, 25]))
-        return f"({self.atom('u64')} % {self.rng.choice([7, 50, 90])})" if kind < 0.95 else self.number("u64", 1)
+        return (f"({self.atom('u64')} % {self.rng.choice([7, 50, 90])})" if kind < 0.95
+                else self.number(t="u64", depth=1))
 
     def owner(self, tokens: str) -> str:
         return OWNERS[tokens] if self.rng.random() < 0.95 else self.rng.choice(["user", "safe", "other"])
@@ -124,25 +125,26 @@ class MoneyWriter(Writer):
         source, target, amount = self.rng.choice([*OWN_TOKENS, *OWN_TOKENS, "theirs"]), self.rng.choice(TOKENS), self.amount()
         if self.rng.random() < 0.2:
             source, safe = self.rng.choice([("held", "safe"), ("kept", "other"), ("held", "safe"), ("mine", "safe")])
-            self.emit(depth, f"safe.count += move({source}, {target}, {safe}, {amount})")
+            self.emit(depth=depth, line=f"safe.count += move({source}, {target}, {safe}, {amount})")
             return
         mint = ", mint=mint" if self.rng.random() < 0.3 else ""
-        self.emit(depth, f"transfer_tokens({source}, {target}, {self.owner(source)}, {amount}{mint})")
+        self.emit(depth=depth, line=f"transfer_tokens({source}, {target}, {self.owner(source)}, {amount}{mint})")
 
     def move_lamports(self, depth: int) -> None:
         source = self.rng.choice(["user", "user", "safe", "other"])
         target = self.rng.choice([name for name in ("user", "friend", "safe", "other") if name != source or name == "user"])
         amount, action = self.amount(), self.rng.random()
         if action < 0.15:
-            self.emit(depth, f"{self.rng.choice(SAFES)}.pay({self.rng.choice(['user', 'friend'])}, {amount})")
+            self.emit(depth=depth,
+                      line=f"{self.rng.choice(SAFES)}.pay({self.rng.choice(['user', 'friend'])}, {amount})")
         elif action < 0.3:
-            self.emit(depth, f"pay_in(user, {self.rng.choice(SAFES)}, {amount})")
+            self.emit(depth=depth, line=f"pay_in(user, {self.rng.choice(SAFES)}, {amount})")
         else:
-            self.emit(depth, f"transfer_lamports({source}, {target}, {amount})")
+            self.emit(depth=depth, line=f"transfer_lamports({source}, {target}, {amount})")
 
     def change_supply(self, depth: int) -> None:
         tokens = self.rng.choice([*OWN_TOKENS, *OWN_TOKENS, "theirs"])
-        self.emit(depth, self.rng.choice([
+        self.emit(depth=depth, line=self.rng.choice([
             f"mint_tokens(mint, {tokens}, safe, {self.amount()})",
             f"burn_tokens({tokens}, mint, {self.owner(tokens)}, {self.amount()})",
         ]))
@@ -151,17 +153,24 @@ class MoneyWriter(Writer):
         tokens = self.rng.choice([*OWN_TOKENS, *OWN_TOKENS, "theirs"])
         if self.rng.random() < 0.15:
             # Close: everything has to leave the account before.
-            self.emit(depth, f"transfer_tokens({tokens}, {self.rng.choice(TOKENS)}, {OWNERS[tokens]}, {tokens}.amount)")
-            self.emit(depth, f"close_token_account({tokens}, {self.rng.choice(['user', 'friend', 'safe'])}, {self.owner(tokens)})")
+            self.emit(depth=depth,
+                      line=f"transfer_tokens({tokens}, {self.rng.choice(TOKENS)}, {OWNERS[tokens]}, {tokens}.amount)")
+            self.emit(
+                depth=depth,
+                line=f"close_token_account({tokens}, {self.rng.choice(['user', 'friend', 'safe'])}, "
+                     f"{self.owner(tokens)})")
             return
         if self.rng.random() < 0.3:
             # Use the rights of a delegate.
             delegate, first, second = self.rng.choice(["user", "safe", "other"]), self.amount(), self.amount()
-            self.emit(depth, f"approve_tokens({tokens}, {delegate}, {OWNERS[tokens]}, {first})")
-            self.emit(depth, f"transfer_tokens({tokens}, {self.rng.choice(TOKENS)}, {delegate}, {self.rng.choice([first, second])})")
+            self.emit(depth=depth, line=f"approve_tokens({tokens}, {delegate}, {OWNERS[tokens]}, {first})")
+            self.emit(
+                depth=depth,
+                line=f"transfer_tokens({tokens}, {self.rng.choice(TOKENS)}, {delegate}, "
+                     f"{self.rng.choice([first, second])})")
             return
         delegate = self.rng.choice(["user", "friend", "safe", "other"])
-        self.emit(depth, self.rng.choice([
+        self.emit(depth=depth, line=self.rng.choice([
             f"approve_tokens({tokens}, {delegate}, {OWNERS[tokens]}, {self.amount()})",
             f"approve_tokens({tokens}, {delegate}, {OWNERS[tokens]}, {self.amount()})",
             f"revoke_tokens({tokens}, {OWNERS[tokens]})", f"freeze_tokens({tokens}, mint, safe)",
@@ -169,24 +178,27 @@ class MoneyWriter(Writer):
         ]))
 
     def define(self, depth: int) -> None:
-        value = self.number("u64", 1)
-        self.emit(depth, f"{self.new_name('?')}: u64 = {value}")
+        value = self.number(t="u64", depth=1)
+        self.emit(depth=depth, line=f"{self.new_name('?')}: u64 = {value}")
         self.scopes[-1][f"v{self.names}"] = "u64"
 
     def assign(self, depth: int) -> None:
         safe = self.rng.choice(SAFES)
-        self.emit(depth, self.rng.choice([
-            f"{safe}.count = {self.number('u64', 1)}", f"{safe}.count += {self.amount()}", f"{safe}.note({self.amount()})",
-            f"{safe}.history.append({self.number('u64', 0)})",
+        self.emit(depth=depth, line=self.rng.choice([
+            f"{safe}.count = {self.number(t='u64', depth=1)}", f"{safe}.count += {self.amount()}",
+            f"{safe}.note({self.amount()})",
+            f"{safe}.history.append({self.number(t='u64', depth=0)})",
             f'require({self.condition(1)}, "random")',
         ]))
 
     def leave(self, depth: int) -> None:
-        self.emit(depth, self.rng.choice([f"return {self.number('u64', 0)}", "break" if self.loops else "return 0"]))
+        self.emit(
+            depth=depth,
+            line=self.rng.choice([f"return {self.number(t='u64', depth=0)}", "break" if self.loops else "return 0"]))
 
     def write_for(self, depth: int) -> None:
         self.scopes.append({})
-        self.emit(depth, f"for {self.new_name('u64')} in range({self.rng.randrange(1, 4)}):")
+        self.emit(depth=depth, line=f"for {self.new_name('u64')} in range({self.rng.randrange(start=1, stop=4)}):")
         self.body_of_loop(depth)
         self.scopes.pop()
 
@@ -203,14 +215,15 @@ class MoneyWriter(Writer):
             return self.atom(t)
         left, right = self.atom(t), self.atom(t)
         return self.rng.choice([
-            left, left, f"({left} {self.rng.choice(['+', '-', '*', '//', '%'])} {self.right_side(t, 0)})",
+            left, left, f"({left} {self.rng.choice(['+', '-', '*', '//', '%'])} {self.right_side(t=t, depth=0)})",
             f"min({left}, {right})", f"{self.rng.choice(['mul_div', 'mul_div_up'])}({left}, {right}, {self.atom(t)})",
         ])
 
     def condition(self, depth: int) -> str:
         tokens = self.rng.choice(TOKENS)
         choices = [
-            f"({self.atom('u64')} {self.rng.choice(['<', '<=', '>', '>=', '==', '!='])} {self.right_side('u64', 0)})",
+            f"({self.atom('u64')} {self.rng.choice(['<', '<=', '>', '>=', '==', '!='])} "
+            f"{self.right_side(t='u64', depth=0)})",
             f"{tokens}.is_frozen", f"({tokens}.delegate is None)", f"({tokens}.delegate == address_of(safe))",
             f"({tokens}.owner == user.key)", "(user.key == friend.key)", "(mint.mint_authority == address_of(safe))",
             f"({tokens}.key == {self.rng.choice(TOKENS)}.key)",
@@ -311,7 +324,7 @@ def use_rights(tokens: Tokens, authority: str, amount: int, is_same: bool = Fals
 def transfer_tokens(source: Any, target: Any, authority: Any, amount: int, mint: Any = None) -> None:
     giver, taker, n = holder_of(source), holder_of(target), int(INTEGERS["u64"](amount))
     stop_if(taker.is_closed or taker.is_frozen)
-    use_rights(giver, holder_of(authority).key, n, giver is taker)
+    use_rights(tokens=giver, authority=holder_of(authority).key, amount=n, is_same=giver is taker)
     giver.amount -= n
     taker.amount += n
 
@@ -325,7 +338,7 @@ def mint_tokens(mint: Any, target: Any, authority: Any, amount: int) -> None:
 
 def burn_tokens(source: Any, mint: Any, authority: Any, amount: int) -> None:
     giver, n = holder_of(source), int(INTEGERS["u64"](amount))
-    use_rights(giver, holder_of(authority).key, n)
+    use_rights(tokens=giver, authority=holder_of(authority).key, amount=n)
     giver.amount -= n
     holder_of(mint).supply -= n
 
@@ -376,10 +389,13 @@ class MoneyModel:
             "transfer_lamports": transfer_lamports, "transfer_tokens": transfer_tokens, "mint_tokens": mint_tokens,
             "burn_tokens": burn_tokens, "close_token_account": close_token_account, "require": require,
             "approve_tokens": approve_tokens, "revoke_tokens": revoke_tokens,
-            "freeze_tokens": lambda account, mint, authority: set_frozen(account, authority, True),
-            "thaw_tokens": lambda account, mint, authority: set_frozen(account, authority, False),
+            "freeze_tokens": lambda account, mint,
+            authority: set_frozen(account=account, authority=authority, frozen=True),
+            "thaw_tokens": lambda account, mint,
+            authority: set_frozen(account=account, authority=authority, frozen=False),
         }
-        exec(compile(tree, "program", "exec", dont_inherit=True), self.names)  # noqa: S102 - our own text
+        exec(compile(source=tree, filename="program", mode="exec", dont_inherit=True),
+             self.names)  # noqa: S102 - our own text
         for number, name in enumerate(("safe", "other")):
             vault = holders[name]
             assert isinstance(vault, Vault)

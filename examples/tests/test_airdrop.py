@@ -9,7 +9,7 @@ from suncoil.client import Address, LocalChain, TransactionFailed, token_address
 
 
 def leaf(receiver: Address, amount: int) -> bytes:
-    return sha256(b"leaf" + receiver + amount.to_bytes(8, "little")).digest()
+    return sha256(b"leaf" + receiver + amount.to_bytes(length=8, byteorder="little")).digest()
 
 
 def parents(hashes: list[bytes]) -> list[bytes]:
@@ -32,22 +32,22 @@ def test_airdrop(chain: LocalChain) -> None:
     airdrop = chain.load(Path(__file__).parents[1] / "airdrop.py")
     creator, people = chain.wallet(), [chain.wallet() for _ in range(5)]
     mint = chain.create_mint(creator)
-    leaves = [leaf(person.address, 100 + i) for i, person in enumerate(people)]
+    leaves = [leaf(receiver=person.address, amount=100 + i) for i, person in enumerate(people)]
     address = airdrop.Airdrop.address(creator=creator, mint=mint)
-    safe = token_address(address, mint)
-    airdrop.create(creator=creator, mint=mint, safe=safe, root=root_and_proof(leaves, 0)[0])
-    chain.mint_tokens(mint, address, creator, 1000)
+    safe = token_address(owner=address, mint=mint)
+    airdrop.create(creator=creator, mint=mint, safe=safe, root=root_and_proof(leaves=leaves, position=0)[0])
+    chain.mint_tokens(mint=mint, owner=address, authority=creator, amount=1000)
 
     for i, person in enumerate(people):
-        target = chain.create_token_account(person, person, mint)
-        proof = root_and_proof(leaves, i)[1]
-        with pytest.raises(TransactionFailed, match="not in the airdrop"):
+        target = chain.create_token_account(payer=person, owner=person, mint=mint)
+        proof = root_and_proof(leaves=leaves, position=i)[1]
+        with pytest.raises(expected_exception=TransactionFailed, match="not in the airdrop"):
             airdrop.claim(receiver=person, airdrop=address, safe=safe, target=target, amount=999, position=i,
                           proof=proof)
         airdrop.claim(receiver=person, airdrop=address, safe=safe, target=target, amount=100 + i, position=i,
                       proof=proof)
-        assert chain.token_balance(mint, person) == 100 + i
-        with pytest.raises(TransactionFailed, match="account `claimed`"):  # it exists already
+        assert chain.token_balance(mint=mint, owner=person) == 100 + i
+        with pytest.raises(expected_exception=TransactionFailed, match="account `claimed`"):  # it exists already
             airdrop.claim(receiver=person, airdrop=address, safe=safe, target=target, amount=100 + i, position=i,
                           proof=proof)
 
@@ -64,5 +64,5 @@ def test_claims_only_from_the_safe(chain: LocalChain) -> None:
     tokens_of_creator = chain.mint_tokens(mint=mint, owner=creator, authority=creator, amount=1000)
     for safe, safe_mint in ((other_tokens, other_mint), (tokens_of_creator, mint)):
         target = chain.create_token_account(payer=person, owner=person, mint=safe_mint)
-        with pytest.raises(TransactionFailed, match="wrong safe"):
+        with pytest.raises(expected_exception=TransactionFailed, match="wrong safe"):
             airdrop.claim(receiver=person, airdrop=address, safe=safe, target=target, amount=100, position=0, proof=[])

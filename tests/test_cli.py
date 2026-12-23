@@ -28,7 +28,7 @@ def folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
-@pytest.mark.parametrize("template", template_names())
+@pytest.mark.parametrize(argnames="template", argvalues=template_names())
 def test_new_project(folder: Path, template: str, capsys: pytest.CaptureFixture[str],
                      monkeypatch: pytest.MonkeyPatch) -> None:
     assert main(["new", "my-app", "--template", template]) == 0
@@ -42,7 +42,7 @@ def test_new_project(folder: Path, template: str, capsys: pytest.CaptureFixture[
     assert "*keypair*.json" in ignored and "target/" in ignored
 
 
-@pytest.mark.parametrize("name", ["Bank", "1bank", "../bank", "class", "suncoil", "a b", ""])
+@pytest.mark.parametrize(argnames="name", argvalues=["Bank", "1bank", "../bank", "class", "suncoil", "a b", ""])
 def test_new_rejects_bad_names(folder: Path, name: str, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["new", name]) == 2
     assert "error:" in capsys.readouterr().err
@@ -67,7 +67,7 @@ def test_new_project_finds_suncoil(folder: Path) -> None:
     assert settings["tool"]["uv"]["sources"]["suncoil"] == {"path": str(ROOT), "editable": True}
 
 
-@pytest.mark.parametrize("arguments, text", [
+@pytest.mark.parametrize(argnames="arguments, text", argvalues=[
     (["check", "missing.py"], "missing.py: No such file"),
     (["check", "binary.py"], "binary.py is not a text file in UTF-8"),
     (["client", "wrong.json"], "wrong.json is not an IDL"),
@@ -106,7 +106,7 @@ def test_idl_follows_anchor() -> None:
     from suncoil.compiler.frontend import compile_file
     from suncoil.compiler.idl import generate_idl
 
-    idl = generate_idl(compile_file(ROOT / "examples/vault.py"), "address")
+    idl = generate_idl(program=compile_file(ROOT / "examples/vault.py"), address="address")
     assert idl["metadata"]["spec"] == "0.1.0"
     deposit = next(i for i in idl["instructions"] if i["name"] == "deposit")
     assert deposit == {
@@ -124,7 +124,7 @@ def test_idl_follows_anchor() -> None:
 
 
 def test_doctor_reports_problems(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    monkeypatch.setattr(doctor, "find_tool", lambda name: None)
+    monkeypatch.setattr(target=doctor, name="find_tool", value=lambda name: None)
     assert main(["doctor"]) == 3
     out = capsys.readouterr().out
     assert "FAIL  cargo-build-sbf: not found, needed to build programs; install the Solana CLI" in out
@@ -137,8 +137,9 @@ def test_broken_toolchain_is_noticed(monkeypatch: pytest.MonkeyPatch) -> None:
     if doctor.find_tool("cargo-build-sbf") is None:
         pytest.skip("cargo-build-sbf not installed")
     # A program that adds wrongly stands in for a toolchain that compiles wrongly.
-    monkeypatch.setattr(doctor, "CANARY", doctor.CANARY.replace("box.total += i", "box.total += i + 1"))
-    with pytest.raises(BuildError, match="do not work .wrong result"):
+    monkeypatch.setattr(target=doctor, name="CANARY",
+                        value=doctor.CANARY.replace("box.total += i", "box.total += i + 1"))
+    with pytest.raises(expected_exception=BuildError, match="do not work .wrong result"):
         doctor.run_canary(doctor.TOOLS_VERSION)
 
 
@@ -147,5 +148,5 @@ def test_compiler_needs_no_packages() -> None:
     code = ("import sys; sys.modules['solders'] = None\n"
             "from suncoil.compiler.cli import main\n"
             f"sys.exit(main(['check', {str(ROOT / 'examples/voting.py')!r}]))")
-    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    r = subprocess.run(args=[sys.executable, "-c", code], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr

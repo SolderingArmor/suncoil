@@ -20,19 +20,21 @@ TUTORIAL = ROOT / "docs/TUTORIAL.md"
 COOKBOOK = ROOT / "docs/COOKBOOK.md"
 RUST_FILE = "pub fn square_root(value: u64) -> Result<u64, ProgramError> { Ok(value) }"
 BLOCKS = [(path.name, block) for path in (ROOT / "README.md", GUIDE, TUTORIAL, COOKBOOK)
-          for block in re.findall(r"```python\n(.*?)```", path.read_text(encoding="utf-8"), re.DOTALL)]
+          for block in re.findall(pattern=r"```python\n(.*?)```", string=path.read_text(encoding="utf-8"),
+                                  flags=re.DOTALL)]
 
 
-@pytest.mark.parametrize("block", [b for _, b in BLOCKS], ids=[f"{n}-{i}" for i, (n, _) in enumerate(BLOCKS)])
+@pytest.mark.parametrize(argnames="block", argvalues=[b for _, b in BLOCKS],
+                         ids=[f"{n}-{i}" for i, (n, _) in enumerate(BLOCKS)])
 def test_code_is_valid(block: str, tmp_path: Path) -> None:
     if "@instruction" in block:
         (tmp_path / "math.rs").write_text(RUST_FILE)
-        compile_source(block, str(tmp_path / "example.py"))
+        compile_source(source=block, path=str(tmp_path / "example.py"))
     else:
         ast.parse(block)
 
 
-@pytest.mark.skipif(find_cargo_build_sbf() is None, reason="cargo-build-sbf not installed")
+@pytest.mark.skipif(condition=find_cargo_build_sbf() is None, reason="cargo-build-sbf not installed")
 def test_guide_test_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chain: LocalChain) -> None:
     """The test in the guide passes for the guide's first program."""
     blocks = [b for name, b in BLOCKS if name == GUIDE.name]
@@ -61,8 +63,8 @@ def _tutorial_steps() -> list[tuple[str, str]]:
     return steps
 
 
-@pytest.mark.skipif(find_cargo_build_sbf() is None, reason="cargo-build-sbf not installed")
-@pytest.mark.parametrize("step", range(4))
+@pytest.mark.skipif(condition=find_cargo_build_sbf() is None, reason="cargo-build-sbf not installed")
+@pytest.mark.parametrize(argnames="step", argvalues=range(4))
 def test_tutorial(step: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chain: LocalChain) -> None:
     steps = _tutorial_steps()
     assert len(steps) == 4
@@ -76,7 +78,7 @@ def test_tutorial(step: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ch
     run(chain)
 
 
-@pytest.mark.skipif(find_cargo_build_sbf() is None, reason="cargo-build-sbf not installed")
+@pytest.mark.skipif(condition=find_cargo_build_sbf() is None, reason="cargo-build-sbf not installed")
 def test_signed_voucher(tmp_path: Path, chain: LocalChain) -> None:
     """The recipe for signed messages, also with stolen and used vouchers."""
     blocks = [b for name, b in BLOCKS if name == COOKBOOK.name]
@@ -86,7 +88,7 @@ def test_signed_voucher(tmp_path: Path, chain: LocalChain) -> None:
     owner, alice, thief = chain.wallet(), chain.wallet(), chain.wallet()
     program.open_shop(owner=owner)
     shop = program.Shop.address(owner=owner)
-    chain.send(transfer(owner, shop, sol(5)))
+    chain.send(transfer(source=owner, target=shop, lamports=sol(5)))
     values = {"chain": chain, "program": program, "owner": owner, "shop": shop, "amount": sol(1)}
 
     exec(send, {**values, "user": alice, "voucher": 1})
@@ -94,17 +96,17 @@ def test_signed_voucher(tmp_path: Path, chain: LocalChain) -> None:
     before = chain.balance(shop)
     with pytest.raises(TransactionFailed):  # used
         exec(send, {**values, "user": alice, "voucher": 1})
-    with pytest.raises(TransactionFailed, match="the owner did not sign this"):
+    with pytest.raises(expected_exception=TransactionFailed, match="the owner did not sign this"):
         exec(send, {**values, "user": thief, "voucher": 2, "owner": thief})
     assert chain.balance(shop) == before
 
 
 def test_guide_cart(tmp_path: Path, chain: LocalChain) -> None:
     path = tmp_path / "cart.py"
-    path.write_text(next(b for name, b in BLOCKS if name == GUIDE.name and "class Cart" in b), encoding="utf-8")
+    path.write_text(data=next(b for name, b in BLOCKS if name == GUIDE.name and "class Cart" in b), encoding="utf-8")
     program, cart = chain.load(path), Keypair()
     program.create(payer=chain.wallet(), cart=cart)
-    with pytest.raises(TransactionFailed, match="the cart is empty"):
+    with pytest.raises(expected_exception=TransactionFailed, match="the cart is empty"):
         program.checkout(cart=cart, size=0)
     program.add(cart=cart, price=30, count=1)
     program.add(cart=cart, price=20, count=2)
@@ -117,31 +119,33 @@ def test_guide_cart(tmp_path: Path, chain: LocalChain) -> None:
 def test_reference_is_up_to_date() -> None:
     text = reference.render()
     if os.environ.get("SUNCOIL_UPDATE_GOLDEN"):
-        reference.REFERENCE.write_text(text, encoding="utf-8")
+        reference.REFERENCE.write_text(data=text, encoding="utf-8")
     assert reference.REFERENCE.read_text(encoding="utf-8") == text, "SUNCOIL_UPDATE_GOLDEN=1 updates it"
 
 
 def test_reference_has_every_error() -> None:
     runtime = (ROOT / "src/suncoil/runtime/src/errors.rs").read_text(encoding="utf-8")
-    assert {int(code) for code in re.findall(r"pub const \w+: u32 = (\d+)", runtime)} == set(reference.RUNTIME_ERRORS)
+    assert {int(code) for code in re.findall(pattern=r"pub const \w+: u32 = (\d+)",
+                                             string=runtime)} == set(reference.RUNTIME_ERRORS)
     compiler = "".join(p.read_text(encoding="utf-8") for p in (ROOT / "src/suncoil/compiler").glob("*.py"))
-    assert set(re.findall(r"\bSC0\d{3}\b", compiler)) == set(reference.COMPILE_ERRORS)
+    assert set(re.findall(pattern=r"\bSC0\d{3}\b", string=compiler)) == set(reference.COMPILE_ERRORS)
 
 
 def _sections(text: str) -> set[str]:
-    headings = re.findall(r"^#+ (.*)$", text, re.MULTILINE)
-    return {re.sub(r"[^\w -]", "", heading.lower()).replace(" ", "-") for heading in headings}
+    headings = re.findall(pattern=r"^#+ (.*)$", string=text, flags=re.MULTILINE)
+    return {re.sub(pattern=r"[^\w -]", repl="", string=heading.lower()).replace(" ", "-") for heading in headings}
 
 
 def test_links() -> None:
     """Links between files, and to sections, lead somewhere."""
     for path in [ROOT / "README.md", ROOT / "examples/README.md", *(ROOT / "docs").rglob("*.md")]:
         text = path.read_text(encoding="utf-8")
-        for link in re.findall(r"\]\(([^)#\s]+)(?:#[^)]*)?\)", text):
+        for link in re.findall(pattern=r"\]\(([^)#\s]+)(?:#[^)]*)?\)", string=text):
             assert "://" in link or (path.parent / link).exists(), f"{path.name}: {link}"
-        assert set(re.findall(r"\]\(#([^)]+)\)", text)) <= _sections(text), path.name
+        assert set(re.findall(pattern=r"\]\(#([^)]+)\)", string=text)) <= _sections(text), path.name
 
 
 def test_examples_are_listed() -> None:
     index = (ROOT / "examples/README.md").read_text(encoding="utf-8")
-    assert {p.name for p in (ROOT / "examples").glob("*.py")} == set(re.findall(r"\]\((\w+\.py)\)", index))
+    assert {p.name for p in (ROOT / "examples").glob("*.py")} == set(re.findall(
+        pattern=r"\]\((\w+\.py)\)", string=index))

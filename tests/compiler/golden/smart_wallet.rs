@@ -154,11 +154,11 @@ fn ix_send(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
         let mut l_check: u64 = rt::transaction::at(&a_transaction, rt::transaction::current_index(&a_transaction).at("smart_wallet.py:54")?.py_sub(1u64).at("smart_wallet.py:54")?).at("smart_wallet.py:54")?;
         // is_signed = check.verifies(wallet.owner, SEND, address_of(wallet), wallet.messages, target.key, amount, fee, valid_until)
         let mut l_is_signed: bool = rt::transaction::verifies(&a_transaction, l_check, &d_wallet.owner, rt::Buffer::<97>::new().content(1u8).content(*a_wallet.address()).content(d_wallet.messages).content(*a_target.address()).content(arg_amount).content(arg_fee).content(arg_valid_until).as_slice()).at("smart_wallet.py:55")?;
-        // wallet.use_message(is_signed, valid_until)
+        // wallet.use_message(is_signed=is_signed, valid_until=valid_until)
         m_SmartWallet_use_message(program_id, &mut *d_wallet, l_is_signed, arg_valid_until)?;
-        // transfer_lamports(wallet, target, amount)
+        // transfer_lamports(source=wallet, target=target, amount=amount)
         rt::withdraw(&mut a_wallet, &mut a_target, arg_amount).at("smart_wallet.py:57")?;
-        // transfer_lamports(wallet, sender, fee)
+        // transfer_lamports(source=wallet, target=sender, amount=fee)
         rt::withdraw(&mut a_wallet, &mut a_sender, arg_fee).at("smart_wallet.py:58")?;
     }
     rt::store(&mut a_wallet, &types::SmartWallet::DISCRIMINATOR, d_wallet)?;
@@ -195,7 +195,7 @@ fn ix_allow_app(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
         let mut l_check: u64 = rt::transaction::at(&a_transaction, rt::transaction::current_index(&a_transaction).at("smart_wallet.py:67")?.py_sub(1u64).at("smart_wallet.py:67")?).at("smart_wallet.py:67")?;
         // is_signed = check.verifies(
         let mut l_is_signed: bool = rt::transaction::verifies(&a_transaction, l_check, &d_wallet.owner, rt::Buffer::<105>::new().content(2u8).content(*a_wallet.address()).content(d_wallet.messages).content(arg_app).content(arg_limit).content(arg_app_until).content(arg_fee).content(arg_valid_until).as_slice()).at("smart_wallet.py:68")?;
-        // wallet.use_message(is_signed, valid_until)
+        // wallet.use_message(is_signed=is_signed, valid_until=valid_until)
         m_SmartWallet_use_message(program_id, &mut *d_wallet, l_is_signed, arg_valid_until)?;
         // wallet.app = app
         d_wallet.app = Some(arg_app);
@@ -203,7 +203,7 @@ fn ix_allow_app(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
         d_wallet.app_limit = arg_limit;
         // wallet.app_until = app_until
         d_wallet.app_until = arg_app_until;
-        // transfer_lamports(wallet, sender, fee)
+        // transfer_lamports(source=wallet, target=sender, amount=fee)
         rt::withdraw(&mut a_wallet, &mut a_sender, arg_fee).at("smart_wallet.py:74")?;
     }
     rt::store(&mut a_wallet, &types::SmartWallet::DISCRIMINATOR, d_wallet)?;
@@ -231,15 +231,15 @@ fn ix_send_as_app(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     rt::check_writable(&a_target).at("account `target`")?;
     rt::check_system_owned(&a_target).at("account `target`")?;
     'body: {
-        // require(wallet.app == app.key, "not the app of this wallet")
+        // require(condition=wallet.app == app.key, message="not the app of this wallet")
         rt::require(d_wallet.app == Some(*a_app.address()), 6002, "smart_wallet.py:79: not the app of this wallet")?;
-        // require(now() <= wallet.app_until, "the time of this app is over")
+        // require(condition=now() <= wallet.app_until, message="the time of this app is over")
         rt::require(rt::now().at("smart_wallet.py:80")? <= d_wallet.app_until, 6003, "smart_wallet.py:80: the time of this app is over")?;
-        // require(amount <= wallet.app_limit, "more than the app may send")
+        // require(condition=amount <= wallet.app_limit, message="more than the app may send")
         rt::require(arg_amount <= d_wallet.app_limit, 6004, "smart_wallet.py:81: more than the app may send")?;
         // wallet.app_limit -= amount
         d_wallet.app_limit = d_wallet.app_limit.py_sub(arg_amount).at("smart_wallet.py:82")?;
-        // transfer_lamports(wallet, target, amount)
+        // transfer_lamports(source=wallet, target=target, amount=amount)
         rt::withdraw(&mut a_wallet, &mut a_target, arg_amount).at("smart_wallet.py:83")?;
     }
     rt::store(&mut a_wallet, &types::SmartWallet::DISCRIMINATOR, d_wallet)?;
@@ -264,7 +264,7 @@ fn ix_start_recovery(program_id: &Address, accounts: &mut [AccountView], data: &
     let d_wallet = rt::load::<types::SmartWallet>(&a_wallet, program_id, &types::SmartWallet::DISCRIMINATOR).at("account `wallet`")?;
     d_wallet.with_seeds(|seeds| rt::check_pda(&a_wallet, program_id, seeds, d_wallet.bump)).at("account `wallet`")?;
     'body: {
-        // require(wallet.guardian == guardian.key, "not the guardian")
+        // require(condition=wallet.guardian == guardian.key, message="not the guardian")
         rt::require(d_wallet.guardian == *a_guardian.address(), 6005, "smart_wallet.py:88: not the guardian")?;
         // wallet.next_owner = next_owner
         d_wallet.next_owner = Some(arg_next_owner);
@@ -299,7 +299,7 @@ fn ix_stop_recovery(program_id: &Address, accounts: &mut [AccountView], data: &[
         let mut l_check: u64 = rt::transaction::at(&a_transaction, rt::transaction::current_index(&a_transaction).at("smart_wallet.py:96")?.py_sub(1u64).at("smart_wallet.py:96")?).at("smart_wallet.py:96")?;
         // is_signed = check.verifies(wallet.owner, STOP, address_of(wallet), wallet.messages, valid_until)
         let mut l_is_signed: bool = rt::transaction::verifies(&a_transaction, l_check, &d_wallet.owner, rt::Buffer::<49>::new().content(3u8).content(*a_wallet.address()).content(d_wallet.messages).content(arg_valid_until).as_slice()).at("smart_wallet.py:97")?;
-        // wallet.use_message(is_signed, valid_until)
+        // wallet.use_message(is_signed=is_signed, valid_until=valid_until)
         m_SmartWallet_use_message(program_id, &mut *d_wallet, l_is_signed, arg_valid_until)?;
         // wallet.next_owner = None
         d_wallet.next_owner = None;
@@ -328,7 +328,7 @@ fn ix_finish_recovery(program_id: &Address, accounts: &mut [AccountView], data: 
             // raise ValueError("no recovery has started")
             return Err(rt::fail(rt::err(6006), "smart_wallet.py:105: no recovery has started"));
         }
-        // require(now() >= wallet.next_owner_from, "too early")
+        // require(condition=now() >= wallet.next_owner_from, message="too early")
         rt::require(rt::now().at("smart_wallet.py:106")? >= d_wallet.next_owner_from, 6007, "smart_wallet.py:106: too early")?;
         // wallet.owner = wallet.next_owner
         d_wallet.owner = rt::some(d_wallet.next_owner).at("smart_wallet.py:107")?;
@@ -344,9 +344,9 @@ fn ix_finish_recovery(program_id: &Address, accounts: &mut [AccountView], data: 
 // ---- def use_message(self, is_signed: bool, valid_until: i64) -> None: ----
 
 fn m_SmartWallet_use_message(program_id: &Address, d_self: &mut types::SmartWallet, arg_is_signed: bool, arg_valid_until: i64) -> ProgramResult {
-    // require(is_signed, "the owner did not sign this")
+    // require(condition=is_signed, message="the owner did not sign this")
     rt::require(arg_is_signed, 6000, "smart_wallet.py:36: the owner did not sign this")?;
-    // require(now() <= valid_until, "this message is too old")
+    // require(condition=now() <= valid_until, message="this message is too old")
     rt::require(rt::now().at("smart_wallet.py:37")? <= arg_valid_until, 6001, "smart_wallet.py:37: this message is too old")?;
     // self.messages += 1
     d_self.messages = d_self.messages.py_add(1u64).at("smart_wallet.py:38")?;
