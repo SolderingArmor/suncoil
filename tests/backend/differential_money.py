@@ -330,10 +330,17 @@ def burn_tokens(source: Any, mint: Any, authority: Any, amount: int) -> None:
     holder_of(mint).supply -= n
 
 
-def change_rights(source: Any, authority: Any, delegate: str | None, amount: int) -> None:
+def approve_tokens(source: Any, delegate: Any, authority: Any, amount: int) -> None:
     tokens = holder_of(source)
     stop_if(tokens.is_closed or tokens.is_frozen or tokens.owner != holder_of(authority).key)
-    tokens.delegate, tokens.delegated_amount = delegate, int(INTEGERS["u64"](amount))
+    tokens.delegate, tokens.delegated_amount = holder_of(delegate).key, int(INTEGERS["u64"](amount))
+
+
+def revoke_tokens(source: Any, authority: Any) -> None:
+    """A delegate can give up its own right."""
+    tokens = holder_of(source)
+    stop_if(tokens.is_closed or tokens.is_frozen or holder_of(authority).key not in (tokens.owner, tokens.delegate))
+    tokens.delegate, tokens.delegated_amount = None, 0
 
 
 def set_frozen(account: Any, authority: Any, frozen: bool) -> None:
@@ -368,9 +375,7 @@ class MoneyModel:
             "lamports_of": lambda account: INTEGERS["u64"](holder_of(account).lamports),
             "transfer_lamports": transfer_lamports, "transfer_tokens": transfer_tokens, "mint_tokens": mint_tokens,
             "burn_tokens": burn_tokens, "close_token_account": close_token_account, "require": require,
-            "approve_tokens": lambda source, delegate, authority, amount: change_rights(
-                source, authority, holder_of(delegate).key, amount),
-            "revoke_tokens": lambda source, authority: change_rights(source, authority, None, 0),
+            "approve_tokens": approve_tokens, "revoke_tokens": revoke_tokens,
             "freeze_tokens": lambda account, mint, authority: set_frozen(account, authority, True),
             "thaw_tokens": lambda account, mint, authority: set_frozen(account, authority, False),
         }

@@ -3,7 +3,10 @@ building and running is tested in tests/backend)."""
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -144,3 +147,27 @@ def f(p: Payer, a: Init[A]) -> None:
 ''', "s.py")
     lib = generate(p).files["src/lib.rs"]
     assert 'f(&[b"a\\x22b\\x5cc".as_slice(), b"\\xc3\\xa9".as_slice(), seed_2.as_slice()])' in lib
+
+
+OUTPUT_OF_ALL = """
+import hashlib, sys
+from pathlib import Path
+from suncoil.compiler.frontend import compile_file
+from suncoil.compiler.idl import generate_idl
+from suncoil.compiler.rust import generate
+for path in sys.argv[1:]:
+    program = compile_file(Path(path))
+    text = repr(generate(program).files) + repr(generate_idl(program, "1" * 32))
+    print(Path(path).stem, hashlib.sha256(text.encode()).hexdigest())
+"""
+
+
+def test_builds_can_be_repeated() -> None:
+    """The same source gives the same program in each process, so that people
+    can check what is on the chain. Python shuffles sets in each process."""
+    outputs = set()
+    for hash_seed in ("0", "1", "2"):
+        command = [sys.executable, "-c", OUTPUT_OF_ALL, *(str(path) for path in PROGRAMS)]
+        done = subprocess.run(command, env={**os.environ, "PYTHONHASHSEED": hash_seed}, capture_output=True, text=True, check=True)
+        outputs.add(done.stdout)
+    assert len(outputs) == 1

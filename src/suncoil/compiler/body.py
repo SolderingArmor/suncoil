@@ -2202,6 +2202,8 @@ class BodyChecker:
             return None
         self.fe.check_function(info)
         function = info.function
+        if self.fe.has_broken_return_type(info):
+            return None
         receiver: ir.AccountParam | None = None
         if function.self_ is not None:
             assert isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Name)
@@ -2499,7 +2501,8 @@ class BodyChecker:
             "resize": self.resize,
         }.get(name, self.token_call)
         result = handler(name, bound, call)
-        assert result is not None or len(self.diag.items) > errors_before or self.broken
+        # A part whose declaration has an error is not reported again.
+        assert result is not None or len(self.diag.items) > errors_before or errors_before or self.broken
         return result
 
     def account_of(

@@ -471,7 +471,8 @@ def approve_tokens(source: TokenAccount, delegate: object, authority: object, am
 
 
 def revoke_tokens(source: TokenAccount, authority: object, *, seeds: tuple[Seed, ...] = ()) -> None:
-    """Take back what ``approve_tokens`` allowed."""
+    """Take back what ``approve_tokens`` allowed. The one who was allowed can
+    also give it up."""
     _on_chain_only()
 
 

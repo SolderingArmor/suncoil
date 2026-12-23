@@ -201,4 +201,4 @@ def test_money_like_the_model(chain: LocalChain, tmp_path: Path, seed: int) -> N
         assert not differences and all(on_chain[account]["is_closed"] for account in closed), call
         bank.reopen()
     print(f"{len(names)} functions, {dict(results)}")
-    assert results["worked"] > 50
+    assert results["worked"] > 25

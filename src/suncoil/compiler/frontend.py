@@ -1211,7 +1211,7 @@ class Frontend:
             checker = BodyChecker(self, accounts, values, returns=function.returns, title=function.title)
             checker.know_functions(info.functions)
             checker.broken = _missing_parameters(info.node, [*accounts, *values])
-            checker.has_broken_return_type = function.returns is None and not _returns_nothing(info.node)
+            checker.has_broken_return_type = self.has_broken_return_type(info)
             function.body = checker.whole_body(info.node)
         function.programs = sorted(checker.programs, key=lambda kind: kind.value)
         info.calls_programs = checker.calls_programs
@@ -1263,6 +1263,12 @@ class Frontend:
             return None
         default.value = constant
         return constant
+
+    @staticmethod
+    def has_broken_return_type(info: FunctionInfo) -> bool:
+        """True after an error in ``-> ...``, which is reported there."""
+        is_allowed = _returns_nothing(info.node) and not info.is_property
+        return info.function.returns is None and not is_allowed
 
     def function_return_type(self, fn: ast.FunctionDef) -> ValueType | None:
         """Functions can also return ``tuple[A, B]``."""
