@@ -1,0 +1,156 @@
+"""Guess a word of five letters, for money. The host hides the word behind a
+hash and marks every guess. In the end they show the word, and the program
+checks all marks again: a host who lied has lost."""
+
+from typing import Annotated
+
+from suncoil import (
+    Address, AnyAccount, Exactly, Init, Max, Mut, Payer, Seed, Signer, account, close_account, i64, instruction, now,
+    require, sha256, struct, transfer_lamports, u8, u64,
+)
+
+LENGTH: u8 = 5
+TRIES: u8 = 6
+TIME_TO_ANSWER: i64 = 24 * 60 * 60
+
+Hash = Annotated[bytes, Exactly(32)]
+Letter = Annotated[str, Max(1)]
+Word = Annotated[str, Max(LENGTH)]
+
+
+@struct
+class Guess:
+    word: Word
+    marks: Word  # "G": right place, "Y": another place, "-": not in the word; empty: no answer yet
+
+
+@account
+class Game:
+    host: Address
+    id: u64
+    stake: u64
+    hash: Hash
+    words: Hash  # the root of a Merkle tree with all allowed words
+    player: Address | None
+    guesses: Annotated[list[Guess], Max(TRIES)]
+    moved_at: i64
+
+    def seeds(self) -> tuple[Seed, ...]:
+        return ("words", self.host, self.id)
+
+    @property
+    def is_over(self) -> bool:
+        """Only the word is still missing."""
+        if not self.guesses:
+            return False
+        last = self.guesses[-1]
+        return last.marks == "GGGGG" or (last.marks != "" and len(self.guesses) == TRIES)
+
+    @property
+    def waits_for_host(self) -> bool:
+        return self.is_over or (len(self.guesses) > 0 and self.guesses[-1].marks == "")
+
+
+def marks_of(guess: Word, word: Word) -> Word:
+    """A letter gets only as many marks as it is in the word."""
+    left = [letter for letter, other in zip(word, guess) if letter != other]
+    marks: Word = ""
+    for letter, other in zip(guess, word):
+        if letter == other:
+            marks += "G"
+        elif letter in left:
+            left.remove(letter)
+            marks += "Y"
+        else:
+            marks += "-"
+    return marks
+
+
+def is_word(text: Word) -> bool:
+    return len(text) == LENGTH and all("a" <= letter <= "z" for letter in text)
+
+
+def is_in_list(word: Word, root: Hash, proof: Annotated[list[Hash], Max(16)]) -> bool:
+    node = sha256(b"\x00", word.encode())
+    for other in proof:
+        node = sha256(b"\x01", min(node, other), max(node, other))
+    return node == root
+
+
+def pay(game: Mut[Game], host: Mut[AnyAccount], player: Mut[AnyAccount], has_player_won: bool) -> None:
+    require(host.key == game.host and player.key == game.player, "wrong players")
+    if has_player_won:
+        transfer_lamports(game, player, 2 * game.stake)
+    else:
+        transfer_lamports(game, host, 2 * game.stake)
+
+
+@instruction
+def create(host: Payer, game: Init[Game], id: u64, stake: u64, hash: Hash, words: Hash) -> None:
+    """``hash`` is ``sha256(word, salt)`` with 32 random bytes as the salt."""
+    game.host = host.key
+    game.id = id
+    game.stake = stake
+    game.hash = hash
+    game.words = words
+    transfer_lamports(host, game, stake)
+
+
+@instruction
+def join(player: Mut[Signer], game: Mut[Game], stake: u64, words: Hash) -> None:
+    """``words`` is the list that the player knows."""
+    require(game.player is None, "there is a player already")
+    require(game.stake == stake and game.words == words, "another game")
+    game.player = player.key
+    game.moved_at = now()
+    transfer_lamports(player, game, stake)
+
+
+@instruction
+def guess(player: Signer, game: Mut[Game], word: Word) -> None:
+    require(game.player == player.key, "not your game")
+    require(not game.waits_for_host, "wait for the host")
+    require(is_word(word), "five small letters")
+    game.guesses.append(Guess(word, ""))
+    game.moved_at = now()
+
+
+@instruction
+def answer(host: Signer, game: Mut[Game], marks: Word) -> None:
+    require(game.host == host.key, "not your game")
+    require(len(game.guesses) > 0 and not game.guesses[-1].marks, "there is no guess")
+    require(len(marks) == LENGTH and all(mark in "GY-" for mark in marks), "five of G, Y and -")
+    game.guesses[-1].marks = marks
+    game.moved_at = now()
+    print(f"{len(game.guesses)}. {game.guesses[-1].word} {marks}")
+
+
+@instruction
+def show(
+    game: Mut[Game], host: Mut[AnyAccount], player: Mut[AnyAccount], word: Word, salt: Hash,
+    proof: Annotated[list[Hash], Max(16)],
+) -> bool:
+    """Returns True if the player has won."""
+    require(game.is_over, "the player can still guess")
+    require(sha256(word, salt) == game.hash, "this is not the hidden word")
+    is_honest = is_in_list(word, game.words, proof) and all(
+        guess.marks == marks_of(guess.word, word) for guess in game.guesses
+    )
+    has_player_won = not is_honest or word in [guess.word for guess in game.guesses]
+    pay(game, host, player, has_player_won)
+    close_account(game, host)
+    return has_player_won
+
+
+@instruction
+def claim(game: Mut[Game], host: Mut[AnyAccount], player: Mut[AnyAccount]) -> None:
+    """Somebody did not answer in time, and loses. Anybody may call it."""
+    require(now() >= game.moved_at + TIME_TO_ANSWER, "there is still time")
+    pay(game, host, player, game.waits_for_host)
+    close_account(game, host)
+
+
+@instruction
+def cancel(host: Mut[Signer], game: Mut[Game]) -> None:
+    require(game.host == host.key and game.player is None, "not your game, or it has begun")
+    close_account(game, host)

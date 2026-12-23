@@ -1,0 +1,169 @@
+program forum
+
+struct Post
+  author: Address
+  written_at: i64
+  tips: u64
+  is_hidden: bool
+  text: str (at most 280 bytes)
+
+account Forum  # 3613 bytes, PDA
+  seeds (b'forum', self.name)
+  [0..8] discriminator
+  [8..40] owner: Address
+  [40..] name: str (at most 32 bytes)
+  [after] topics: u64
+  [after] moderators: set[Address] (at most 10)
+  [after] banned: set[Address] (at most 100)
+  [after] bump: u8  # implicit
+
+account Topic  # 174 bytes, PDA
+  seeds (b'topic', self.forum, self.number)
+  [0..8] discriminator
+  [8..40] forum: Address
+  [40..48] number: u64
+  [48..] title: str (at most 80 bytes)
+  [after] posts: Address
+  [after] count: u64
+  [after] is_closed: bool
+  [after] bump: u8  # implicit
+
+method Forum.is_moderator
+  account self: Forum []
+  arg person: Address
+  returns bool
+  return ((arg.person == self.owner) or Contains(item=arg.person, items=self.moderators))
+
+method Topic.place_of
+  account self: Topic []
+  account posts: any []
+  arg number: u64
+  returns u64
+  require (posts.key == self.posts) else error 6000
+  require (arg.number < self.count) else error 6001
+  return (arg.number * 333u64):u64
+
+instruction create_forum  # e9e4b085bf04c8d4
+  account owner: signer [signer, writable, payer]
+  account forum: Forum [writable, init]
+  account system_program: system_program [implicit]
+  arg name: str (at most 32 bytes)
+  require (ViewCall(name='strip', args=[arg.name], generics='32, true, true', can_fail=True, is_text=True) != '') else error 6002
+  forum.owner = owner.key
+  forum.name = arg.name
+
+instruction set_moderator  # 8e30a8377dc49538
+  account owner: signer [signer]
+  account forum: Forum [writable]
+  arg person: Address
+  arg is_moderator: bool
+  require (forum.owner == owner.key) else error 6003
+  if arg.is_moderator:
+    forum.moderators.add(arg.person)
+  else:
+    forum.moderators.discard(arg.person)
+
+instruction ban  # 9aea5382fecee342
+  account moderator: signer [signer]
+  account forum: Forum [writable]
+  arg person: Address
+  arg is_banned: bool
+  require forum.is_moderator(moderator.key):bool else error 6004
+  require (not forum.is_moderator(arg.person):bool) else error 6005
+  if arg.is_banned:
+    forum.banned.add(arg.person)
+  else:
+    forum.banned.discard(arg.person)
+
+instruction open_topic  # 6c83a92537b84e4d
+  account author: signer [signer, writable, payer]
+  account forum: Forum [writable]
+  account topic: Topic [writable, init]
+  account posts: any [writable]
+  account system_program: system_program [implicit]
+  arg title: str (at most 80 bytes)
+  returns u64
+  require (not Contains(item=author.key, items=forum.banned)) else error 6006
+  require (ViewCall(name='strip', args=[arg.title], generics='80, true, true', can_fail=True, is_text=True) != '') else error 6007
+  topic.forum = forum.key
+  topic.number = forum.topics
+  topic.title = arg.title
+  topic.posts = posts.key
+  forum.topics = (forum.topics + 1u64):u64
+  CreateRawAccount(payer=author, account=posts with seeds ['posts', topic.key], size=0u64)
+  return topic.number
+
+instruction write_post  # 2810cec4a0d9a979
+  account author: signer [signer, writable]
+  account forum: Forum []
+  account topic: Topic [writable]
+  account posts: any [writable]
+  account system_program: system_program [implicit]
+  arg text: str (at most 280 bytes)
+  returns u64
+  require (topic.forum == forum.key) else error 6008
+  require (not Contains(item=author.key, items=forum.banned)) else error 6006
+  require (not topic.is_closed) else error 6009
+  require (topic.count < 30000u64) else error 6010
+  require (ViewCall(name='strip', args=[arg.text], generics='280, true, true', can_fail=True, is_text=True) != '') else error 6011
+  let number: u64 = topic.count
+  topic.count = (topic.count + 1u64):u64
+  let place: u64 = topic.place_of(posts, number):u64
+  let size: u64 = (topic.count * 333u64):u64
+  TransferLamports(source=author, target=posts, amount=(minimum_balance(size) - min(minimum_balance(size), lamports_of(posts))):u64)
+  ResizeData(account=posts, size=size)
+  WriteData(account=posts, offset=place, data=[[Post(author=author.key, written_at=now(), tips=0u64, is_hidden=False, text=arg.text), False]])
+  return number
+
+instruction tip  # 4da423152479d533
+  account reader: signer [signer, writable]
+  account topic: Topic []
+  account posts: any [writable]
+  account author: any [writable]
+  account system_program: system_program [implicit]
+  arg number: u64
+  arg amount: u64
+  let place: u64 = topic.place_of(posts, arg.number):u64
+  let post: Post = read(posts, place, Post)
+  require (post.author == author.key) else error 6012
+  require (not post.is_hidden) else error 6013
+  post.tips = (post.tips + arg.amount):u64
+  WriteData(account=posts, offset=place, data=[[post, False]])
+  TransferLamports(source=reader, target=author, amount=arg.amount)
+
+instruction hide  # ae9b68fbc0c95c75
+  account moderator: signer [signer]
+  account forum: Forum []
+  account topic: Topic []
+  account posts: any [writable]
+  arg number: u64
+  arg is_hidden: bool
+  require ((topic.forum == forum.key) and forum.is_moderator(moderator.key):bool) else error 6004
+  let place: u64 = topic.place_of(posts, arg.number):u64
+  let post: Post = read(posts, place, Post)
+  post.is_hidden = arg.is_hidden
+  WriteData(account=posts, offset=place, data=[[post, False]])
+
+instruction close_topic  # 285bfab1a44a1776
+  account moderator: signer [signer]
+  account forum: Forum []
+  account topic: Topic [writable]
+  arg is_closed: bool
+  require ((topic.forum == forum.key) and forum.is_moderator(moderator.key):bool) else error 6004
+  topic.is_closed = arg.is_closed
+
+errors
+  6000: 'the posts of another topic'
+  6001: 'there is no such post'
+  6002: 'a forum needs a name'
+  6003: 'only the owner'
+  6004: 'only moderators'
+  6005: 'moderators cannot be banned'
+  6006: 'you are banned'
+  6007: 'a topic needs a title'
+  6008: 'a topic of another forum'
+  6009: 'this topic is closed'
+  6010: 'this topic is full'
+  6011: 'write something'
+  6012: 'somebody else wrote this'
+  6013: 'this post is hidden'

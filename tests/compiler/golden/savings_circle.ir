@@ -1,0 +1,164 @@
+program savings_circle
+
+struct Member
+  address: Address
+  deposit: u64
+  has_paid: bool
+  debt: u64
+
+account Circle  # 684 bytes, PDA
+  seeds (b'circle', self.founder, self.id)
+  [0..8] discriminator
+  [8..40] founder: Address
+  [40..48] id: u64
+  [48..56] payment: u64
+  [56..64] deposit: u64
+  [64..65] size: u8
+  [65..66] days: u8
+  [66..] members: list[Member] (at most 12)
+  [after] round: u8
+  [after] ends_at: i64
+  [after] pot: u64
+  [after] kept_back: u64
+  [after] bump: u8  # implicit
+
+method Circle.has_started
+  account self: Circle []
+  returns bool
+  return (self.ends_at != 0i64)
+
+method Circle.is_finished
+  account self: Circle []
+  returns bool
+  return (self.has_started():bool and (self.round == self.size))
+
+method Circle.number_of
+  account self: Circle []
+  arg address: Address
+  returns u64
+  for number, member: Member in self.members:
+    if (member.address == arg.address):
+      return number
+  raise error 6000
+
+method Circle.close_round
+  account self: Circle [writable]
+  returns u64
+  for 1_home, member: Member in self.members:
+    if (not member.has_paid):
+      let covered: u64 = min(member.deposit, self.payment)
+      member.deposit = (member.deposit - covered):u64
+      self.members[1_home] = member
+      member.debt = (member.debt + (self.payment - covered):u64):u64
+      self.members[1_home] = member
+      self.pot = (self.pot + covered):u64
+    member.has_paid = False
+    self.members[1_home] = member
+  let 2_home: u8 = self.round
+  let receiver: Member = self.members[2_home]
+  let settled: u64 = min(receiver.debt, self.pot)
+  receiver.debt = (receiver.debt - settled):u64
+  self.members[2_home] = receiver
+  self.kept_back = (self.kept_back + settled):u64
+  let 1_value: u64 = (self.pot - settled):u64
+  let amount: u64 = 1_value
+  self.pot = 0u64
+  self.round = (self.round + 1u8):u8
+  self.ends_at = (max(self.ends_at, now()) + (i64(self.days) * 86400i64):i64):i64
+  return amount
+
+instruction found  # 379b6ee438e7f361
+  account founder: signer [signer, writable, payer]
+  account circle: Circle [writable, init]
+  account system_program: system_program [implicit]
+  arg id: u64
+  arg payment: u64
+  arg deposit: u64
+  arg size: u8
+  arg days: u8
+  require ((2u8 <= arg.size) and (arg.size <= 12u8)) else error 6001
+  require ((arg.payment > 0u64) and (arg.days > 0u8)) else error 6002
+  circle.founder = founder.key
+  circle.id = arg.id
+  circle.payment = arg.payment
+  circle.deposit = arg.deposit
+  circle.size = arg.size
+  circle.days = arg.days
+
+instruction join  # ce37026a71dc11a3
+  account member: signer [signer, writable]
+  account circle: Circle [writable]
+  account system_program: system_program [implicit]
+  arg payment: u64
+  arg deposit: u64
+  arg days: u8
+  require (not circle.has_started():bool) else error 6003
+  require (tuple[u64, u64, u8](item_0=arg.payment, item_1=arg.deposit, item_2=arg.days) == tuple[u64, u64, u8](item_0=circle.payment, item_1=circle.deposit, item_2=circle.days)) else error 6004
+  require (let 1_all: bool = True; for other: Member in circle.members:; if (not (other.address != member.key)):; 1_all = False; Break(); 1_all) else error 6005
+  Append(items=circle.members, value=Member(address=member.key, deposit=arg.deposit, has_paid=False, debt=0u64))
+  if (Length(value=circle.members) == u64(circle.size)):
+    circle.ends_at = (now() + (i64(arg.days) * 86400i64):i64):i64
+  TransferLamports(source=member, target=circle, amount=arg.deposit)
+
+instruction leave  # 3bea946c6b95ad70
+  account member: signer [signer, writable]
+  account circle: Circle [writable]
+  require (not circle.has_started():bool) else error 6003
+  let left: Member = Pop(items=circle.members, index=circle.number_of(member.key):u64)
+  TransferLamports(source=circle, target=member, amount=left.deposit)
+
+instruction pay  # 7712d841c0757adc
+  account payer: signer [signer, writable]
+  account circle: Circle [writable]
+  account system_program: system_program [implicit]
+  arg member: Address
+  require (circle.has_started():bool and (not circle.is_finished():bool)) else error 6006
+  require (now() < circle.ends_at) else error 6007
+  let 1_home: u64 = circle.number_of(arg.member):u64
+  let paying: Member = circle.members[1_home]
+  require (not paying.has_paid) else error 6008
+  paying.has_paid = True
+  circle.members[1_home] = paying
+  circle.pot = (circle.pot + circle.payment):u64
+  TransferLamports(source=payer, target=circle, amount=circle.payment)
+
+instruction pay_out  # 7a070e7747bca622
+  account circle: Circle [writable]
+  account receiver: any [writable]
+  returns u64
+  require (circle.has_started():bool and (not circle.is_finished():bool)) else error 6006
+  require (circle.members[circle.round].address == receiver.key) else error 6009
+  require ((let 1_all: bool = True; for member: Member in circle.members:; if (not member.has_paid):; 1_all = False; Break(); 1_all) or (now() >= circle.ends_at)) else error 6010
+  let amount: u64 = circle.close_round():u64
+  TransferLamports(source=circle, target=receiver, amount=amount)
+  return amount
+
+instruction finish  # 434aaa847de9b625
+  account circle: Circle [writable]
+  account founder: any [writable]
+  rest members [writable]
+  require (circle.is_finished():bool and (founder.key == circle.founder)) else error 6011
+  require (rest_length() == Length(value=circle.members)) else error 6012
+  let share: u64 = (circle.kept_back // u64(circle.size)):u64
+  for 1_index: u64 in 0u64..min(rest_length(), Length(value=circle.members)):
+    let account wallet = members[1_index]
+    let member: Member = circle.members[1_index]
+    require (wallet.key == member.address) else error 6013
+    TransferLamports(source=circle, target=wallet, amount=(member.deposit + share):u64)
+  CloseAccount(account=circle, target=founder)
+
+errors
+  6000: 'not a member'
+  6001: 'two to twelve members'
+  6002: 'how much, and how often?'
+  6003: 'the circle has started'
+  6004: 'other rules'
+  6005: 'you are in already'
+  6006: 'not now'
+  6007: 'this round is over'
+  6008: 'paid already'
+  6009: 'somebody else has their turn'
+  6010: 'somebody can still pay'
+  6011: 'not finished, or another founder'
+  6012: 'pass all members'
+  6013: 'wrong order'

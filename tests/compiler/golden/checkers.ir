@@ -1,0 +1,261 @@
+program checkers
+
+enum Side: WHITE, BLACK
+
+account Game  # 169 bytes, PDA
+  seeds (b'checkers', self.host, self.id)
+  [0..8] discriminator
+  [8..40] host: Address
+  [40..48] id: u64
+  [48..] guest: Address | None
+  [after] stake: u64
+  [after] board: str (at most 64 bytes)
+  [after] turn: Side
+  [after] quiet: u16
+  [after] moved_at: i64
+  [after] bump: u8  # implicit
+
+method Game.player
+  account self: Game []
+  returns Address
+  let guest: Address | None = self.guest
+  if IsNone(value=guest):
+    raise error 6009
+  return (self.host if (self.turn == Side.WHITE) else Unwrap(value=guest))
+
+function cell_at
+  arg row: i64
+  arg column: i64
+  returns u64 | None
+  if (((0i64 <= arg.row) and (arg.row < 8i64)) and ((0i64 <= arg.column) and (arg.column < 8i64))):
+    return Some(value=u64(((arg.row * 8i64):i64 + arg.column):i64))
+  return None
+
+function directions
+  arg piece: str (at most 4 bytes)
+  returns list[tuple[i64, i64]] (at most 4)
+  if (arg.piece == 'w'):
+    return [tuple[i64, i64](item_0=1i64, item_1=-1i64), tuple[i64, i64](item_0=1i64, item_1=1i64)]
+  if (arg.piece == 'b'):
+    return [tuple[i64, i64](item_0=-1i64, item_1=-1i64), tuple[i64, i64](item_0=-1i64, item_1=1i64)]
+  return [tuple[i64, i64](item_0=1i64, item_1=-1i64), tuple[i64, i64](item_0=1i64, item_1=1i64), tuple[i64, i64](item_0=-1i64, item_1=-1i64), tuple[i64, i64](item_0=-1i64, item_1=1i64)]
+
+function can_step
+  arg board: str (at most 64 bytes)
+  arg start: u64
+  returns bool
+  let 1_divided: i64 = i64(arg.start)
+  let 2_divided: i64 = 8i64
+  let row: i64 = (1_divided // 2_divided):i64
+  let column: i64 = (1_divided % 2_divided):i64
+  for 3_item: tuple[i64, i64] in directions(ViewCall(name='character_at', args=[arg.board], generics='', can_fail=True, is_text=True, numbers=[arg.start])):list[tuple[i64, i64]] (at most 4):
+    let up: i64 = 3_item.item_0
+    let right: i64 = 3_item.item_1
+    let cell: u64 | None = cell_at((row + up):i64, (column + right):i64):u64 | None
+    if ((not IsNone(value=cell)) and (ViewCall(name='character_at', args=[arg.board], generics='', can_fail=True, is_text=True, numbers=[Unwrap(value=cell)]) == '.')):
+      return True
+  return False
+
+function can_capture
+  arg board: str (at most 64 bytes)
+  arg start: u64
+  arg side: Side
+  returns bool
+  let 1_divided: i64 = i64(arg.start)
+  let 2_divided: i64 = 8i64
+  let row: i64 = (1_divided // 2_divided):i64
+  let column: i64 = (1_divided % 2_divided):i64
+  for 3_item: tuple[i64, i64] in directions(ViewCall(name='character_at', args=[arg.board], generics='', can_fail=True, is_text=True, numbers=[arg.start])):list[tuple[i64, i64]] (at most 4):
+    let up: i64 = 3_item.item_0
+    let right: i64 = 3_item.item_1
+    let between: u64 | None = cell_at((row + up):i64, (column + right):i64):u64 | None
+    let end: u64 | None = cell_at((row + (2i64 * up):i64):i64, (column + (2i64 * right):i64):i64):u64 | None
+    if (IsNone(value=between) or IsNone(value=end)):
+      Continue()
+    if (owns(other(arg.side):Side, ViewCall(name='character_at', args=[arg.board], generics='', can_fail=True, is_text=True, numbers=[Unwrap(value=between)])):bool and (ViewCall(name='character_at', args=[arg.board], generics='', can_fail=True, is_text=True, numbers=[Unwrap(value=end)]) == '.')):
+      return True
+  return False
+
+function put
+  arg board: str (at most 64 bytes)
+  arg cell: u64
+  arg piece: str (at most 4 bytes)
+  returns str (at most 64 bytes)
+  return Format(parts=[arg.board[:arg.cell], arg.piece, arg.board[(arg.cell + 1u64):u64:]])
+
+function pieces_of
+  arg board: str (at most 64 bytes)
+  arg side: Side
+  returns list[u64] (at most 12)
+  return (let 1_list: list[u64] (at most 12) = []; for cell, piece: str (at most 4 bytes) in arg.board:; if owns(arg.side, piece):bool:; Append(items=1_list, value=cell); 1_list)
+
+function follow
+  arg board: str (at most 64 bytes)
+  arg path: list[u8] (at most 12)
+  arg side: Side
+  returns tuple[str (at most 64 bytes), bool]
+  let board: str (at most 64 bytes) = arg.board
+  require ((Length(value=arg.path) >= 2u64) and (let 1_all: bool = True; for cell: u8 in arg.path:; if (not (cell < 64u8)):; 1_all = False; Break(); 1_all)) else error 6000
+  let start: u64 = u64(arg.path[0u64])
+  let piece: str (at most 4 bytes) = ViewCall(name='character_at', args=[board], generics='', can_fail=True, is_text=True, numbers=[start])
+  require owns(arg.side, piece):bool else error 6001
+  let must_capture: bool = (let 2_any: bool = False; for cell: u64 in pieces_of(board, arg.side):list[u64] (at most 12):; if can_capture(board, cell, arg.side):bool:; 2_any = True; Break(); 2_any)
+  let 3_list: list[u8] (at most 11) = arg.path[1u64:]
+  for 4_index: u64 in 0u64..min(Length(value=arg.path), Length(value=3_list)):
+    let before: u8 = arg.path[4_index]
+    let after: u8 = 3_list[4_index]
+    let 5_divided: i64 = i64(before)
+    let 6_divided: i64 = 8i64
+    let row: i64 = (5_divided // 6_divided):i64
+    let column: i64 = (5_divided % 6_divided):i64
+    let 7_divided: i64 = i64(after)
+    let 8_divided: i64 = 8i64
+    let new_row: i64 = (7_divided // 8_divided):i64
+    let new_column: i64 = (7_divided % 8_divided):i64
+    let up: i64 = (new_row - row):i64
+    let right: i64 = (new_column - column):i64
+    require (ViewCall(name='character_at', args=[board], generics='', can_fail=True, is_text=True, numbers=[u64(after)]) == '.') else error 6002
+    if (not must_capture):
+      require Contains(item=tuple[i64, i64](item_0=up, item_1=right), items=directions(piece):list[tuple[i64, i64]] (at most 4)) else error 6003
+      require (Length(value=arg.path) == 2u64) else error 6004
+    else:
+      require ((abs(up) == 2i64) and (abs(right) == 2i64)) else error 6005
+      require Contains(item=tuple[i64, i64](item_0=(up // 2i64):i64, item_1=(right // 2i64):i64), items=directions(piece):list[tuple[i64, i64]] (at most 4)) else error 6003
+      let between: u64 = u64(((((row + new_row):i64 // 2i64):i64 * 8i64):i64 + ((column + new_column):i64 // 2i64):i64):i64)
+      require owns(other(arg.side):Side, ViewCall(name='character_at', args=[board], generics='', can_fail=True, is_text=True, numbers=[between])):bool else error 6006
+      board = put(board, between, '.'):str (at most 64 bytes)
+    board = put(put(board, u64(before), '.'):str (at most 64 bytes), u64(after), piece):str (at most 64 bytes)
+  let end: u64 = u64(arg.path[-1i64])
+  if (ViewCall(name='is_lower', args=[piece], generics='', can_fail=True, is_text=True) and ((i64(end) // 8i64):i64 == last_row(arg.side):i64)):
+    board = put(board, end, ViewCall(name='upper', args=[piece], generics='4', can_fail=True, is_text=True)):str (at most 64 bytes)
+  else:
+    if must_capture:
+      require (not can_capture(board, end, arg.side):bool) else error 6007
+  return tuple[str (at most 64 bytes), bool](item_0=board, item_1=must_capture)
+
+function pay_winner
+  account game: Game [writable]
+  arg winner: Side
+  account host: any [writable]
+  account guest: any [writable]
+  require ((host.key == game.host) and (Some(value=guest.key) == game.guest)) else error 6008
+  if (arg.winner == Side.WHITE):
+    TransferLamports(source=game, target=host, amount=(game.stake * 2u64):u64)
+  else:
+    TransferLamports(source=game, target=guest, amount=(game.stake * 2u64):u64)
+
+method Side.other
+  arg self: Side
+  returns Side
+  return (Side.BLACK if (arg.self == Side.WHITE) else Side.WHITE)
+
+method Side.owns
+  arg self: Side
+  arg piece: str (at most 4 bytes)
+  returns bool
+  return (ViewCall(name='lower', args=[arg.piece], generics='4', can_fail=True, is_text=True) == Format(parts=[('w' if (arg.self == Side.WHITE) else 'b')]))
+
+method Side.last_row
+  arg self: Side
+  returns i64
+  return (7i64 if (arg.self == Side.WHITE) else 0i64)
+
+instruction create  # 181ec828051c0777
+  account host: signer [signer, writable, payer]
+  account game: Game [writable, init]
+  account system_program: system_program [implicit]
+  arg id: u64
+  arg stake: u64
+  game.host = host.key
+  game.id = arg.id
+  game.stake = arg.stake
+  game.board = '.w.w.w.ww.w.w.w..w.w.w.w................b.b.b.b..b.b.b.bb.b.b.b.'
+  TransferLamports(source=host, target=game, amount=arg.stake)
+
+instruction join  # ce37026a71dc11a3
+  account guest: signer [signer, writable]
+  account game: Game [writable]
+  account system_program: system_program [implicit]
+  arg stake: u64
+  require IsNone(value=game.guest) else error 6010
+  require (game.host != guest.key) else error 6011
+  require (game.stake == arg.stake) else error 6012
+  game.guest = Some(value=guest.key)
+  game.moved_at = now()
+  TransferLamports(source=guest, target=game, amount=arg.stake)
+
+instruction move  # 45a9dd167b020ad2
+  account player: signer [signer]
+  account game: Game [writable]
+  account host: any [writable]
+  account guest: any [writable]
+  arg path: list[u8] (at most 12)
+  returns bool
+  require (game.player():Address == player.key) else error 6013
+  require ((host.key == game.host) and (Some(value=guest.key) == game.guest)) else error 6008
+  require (now() < (game.moved_at + 86400i64):i64) else error 6014
+  let side: Side = game.turn
+  let is_man: bool = ViewCall(name='is_lower', args=[ViewCall(name='character_at', args=[game.board], generics='', can_fail=True, is_text=True, numbers=[u64(arg.path[0u64])])], generics='', can_fail=True, is_text=True)
+  let 1_values: tuple[str (at most 64 bytes), bool] = follow(game.board, arg.path, side):tuple[str (at most 64 bytes), bool]
+  game.board = 1_values.item_0
+  let has_captured: bool = 1_values.item_1
+  game.quiet = (0u16 if (has_captured or is_man) else (game.quiet + 1u16):u16)
+  game.turn = other(side):Side
+  game.moved_at = now()
+  for start: u64 in 56u64..0 inclusive step -8:
+    print(game.board[start:(start + 8u64):u64])
+  let can_go_on: bool = (let 2_any: bool = False; for cell: u64 in pieces_of(game.board, other(side):Side):list[u64] (at most 12):; if (can_step(game.board, cell):bool or can_capture(game.board, cell, other(side):Side):bool):; 2_any = True; Break(); 2_any)
+  if (not can_go_on):
+    pay_winner(game, side, host, guest)
+  else:
+    if (game.quiet >= 80u16):
+      TransferLamports(source=game, target=guest, amount=game.stake)
+    else:
+      return False
+  CloseAccount(account=game, target=host)
+  return True
+
+instruction give_up  # 4b9c52d5de0da106
+  account player: signer [signer]
+  account game: Game [writable]
+  account host: any [writable]
+  account guest: any [writable]
+  require ((player.key == host.key) or (player.key == guest.key)) else error 6015
+  pay_winner(game, (Side.BLACK if (player.key == host.key) else Side.WHITE), host, guest)
+  CloseAccount(account=game, target=host)
+
+instruction claim  # 3ec6d6c1d59f6cd2
+  account game: Game [writable]
+  account host: any [writable]
+  account guest: any [writable]
+  require (not IsNone(value=game.guest)) else error 6009
+  require (now() >= (game.moved_at + 86400i64):i64) else error 6016
+  pay_winner(game, other(game.turn):Side, host, guest)
+  CloseAccount(account=game, target=host)
+
+instruction cancel  # e8dbdf29dbecdcbe
+  account host: signer [signer, writable]
+  account game: Game [writable]
+  require (game.host == host.key) else error 6015
+  require IsNone(value=game.guest) else error 6017
+  CloseAccount(account=game, target=host)
+
+errors
+  6000: 'a move needs a start and an end'
+  6001: 'not your piece'
+  6002: 'there is a piece already'
+  6003: 'not a move of this piece'
+  6004: 'only one step'
+  6005: 'you have to capture'
+  6006: 'there is nothing to capture'
+  6007: 'go on, there is more to capture'
+  6008: 'wrong players'
+  6009: 'there is no guest yet'
+  6010: 'there is a guest already'
+  6011: 'play with somebody else'
+  6012: 'another stake'
+  6013: 'not your turn'
+  6014: 'too late'
+  6015: 'not your game'
+  6016: 'there is still time'
+  6017: 'the game has begun'

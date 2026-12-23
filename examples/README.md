@@ -55,7 +55,17 @@ have not been audited.
 | [tickets](tickets.py) | numbered seats, cheaper for members | reading text with `split`, optional accounts |
 | [insurance](insurance.py) | pays for late flights and missing rain | kinds of accounts that inherit, constants of a class, `with` |
 | [index_fund](index_fund.py) | one share of many tokens | pairs of accounts in a list, a dict by mint |
-| [transfer_hook](transfer_hook.py) | a token that only some people may receive | Token-2022, fixed `discriminator`, `write` |
+| [forum](forum.py) | discussions, tips and moderators | an account that grows with `create_account` and `resize`, sets |
+| [word_game](word_game.py) | guess the hidden word | hidden words, a Merkle tree of all words, who is late |
+| [battleship](battleship.py) | two hidden fleets, for money | proving one field at a time, bits, checking everything in the end |
+| [checkers](checkers.py) | English draughts, for money | text as a board, functions with several results, `any` with several rules |
+| [sudoku](sudoku.py) | a prize for the first solution | comprehensions with several `for`, protection against copied answers |
+| [booking](booking.py) | a holiday flat with a calendar | dates, reading numbers from text, changing items by their name |
+| [savings_circle](savings_circle.py) | friends save together, in turns | deposits for people who stop paying, `list[Mut[AnyAccount]]` |
+| [stable_swap](stable_swap.py) | an exchange for three dollars | Newton's method, rounding in favor of the pool |
+| [mining](mining.py) | a coin that is mined like Bitcoin | `keccak256`, a difficulty that follows the time |
+| [batch_auction](batch_auction.py) | all orders trade at one price | `max` of tuples, sorting both ways, orders that cannot block others |
+| [transfer_hook](transfer_hook.py) | a token that only some people may receive | Token-2022, fixed `discriminator`, `create_account`, `write` |
 
 From easy to hard, roughly in this order.
 Short snippets for single tasks are in the [cookbook](../docs/COOKBOOK.md).

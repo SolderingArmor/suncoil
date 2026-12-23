@@ -1,0 +1,200 @@
+program battleship
+
+constant FLEET = [4u8, 3u8, 2u8, 2u8]
+
+struct Ship
+  row: u8
+  column: u8
+  is_vertical: bool
+
+struct Player
+  address: Address
+  sea: bytes (exactly 32)
+  shots: u64
+  hits: u8
+
+account Game  # 186 bytes, PDA
+  seeds (b'sea', self.id)
+  [0..8] discriminator
+  [8..16] id: u64
+  [16..24] stake: u64
+  [24..] players: list[Player] (at most 2)
+  [after] turn: u8
+  [after] target: u8 | None
+  [after] moved_at: i64
+  [after] bump: u8  # implicit
+
+method Game.winner
+  account self: Game []
+  returns u8 | None
+  for i, player: Player in self.players:
+    if (player.hits == (let 1_sum: u8 = 0u8; for 2_item: u8 in FLEET:; 1_sum = (1_sum + 2_item):u8; 1_sum)):
+      return Some(value=u8(i))
+  return None
+
+method Game.awaited
+  account self: Game []
+  returns u8
+  if (not IsNone(value=self.winner():u8 | None)):
+    return Unwrap(value=self.winner():u8 | None)
+  return (self.turn if IsNone(value=self.target) else (1u8 - self.turn):u8)
+
+function leaf
+  arg cell: u8
+  arg is_ship: bool
+  arg secret: bytes (exactly 32)
+  returns bytes (exactly 32)
+  return sha256(b'\x00', arg.cell, arg.is_ship, arg.secret)
+
+function root_of
+  arg ships: u64
+  arg seed: bytes (exactly 32)
+  returns bytes (exactly 32)
+  let nodes: list[bytes (exactly 32)] (at most 7) = []
+  for cell: u8 in 0u8..64u8:
+    Append(items=nodes, value=leaf(cell, (((arg.ships >> u32(cell)):u64 & 1u64):u64 == 1u64), sha256(arg.seed, cell)):bytes (exactly 32))
+    let count: u8 = (cell + 1u8):u8
+    while ((count % 2u8):u8 == 0u8):
+      let right: bytes (exactly 32) = Pop(items=nodes)
+      nodes[-1i64] = sha256(b'\x01', nodes[-1i64], right)
+      count = (count // 2u8):u8
+  return nodes[0u64]
+
+function pay
+  account game: Game [writable]
+  account host: any [writable]
+  account winner: any [writable]
+  arg number: u8
+  require ((host.key == game.players[0u64].address) and (winner.key == game.players[arg.number].address)) else error 6000
+  TransferLamports(source=game, target=winner, amount=(2u64 * game.stake):u64)
+
+method Ship.cells
+  arg self: Ship
+  arg length: u8
+  returns list[u8] (at most 4)
+  require ((arg.self.row < 8u8) and (arg.self.column < 8u8)) else error 6001
+  let end: u8 = ((arg.self.row if arg.self.is_vertical else arg.self.column) + arg.length):u8
+  require (end <= 8u8) else error 6001
+  let start: u8 = ((arg.self.row * 8u8):u8 + arg.self.column):u8
+  return (let 1_list: list[u8] (at most 4) = []; for i: u8 in 0u8..arg.length:; Append(items=1_list, value=(start + (i * (8u8 if arg.self.is_vertical else 1u8)):u8):u8); 1_list)
+
+instruction create  # 181ec828051c0777
+  account host: signer [signer, writable, payer]
+  account game: Game [writable, init]
+  account system_program: system_program [implicit]
+  arg id: u64
+  arg stake: u64
+  arg sea: bytes (exactly 32)
+  game.id = arg.id
+  game.stake = arg.stake
+  Append(items=game.players, value=Player(address=host.key, sea=arg.sea, shots=0u64, hits=0u8))
+  TransferLamports(source=host, target=game, amount=arg.stake)
+
+instruction join  # ce37026a71dc11a3
+  account guest: signer [signer, writable]
+  account game: Game [writable]
+  account system_program: system_program [implicit]
+  arg stake: u64
+  arg sea: bytes (exactly 32)
+  require (Length(value=game.players) == 1u64) else error 6002
+  require (game.stake == arg.stake) else error 6003
+  require ((guest.key != game.players[0u64].address) and (arg.sea != game.players[0u64].sea)) else error 6004
+  Append(items=game.players, value=Player(address=guest.key, sea=arg.sea, shots=0u64, hits=0u8))
+  game.moved_at = now()
+  TransferLamports(source=guest, target=game, amount=arg.stake)
+
+instruction shoot  # 292b1613081e0767
+  account player: signer [signer]
+  account game: Game [writable]
+  arg cell: u8
+  require ((Length(value=game.players) == 2u64) and IsNone(value=game.winner():u8 | None)) else error 6005
+  require (IsNone(value=game.target) and (game.players[game.turn].address == player.key)) else error 6006
+  require (arg.cell < 64u8) else error 6007
+  let 1_home: u8 = game.turn
+  let shooter: Player = game.players[1_home]
+  require ((shooter.shots & (1u64 << u32(arg.cell)):u64):u64 == 0u64) else error 6008
+  shooter.shots = (shooter.shots | (1u64 << u32(arg.cell)):u64):u64
+  game.players[1_home] = shooter
+  game.target = Some(value=arg.cell)
+  game.moved_at = now()
+
+instruction answer  # 48d62c2035de09f4
+  account player: signer [signer]
+  account game: Game [writable]
+  arg is_hit: bool
+  arg secret: bytes (exactly 32)
+  arg proof: list[bytes (exactly 32)] (exactly 6)
+  let cell: u8 | None = game.target
+  if IsNone(value=cell):
+    raise error 6009
+  let defender: Player = game.players[(1u8 - game.turn):u8]
+  require (defender.address == player.key) else error 6010
+  let node: bytes (exactly 32) = leaf(Unwrap(value=cell), arg.is_hit, arg.secret):bytes (exactly 32)
+  for level, other: bytes (exactly 32) in arg.proof:
+    let is_right: bool = (((Unwrap(value=cell) >> u32(level)):u8 & 1u8):u8 == 1u8)
+    let 1_values: tuple[bytes (exactly 32), bytes (exactly 32)] = (tuple[bytes (exactly 32), bytes (exactly 32)](item_0=other, item_1=node) if is_right else tuple[bytes (exactly 32), bytes (exactly 32)](item_0=node, item_1=other))
+    let left: bytes (exactly 32) = 1_values.item_0
+    let right: bytes (exactly 32) = 1_values.item_1
+    node = sha256(b'\x01', left, right)
+  require (node == defender.sea) else error 6011
+  if arg.is_hit:
+    game.players[game.turn].hits = (game.players[game.turn].hits + 1u8):u8
+  game.turn = (1u8 - game.turn):u8
+  game.target = None
+  game.moved_at = now()
+
+instruction show  # eaa78cb638453dd1
+  account game: Game [writable]
+  account host: any [writable]
+  account winner: any [writable]
+  arg ships: list[Ship] (exactly 4)
+  arg seed: bytes (exactly 32)
+  let number: u8 | None = game.winner():u8 | None
+  if IsNone(value=number):
+    raise error 6012
+  let cells: set[u8] (at most 11) = {}
+  for 1_index: u64 in 0u64..min(Length(value=arg.ships), 4u64):
+    let ship: Ship = arg.ships[1_index]
+    let length: u8 = FLEET[1_index]
+    if True:
+      for 2_item: u8 in cells(ship, length):list[u8] (at most 4):
+        cells.add(2_item)
+  require (Length(value=cells) == u64((let 3_sum: u8 = 0u8; for 4_item: u8 in FLEET:; 3_sum = (3_sum + 4_item):u8; 3_sum))) else error 6013
+  require (root_of((let 5_sum: u64 = 0u64; for cell: u8 in cells:; 5_sum = (5_sum + (1u64 << u32(cell)):u64):u64; 5_sum), arg.seed):bytes (exactly 32) == game.players[Unwrap(value=number)].sea) else error 6014
+  pay(game, host, winner, Unwrap(value=number))
+  CloseAccount(account=game, target=host)
+
+instruction claim  # 3ec6d6c1d59f6cd2
+  account game: Game [writable]
+  account host: any [writable]
+  account winner: any [writable]
+  require (Length(value=game.players) == 2u64) else error 6015
+  require (now() >= (game.moved_at + 86400i64):i64) else error 6016
+  pay(game, host, winner, (1u8 - game.awaited():u8):u8)
+  CloseAccount(account=game, target=host)
+
+instruction cancel  # e8dbdf29dbecdcbe
+  account host: signer [signer, writable]
+  account game: Game [writable]
+  require ((Length(value=game.players) == 1u64) and (game.players[0u64].address == host.key)) else error 6017
+  CloseAccount(account=game, target=host)
+
+errors
+  6000: 'wrong players'
+  6001: 'a ship leaves the sea'
+  6002: 'there are two players already'
+  6003: 'another stake'
+  6004: 'play with somebody else'
+  6005: 'not now'
+  6006: 'not your turn'
+  6007: 'outside the sea'
+  6008: 'you shot there before'
+  6009: 'there was no shot'
+  6010: 'the other player answers'
+  6011: 'wrong answer'
+  6012: 'nobody has won yet'
+  6013: 'two ships are in the same place'
+  6014: 'this is not what you hid'
+  6015: 'the game has not begun'
+  6016: 'there is still time'
+  6017: 'not your game, or it has begun'

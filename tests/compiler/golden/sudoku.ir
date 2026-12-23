@@ -1,0 +1,110 @@
+program sudoku
+
+constant DIGITS = {1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8}
+
+account Puzzle  # 179 bytes, PDA
+  seeds (b'puzzle', self.author, self.id)
+  [0..8] discriminator
+  [8..40] author: Address
+  [40..48] id: u64
+  [48..56] prize: u64
+  [56..64] ends_at: i64
+  [64..145] grid: list[list[u8] (exactly 9)] (exactly 9)
+  [145..] solver: Address | None
+  [after] bump: u8  # implicit
+
+account Claim  # 113 bytes, PDA
+  seeds (b'claim', self.puzzle, self.solver)
+  [0..8] discriminator
+  [8..40] puzzle: Address
+  [40..72] solver: Address
+  [72..104] hash: bytes (exactly 32)
+  [104..112] slot: u64
+  [112..113] bump: u8  # implicit
+
+function groups_of
+  arg grid: list[list[u8] (exactly 9)] (exactly 9)
+  returns list[list[u8] (exactly 9)] (at most 27)
+  let groups: list[list[u8] (exactly 9)] (at most 27) = (let 1_list: list[list[u8] (exactly 9)] (at most 27) = []; for row: list[u8] (exactly 9) in arg.grid:; Append(items=1_list, value=row[0u64:]); 1_list)
+  Extend(items=groups, value=(let 2_list: list[list[u8] (exactly 9)] (at most 27) = []; for i: u64 in 0u64..9u64:; Append(items=2_list, value=(let 3_list: list[u8] (exactly 9) = Zero(); let 4_position: u64 = 0u64; for row: list[u8] (exactly 9) in arg.grid:; if True:; 3_list[4_position] = row[i]; 4_position = (4_position + 1u64):u64; 3_list)); 2_list))
+  Extend(items=groups, value=(let 5_list: list[list[u8] (exactly 9)] (at most 27) = []; for top: u64 in [0u64, 3u64, 6u64]:; for left: u64 in [0u64, 3u64, 6u64]:; Append(items=5_list, value=(let 6_list: list[u8] (exactly 9) = Zero(); let 7_position: u64 = 0u64; for i: u64 in 0u64..9u64:; if True:; 6_list[7_position] = arg.grid[(top + (i // 3u64):u64):u64][(left + (i % 3u64):u64):u64]; 7_position = (7_position + 1u64):u64; 6_list)); 5_list))
+  return groups
+
+function is_solution
+  arg grid: list[list[u8] (exactly 9)] (exactly 9)
+  arg puzzle: list[list[u8] (exactly 9)] (exactly 9)
+  returns bool
+  if (let 1_any: bool = False; for group: list[u8] (exactly 9) in groups_of(arg.grid):list[list[u8] (exactly 9)] (at most 27):; if ((let 3_dict: set[u8] (at most 9) = {}; for 2_item: u8 in group:; 3_dict.add(2_item); 3_dict) != DIGITS):; 1_any = True; Break(); 1_any):
+    return False
+  return (let 4_all: bool = True; for 5_index: u64 in 0u64..min(Length(value=arg.grid), Length(value=arg.puzzle)):; let row: list[u8] (exactly 9) = arg.grid[5_index]; let start: list[u8] (exactly 9) = arg.puzzle[5_index]; for 6_index: u64 in 0u64..min(Length(value=row), Length(value=start)):; let digit: u8 = row[6_index]; let given: u8 = start[6_index]; if (not ((given == 0u8) or (given == digit))):; 4_all = False; Break(); if (not 4_all):; Break(); 4_all)
+
+instruction create  # 181ec828051c0777
+  account author: signer [signer, writable, payer]
+  account puzzle: Puzzle [writable, init]
+  account system_program: system_program [implicit]
+  arg id: u64
+  arg prize: u64
+  arg ends_at: i64
+  arg grid: list[list[u8] (exactly 9)] (exactly 9)
+  require (arg.ends_at > now()) else error 6000
+  for group: list[u8] (exactly 9) in groups_of(arg.grid):list[list[u8] (exactly 9)] (at most 27):
+    let digits: list[u8] (at most 9) = (let 1_list: list[u8] (at most 9) = []; for digit: u8 in group:; if (digit != 0u8):; Append(items=1_list, value=digit); 1_list)
+    require ((Length(value=digits) == Length(value=(let 3_dict: set[u8] (at most 9) = {}; for 2_item: u8 in digits:; 3_dict.add(2_item); 3_dict))) and ((let 4_best: u8 | None = None; for 6_item: u8 in group:; if True:; let 5_value: u8 = 6_item; if (IsNone(value=4_best) or (5_value > Unwrap(value=4_best))):; 4_best = Some(value=5_value); NotEmpty(value=4_best)) <= 9u8)) else error 6001
+  puzzle.author = author.key
+  puzzle.id = arg.id
+  puzzle.prize = arg.prize
+  puzzle.ends_at = arg.ends_at
+  puzzle.grid = arg.grid
+  TransferLamports(source=author, target=puzzle, amount=arg.prize)
+
+instruction hide  # ae9b68fbc0c95c75
+  account solver: signer [signer, writable, payer]
+  account puzzle: Puzzle []
+  account claim: Claim [writable, init, may_exist]
+  account system_program: system_program [implicit]
+  arg hash: bytes (exactly 32)
+  require IsNone(value=puzzle.solver) else error 6002
+  claim.puzzle = puzzle.key
+  claim.solver = solver.key
+  claim.hash = arg.hash
+  claim.slot = current_slot()
+
+instruction show  # eaa78cb638453dd1
+  account solver: signer [signer, writable]
+  account puzzle: Puzzle [writable]
+  account claim: Claim [writable]
+  arg grid: list[list[u8] (exactly 9)] (exactly 9)
+  arg salt: bytes (exactly 32)
+  require IsNone(value=puzzle.solver) else error 6002
+  require ((claim.puzzle == puzzle.key) and (claim.solver == solver.key)) else error 6003
+  require (current_slot() > claim.slot) else error 6004
+  let digits: bytes (at most 81) = (let 1_bytes: bytes (at most 81) = Zero(); for row: list[u8] (exactly 9) in arg.grid:; Extend(items=1_bytes, value=row[0u64:]); 1_bytes)
+  require (sha256(claim.puzzle, solver.key, digits, arg.salt) == claim.hash) else error 6005
+  require is_solution(arg.grid, puzzle.grid):bool else error 6006
+  puzzle.solver = Some(value=solver.key)
+  TransferLamports(source=puzzle, target=solver, amount=puzzle.prize)
+  CloseAccount(account=claim, target=solver)
+
+instruction give_up  # 4b9c52d5de0da106
+  account solver: signer [signer, writable]
+  account claim: Claim [writable]
+  require (claim.solver == solver.key) else error 6003
+  CloseAccount(account=claim, target=solver)
+
+instruction close  # 62a5c9b16c41ce60
+  account author: any [writable]
+  account puzzle: Puzzle [writable]
+  require (puzzle.author == author.key) else error 6007
+  require ((not IsNone(value=puzzle.solver)) or (now() >= puzzle.ends_at)) else error 6008
+  CloseAccount(account=puzzle, target=author)
+
+errors
+  6000: 'already over'
+  6001: 'a digit is there twice, or is none'
+  6002: 'somebody was faster'
+  6003: 'not your claim'
+  6004: 'wait for the next block'
+  6005: 'this is not what you hid'
+  6006: 'not a solution'
+  6007: 'wrong author'
+  6008: 'still open'

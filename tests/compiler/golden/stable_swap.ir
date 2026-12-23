@@ -1,0 +1,199 @@
+program stable_swap
+
+account Pool  # 315 bytes, PDA
+  seeds (b'stable', self.creator, self.id)
+  [0..8] discriminator
+  [8..16] id: u64
+  [16..48] creator: Address
+  [48..144] mints: list[Address] (exactly 3)
+  [144..240] safes: list[Address] (exactly 3)
+  [240..272] share: Address
+  [272..280] strength: u64
+  [280..282] fee: u16
+  [282..306] amounts: list[u64] (exactly 3)
+  [306..314] shares: u64
+  [314..315] bump: u8  # implicit
+
+method Pool.value
+  account self: Pool []
+  arg amounts: list[u64] (exactly 3)
+  returns u128
+  let total: u128 = ((let 1_sum: u128 = 0u128; for amount: u64 in arg.amounts:; 1_sum = (1_sum + u128(amount)):u128; 1_sum) * 1000000u128):u128
+  if (total == 0u128):
+    return 0u128
+  let slope: u128 = (u128(self.strength) * 27u128):u128
+  let value: u128 = total
+  for 2_unused: u8 in 0u8..64u8:
+    let part: u128 = value
+    for amount: u64 in arg.amounts:
+      part = mul_div(part, value, ((u128(amount) * 1000000u128):u128 * 3u128):u128)
+    let before: u128 = value
+    value = mul_div(((slope * total):u128 + (part * 3u128):u128):u128, value, (((slope - 1u128):u128 * value):u128 + (part * 4u128):u128):u128)
+    if ((value + 1u128):u128 >= before):
+      return value
+  raise error 6000
+
+method Pool.amount_for
+  account self: Pool []
+  arg coin: u64
+  arg amounts: list[u64] (exactly 3)
+  returns u64
+  let value: u128 = self.value(self.amounts):u128
+  let slope: u128 = (u128(self.strength) * 27u128):u128
+  let part: u128 = value
+  let rest: u128 = 0u128
+  for i, amount: u64 in arg.amounts:
+    if (i != arg.coin):
+      part = mul_div(part, value, ((u128(amount) * 1000000u128):u128 * 3u128):u128)
+      rest = (rest + (u128(amount) * 1000000u128):u128):u128
+  let offset: u128 = (rest + (value // slope):u128):u128
+  let result: u128 = (u128(self.amounts[arg.coin]) * 1000000u128):u128
+  for 1_unused: u8 in 0u8..64u8:
+    let before: u128 = result
+    let divisor: u128 = (((2u128 * result):u128 + offset):u128 - value):u128
+    result = (mul_div(result, result, divisor) + mul_div(part, value, ((divisor * slope):u128 * 3u128):u128)):u128
+    if ((result + 1u128):u128 >= before):
+      return (u64((result // 1000000u128):u128) + 1u64):u64
+  raise error 6001
+
+function abs_diff
+  arg a: u64
+  arg b: u64
+  returns u64
+  return (max(arg.a, arg.b) - min(arg.a, arg.b)):u64
+
+instruction create_pool  # e992d18ecf6840bc
+  account creator: signer [signer, writable, payer]
+  account pool: Pool [writable, init]
+  account share: signer [signer, writable]
+  account mint_a: mint []
+  account mint_b: mint []
+  account mint_c: mint []
+  account safe_a: any [writable]
+  account safe_b: any [writable]
+  account safe_c: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  arg id: u64
+  arg strength: u64
+  arg fee: u16
+  require (((1u64 <= arg.strength) and (arg.strength <= 10000u64)) and (arg.fee <= 100u16)) else error 6002
+  require (Length(value={mint_a.key, mint_b.key, mint_c.key}) == 3u64) else error 6003
+  require ((mint_a.decimals == mint_b.decimals) and (mint_b.decimals == mint_c.decimals)) else error 6004
+  pool.id = arg.id
+  pool.creator = creator.key
+  pool.mints = [mint_a.key, mint_b.key, mint_c.key]
+  pool.safes = [safe_a.key, safe_b.key, safe_c.key]
+  pool.share = share.key
+  pool.strength = arg.strength
+  pool.fee = arg.fee
+  CreateMint(payer=creator, mint=share, authority=pool.key, decimals=mint_a.decimals)
+  CreateTokenAccount(payer=creator, account=safe_a, owner=pool, mint=mint_a)
+  CreateTokenAccount(payer=creator, account=safe_b, owner=pool, mint=mint_b)
+  CreateTokenAccount(payer=creator, account=safe_c, owner=pool, mint=mint_c)
+
+instruction add  # 29f9f992c56f38b5
+  account user: signer [signer]
+  account pool: Pool [writable]
+  account share: mint [writable]
+  account shares_to: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  rest accounts: token_account [writable]
+  arg amounts: list[u64] (exactly 3)
+  arg at_least: u64
+  returns u64
+  require ((share.key == pool.share) and (rest_length() == 6u64)) else error 6005
+  require ((pool.shares > 0u64) or ((let 1_best: u64 | None = None; for 3_item: u64 in arg.amounts:; if True:; let 2_value: u64 = 3_item; if (IsNone(value=1_best) or (2_value < Unwrap(value=1_best))):; 1_best = Some(value=2_value); NotEmpty(value=1_best)) > 0u64)) else error 6006
+  let before: u128 = pool.value(pool.amounts):u128
+  let ideal: list[u64] (exactly 3) = (let 4_list: list[u64] (exactly 3) = Zero(); let 5_position: u64 = 0u64; for 6_index: u64 in 0u64..min(Length(value=pool.amounts), Length(value=arg.amounts)):; let old: u64 = pool.amounts[6_index]; let new: u64 = arg.amounts[6_index]; if True:; 4_list[5_position] = (old + new):u64; 5_position = (5_position + 1u64):u64; 4_list)
+  let after: u128 = pool.value(ideal):u128
+  require (after > before) else error 6007
+  let shares: u64 = 0u64
+  if (pool.shares == 0u64):
+    shares = u64((after // 1000000u128):u128)
+  else:
+    let kept: list[u64] (exactly 3) = Copied(value=ideal)
+    for i, old: u64 in pool.amounts:
+      let fair: u64 = u64(mul_div(u128(old), after, before))
+      kept[i] = (kept[i] - mul_div_up(abs_diff(fair, ideal[i]):u64, (u64(pool.fee) * 3u64):u64, 80000u64)):u64
+    let worth: u128 = pool.value(kept):u128
+    require (worth > before) else error 6008
+    shares = u64(mul_div(u128(pool.shares), (worth - before):u128, before))
+  require ((shares > 0u64) and (shares >= arg.at_least)) else error 6008
+  pool.amounts = ideal
+  pool.shares = (pool.shares + shares):u64
+  for i, amount: u64 in arg.amounts:
+    let account source = accounts[i]
+    let account safe = accounts[(i + 3u64):u64]
+    require (safe.key == pool.safes[i]) else error 6009
+    transfer_tokens(accounts=[source, safe], authority=user, amount=amount)
+  mint_tokens(accounts=[share, shares_to], authority=pool, amount=shares)
+  return shares
+
+instruction remove  # c7ba094f6081186a
+  account user: signer [signer]
+  account pool: Pool [writable]
+  account share: mint [writable]
+  account shares_from: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  rest accounts: token_account [writable]
+  arg shares: u64
+  arg at_least: list[u64] (exactly 3)
+  require ((share.key == pool.share) and (rest_length() == 6u64)) else error 6005
+  burn_tokens(accounts=[shares_from, share], authority=user, amount=arg.shares)
+  for i, least: u64 in arg.at_least:
+    let amount: u64 = mul_div(pool.amounts[i], arg.shares, pool.shares)
+    require (amount >= least) else error 6010
+    let account target = accounts[i]
+    let account safe = accounts[(i + 3u64):u64]
+    require (safe.key == pool.safes[i]) else error 6009
+    pool.amounts[i] = (pool.amounts[i] - amount):u64
+    transfer_tokens(accounts=[safe, target], authority=pool, amount=amount)
+  pool.shares = (pool.shares - arg.shares):u64
+
+instruction swap  # f8c69e91e17587c8
+  account user: signer [signer]
+  account pool: Pool [writable]
+  account source: token_account [writable]
+  account safe_in: token_account [writable]
+  account safe_out: token_account [writable]
+  account target: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg amount: u64
+  arg at_least: u64
+  returns u64
+  require (Contains(item=safe_in.key, items=pool.safes) and Contains(item=safe_out.key, items=pool.safes)) else error 6011
+  let coin_in: u64 = Position(item=safe_in.key, items=pool.safes)
+  let coin_out: u64 = Position(item=safe_out.key, items=pool.safes)
+  require ((coin_in != coin_out) and (arg.amount > 0u64)) else error 6012
+  let amounts: list[u64] (exactly 3) = Copied(value=pool.amounts)
+  amounts[coin_in] = (amounts[coin_in] + arg.amount):u64
+  let received: u64 = (pool.amounts[coin_out] - pool.amount_for(coin_out, amounts):u64):u64
+  received = (received - mul_div_up(received, u64(pool.fee), 10000u64)):u64
+  require ((received > 0u64) and (received >= arg.at_least)) else error 6013
+  pool.amounts[coin_in] = (pool.amounts[coin_in] + arg.amount):u64
+  pool.amounts[coin_out] = (pool.amounts[coin_out] - received):u64
+  transfer_tokens(accounts=[source, safe_in], authority=user, amount=arg.amount)
+  transfer_tokens(accounts=[safe_out, target], authority=pool, amount=received)
+  return received
+
+errors
+  6000: 'no value found'
+  6001: 'no amount found'
+  6002: 'a strength up to 10,000, and a fee up to 1 %'
+  6003: 'three different coins'
+  6004: 'coins with the same decimals'
+  6005: 'wrong accounts'
+  6006: 'begin with all three coins'
+  6007: 'add something'
+  6008: 'too few shares'
+  6009: 'wrong safe'
+  6010: 'the pool has changed'
+  6011: 'wrong safes'
+  6012: 'swap two different coins'
+  6013: 'the price has changed'

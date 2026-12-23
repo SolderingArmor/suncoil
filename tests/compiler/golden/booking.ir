@@ -1,0 +1,196 @@
+program booking
+
+constant MONTHS = [31u8, 28u8, 31u8, 30u8, 31u8, 30u8, 31u8, 31u8, 30u8, 31u8, 30u8, 31u8]
+
+struct Booking
+  guest: Address
+  first: i64
+  nights: i64
+  paid: u64
+
+account Flat  # 2337 bytes, PDA
+  seeds (b'flat', self.owner, self.name)
+  [0..8] discriminator
+  [8..40] owner: Address
+  [40..] name: str (at most 32 bytes)
+  [after] price: u64
+  [after] weekend_price: u64
+  [after] bookings: list[Booking] (at most 40)
+  [after] bump: u8  # implicit
+
+method Flat.price_of
+  account self: Flat []
+  arg first: i64
+  arg nights: i64
+  returns u64
+  let total: u64 = 0u64
+  for day: i64 in arg.first..(arg.first + arg.nights):i64:
+    let weekday: i64 = ((day + 3i64):i64 % 7i64):i64
+    total = (total + (self.weekend_price if ((weekday == 4i64) or (weekday == 5i64)) else self.price)):u64
+  return total
+
+function is_leap
+  arg year: i64
+  returns bool
+  return (((arg.year % 4i64):i64 == 0i64) and (((arg.year % 100i64):i64 != 0i64) or ((arg.year % 400i64):i64 == 0i64)))
+
+function days_in
+  arg year: i64
+  arg month: i64
+  returns i64
+  return (29i64 if ((arg.month == 2i64) and is_leap(arg.year):bool) else i64(MONTHS[u64((arg.month - 1i64):i64)]))
+
+function days_before
+  arg year: i64
+  returns i64
+  let earlier: i64 = (arg.year - 1i64):i64
+  return ((((arg.year - 1970i64):i64 * 365i64):i64 + (((earlier // 4i64):i64 - (earlier // 100i64):i64):i64 + (earlier // 400i64):i64):i64):i64 - 477i64):i64
+
+function day_of
+  arg date: str (at most 10 bytes)
+  returns i64
+  let parts: list[str (at most 10 bytes)] (at most 11) = ViewCall(name='split', args=[arg.date, '-'], generics='11, 10, { usize::MAX }', can_fail=True, is_text=True)
+  require ((ViewCall(name='characters', args=[arg.date], generics='', can_fail=False, is_text=True) == 10u64) and ((let 1_list: list[u64] (at most 11) = []; for part: str (at most 10 bytes) in parts:; Append(items=1_list, value=ViewCall(name='characters', args=[part], generics='', can_fail=False, is_text=True)); 1_list) == [4u64, 2u64, 2u64])) else error 6000
+  require (let 2_all: bool = True; for part: str (at most 10 bytes) in parts:; if (not ViewCall(name='is_digit', args=[part], generics='', can_fail=True, is_text=True)):; 2_all = False; Break(); 2_all) else error 6000
+  let year: i64 = ViewCall(name='parse', args=[parts[0u64]], generics='i64', can_fail=True, is_text=True)
+  let month: i64 = ViewCall(name='parse', args=[parts[1u64]], generics='i64', can_fail=True, is_text=True)
+  let day: i64 = ViewCall(name='parse', args=[parts[2u64]], generics='i64', can_fail=True, is_text=True)
+  require ((year >= 1970i64) and ((1i64 <= month) and (month <= 12i64)) and ((1i64 <= day) and (day <= days_in(year, month):i64))) else error 6001
+  return (((days_before(year):i64 + (let 3_sum: i64 = 0i64; for earlier: i64 in 1i64..month:; 3_sum = (3_sum + days_in(year, earlier):i64):i64; 3_sum)):i64 + day):i64 - 1i64):i64
+
+function date_of
+  arg day: i64
+  returns str (at most 10 bytes)
+  let year: i64 = (1970i64 + (arg.day // 366i64):i64):i64
+  while (days_before((year + 1i64):i64):i64 <= arg.day):
+    year = (year + 1i64):i64
+  let left: i64 = (arg.day - days_before(year):i64):i64
+  let month: i64 = 1i64
+  while (left >= days_in(year, month):i64):
+    left = (left - days_in(year, month):i64):i64
+    month = (month + 1i64):i64
+  return Format(parts=[year, '-', Padded(name='format_number', value=month, options='&rt::Layout { fill: \'0\', align: b\'=\', sign: b\'-\', base: 10, is_upper: false, prefix: "", width: 2, separator: 0 }'), '-', Padded(name='format_number', value=(left + 1i64):i64, options='&rt::Layout { fill: \'0\', align: b\'=\', sign: b\'-\', base: 10, is_upper: false, prefix: "", width: 2, separator: 0 }')])
+
+function take
+  account flat: Flat [writable]
+  arg first: i64
+  returns Booking
+  for i, booking: Booking in flat.bookings:
+    if (booking.first == arg.first):
+      return Pop(items=flat.bookings, index=i)
+  raise error 6002
+
+method Booking.last
+  arg self: Booking
+  returns i64
+  return (arg.self.first + arg.self.nights):i64
+
+instruction offer  # 35cc245a970636e7
+  account owner: signer [signer, writable, payer]
+  account flat: Flat [writable, init]
+  account system_program: system_program [implicit]
+  arg name: str (at most 32 bytes)
+  arg price: u64
+  arg weekend_price: u64
+  flat.owner = owner.key
+  flat.name = arg.name
+  flat.price = arg.price
+  flat.weekend_price = arg.weekend_price
+
+instruction change_price  # bd224d496c0c7bde
+  account owner: signer [signer]
+  account flat: Flat [writable]
+  arg price: u64
+  arg weekend_price: u64
+  require (flat.owner == owner.key) else error 6003
+  let 1_value: u64 = arg.price
+  let 2_value: u64 = arg.weekend_price
+  flat.price = 1_value
+  flat.weekend_price = 2_value
+
+instruction book  # 4e27be2b32fc932f
+  account guest: signer [signer, writable]
+  account flat: Flat [writable]
+  account system_program: system_program [implicit]
+  arg arrival: str (at most 10 bytes)
+  arg nights: u8
+  arg at_most: u64
+  returns str (at most 10 bytes)
+  let first: i64 = day_of(arg.arrival):i64
+  require ((now() < ((first * 86400i64):i64 + 54000i64):i64) and (first <= ((now() // 86400i64):i64 + 365i64):i64)) else error 6004
+  require ((1u8 <= arg.nights) and (arg.nights <= 28u8)) else error 6005
+  let new: Booking = Booking(guest=guest.key, first=first, nights=i64(arg.nights), paid=flat.price_of(first, i64(arg.nights)):u64)
+  require (new.paid <= arg.at_most) else error 6006
+  require (let 1_all: bool = True; for other: Booking in flat.bookings:; if (not ((last(new):i64 <= other.first) or (last(other):i64 <= new.first))):; 1_all = False; Break(); 1_all) else error 6007
+  Append(items=flat.bookings, value=new)
+  if True:
+    let 2_keys: list[i64] (at most 40) = []
+    for 3_item: Booking in flat.bookings:
+      Append(items=2_keys, value=3_item.first)
+    Sort(items=flat.bookings, is_descending=False, keys=2_keys)
+  TransferLamports(source=guest, target=flat, amount=new.paid)
+  return date_of(last(new):i64):str (at most 10 bytes)
+
+instruction cancel  # e8dbdf29dbecdcbe
+  account guest: signer [signer, writable]
+  account flat: Flat [writable]
+  account owner: any [writable]
+  arg arrival: str (at most 10 bytes)
+  returns u64
+  let booking: Booking = take(flat, day_of(arg.arrival):i64):Booking
+  require ((booking.guest == guest.key) and (flat.owner == owner.key)) else error 6008
+  let today: i64 = (now() // 86400i64):i64
+  require (now() < ((booking.first * 86400i64):i64 + 54000i64):i64) else error 6009
+  let back: u64 = (booking.paid if ((booking.first - today):i64 >= 7i64) else (booking.paid // 2u64):u64)
+  TransferLamports(source=flat, target=guest, amount=back)
+  TransferLamports(source=flat, target=owner, amount=(booking.paid - back):u64)
+  return back
+
+instruction refuse  # c449f3c611fac816
+  account owner: signer [signer]
+  account flat: Flat [writable]
+  account guest: any [writable]
+  arg arrival: str (at most 10 bytes)
+  let booking: Booking = take(flat, day_of(arg.arrival):i64):Booking
+  require ((flat.owner == owner.key) and (booking.guest == guest.key)) else error 6010
+  require (now() < ((booking.first * 86400i64):i64 + 54000i64):i64) else error 6009
+  TransferLamports(source=flat, target=guest, amount=booking.paid)
+
+instruction collect  # d02fc29b116252ec
+  account owner: signer [signer, writable]
+  account flat: Flat [writable]
+  returns u64
+  require (flat.owner == owner.key) else error 6003
+  let total: u64 = 0u64
+  for 1_home, booking: Booking in flat.bookings:
+    if (((booking.first * 86400i64):i64 + 54000i64):i64 <= now()):
+      total = (total + booking.paid):u64
+      booking.paid = 0u64
+      flat.bookings[1_home] = booking
+  while ((Length(value=flat.bookings) > 0u64) and ((last(flat.bookings[0u64]):i64 * 86400i64):i64 <= now())):
+    Pop(items=flat.bookings, index=0u64)
+  TransferLamports(source=flat, target=owner, amount=total)
+  return total
+
+instruction calendar  # 570b71fb6670e9a0
+  account flat: Flat []
+  arg month: str (at most 7 bytes)
+  returns str (at most 31 bytes)
+  let first: i64 = day_of(Format(parts=[arg.month, '-01'])):i64
+  let year: i64 = ViewCall(name='parse', args=[arg.month[:4u64]], generics='i64', can_fail=True, is_text=True)
+  let number: i64 = ViewCall(name='parse', args=[arg.month[5u64:]], generics='i64', can_fail=True, is_text=True)
+  let nights: list[str (at most 1 bytes)] (at most 31) = (let 1_list: list[str (at most 1 bytes)] (at most 31) = []; for night: i64 in first..(first + days_in(year, number):i64):i64:; Append(items=1_list, value=('x' if (let 2_any: bool = False; for booking: Booking in flat.bookings:; if ((booking.first <= night) and (night < last(booking):i64)):; 2_any = True; Break(); 2_any) else '.')); 1_list)
+  return Format(parts=[Join(separator='', parts=nights)])
+
+errors
+  6000: 'write dates like 2027-07-31'
+  6001: 'there is no such day'
+  6002: 'there is no such booking'
+  6003: 'not your flat'
+  6004: 'in the past, or too far away'
+  6005: 'one night to four weeks'
+  6006: 'the price has changed'
+  6007: 'not free'
+  6008: 'not your booking'
+  6009: 'too late'
+  6010: 'not your flat, or another guest'

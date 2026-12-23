@@ -1,0 +1,168 @@
+program word_game
+
+struct Guess
+  word: str (at most 5 bytes)
+  marks: str (at most 5 bytes)
+
+account Game  # 274 bytes, PDA
+  seeds (b'words', self.host, self.id)
+  [0..8] discriminator
+  [8..40] host: Address
+  [40..48] id: u64
+  [48..56] stake: u64
+  [56..88] hash: bytes (exactly 32)
+  [88..120] words: bytes (exactly 32)
+  [120..] player: Address | None
+  [after] guesses: list[Guess] (at most 6)
+  [after] moved_at: i64
+  [after] bump: u8  # implicit
+
+method Game.is_over
+  account self: Game []
+  returns bool
+  if (not (Length(value=self.guesses) > 0u64)):
+    return False
+  let last: Guess = self.guesses[-1i64]
+  return ((last.marks == 'GGGGG') or ((last.marks != '') and (Length(value=self.guesses) == u64(6u8))))
+
+method Game.waits_for_host
+  account self: Game []
+  returns bool
+  return (self.is_over():bool or ((Length(value=self.guesses) > 0u64) and (self.guesses[-1i64].marks == '')))
+
+function marks_of
+  arg guess: str (at most 5 bytes)
+  arg word: str (at most 5 bytes)
+  returns str (at most 5 bytes)
+  let left: list[str (at most 4 bytes)] (at most 5) = (let 1_list: list[str (at most 4 bytes)] (at most 5) = []; for 2_index: u64 in 0u64..min(ViewCall(name='characters', args=[arg.word], generics='', can_fail=False, is_text=True), ViewCall(name='characters', args=[arg.guess], generics='', can_fail=False, is_text=True)):; let letter: str (at most 4 bytes) = ViewCall(name='character_at', args=[arg.word], generics='', can_fail=True, is_text=True, numbers=[2_index]); let other: str (at most 4 bytes) = ViewCall(name='character_at', args=[arg.guess], generics='', can_fail=True, is_text=True, numbers=[2_index]); if (letter != other):; Append(items=1_list, value=letter); 1_list)
+  let marks: str (at most 5 bytes) = ''
+  for 3_index: u64 in 0u64..min(ViewCall(name='characters', args=[arg.guess], generics='', can_fail=False, is_text=True), ViewCall(name='characters', args=[arg.word], generics='', can_fail=False, is_text=True)):
+    let letter: str (at most 4 bytes) = ViewCall(name='character_at', args=[arg.guess], generics='', can_fail=True, is_text=True, numbers=[3_index])
+    let other: str (at most 4 bytes) = ViewCall(name='character_at', args=[arg.word], generics='', can_fail=True, is_text=True, numbers=[3_index])
+    if (letter == other):
+      Extend(items=marks, value='G')
+    else:
+      if Contains(item=letter, items=left):
+        Pop(items=left, index=Position(item=letter, items=left))
+        Extend(items=marks, value='Y')
+      else:
+        Extend(items=marks, value='-')
+  return marks
+
+function is_word
+  arg text: str (at most 5 bytes)
+  returns bool
+  return ((ViewCall(name='characters', args=[arg.text], generics='', can_fail=False, is_text=True) == u64(5u8)) and (let 1_all: bool = True; for letter: str (at most 4 bytes) in arg.text:; if (not (('a' <= letter) and (letter <= 'z'))):; 1_all = False; Break(); 1_all))
+
+function is_in_list
+  arg word: str (at most 5 bytes)
+  arg root: bytes (exactly 32)
+  arg proof: list[bytes (exactly 32)] (at most 16)
+  returns bool
+  let node: bytes (exactly 32) = sha256(b'\x00', ViewCall(name='encode', args=[arg.word], generics='5', can_fail=False))
+  for other: bytes (exactly 32) in arg.proof:
+    node = sha256(b'\x01', (let 1_first: bytes (exactly 32) = node; let 2_second: bytes (exactly 32) = other; (2_second if (2_second < 1_first) else 1_first)), (let 3_first: bytes (exactly 32) = node; let 4_second: bytes (exactly 32) = other; (4_second if (4_second > 3_first) else 3_first)))
+  return (node == arg.root)
+
+function pay
+  account game: Game [writable]
+  account host: any [writable]
+  account player: any [writable]
+  arg has_player_won: bool
+  require ((host.key == game.host) and (Some(value=player.key) == game.player)) else error 6000
+  if arg.has_player_won:
+    TransferLamports(source=game, target=player, amount=(2u64 * game.stake):u64)
+  else:
+    TransferLamports(source=game, target=host, amount=(2u64 * game.stake):u64)
+
+instruction create  # 181ec828051c0777
+  account host: signer [signer, writable, payer]
+  account game: Game [writable, init]
+  account system_program: system_program [implicit]
+  arg id: u64
+  arg stake: u64
+  arg hash: bytes (exactly 32)
+  arg words: bytes (exactly 32)
+  game.host = host.key
+  game.id = arg.id
+  game.stake = arg.stake
+  game.hash = arg.hash
+  game.words = arg.words
+  TransferLamports(source=host, target=game, amount=arg.stake)
+
+instruction join  # ce37026a71dc11a3
+  account player: signer [signer, writable]
+  account game: Game [writable]
+  account system_program: system_program [implicit]
+  arg stake: u64
+  arg words: bytes (exactly 32)
+  require IsNone(value=game.player) else error 6001
+  require ((game.stake == arg.stake) and (game.words == arg.words)) else error 6002
+  game.player = Some(value=player.key)
+  game.moved_at = now()
+  TransferLamports(source=player, target=game, amount=arg.stake)
+
+instruction guess  # 96c43e8081ec7228
+  account player: signer [signer]
+  account game: Game [writable]
+  arg word: str (at most 5 bytes)
+  require (game.player == Some(value=player.key)) else error 6003
+  require (not game.waits_for_host():bool) else error 6004
+  require is_word(arg.word):bool else error 6005
+  Append(items=game.guesses, value=Guess(word=arg.word, marks=''))
+  game.moved_at = now()
+
+instruction answer  # 48d62c2035de09f4
+  account host: signer [signer]
+  account game: Game [writable]
+  arg marks: str (at most 5 bytes)
+  require (game.host == host.key) else error 6003
+  require ((Length(value=game.guesses) > 0u64) and (not (Length(value=game.guesses[-1i64].marks) > 0u64))) else error 6006
+  require ((ViewCall(name='characters', args=[arg.marks], generics='', can_fail=False, is_text=True) == u64(5u8)) and (let 1_all: bool = True; for mark: str (at most 4 bytes) in arg.marks:; if (not ViewCall(name='contains', args=['GY-', mark], generics='', can_fail=False)):; 1_all = False; Break(); 1_all)) else error 6007
+  game.guesses[-1i64].marks = arg.marks
+  game.moved_at = now()
+  print(Length(value=game.guesses), '. ', game.guesses[-1i64].word, ' ', arg.marks)
+
+instruction show  # eaa78cb638453dd1
+  account game: Game [writable]
+  account host: any [writable]
+  account player: any [writable]
+  arg word: str (at most 5 bytes)
+  arg salt: bytes (exactly 32)
+  arg proof: list[bytes (exactly 32)] (at most 16)
+  returns bool
+  require game.is_over():bool else error 6008
+  require (sha256(arg.word, arg.salt) == game.hash) else error 6009
+  let is_honest: bool = (is_in_list(arg.word, game.words, arg.proof):bool and (let 1_all: bool = True; for 2_guess: Guess in game.guesses:; if (not (2_guess.marks == marks_of(2_guess.word, arg.word):str (at most 5 bytes))):; 1_all = False; Break(); 1_all))
+  let has_player_won: bool = ((not is_honest) or Contains(item=arg.word, items=(let 3_list: list[str (at most 5 bytes)] (at most 6) = []; for 4_guess: Guess in game.guesses:; Append(items=3_list, value=4_guess.word); 3_list)))
+  pay(game, host, player, has_player_won)
+  CloseAccount(account=game, target=host)
+  return has_player_won
+
+instruction claim  # 3ec6d6c1d59f6cd2
+  account game: Game [writable]
+  account host: any [writable]
+  account player: any [writable]
+  require (now() >= (game.moved_at + 86400i64):i64) else error 6010
+  pay(game, host, player, game.waits_for_host():bool)
+  CloseAccount(account=game, target=host)
+
+instruction cancel  # e8dbdf29dbecdcbe
+  account host: signer [signer, writable]
+  account game: Game [writable]
+  require ((game.host == host.key) and IsNone(value=game.player)) else error 6011
+  CloseAccount(account=game, target=host)
+
+errors
+  6000: 'wrong players'
+  6001: 'there is a player already'
+  6002: 'another game'
+  6003: 'not your game'
+  6004: 'wait for the host'
+  6005: 'five small letters'
+  6006: 'there is no guess'
+  6007: 'five of G, Y and -'
+  6008: 'the player can still guess'
+  6009: 'this is not the hidden word'
+  6010: 'there is still time'
+  6011: 'not your game, or it has begun'

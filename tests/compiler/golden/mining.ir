@@ -1,0 +1,71 @@
+program mining
+
+event Found
+  number: u64
+  miner: Address
+  reward: u64
+
+account Mine  # 105 bytes, PDA
+  seeds (b'mine', self.coin)
+  [0..8] discriminator
+  [8..40] coin: Address
+  [40..48] blocks: u64
+  [48..80] last_hash: bytes (exactly 32)
+  [80..96] target: u128
+  [96..104] period_started_at: i64
+  [104..105] bump: u8  # implicit
+
+method Mine.reward
+  account self: Mine []
+  returns u64
+  let halvings: u64 = (self.blocks // 100000u64):u64
+  return ((50000000u64 >> u32(halvings)):u64 if (halvings < 64u64) else 0u64)
+
+method Mine.change_difficulty
+  account self: Mine [writable]
+  let expected: i64 = 1200i64
+  let took: i64 = max((expected // 4i64):i64, min((expected * 4i64):i64, (now() - self.period_started_at):i64))
+  self.target = min(85070591730234615865843651857942052863u128, mul_div(self.target, u128(took), u128(expected)))
+  self.period_started_at = now()
+
+instruction create  # 181ec828051c0777
+  account creator: signer [signer, writable, payer]
+  account mine: Mine [writable, init]
+  account coin: signer [signer, writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg zero_bits: u64
+  require ((2u64 <= arg.zero_bits) and (arg.zero_bits <= 64u64)) else error 6000
+  CreateMint(payer=creator, mint=coin, authority=mine.key, decimals=6u8)
+  mine.coin = coin.key
+  mine.last_hash = keccak256('the first block', coin.key)
+  mine.target = (85070591730234615865843651857942052863u128 >> u32((arg.zero_bits - 2u64):u64)):u128
+  mine.period_started_at = now()
+
+instruction submit  # 58a666b5a27faa30
+  account miner: signer [signer]
+  account mine: Mine [writable]
+  account coin: mint [writable]
+  account coins_to: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg number: u64
+  returns u64
+  require (coin.key == mine.coin) else error 6001
+  let hash: bytes (exactly 32) = keccak256(mine.last_hash, miner.key, arg.number)
+  require (u128.from_bytes(hash[0u64:], big) < mine.target) else error 6002
+  let reward: u64 = mine.reward():u64
+  mine.blocks = (mine.blocks + 1u64):u64
+  mine.last_hash = hash
+  if ((mine.blocks % 20u64):u64 == 0u64):
+    mine.change_difficulty()
+  emit Found(mine.blocks, miner.key, reward)
+  if (reward > 0u64):
+    mint_tokens(accounts=[coin, coins_to], authority=mine, amount=reward)
+  return reward
+
+errors
+  6000: 'too easy, or too hard'
+  6001: 'wrong coin'
+  6002: 'the hash is too large'

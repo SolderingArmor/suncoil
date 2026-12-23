@@ -1,0 +1,190 @@
+program batch_auction
+
+enum Side: BUY, SELL
+
+struct Order
+  owner: Address
+  side: Side
+  amount: u64
+  limit: u64
+  filled: u64
+  is_settled: bool
+
+account Batch  # 2070 bytes, PDA
+  seeds (b'batch', self.creator, self.id)
+  [0..8] discriminator
+  [8..40] creator: Address
+  [40..48] id: u64
+  [48..80] token: Address
+  [80..112] money: Address
+  [112..144] token_safe: Address
+  [144..176] money_safe: Address
+  [176..184] ends_at: i64
+  [184..192] smallest: u64
+  [192..193] is_matched: bool
+  [193..201] price: u64
+  [201..209] traded: u64
+  [209..] orders: list[Order] (at most 32)
+  [after] bump: u8  # implicit
+
+method Batch.volume
+  account self: Batch []
+  arg side: Side
+  arg price: u64
+  returns u64
+  return (let 1_sum: u64 = 0u64; for 2_order: Order in self.orders:; if ((2_order.side == arg.side) and accepts(2_order, arg.price):bool):; 1_sum = (1_sum + 2_order.amount):u64; 1_sum)
+
+method Batch.best_price
+  account self: Batch []
+  returns tuple[u64, u64]
+  let best: tuple[u64, u64, u64] = tuple[u64, u64, u64](item_0=0u64, item_1=0u64, item_2=0u64)
+  for price: u64 in (let 9_sorted: list[u64] (at most 32) = (let 6_list: list[u64] (at most 32) = []; for 3_item: u64 in (let 7_dict: set[u64] (at most 32) = {}; for 8_order: Order in self.orders:; 7_dict.add(8_order.limit); 7_dict):; Append(items=6_list, value=3_item); 6_list); Sort(items=9_sorted, is_descending=False); 9_sorted):
+    let bought: u64 = self.volume(Side.BUY, price):u64
+    let sold: u64 = self.volume(Side.SELL, price):u64
+    let left_over: u64 = (max(bought, sold) - min(bought, sold)):u64
+    let option: tuple[u64, u64, u64] = tuple[u64, u64, u64](item_0=min(bought, sold), item_1=(18446744073709551615u64 - left_over):u64, item_2=price)
+    best = (let 10_first: tuple[u64, u64, u64] = best; let 11_second: tuple[u64, u64, u64] = option; (11_second if (11_second > 10_first) else 10_first))
+  return tuple[u64, u64](item_0=best.item_2, item_1=best.item_0)
+
+method Batch.fill
+  account self: Batch [writable]
+  arg side: Side
+  let numbers: list[u64] (at most 32) = (let 1_list: list[u64] (at most 32) = []; for i, 2_order: Order in self.orders:; if ((2_order.side == arg.side) and accepts(2_order, self.price):bool):; Append(items=1_list, value=i); 1_list)
+  if True:
+    let 3_keys: list[u64] (at most 32) = []
+    for 4_item: u64 in numbers:
+      Append(items=3_keys, value=self.orders[4_item].limit)
+    if (arg.side == Side.BUY):
+      Sort(items=numbers, is_descending=True, keys=3_keys)
+    else:
+      Sort(items=numbers, is_descending=False, keys=3_keys)
+  let left: u64 = self.traded
+  for i: u64 in numbers:
+    let filled: u64 = min(left, self.orders[i].amount)
+    self.orders[i].filled = filled
+    left = (left - filled):u64
+
+method Order.accepts
+  arg self: Order
+  arg price: u64
+  returns bool
+  return ((arg.self.limit >= arg.price) if (arg.self.side == Side.BUY) else (arg.self.limit <= arg.price))
+
+instruction create  # 181ec828051c0777
+  account creator: signer [signer, writable, payer]
+  account batch: Batch [writable, init]
+  account token: mint []
+  account money: mint []
+  account token_safe: any [writable]
+  account money_safe: any [writable]
+  account system_program: system_program [implicit]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  account associated_token_program: associated_token_program [implicit]
+  arg id: u64
+  arg ends_at: i64
+  arg smallest: u64
+  require (arg.ends_at > now()) else error 6000
+  require (token.key != money.key) else error 6001
+  CreateTokenAccount(payer=creator, account=token_safe, owner=batch, mint=token)
+  CreateTokenAccount(payer=creator, account=money_safe, owner=batch, mint=money)
+  batch.creator = creator.key
+  batch.id = arg.id
+  batch.token = token.key
+  batch.money = money.key
+  batch.token_safe = token_safe.key
+  batch.money_safe = money_safe.key
+  batch.ends_at = arg.ends_at
+  batch.smallest = arg.smallest
+
+instruction order  # 1a7c30337e42640f
+  account owner: signer [signer]
+  account batch: Batch [writable]
+  account source: token_account [writable]
+  account safe: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg side: Side
+  arg amount: u64
+  arg limit: u64
+  returns u64
+  require (now() < batch.ends_at) else error 6002
+  require (((0u64 < arg.amount) and (arg.amount <= 288230376151711744u64)) and (arg.limit > 0u64)) else error 6003
+  require (arg.amount >= batch.smallest) else error 6004
+  require (safe.key == (batch.money_safe if (arg.side == Side.BUY) else batch.token_safe)) else error 6005
+  Append(items=batch.orders, value=Order(owner=owner.key, side=arg.side, amount=arg.amount, limit=arg.limit, filled=0u64, is_settled=False))
+  transfer_tokens(accounts=[source, safe], authority=owner, amount=(mul_div_up(arg.amount, arg.limit, 1000000u64) if (arg.side == Side.BUY) else arg.amount))
+  return (Length(value=batch.orders) - 1u64):u64
+
+instruction match_orders  # 1101c95d0733fb86
+  account batch: Batch [writable]
+  returns u64
+  require ((now() >= batch.ends_at) and (not batch.is_matched)) else error 6006
+  let 1_values: tuple[u64, u64] = batch.best_price():tuple[u64, u64]
+  batch.price = 1_values.item_0
+  batch.traded = 1_values.item_1
+  batch.is_matched = True
+  batch.fill(Side.BUY)
+  batch.fill(Side.SELL)
+  return batch.price
+
+instruction settle  # af2ab957908366d4
+  account batch: Batch [writable]
+  account token_safe: token_account [writable]
+  account money_safe: token_account [writable]
+  account tokens_to: token_account [writable]
+  account money_to: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg number: u64
+  require batch.is_matched else error 6007
+  require ((token_safe.key == batch.token_safe) and (money_safe.key == batch.money_safe)) else error 6008
+  let order: Order = batch.orders[arg.number]
+  require (not order.is_settled) else error 6009
+  require ((tokens_to.owner == order.owner) and (money_to.owner == order.owner)) else error 6010
+  batch.orders[arg.number].is_settled = True
+  declare tokens: u64
+  declare money: u64
+  if (order.side == Side.BUY):
+    let tokens: u64 = order.filled
+    let money: u64 = (mul_div_up(order.amount, order.limit, 1000000u64) - mul_div_up(order.filled, batch.price, 1000000u64)):u64
+  else:
+    let tokens: u64 = (order.amount - order.filled):u64
+    let money: u64 = mul_div(order.filled, batch.price, 1000000u64)
+  transfer_tokens(accounts=[token_safe, tokens_to], authority=batch, amount=tokens)
+  transfer_tokens(accounts=[money_safe, money_to], authority=batch, amount=money)
+
+instruction close  # 62a5c9b16c41ce60
+  account creator: signer [signer, writable]
+  account batch: Batch [writable]
+  account token_safe: token_account [writable]
+  account money_safe: token_account [writable]
+  account tokens_to: token_account [writable]
+  account money_to: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  require (batch.creator == creator.key) else error 6011
+  require ((token_safe.key == batch.token_safe) and (money_safe.key == batch.money_safe)) else error 6008
+  require ((now() >= batch.ends_at) and (let 1_all: bool = True; for 2_order: Order in batch.orders:; if (not 2_order.is_settled):; 1_all = False; Break(); 1_all)) else error 6012
+  if (token_safe.amount > 0u64):
+    transfer_tokens(accounts=[token_safe, tokens_to], authority=batch, amount=token_safe.amount)
+  if (money_safe.amount > 0u64):
+    transfer_tokens(accounts=[money_safe, money_to], authority=batch, amount=money_safe.amount)
+  close_tokens(accounts=[token_safe, creator], authority=batch)
+  close_tokens(accounts=[money_safe, creator], authority=batch)
+  CloseAccount(account=batch, target=creator)
+
+errors
+  6000: 'already over'
+  6001: 'two different tokens'
+  6002: 'too late'
+  6003: 'an amount and a price are needed'
+  6004: 'too small'
+  6005: 'wrong safe'
+  6006: 'not now'
+  6007: 'match the orders first'
+  6008: 'wrong safes'
+  6009: 'settled already'
+  6010: "not the owner's accounts"
+  6011: 'not your batch'
+  6012: 'settle all orders first'
