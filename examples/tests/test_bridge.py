@@ -79,18 +79,17 @@ def test_there_and_back(setup: Setup) -> None:
 
 
 def test_too_few_signatures(setup: Setup) -> None:
-    with pytest.raises(expected_exception=TransactionFailed, match="not enough signatures"):
+    with pytest.raises(TransactionFailed, match="not enough signatures"):
         setup.claim(number=1, amount=5, signers=[0, 1])
-    with pytest.raises(expected_exception=TransactionFailed,
-                       match="signers must be in order"):  # one guardian, three times
+    with pytest.raises(TransactionFailed, match="signers must be in order"):  # one guardian, three times
         setup.claim(number=1, amount=5, signers=[1, 1, 1])
-    with pytest.raises(expected_exception=TransactionFailed, match="signers must be in order"):
+    with pytest.raises(TransactionFailed, match="signers must be in order"):
         setup.claim(number=1, amount=5, signers=[2, 1, 0])
     with pytest.raises(TransactionFailed):  # there is no guardian 5
         setup.claim(number=1, amount=5, signers=[0, 1, 5], keys=[*setup.guardians[:2], Keypair()])
-    with pytest.raises(expected_exception=TransactionFailed, match="a guardian did not sign this"):
+    with pytest.raises(TransactionFailed, match="a guardian did not sign this"):
         setup.claim(number=1, amount=5, signers=[0, 1, 2], keys=[*setup.guardians[:2], Keypair()])
-    with pytest.raises(expected_exception=TransactionFailed, match="the signature checks are missing"):
+    with pytest.raises(TransactionFailed, match="the signature checks are missing"):
         setup.program.claim(payer=setup.alice, bridge=setup.bridge, token=setup.token, target=setup.tokens, number=1,
                             amount=5, signers=[0, 1, 2])
 
@@ -102,20 +101,20 @@ def test_other_messages(setup: Setup) -> None:
         {"amount": 4}, {"number": 2}, {"bridge": Keypair().address}, {"kind": b"\x02"}, {"target": theirs},
     ]
     for signed in signed_values:
-        with pytest.raises(expected_exception=TransactionFailed, match="a guardian did not sign this"):
+        with pytest.raises(TransactionFailed, match="a guardian did not sign this"):
             setup.claim(number=1, amount=5, signers=[0, 1, 2], signed=signed)
-    with pytest.raises(expected_exception=TransactionFailed, match="a guardian did not sign this"):  # signed for Alice
+    with pytest.raises(TransactionFailed, match="a guardian did not sign this"):  # signed for Alice
         setup.claim(number=1, amount=5, signers=[0, 1, 2], target=theirs)
 
 
 def test_limits(setup: Setup) -> None:
     setup.claim(number=1, amount=LIMIT, signers=[0, 1, 2])
-    with pytest.raises(expected_exception=TransactionFailed, match="the limit for today is reached"):
+    with pytest.raises(TransactionFailed, match="the limit for today is reached"):
         setup.claim(number=2, amount=1, signers=[0, 1, 2])
     setup.chain.advance(seconds=DAY, slots=1)
     setup.claim(number=2, amount=1, signers=[0, 1, 2])
     setup.change(is_paused=True)
-    with pytest.raises(expected_exception=TransactionFailed, match="the bridge is paused"):
+    with pytest.raises(TransactionFailed, match="the bridge is paused"):
         setup.claim(number=3, amount=1, signers=[0, 1, 2])
 
 
@@ -126,10 +125,10 @@ def test_refused_burns(setup: Setup) -> None:
         setup.program.burn(owner=setup.alice, bridge=setup.bridge, token=setup.token, source=setup.tokens,
                            amount=amount, receiver=bytes(32))
 
-    with pytest.raises(expected_exception=TransactionFailed, match="nothing to burn"):
+    with pytest.raises(TransactionFailed, match="nothing to burn"):
         burn(0)
     setup.change(is_paused=True)
-    with pytest.raises(expected_exception=TransactionFailed, match="the bridge is paused"):
+    with pytest.raises(TransactionFailed, match="the bridge is paused"):
         burn(1)
     setup.change(is_paused=False)
     burn(1)
@@ -138,15 +137,15 @@ def test_refused_burns(setup: Setup) -> None:
 
 def test_guardians_change(setup: Setup) -> None:
     keys = [g.address for g in setup.guardians]
-    with pytest.raises(expected_exception=TransactionFailed, match="only the admin"):
+    with pytest.raises(TransactionFailed, match="only the admin"):
         setup.change(setup.alice)
     for needed in (0, 2, 6):
-        with pytest.raises(expected_exception=TransactionFailed, match="more than half"):
+        with pytest.raises(TransactionFailed, match="more than half"):
             setup.change(needed=needed)
-    with pytest.raises(expected_exception=TransactionFailed, match="a guardian is there twice"):
+    with pytest.raises(TransactionFailed, match="a guardian is there twice"):
         setup.change(guardians=[*keys[:4], keys[0]])
     setup.change(guardians=keys[1:4], needed=2)
-    with pytest.raises(expected_exception=TransactionFailed, match="a guardian did not sign this"):
+    with pytest.raises(TransactionFailed, match="a guardian did not sign this"):
         setup.claim(number=1, amount=5, signers=[0, 1])
     setup.claim(number=1, amount=5, signers=[0, 1], keys=setup.guardians[1:3])
     assert setup.has() == 5

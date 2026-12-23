@@ -32,9 +32,8 @@ def create_pool(
     vault_b: Mut[AnyAccount], fee: u16,
 ) -> None:
     """``share_mint`` is a new keypair."""
-    require(condition=mint_a.key < mint_b.key,
-            message="pass the mint with the smaller address first")  # so each pair has one pool
-    require(condition=fee < 1000, message="the fee is too high")
+    require(mint_a.key < mint_b.key, "pass the mint with the smaller address first")  # so each pair has one pool
+    require(fee < 1000, "the fee is too high")
     pool.mint_a = mint_a.key
     pool.mint_b = mint_b.key
     pool.fee = fee
@@ -59,7 +58,7 @@ def add(
     shares: u64 = 0
     if pool.shares == 0:
         total = u64(isqrt(u128(most_a) * u128(most_b)))
-        require(condition=total > LOCKED, message="add more")
+        require(total > LOCKED, "add more")
         shares = total - LOCKED
         pool.shares = total
     else:
@@ -68,7 +67,7 @@ def add(
         amount_a = mul_div_up(a=shares, b=vault_a.amount, divisor=pool.shares)
         amount_b = mul_div_up(a=shares, b=vault_b.amount, divisor=pool.shares)
         pool.shares += shares
-    require(condition=shares > 0 and shares >= at_least, message="too few shares")
+    require(shares > 0 and shares >= at_least, "too few shares")
     transfer_tokens(source=user_a, target=vault_a, authority=user, amount=amount_a)
     transfer_tokens(source=user_b, target=vault_b, authority=user, amount=amount_b)
     mint_tokens(mint=share_mint, target=user_shares, authority=pool, amount=shares)
@@ -85,7 +84,7 @@ def remove(
     check_accounts(pool=pool, vault_a=vault_a.key, vault_b=vault_b.key, share_mint=share_mint.key)
     amount_a = mul_div(a=shares, b=vault_a.amount, divisor=pool.shares)
     amount_b = mul_div(a=shares, b=vault_b.amount, divisor=pool.shares)
-    require(condition=amount_a >= least_a and amount_b >= least_b, message="the pool has changed")
+    require(amount_a >= least_a and amount_b >= least_b, "the pool has changed")
     pool.shares -= shares
     burn_tokens(source=user_shares, mint=share_mint, authority=user, amount=shares)
     transfer_tokens(source=vault_a, target=user_a, authority=pool, amount=amount_a)
@@ -99,17 +98,17 @@ def swap(
 ) -> u64:
     """Sells ``amount`` of one token for the other. Returns what comes out."""
     if vault_in.key == pool.vault_a:
-        require(condition=vault_out.key == pool.vault_b, message="wrong vaults")
+        require(vault_out.key == pool.vault_b, "wrong vaults")
     else:
-        require(condition=vault_in.key == pool.vault_b and vault_out.key == pool.vault_a, message="wrong vaults")
+        require(vault_in.key == pool.vault_b and vault_out.key == pool.vault_a, "wrong vaults")
     after_fee = u128(amount) * u128(10_000 - pool.fee)
     received = u64(mul_div(a=u128(vault_out.amount), b=after_fee, divisor=u128(vault_in.amount) * 10_000 + after_fee))
-    require(condition=received > 0 and received >= at_least, message="the price has changed")
+    require(received > 0 and received >= at_least, "the price has changed")
     transfer_tokens(source=source, target=vault_in, authority=user, amount=amount)
     transfer_tokens(source=vault_out, target=target, authority=pool, amount=received)
     return received
 
 
 def check_accounts(pool: Pool, vault_a: Address, vault_b: Address, share_mint: Address) -> None:
-    require(condition=vault_a == pool.vault_a and vault_b == pool.vault_b, message="wrong vaults")
-    require(condition=share_mint == pool.share_mint, message="wrong shares")
+    require(vault_a == pool.vault_a and vault_b == pool.vault_b, "wrong vaults")
+    require(share_mint == pool.share_mint, "wrong shares")

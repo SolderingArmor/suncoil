@@ -226,9 +226,9 @@ fn ix_lock(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_distinct(&a_escrow, &a_lock).at("accounts `escrow` and `lock`")?;
     let prefunded_lock = a_lock.lamports();
     'body: {
-        // require(condition=escrow.safe == safe.key, message="wrong safe")
+        // require(escrow.safe == safe.key, "wrong safe")
         rt::require(d_escrow.safe == *a_safe.address(), 6001, "vote_escrow.py:106: wrong safe")?;
-        // require(condition=amount > 0 and 1 <= weeks < MAX_WEEKS, message="some tokens, for 1 to 103 weeks")
+        // require(amount > 0 and 1 <= weeks < MAX_WEEKS, "some tokens, for 1 to 103 weeks")
         rt::require((arg_amount > 0u64) && ((1u64 <= arg_weeks) && (arg_weeks < 104u64)), 6002, "vote_escrow.py:107: some tokens, for 1 to 103 weeks")?;
         // escrow.check_time()
         m_Escrow_check_time(program_id, &mut *d_escrow)?;
@@ -289,7 +289,7 @@ fn ix_pay_income(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     'body: {
-        // require(condition=escrow.safe == safe.key, message="wrong safe")
+        // require(escrow.safe == safe.key, "wrong safe")
         rt::require(d_escrow.safe == *a_safe.address(), 6001, "vote_escrow.py:126: wrong safe")?;
         // escrow.check_time()
         m_Escrow_check_time(program_id, &mut *d_escrow)?;
@@ -338,9 +338,9 @@ fn ix_claim(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_escrow, &a_lock).at("accounts `escrow` and `lock`")?;
     let returned: u64 = 'body: {
-        // require(condition=lock.owner == owner.key and lock.escrow == address_of(escrow), message="not your lock")
+        // require(lock.owner == owner.key and lock.escrow == address_of(escrow), "not your lock")
         rt::require((d_lock.owner == *a_owner.address()) && (d_lock.escrow == *a_escrow.address()), 6003, "vote_escrow.py:138: not your lock")?;
-        // require(condition=escrow.safe == safe.key, message="wrong safe")
+        // require(escrow.safe == safe.key, "wrong safe")
         rt::require(d_escrow.safe == *a_safe.address(), 6001, "vote_escrow.py:139: wrong safe")?;
         // escrow.check_time()
         m_Escrow_check_time(program_id, &mut *d_escrow)?;
@@ -410,15 +410,15 @@ fn ix_unlock(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_distinct(&a_owner, &a_lock).at("accounts `owner` and `lock`")?;
     rt::check_distinct(&a_escrow, &a_lock).at("accounts `escrow` and `lock`")?;
     'body: {
-        // require(condition=lock.owner == owner.key and lock.escrow == address_of(escrow), message="not your lock")
+        // require(lock.owner == owner.key and lock.escrow == address_of(escrow), "not your lock")
         rt::require((d_lock.owner == *a_owner.address()) && (d_lock.escrow == *a_escrow.address()), 6003, "vote_escrow.py:159: not your lock")?;
-        // require(condition=escrow.safe == safe.key, message="wrong safe")
+        // require(escrow.safe == safe.key, "wrong safe")
         rt::require(d_escrow.safe == *a_safe.address(), 6001, "vote_escrow.py:160: wrong safe")?;
         // escrow.check_time()
         m_Escrow_check_time(program_id, &mut *d_escrow)?;
-        // require(condition=escrow.week >= lock.end_week, message="still locked")
+        // require(escrow.week >= lock.end_week, "still locked")
         rt::require(d_escrow.week >= d_lock.end_week, 6004, "vote_escrow.py:162: still locked")?;
-        // require(condition=lock.next_claim >= lock.end_week, message="claim the income first")
+        // require(lock.next_claim >= lock.end_week, "claim the income first")
         rt::require(d_lock.next_claim >= d_lock.end_week, 6005, "vote_escrow.py:163: claim the income first")?;
         // transfer_tokens(source=safe, target=target, authority=escrow, amount=lock.amount)
         let amount = d_lock.amount;
@@ -487,7 +487,7 @@ fn m_Escrow_next_week(program_id: &Address, d_self: &mut types::Escrow) -> Progr
 // ---- def check_time(self) -> None: ----
 
 fn m_Escrow_check_time(program_id: &Address, d_self: &mut types::Escrow) -> ProgramResult {
-    // require(condition=self.week == self.this_week, message="send `update` first")
+    // require(self.week == self.this_week, "send `update` first")
     rt::require(({ let left = d_self.week; left }) == m_Escrow_this_week(program_id, &mut *d_self)?, 6000, "vote_escrow.py:62: send `update` first")?;
     Ok(())
 }

@@ -161,9 +161,9 @@ fn ix_join(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_system_program(&p_system_program).at("account `system_program`")?;
     rt::check_distinct(&a_guest, &a_game).at("accounts `guest` and `game`")?;
     'body: {
-        // require(condition=game.result is Result.WAITING, message="somebody is playing already")
+        // require(game.result is Result.WAITING, "somebody is playing already")
         rt::require(d_game.result == types::Result_::WAITING, 6000, "tic_tac_toe.py:69: somebody is playing already")?;
-        // require(condition=guest.key != game.host, message="find somebody else to play with")
+        // require(guest.key != game.host, "find somebody else to play with")
         rt::require(*a_guest.address() != d_game.host, 6001, "tic_tac_toe.py:70: find somebody else to play with")?;
         // game.guest = guest.key
         d_game.guest = *a_guest.address();
@@ -197,17 +197,17 @@ fn ix_play(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     let d_game = rt::load::<types::Game>(&a_game, program_id, &types::Game::DISCRIMINATOR).at("account `game`")?;
     d_game.with_seeds(|seeds| rt::check_pda(&a_game, program_id, seeds, d_game.bump)).at("account `game`")?;
     'body: {
-        // require(condition=game.result is Result.RUNNING, message="this game is not running")
+        // require(game.result is Result.RUNNING, "this game is not running")
         rt::require(d_game.result == types::Result_::RUNNING, 6002, "tic_tac_toe.py:79: this game is not running")?;
-        // require(condition=now() <= game.move_until, message="too late")
+        // require(now() <= game.move_until, "too late")
         rt::require(rt::now().at("tic_tac_toe.py:80")? <= d_game.move_until, 6003, "tic_tac_toe.py:80: too late")?;
         // mark = game.turn()
         let mut l_mark: types::Mark = m_Game_turn(program_id, &mut *d_game)?;
-        // require(condition=player.key == (game.host if mark is Mark.X else game.guest), message="not your turn")
+        // require(player.key == (game.host if mark is Mark.X else game.guest), "not your turn")
         rt::require(*a_player.address() == (if l_mark == types::Mark::X { d_game.host } else { d_game.guest }), 6004, "tic_tac_toe.py:82: not your turn")?;
-        // require(condition=position < 9, message="the board has 9 fields")
+        // require(position < 9, "the board has 9 fields")
         rt::require(arg_position < 9u8, 6005, "tic_tac_toe.py:83: the board has 9 fields")?;
-        // require(condition=game.board[u64(position)] is Mark.NONE, message="this field is taken")
+        // require(game.board[u64(position)] is Mark.NONE, "this field is taken")
         rt::require(*rt::item(d_game.board.as_slice(), rt::convert::<_, u64>(arg_position).at("tic_tac_toe.py:84")?).at("tic_tac_toe.py:84")? == types::Mark::NONE, 6006, "tic_tac_toe.py:84: this field is taken")?;
         // game.board[u64(position)] = mark
         let l_1 = rt::convert::<_, u64>(arg_position).at("tic_tac_toe.py:85")?;
@@ -245,9 +245,9 @@ fn ix_call_time(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     let d_game = rt::load::<types::Game>(&a_game, program_id, &types::Game::DISCRIMINATOR).at("account `game`")?;
     d_game.with_seeds(|seeds| rt::check_pda(&a_game, program_id, seeds, d_game.bump)).at("account `game`")?;
     'body: {
-        // require(condition=game.result is Result.RUNNING, message="this game is not running")
+        // require(game.result is Result.RUNNING, "this game is not running")
         rt::require(d_game.result == types::Result_::RUNNING, 6002, "tic_tac_toe.py:97: this game is not running")?;
-        // require(condition=now() > game.move_until, message="there is still time")
+        // require(now() > game.move_until, "there is still time")
         rt::require(rt::now().at("tic_tac_toe.py:98")? > d_game.move_until, 6007, "tic_tac_toe.py:98: there is still time")?;
         // game.result = Result.O_WON if game.turn() is Mark.X else Result.X_WON
         d_game.result = if m_Game_turn(program_id, &mut *d_game)? == types::Mark::X { types::Result_::O_WON } else { types::Result_::X_WON };
@@ -277,7 +277,7 @@ fn ix_pay_out(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     rt::check_distinct(&a_game, &a_host).at("accounts `game` and `host`")?;
     rt::check_distinct(&a_game, &a_guest).at("accounts `game` and `guest`")?;
     'body: {
-        // require(condition=host.key == game.host and guest.key == game.guest, message="wrong players")
+        // require(host.key == game.host and guest.key == game.guest, "wrong players")
         rt::require((*a_host.address() == d_game.host) && (*a_guest.address() == d_game.guest), 6008, "tic_tac_toe.py:105: wrong players")?;
         // if game.result is Result.X_WON:
         if d_game.result == types::Result_::X_WON {
@@ -329,9 +329,9 @@ fn ix_cancel(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     d_game.with_seeds(|seeds| rt::check_pda(&a_game, program_id, seeds, d_game.bump)).at("account `game`")?;
     rt::check_distinct(&a_host, &a_game).at("accounts `host` and `game`")?;
     'body: {
-        // require(condition=game.host == host.key, message="not your game")
+        // require(game.host == host.key, "not your game")
         rt::require(d_game.host == *a_host.address(), 6010, "tic_tac_toe.py:120: not your game")?;
-        // require(condition=game.result is Result.WAITING, message="the game has begun")
+        // require(game.result is Result.WAITING, "the game has begun")
         rt::require(d_game.result == types::Result_::WAITING, 6011, "tic_tac_toe.py:121: the game has begun")?;
         // close_account(account=game, target=host)
         rt::close(&mut a_game, &mut a_host).at("tic_tac_toe.py:122")?;

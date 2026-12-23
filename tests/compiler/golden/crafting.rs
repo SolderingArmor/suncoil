@@ -214,7 +214,7 @@ fn ix_walk(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     let returned: types::Item = 'body: {
         // hero.check_owner(owner)
         m_Hero_check_owner(program_id, &mut *d_hero, a_owner)?;
-        // require(condition=now() >= hero.walked_at + REST, message="your hero needs a rest")
+        // require(now() >= hero.walked_at + REST, "your hero needs a rest")
         rt::require(rt::now().at("crafting.py:113")? >= d_hero.walked_at.py_add(60i64).at("crafting.py:113")?, 6003, "crafting.py:113: your hero needs a rest")?;
         // hero.walked_at = now()
         d_hero.walked_at = rt::now().at("crafting.py:114")?;
@@ -250,7 +250,7 @@ fn ix_craft(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     let returned: u32 = 'body: {
         // hero.check_owner(owner)
         m_Hero_check_owner(program_id, &mut *d_hero, a_owner)?;
-        // require(condition=item.is_tool, message="this cannot be made")
+        // require(item.is_tool, "this cannot be made")
         rt::require(m_Item_is_tool(program_id, arg_item)?, 6004, "crafting.py:124: this cannot be made")?;
         // hero.take(item.cost())
         { let value_0 = m_Item_cost(program_id, arg_item)?; m_Hero_take(program_id, &mut *d_hero, value_0)? };
@@ -368,7 +368,7 @@ fn ix_trade(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
         m_Hero_check_owner(program_id, &mut *d_mine, a_first)?;
         // theirs.check_owner(second)
         m_Hero_check_owner(program_id, &mut *d_theirs, a_second)?;
-        // require(condition=address_of(mine) != address_of(theirs), message="trade with somebody else")
+        // require(address_of(mine) != address_of(theirs), "trade with somebody else")
         rt::require(*a_mine.address() != *a_theirs.address(), 6005, "crafting.py:151: trade with somebody else")?;
         // mine.take(give)
         m_Hero_take(program_id, &mut *d_mine, arg_give)?;
@@ -387,7 +387,7 @@ fn ix_trade(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
 // ---- def check_owner(self, signer: Signer) -> None: ----
 
 fn m_Holder_check_owner(program_id: &Address, d_self: &mut types::Holder, mut a_signer: AccountView) -> ProgramResult {
-    // require(condition=self.owner == signer.key, message="not yours")
+    // require(self.owner == signer.key, "not yours")
     rt::require(d_self.owner == *a_signer.address(), 6000, "crafting.py:51: not yours")?;
     Ok(())
 }
@@ -457,7 +457,7 @@ fn m_Holder_take(program_id: &Address, d_self: &mut types::Holder, arg_items: rt
 // ---- def check_owner(self, signer: Signer) -> None: ----
 
 fn m_Hero_check_owner(program_id: &Address, d_self: &mut types::Hero, mut a_signer: AccountView) -> ProgramResult {
-    // require(condition=self.owner == signer.key, message="not yours")
+    // require(self.owner == signer.key, "not yours")
     rt::require(d_self.owner == *a_signer.address(), 6000, "crafting.py:51: not yours")?;
     Ok(())
 }
@@ -545,7 +545,7 @@ fn m_Hero_strength(program_id: &Address, d_self: &mut types::Hero) -> Result<u32
 // ---- def check_owner(self, signer: Signer) -> None: ----
 
 fn m_Chest_check_owner(program_id: &Address, d_self: &mut types::Chest, mut a_signer: AccountView) -> ProgramResult {
-    // require(condition=signer.key in self.friends | {self.owner}, message="not a friend of the owner")
+    // require(signer.key in self.friends | {self.owner}, "not a friend of the owner")
     rt::require({ let key = *a_signer.address(); ({
         let mut l_1_dict: rt::Set<Address, 6> = {
             let mut l_1_fitted: rt::Set<Address, 6> = <rt::Set<Address, 6> as rt::Value>::ZERO;

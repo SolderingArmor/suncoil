@@ -26,7 +26,7 @@ def test_only_the_owner_withdraws(chain: LocalChain, vault: Program) -> None:
     alice, mallory = chain.wallet(), chain.wallet()
     vault.open(owner=alice)
     vault.deposit(owner=alice, amount=sol(1))
-    with pytest.raises(expected_exception=TransactionFailed, match="not your vault"):
+    with pytest.raises(TransactionFailed, match="not your vault"):
         vault.withdraw(owner=mallory, vault=vault.Vault.address(owner=alice), amount=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="not enough in the vault"):
+    with pytest.raises(TransactionFailed, match="not enough in the vault"):
         vault.withdraw(owner=alice, amount=sol(2))

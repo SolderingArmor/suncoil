@@ -154,11 +154,11 @@ fn ix_join(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_system_program(&p_system_program).at("account `system_program`")?;
     rt::check_distinct(&a_guest, &a_game).at("accounts `guest` and `game`")?;
     'body: {
-        // require(condition=game.guest is None, message="there is a guest already")
+        // require(game.guest is None, "there is a guest already")
         rt::require(d_game.guest.is_none(), 6003, "connect_four.py:93: there is a guest already")?;
-        // require(condition=game.host != guest.key, message="play with somebody else")
+        // require(game.host != guest.key, "play with somebody else")
         rt::require(d_game.host != *a_guest.address(), 6004, "connect_four.py:94: play with somebody else")?;
-        // require(condition=game.stake == stake, message="another stake")
+        // require(game.stake == stake, "another stake")
         rt::require(d_game.stake == arg_stake, 6005, "connect_four.py:95: another stake")?;
         // game.guest = guest.key
         d_game.guest = Some(*a_guest.address());
@@ -195,11 +195,11 @@ fn ix_move(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_distinct(&a_game, &a_host).at("accounts `game` and `host`")?;
     rt::check_distinct(&a_game, &a_guest).at("accounts `game` and `guest`")?;
     let returned: bool = 'body: {
-        // require(condition=game.player() == player.key, message="not your turn")
+        // require(game.player() == player.key, "not your turn")
         rt::require(m_Game_player(program_id, &mut *d_game)? == *a_player.address(), 6006, "connect_four.py:104: not your turn")?;
-        // require(condition=host.key == game.host and guest.key == game.guest, message="wrong players")
+        // require(host.key == game.host and guest.key == game.guest, "wrong players")
         rt::require((*a_host.address() == d_game.host) && (Some(*a_guest.address()) == d_game.guest), 6007, "connect_four.py:105: wrong players")?;
-        // require(condition=now() < game.moved_at + TIME_TO_MOVE, message="too late")
+        // require(now() < game.moved_at + TIME_TO_MOVE, "too late")
         rt::require(rt::now().at("connect_four.py:106")? < d_game.moved_at.py_add(86400i64).at("connect_four.py:106")?, 6008, "connect_four.py:106: too late")?;
         // four = game.mark * 4
         let mut l_four: rt::Text<4> = rt::Line::new().show(m_Game_mark(program_id, &mut *d_game)?).show(m_Game_mark(program_id, &mut *d_game)?).show(m_Game_mark(program_id, &mut *d_game)?).show(m_Game_mark(program_id, &mut *d_game)?).to_text::<4>().at("connect_four.py:107")?;
@@ -274,9 +274,9 @@ fn ix_claim(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::check_distinct(&a_game, &a_host).at("accounts `game` and `host`")?;
     rt::check_distinct(&a_game, &a_guest).at("accounts `game` and `guest`")?;
     'body: {
-        // require(condition=host.key == game.host and guest.key == game.guest, message="wrong players")
+        // require(host.key == game.host and guest.key == game.guest, "wrong players")
         rt::require((*a_host.address() == d_game.host) && (Some(*a_guest.address()) == d_game.guest), 6007, "connect_four.py:127: wrong players")?;
-        // require(condition=now() >= game.moved_at + TIME_TO_MOVE, message="there is still time")
+        // require(now() >= game.moved_at + TIME_TO_MOVE, "there is still time")
         rt::require(rt::now().at("connect_four.py:128")? >= d_game.moved_at.py_add(86400i64).at("connect_four.py:128")?, 6009, "connect_four.py:128: there is still time")?;
         // late = game.player()
         let mut l_late: Address = m_Game_player(program_id, &mut *d_game)?;
@@ -310,9 +310,9 @@ fn ix_cancel(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     d_game.with_seeds(|seeds| rt::check_pda(&a_game, program_id, seeds, d_game.bump)).at("account `game`")?;
     rt::check_distinct(&a_host, &a_game).at("accounts `host` and `game`")?;
     'body: {
-        // require(condition=game.host == host.key, message="not your game")
+        // require(game.host == host.key, "not your game")
         rt::require(d_game.host == *a_host.address(), 6010, "connect_four.py:136: not your game")?;
-        // require(condition=game.guest is None, message="the game has begun")
+        // require(game.guest is None, "the game has begun")
         rt::require(d_game.guest.is_none(), 6011, "connect_four.py:137: the game has begun")?;
         // close_account(account=game, target=host)
         rt::close(&mut a_game, &mut a_host).at("connect_four.py:138")?;
@@ -347,11 +347,11 @@ fn m_Game_player(program_id: &Address, d_self: &mut types::Game) -> Result<Addre
 // ---- def drop(self, column: u64) -> u64: ----
 
 fn m_Game_drop(program_id: &Address, d_self: &mut types::Game, arg_column: u64) -> Result<u64, rt::ProgramError> {
-    // require(condition=column < WIDTH, message="there are seven columns")
+    // require(column < WIDTH, "there are seven columns")
     rt::require(arg_column < 7u64, 6001, "connect_four.py:47: there are seven columns")?;
     // row = self.board[column::7].find(".")
     let mut l_row: i64 = rt::find(({ let start = Some(rt::bound(arg_column)); let stop = None; rt::slice_text::<42>(d_self.board.as_str(), start, stop, 7).at("connect_four.py:48")? }).as_str(), ".");
-    // require(condition=row >= 0, message="this column is full")
+    // require(row >= 0, "this column is full")
     rt::require(l_row >= 0i64, 6002, "connect_four.py:49: this column is full")?;
     // cell = u64(row) * WIDTH + column
     let mut l_cell: u64 = rt::convert::<_, u64>(l_row).at("connect_four.py:50")?.py_mul(7u64).at("connect_four.py:50")?.py_add(arg_column).at("connect_four.py:50")?;

@@ -72,7 +72,7 @@ def test_falling_price(market: Market) -> None:
     market.finish_nft([])
     market.sell(first=sol(10), last=sol(2), duration=8 * HOUR)
     market.chain.advance(seconds=2 * HOUR)
-    with pytest.raises(expected_exception=TransactionFailed, match="too expensive"):
+    with pytest.raises(TransactionFailed, match="too expensive"):
         market.buy(creators=[], at_most=sol(8) - 1)
     assert market.buy(creators=[], at_most=sol(8)) == sol(8)
 
@@ -88,19 +88,19 @@ def test_creators_cannot_be_left_out(market: Market) -> None:
     market.finish_nft([(market.artist, 500), (market.studio, 250)])
     market.sell(first=sol(1), last=sol(1))
     for creators in ([], [market.artist], [market.artist] * 2, [market.studio, market.artist], [market.buyer.address] * 2):
-        with pytest.raises(expected_exception=TransactionFailed, match="creator|error 2040"):
+        with pytest.raises(TransactionFailed, match="creator|error 2040"):
             market.buy(creators)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong listing"):
+    with pytest.raises(TransactionFailed, match="wrong listing"):
         market.buy(creators=[market.artist, market.studio], seller=market.artist)
 
 
 def test_who_sets_royalties(market: Market) -> None:
     mallory = market.chain.wallet()
-    with pytest.raises(expected_exception=TransactionFailed, match="only the mint authority"):
+    with pytest.raises(TransactionFailed, match="only the mint authority"):
         market.program.set_royalty(authority=mallory, mint=market.nft, creators=[])
-    with pytest.raises(expected_exception=TransactionFailed, match="can still ask"):
+    with pytest.raises(TransactionFailed, match="can still ask"):
         market.program.set_no_royalty(payer=mallory, mint=market.nft)
-    with pytest.raises(expected_exception=TransactionFailed, match="at most half"):
+    with pytest.raises(TransactionFailed, match="at most half"):
         market.program.set_royalty(authority=market.seller, mint=market.nft,
                                    creators=[{"address": mallory.address, "share": 5001}])
 
@@ -110,7 +110,7 @@ def test_cancel(market: Market) -> None:
     market.sell(first=sol(1), last=sol(1))
     target = token_address(owner=market.seller, mint=market.nft)
     accounts = {"listing": market.listing, "mint": market.nft, "safe": market.safe}
-    with pytest.raises(expected_exception=TransactionFailed, match="not your listing"):
+    with pytest.raises(TransactionFailed, match="not your listing"):
         market.program.cancel(seller=market.buyer, target=target, **accounts)
     market.program.cancel(seller=market.seller, target=target, **accounts)
     assert market.chain.token_balance(mint=market.nft, owner=market.seller) == 1
@@ -120,12 +120,12 @@ def test_cancel(market: Market) -> None:
 
 def test_only_nfts(market: Market) -> None:
     market.chain.mint_tokens(mint=market.nft, owner=market.seller, authority=market.seller, amount=2)
-    with pytest.raises(expected_exception=TransactionFailed, match="not an NFT"):
+    with pytest.raises(TransactionFailed, match="not an NFT"):
         market.sell(first=1, last=1)
 
 
 def test_the_price_cannot_rise(market: Market) -> None:
     market.finish_nft([])
     for last, duration in ((sol(1) + 1, HOUR), (sol(1), -1)):
-        with pytest.raises(expected_exception=TransactionFailed, match="the price cannot rise"):
+        with pytest.raises(TransactionFailed, match="the price cannot rise"):
             market.sell(first=sol(1), last=last, duration=duration)

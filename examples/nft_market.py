@@ -52,11 +52,11 @@ def set_royalty(
     authority: Payer, royalty: Init[Royalty], mint: Mint, creators: Annotated[list[Creator], Max(5)],
 ) -> None:
     """For whoever can still mint, so before the NFT is finished."""
-    require(condition=mint.mint_authority == authority.key, message="only the mint authority")
+    require(mint.mint_authority == authority.key, "only the mint authority")
     total: u64 = 0
     for creator in creators:
         total += u64(creator.share)
-    require(condition=total <= 5000, message="at most half of the price")
+    require(total <= 5000, "at most half of the price")
     royalty.mint = mint.key
     royalty.creators = creators
 
@@ -64,7 +64,7 @@ def set_royalty(
 @instruction
 def set_no_royalty(payer: Payer, royalty: Init[Royalty], mint: Mint) -> None:
     """For a finished NFT whose creators asked for nothing."""
-    require(condition=mint.mint_authority is None, message="the creators can still ask for a part")
+    require(mint.mint_authority is None, "the creators can still ask for a part")
     royalty.mint = mint.key
 
 
@@ -73,8 +73,8 @@ def sell(
     seller: Payer, listing: Init[Listing], mint: Mint, source: Mut[TokenAccount], safe: Mut[AnyAccount],
     first_price: u64, last_price: u64, duration: i64,
 ) -> None:
-    require(condition=mint.decimals == 0 and mint.supply == 1 and mint.mint_authority is None, message="not an NFT")
-    require(condition=first_price >= last_price and duration >= 0, message="the price cannot rise")
+    require(mint.decimals == 0 and mint.supply == 1 and mint.mint_authority is None, "not an NFT")
+    require(first_price >= last_price and duration >= 0, "the price cannot rise")
     listing.seller = seller.key
     listing.mint = mint.key
     listing.first_price = first_price
@@ -89,7 +89,7 @@ def sell(
 def cancel(
     seller: Mut[Signer], listing: Mut[Listing], mint: Mint, safe: Mut[TokenAccount], target: Mut[TokenAccount],
 ) -> None:
-    require(condition=listing.seller == seller.key and listing.mint == mint.key, message="not your listing")
+    require(listing.seller == seller.key and listing.mint == mint.key, "not your listing")
     transfer_tokens(source=safe, target=target, authority=listing, amount=1, mint=mint)
     close_token_account(account=safe, target=seller, authority=listing)
     close_account(account=listing, target=seller)
@@ -101,16 +101,16 @@ def buy(
     target: Mut[AnyAccount], creators: list[Mut[AnyAccount]], at_most: u64,
 ) -> u64:
     """``creators`` are those of the royalty, in the same order."""
-    require(condition=listing.seller == seller.key and listing.mint == mint.key, message="wrong listing")
-    require(condition=royalty.mint == mint.key, message="wrong royalty")
+    require(listing.seller == seller.key and listing.mint == mint.key, "wrong listing")
+    require(royalty.mint == mint.key, "wrong royalty")
     price = listing.price()
-    require(condition=price <= at_most, message="too expensive")
+    require(price <= at_most, "too expensive")
 
-    require(condition=len(creators) == len(royalty.creators), message="pass every creator")
+    require(len(creators) == len(royalty.creators), "pass every creator")
     left = price
     for i, receiver in enumerate(creators):
         creator = royalty.creators[i]
-        require(condition=receiver.key == creator.address, message="wrong creator")
+        require(receiver.key == creator.address, "wrong creator")
         part = mul_div(a=price, b=u64(creator.share), divisor=10_000)
         transfer_lamports(source=buyer, target=receiver, amount=part)
         left -= part

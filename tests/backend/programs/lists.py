@@ -77,7 +77,7 @@ def tricky(book: Mut[Book]) -> None:
     book.numbers.extend([1, 2, 3])
     book.numbers.insert(book.numbers.pop(0), book.numbers.pop())  # [2] with 3 at index 1
     book.numbers.append(book.numbers.pop(book.numbers.index(2)))
-    require(condition=book.numbers.pop(u64(len(book.numbers)) - 1) == 2, message="order")
+    require(book.numbers.pop(u64(len(book.numbers)) - 1) == 2, "order")
 
 
 @instruction
@@ -109,7 +109,7 @@ def fill(book: Mut[Book], amount: u64) -> None:
 def count(book: Mut[Book], others: list[AnyAccount]) -> None:
     total: u64 = 0
     for i, other in enumerate(others):
-        require(condition=other.key != address_of(book), message="not the book")
+        require(other.key != address_of(book), "not the book")
         total += i
     book.result = total
 

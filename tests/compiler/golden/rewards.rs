@@ -164,7 +164,7 @@ fn ix_propose(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     let d_rewards = rt::load::<types::Rewards>(&a_rewards, program_id, &types::Rewards::DISCRIMINATOR).at("account `rewards`")?;
     d_rewards.with_seeds(|seeds| rt::check_pda(&a_rewards, program_id, seeds, d_rewards.bump)).at("account `rewards`")?;
     'body: {
-        // require(condition=rewards.distributor == distributor.key, message="only the distributor")
+        // require(rewards.distributor == distributor.key, "only the distributor")
         rt::require(d_rewards.distributor == *a_distributor.address(), 6000, "rewards.py:60: only the distributor")?;
         // accept_waiting_root(rewards)
         f_accept_waiting_root(program_id, a_rewards, &mut *d_rewards)?;
@@ -196,7 +196,7 @@ fn ix_reject(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     let d_rewards = rt::load::<types::Rewards>(&a_rewards, program_id, &types::Rewards::DISCRIMINATOR).at("account `rewards`")?;
     d_rewards.with_seeds(|seeds| rt::check_pda(&a_rewards, program_id, seeds, d_rewards.bump)).at("account `rewards`")?;
     'body: {
-        // require(condition=rewards.guardian == guardian.key, message="only the guardian")
+        // require(rewards.guardian == guardian.key, "only the guardian")
         rt::require(d_rewards.guardian == *a_guardian.address(), 6001, "rewards.py:70: only the guardian")?;
         // accept_waiting_root(rewards)
         f_accept_waiting_root(program_id, a_rewards, &mut *d_rewards)?;
@@ -253,17 +253,17 @@ fn ix_claim(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     let returned: u64 = 'body: {
         // accept_waiting_root(rewards)
         f_accept_waiting_root(program_id, a_rewards, &mut *d_rewards)?;
-        // require(condition=is_in_tree(root=rewards.root, person=person, rewards=address_of(rewards), earned=earned,
+        // require(is_in_tree(root=rewards.root, person=person, rewards=address_of(rewards), earned=earned,
         rt::require({ let value_0 = d_rewards.root; let value_2 = *a_rewards.address(); f_is_in_tree(program_id, value_0, arg_person, value_2, arg_earned, arg_proof)? }, 6002, "rewards.py:91: not in the tree")?;
-        // require(condition=target.owner == person, message="these are not the tokens of this person")
+        // require(target.owner == person, "these are not the tokens of this person")
         rt::require(rt::token::account_owner(&a_target).at("rewards.py:93")? == arg_person, 6003, "rewards.py:93: these are not the tokens of this person")?;
-        // require(condition=safe.owner == address_of(rewards) and safe.mint == rewards.mint, message="wrong safe")
+        // require(safe.owner == address_of(rewards) and safe.mint == rewards.mint, "wrong safe")
         rt::require((rt::token::account_owner(&a_safe).at("rewards.py:94")? == *a_rewards.address()) && (rt::token::account_mint(&a_safe).at("rewards.py:94")? == d_rewards.mint), 6004, "rewards.py:94: wrong safe")?;
         // claimed.rewards = address_of(rewards)
         d_claimed.rewards = *a_rewards.address();
         // claimed.person = person
         d_claimed.person = arg_person;
-        // require(condition=earned > claimed.total, message="nothing new")
+        // require(earned > claimed.total, "nothing new")
         rt::require(arg_earned > d_claimed.total, 6005, "rewards.py:98: nothing new")?;
         // amount = earned - claimed.total
         let mut l_amount: u64 = arg_earned.py_sub(d_claimed.total).at("rewards.py:99")?;

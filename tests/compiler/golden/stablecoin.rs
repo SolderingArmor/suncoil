@@ -163,7 +163,7 @@ fn ix_create_bank(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     rt::check_distinct(&a_bank, &a_safe).at("accounts `bank` and `safe`")?;
     let prefunded_bank = a_bank.lamports();
     'body: {
-        // require(condition=u128(fee) < ONE // 1_000_000, message="that would be more than 0.0001 % in a second")
+        // require(u128(fee) < ONE // 1_000_000, "that would be more than 0.0001 % in a second")
         rt::require(rt::convert::<_, u128>(arg_fee).at("stablecoin.py:75")? < 1000u128, 6001, "stablecoin.py:75: that would be more than 0.0001 % in a second")?;
         // create_mint(payer=admin, mint=coin, authority=address_of(bank), decimals=6)
         let authority = *a_bank.address();
@@ -234,7 +234,7 @@ fn ix_lock(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_distinct(&a_bank, &a_vault).at("accounts `bank` and `vault`")?;
     let prefunded_vault = a_vault.lamports();
     'body: {
-        // require(condition=safe.key == bank.safe, message="wrong safe")
+        // require(safe.key == bank.safe, "wrong safe")
         rt::require(*a_safe.address() == d_bank.safe, 6002, "stablecoin.py:92: wrong safe")?;
         // vault.bank = address_of(bank)
         d_vault.bank = *a_bank.address();
@@ -294,9 +294,9 @@ fn ix_unlock(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_distinct(&a_bank, &a_feed).at("accounts `bank` and `feed`")?;
     rt::check_distinct(&a_vault, &a_feed).at("accounts `vault` and `feed`")?;
     'body: {
-        // require(condition=vault.bank == address_of(bank) and vault.owner == owner.key, message="not your vault")
+        // require(vault.bank == address_of(bank) and vault.owner == owner.key, "not your vault")
         rt::require((d_vault.bank == *a_bank.address()) && (d_vault.owner == *a_owner.address()), 6003, "stablecoin.py:104: not your vault")?;
-        // require(condition=safe.key == bank.safe, message="wrong safe")
+        // require(safe.key == bank.safe, "wrong safe")
         rt::require(*a_safe.address() == d_bank.safe, 6002, "stablecoin.py:105: wrong safe")?;
         // bank.add_fees()
         m_Bank_add_fees(program_id, &mut *d_bank)?;
@@ -306,7 +306,7 @@ fn ix_unlock(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         if d_vault.parts > 0u128 {
             // price = price_of(oracle=oracle, feed=feed, bank=bank)
             let mut l_price: u128 = f_price_of(program_id, a_oracle, a_feed, a_bank, &mut *d_bank)?;
-            // require(condition=is_covered(debt=bank.debt_of(vault.parts), locked=vault.locked, price=price,
+            // require(is_covered(debt=bank.debt_of(vault.parts), locked=vault.locked, price=price,
             rt::require({ let value_0 = { let value_0 = d_vault.parts; m_Bank_debt_of(program_id, &mut *d_bank, value_0)? }; let value_1 = d_vault.locked; f_is_covered(program_id, value_0, value_1, l_price, 150u128)? }, 6004, "stablecoin.py:110: the debt needs these tokens")?;
         }
         // transfer_tokens(source=safe, target=target, authority=bank, amount=amount)
@@ -356,9 +356,9 @@ fn ix_mint(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_distinct(&a_bank, &a_feed).at("accounts `bank` and `feed`")?;
     rt::check_distinct(&a_vault, &a_feed).at("accounts `vault` and `feed`")?;
     'body: {
-        // require(condition=vault.bank == address_of(bank) and vault.owner == owner.key, message="not your vault")
+        // require(vault.bank == address_of(bank) and vault.owner == owner.key, "not your vault")
         rt::require((d_vault.bank == *a_bank.address()) && (d_vault.owner == *a_owner.address()), 6003, "stablecoin.py:120: not your vault")?;
-        // require(condition=coin.key == bank.coin, message="wrong coin")
+        // require(coin.key == bank.coin, "wrong coin")
         rt::require(*a_coin.address() == d_bank.coin, 6005, "stablecoin.py:121: wrong coin")?;
         // bank.add_fees()
         m_Bank_add_fees(program_id, &mut *d_bank)?;
@@ -370,9 +370,9 @@ fn ix_mint(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
         d_vault.parts = d_vault.parts.py_add(l_parts).at("stablecoin.py:125")?;
         // debt = bank.debt_of(vault.parts)
         let mut l_debt: u64 = { let value_0 = d_vault.parts; m_Bank_debt_of(program_id, &mut *d_bank, value_0)? };
-        // require(condition=debt >= SMALLEST_DEBT, message="the debt would be too small")
+        // require(debt >= SMALLEST_DEBT, "the debt would be too small")
         rt::require(l_debt >= 100000000u64, 6006, "stablecoin.py:127: the debt would be too small")?;
-        // require(condition=is_covered(debt=debt, locked=vault.locked, price=price_of(oracle=oracle, feed=feed, bank=bank),
+        // require(is_covered(debt=debt, locked=vault.locked, price=price_of(oracle=oracle, feed=feed, bank=bank),
         rt::require({ let value_1 = d_vault.locked; let value_2 = f_price_of(program_id, a_oracle, a_feed, a_bank, &mut *d_bank)?; f_is_covered(program_id, l_debt, value_1, value_2, 150u128)? }, 6007, "stablecoin.py:128: lock more tokens")?;
         // mint_tokens(mint=coin, target=target, authority=bank, amount=amount)
         d_bank.with_seeds(|seeds| rt::with_pda_signer(seeds, d_bank.bump, |signers| rt::token::mint(&a_coin, &a_target, &a_bank, arg_amount, signers))).at("stablecoin.py:130")?;
@@ -415,9 +415,9 @@ fn ix_repay(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_bank, &a_vault).at("accounts `bank` and `vault`")?;
     let returned: u64 = 'body: {
-        // require(condition=vault.bank == address_of(bank), message="vault of another bank")
+        // require(vault.bank == address_of(bank), "vault of another bank")
         rt::require(d_vault.bank == *a_bank.address(), 6008, "stablecoin.py:138: vault of another bank")?;
-        // require(condition=coin.key == bank.coin, message="wrong coin")
+        // require(coin.key == bank.coin, "wrong coin")
         rt::require(*a_coin.address() == d_bank.coin, 6005, "stablecoin.py:139: wrong coin")?;
         // bank.add_fees()
         m_Bank_add_fees(program_id, &mut *d_bank)?;
@@ -431,10 +431,10 @@ fn ix_repay(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
         d_vault.parts = d_vault.parts.py_sub(l_parts).at("stablecoin.py:142")?;
         // bank.parts -= parts
         d_bank.parts = d_bank.parts.py_sub(l_parts).at("stablecoin.py:143")?;
-        // require(condition=vault.parts == 0 or bank.debt_of(vault.parts) >= SMALLEST_DEBT,
+        // require(vault.parts == 0 or bank.debt_of(vault.parts) >= SMALLEST_DEBT, "the rest would be too small, repay all")
         rt::require((d_vault.parts == 0u128) || (({ let value_0 = d_vault.parts; m_Bank_debt_of(program_id, &mut *d_bank, value_0)? }) >= 100000000u64), 6009, "stablecoin.py:144: the rest would be too small, repay all")?;
         // burn_tokens(source=source, mint=coin, authority=payer, amount=amount)
-        rt::token::burn(&a_source, &a_coin, &a_payer, l_amount, &[]).at("stablecoin.py:146")?;
+        rt::token::burn(&a_source, &a_coin, &a_payer, l_amount, &[]).at("stablecoin.py:145")?;
         // return amount
         break 'body l_amount;
     };
@@ -490,18 +490,18 @@ fn ix_liquidate(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     rt::check_distinct(&a_bank, &a_feed).at("accounts `bank` and `feed`")?;
     rt::check_distinct(&a_vault, &a_feed).at("accounts `vault` and `feed`")?;
     let returned: u64 = 'body: {
-        // require(condition=vault.bank == address_of(bank), message="vault of another bank")
-        rt::require(d_vault.bank == *a_bank.address(), 6008, "stablecoin.py:164: vault of another bank")?;
-        // require(condition=coin.key == bank.coin and safe.key == bank.safe, message="wrong coin or safe")
-        rt::require((*a_coin.address() == d_bank.coin) && (*a_safe.address() == d_bank.safe), 6010, "stablecoin.py:165: wrong coin or safe")?;
+        // require(vault.bank == address_of(bank), "vault of another bank")
+        rt::require(d_vault.bank == *a_bank.address(), 6008, "stablecoin.py:163: vault of another bank")?;
+        // require(coin.key == bank.coin and safe.key == bank.safe, "wrong coin or safe")
+        rt::require((*a_coin.address() == d_bank.coin) && (*a_safe.address() == d_bank.safe), 6010, "stablecoin.py:164: wrong coin or safe")?;
         // bank.add_fees()
         m_Bank_add_fees(program_id, &mut *d_bank)?;
         // price = price_of(oracle=oracle, feed=feed, bank=bank)
         let mut l_price: u128 = f_price_of(program_id, a_oracle, a_feed, a_bank, &mut *d_bank)?;
         // debt = bank.debt_of(vault.parts)
         let mut l_debt: u64 = { let value_0 = d_vault.parts; m_Bank_debt_of(program_id, &mut *d_bank, value_0)? };
-        // require(condition=not is_covered(debt=debt, locked=vault.locked, price=price, percent=SAFE_LIMIT),
-        rt::require(!({ let value_1 = d_vault.locked; f_is_covered(program_id, l_debt, value_1, l_price, 130u128)? }), 6011, "stablecoin.py:169: this vault is safe")?;
+        // require(not is_covered(debt=debt, locked=vault.locked, price=price, percent=SAFE_LIMIT), "this vault is safe")
+        rt::require(!({ let value_1 = d_vault.locked; f_is_covered(program_id, l_debt, value_1, l_price, 130u128)? }), 6011, "stablecoin.py:168: this vault is safe")?;
         // amount, parts = to_pay(debt=debt, at_most=at_most, parts=vault.parts)
         let mut l_1_values: types::Tuple_1 = { let value_2 = d_vault.parts; f_to_pay(program_id, l_debt, arg_at_most, value_2)? };
         // amount, parts = to_pay(debt=debt, at_most=at_most, parts=vault.parts)
@@ -509,28 +509,28 @@ fn ix_liquidate(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
         // amount, parts = to_pay(debt=debt, at_most=at_most, parts=vault.parts)
         let mut l_parts: u128 = l_1_values.item_1;
         // worth = mul_div(a=u128(amount) * (100 + BONUS), b=ONE, divisor=price * 100)
-        let mut l_worth: u128 = rt::mul_div(rt::convert::<_, u128>(l_amount).at("stablecoin.py:173")?.py_mul(110u128).at("stablecoin.py:173")?, 1000000000u128, rt::divisor(l_price.py_mul(100u128).at("stablecoin.py:173")?)).at("stablecoin.py:173")?;
+        let mut l_worth: u128 = rt::mul_div(rt::convert::<_, u128>(l_amount).at("stablecoin.py:171")?.py_mul(110u128).at("stablecoin.py:171")?, 1000000000u128, rt::divisor(l_price.py_mul(100u128).at("stablecoin.py:171")?)).at("stablecoin.py:171")?;
         // seized = u64(min(worth, u128(vault.locked)))
-        let mut l_seized: u64 = rt::convert::<_, u64>(l_worth.min(rt::convert::<_, u128>(d_vault.locked).at("stablecoin.py:174")?)).at("stablecoin.py:174")?;
-        // require(condition=seized >= at_least, message="the price has changed")
-        rt::require(l_seized >= arg_at_least, 6012, "stablecoin.py:175: the price has changed")?;
+        let mut l_seized: u64 = rt::convert::<_, u64>(l_worth.min(rt::convert::<_, u128>(d_vault.locked).at("stablecoin.py:172")?)).at("stablecoin.py:172")?;
+        // require(seized >= at_least, "the price has changed")
+        rt::require(l_seized >= arg_at_least, 6012, "stablecoin.py:173: the price has changed")?;
         // vault.locked -= seized
-        d_vault.locked = d_vault.locked.py_sub(l_seized).at("stablecoin.py:176")?;
+        d_vault.locked = d_vault.locked.py_sub(l_seized).at("stablecoin.py:174")?;
         // vault.parts -= parts
-        d_vault.parts = d_vault.parts.py_sub(l_parts).at("stablecoin.py:177")?;
+        d_vault.parts = d_vault.parts.py_sub(l_parts).at("stablecoin.py:175")?;
         // bank.parts -= parts
-        d_bank.parts = d_bank.parts.py_sub(l_parts).at("stablecoin.py:178")?;
+        d_bank.parts = d_bank.parts.py_sub(l_parts).at("stablecoin.py:176")?;
         // if vault.locked == 0:
         if d_vault.locked == 0u64 {
             // bank.parts -= vault.parts
-            d_bank.parts = d_bank.parts.py_sub(d_vault.parts).at("stablecoin.py:182")?;
+            d_bank.parts = d_bank.parts.py_sub(d_vault.parts).at("stablecoin.py:180")?;
             // vault.parts = 0
             d_vault.parts = 0u128;
         }
         // burn_tokens(source=source, mint=coin, authority=liquidator, amount=amount)
-        rt::token::burn(&a_source, &a_coin, &a_liquidator, l_amount, &[]).at("stablecoin.py:184")?;
+        rt::token::burn(&a_source, &a_coin, &a_liquidator, l_amount, &[]).at("stablecoin.py:182")?;
         // transfer_tokens(source=safe, target=target, authority=bank, amount=seized)
-        d_bank.with_seeds(|seeds| rt::with_pda_signer(seeds, d_bank.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_bank, l_seized, signers))).at("stablecoin.py:185")?;
+        d_bank.with_seeds(|seeds| rt::with_pda_signer(seeds, d_bank.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_bank, l_seized, signers))).at("stablecoin.py:183")?;
         // return seized
         break 'body l_seized;
     };
@@ -565,18 +565,18 @@ fn ix_collect_fees(program_id: &Address, accounts: &mut [AccountView], data: &[u
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     let returned: u64 = 'body: {
-        // require(condition=coin.key == bank.coin and target.owner == bank.admin,
-        rt::require((*a_coin.address() == d_bank.coin) && (rt::token::account_owner(&a_target).at("stablecoin.py:193")? == d_bank.admin), 6013, "stablecoin.py:193: wrong coin or not the admin's account")?;
+        // require(coin.key == bank.coin and target.owner == bank.admin, "wrong coin or not the admin's account")
+        rt::require((*a_coin.address() == d_bank.coin) && (rt::token::account_owner(&a_target).at("stablecoin.py:191")? == d_bank.admin), 6013, "stablecoin.py:191: wrong coin or not the admin's account")?;
         // bank.add_fees()
         m_Bank_add_fees(program_id, &mut *d_bank)?;
         // owed = u64(mul_div(a=bank.parts, b=bank.index, divisor=START))
-        let mut l_owed: u64 = rt::convert::<_, u64>(rt::mul_div(d_bank.parts, d_bank.index, 1000000000000000000u128).at("stablecoin.py:196")?).at("stablecoin.py:196")?;
-        // require(condition=owed > coin.supply, message="there are no fees yet")
-        rt::require(l_owed > rt::token::mint_supply(&a_coin).at("stablecoin.py:197")?, 6014, "stablecoin.py:197: there are no fees yet")?;
+        let mut l_owed: u64 = rt::convert::<_, u64>(rt::mul_div(d_bank.parts, d_bank.index, 1000000000000000000u128).at("stablecoin.py:193")?).at("stablecoin.py:193")?;
+        // require(owed > coin.supply, "there are no fees yet")
+        rt::require(l_owed > rt::token::mint_supply(&a_coin).at("stablecoin.py:194")?, 6014, "stablecoin.py:194: there are no fees yet")?;
         // fees = owed - coin.supply
-        let mut l_fees: u64 = l_owed.py_sub(rt::token::mint_supply(&a_coin).at("stablecoin.py:198")?).at("stablecoin.py:198")?;
+        let mut l_fees: u64 = l_owed.py_sub(rt::token::mint_supply(&a_coin).at("stablecoin.py:195")?).at("stablecoin.py:195")?;
         // mint_tokens(mint=coin, target=target, authority=bank, amount=fees)
-        d_bank.with_seeds(|seeds| rt::with_pda_signer(seeds, d_bank.bump, |signers| rt::token::mint(&a_coin, &a_target, &a_bank, l_fees, signers))).at("stablecoin.py:199")?;
+        d_bank.with_seeds(|seeds| rt::with_pda_signer(seeds, d_bank.bump, |signers| rt::token::mint(&a_coin, &a_target, &a_bank, l_fees, signers))).at("stablecoin.py:196")?;
         // return fees
         break 'body l_fees;
     };
@@ -607,7 +607,7 @@ fn m_Bank_debt_of(program_id: &Address, d_self: &mut types::Bank, arg_parts: u12
 // ---- def price_of(oracle: Program, feed: AnyAccount, bank: Bank) -> u128: ----
 
 fn f_price_of(program_id: &Address, mut a_oracle: AccountView, mut a_feed: AccountView, mut a_bank: AccountView, d_bank: &mut types::Bank) -> Result<u128, rt::ProgramError> {
-    // require(condition=feed.key == bank.feed, message="wrong price feed")
+    // require(feed.key == bank.feed, "wrong price feed")
     rt::require(*a_feed.address() == d_bank.feed, 6000, "stablecoin.py:62: wrong price feed")?;
     // invoke(program=oracle, accounts=[readonly(feed)], data=discriminator("global:price"))
     let data = rt::Buffer::<8>::new().value(*b"\x81U\xef\xe5=\xe1\xda\x14");
@@ -629,5 +629,5 @@ fn f_to_pay(program_id: &Address, arg_debt: u64, arg_at_most: u64, arg_parts: u1
     // amount = min(debt, at_most)
     let mut l_amount: u64 = arg_debt.min(arg_at_most);
     // return amount, 0 if debt == 0 else mul_div(a=parts, b=u128(amount), divisor=u128(debt))
-    return Ok(types::Tuple_1 { item_0: l_amount, item_1: if arg_debt == 0u64 { 0u128 } else { rt::mul_div(arg_parts, rt::convert::<_, u128>(l_amount).at("stablecoin.py:153")?, rt::divisor(rt::convert::<_, u128>(arg_debt).at("stablecoin.py:153")?)).at("stablecoin.py:153")? } });
+    return Ok(types::Tuple_1 { item_0: l_amount, item_1: if arg_debt == 0u64 { 0u128 } else { rt::mul_div(arg_parts, rt::convert::<_, u128>(l_amount).at("stablecoin.py:152")?, rt::divisor(rt::convert::<_, u128>(arg_debt).at("stablecoin.py:152")?)).at("stablecoin.py:152")? } });
 }

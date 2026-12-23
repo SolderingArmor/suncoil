@@ -50,23 +50,23 @@ def test_swap(swap: Swap) -> None:
 
 def test_payment_must_reach_the_maker(swap: Swap) -> None:
     own_account = swap.chain.create_token_account(payer=swap.bob, owner=swap.bob, mint=swap.gold)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong account"):
+    with pytest.raises(TransactionFailed, match="wrong account"):
         swap.accept(taker=swap.bob, maker_receives=own_account)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong safe"):
+    with pytest.raises(TransactionFailed, match="wrong safe"):
         swap.accept(taker=swap.bob, safe=own_account)
-    with pytest.raises(expected_exception=TransactionFailed, match="the offer has changed"):
+    with pytest.raises(TransactionFailed, match="the offer has changed"):
         swap.accept(taker=swap.bob, expected_amount=101)
 
 
 def test_cancel(swap: Swap) -> None:
-    with pytest.raises(expected_exception=TransactionFailed, match="not your offer"):
+    with pytest.raises(TransactionFailed, match="not your offer"):
         swap.escrow.cancel(maker=swap.bob, offer=swap.offer, id=1, safe=swap.safe, refund=swap.bob_gold)
     swap.escrow.cancel(maker=swap.alice, offer=swap.offer, id=1, safe=swap.safe, refund=swap.alice_gold)
     assert swap.chain.token_balance(mint=swap.gold, owner=swap.alice) == 100
 
 
 def test_an_offer_asks_for_something(swap: Swap) -> None:
-    with pytest.raises(expected_exception=TransactionFailed, match="ask for something in return"):
+    with pytest.raises(TransactionFailed, match="ask for something in return"):
         swap.escrow.make_offer(maker=swap.alice, offered_mint=swap.gold, wanted_mint=swap.silver, id=2, wanted_amount=0)
 
 
@@ -76,13 +76,13 @@ def test_funding_the_wrong_offer(swap: Swap) -> None:
     gold_safe = token_address(owner=offer, mint=swap.gold)
     for mint, owner in ((swap.gold, swap.alice), (swap.gold, swap.bob), (swap.silver, swap.alice)):
         swap.chain.mint_tokens(mint=mint, owner=owner, authority=swap.mint_owner, amount=5)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your offer"):
+    with pytest.raises(TransactionFailed, match="not your offer"):
         swap.escrow.fund(maker=swap.bob, offer=offer, id=2, offered_mint=swap.gold, source=swap.bob_gold,
                          safe=gold_safe, amount=5)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your offer"):
+    with pytest.raises(TransactionFailed, match="not your offer"):
         swap.escrow.fund(maker=swap.alice, offer=offer, id=3, offered_mint=swap.gold, source=swap.alice_gold,
                          safe=gold_safe, amount=5)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong mint"):
+    with pytest.raises(TransactionFailed, match="wrong mint"):
         swap.escrow.fund(maker=swap.alice, offer=offer, id=2, offered_mint=swap.silver, source=swap.alice_silver,
                          safe=token_address(owner=offer, mint=swap.silver), amount=5)
     swap.escrow.fund(maker=swap.alice, offer=offer, id=2, offered_mint=swap.gold, source=swap.alice_gold,
@@ -90,7 +90,7 @@ def test_funding_the_wrong_offer(swap: Swap) -> None:
 
 
 def test_accepting_with_the_wrong_mint(swap: Swap) -> None:
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong mint"):
+    with pytest.raises(TransactionFailed, match="wrong mint"):
         swap.accept(taker=swap.bob, wanted_mint=swap.gold)
 
 
@@ -99,5 +99,5 @@ def test_cancelling_with_the_wrong_safe(swap: Swap) -> None:
     # Anybody can create this second token account of the offer.
     silver_safe = swap.chain.create_token_account(payer=swap.bob, owner=swap.offer, mint=swap.silver)
     for safe, refund in ((silver_safe, swap.alice_silver), (swap.alice_gold, swap.alice_gold)):
-        with pytest.raises(expected_exception=TransactionFailed, match="wrong safe"):
+        with pytest.raises(TransactionFailed, match="wrong safe"):
             swap.escrow.cancel(maker=swap.alice, offer=swap.offer, id=1, safe=safe, refund=refund)

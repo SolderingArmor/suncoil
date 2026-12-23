@@ -164,12 +164,12 @@ def order(data: Mut[Data]) -> None:
     """Python evaluates from left to right, also when a call changes data."""
     data.total = 1
     data.total = data.total + data.add(10)
-    require(condition=data.total == 12, message="left side first")
-    require(condition=data.total != data.add(1), message="compares the old value")
+    require(data.total == 12, "left side first")
+    require(data.total != data.add(1), "compares the old value")
     data.numbers = [0, 0, 0]
     data.total = 1
     data.numbers[data.add(1)] = data.total
-    require(condition=data.numbers[2] == 1, message="value before target")
+    require(data.numbers[2] == 1, "value before target")
 
 
 @struct

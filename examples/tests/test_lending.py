@@ -117,12 +117,12 @@ def test_borrow_and_repay(bank: Bank) -> None:
     lender, alice = bank.person(dollars=10_000), bank.person(gold=1000)
     bank.lend(person=lender, amount=10_000)
     bank.lock(person=alice, amount=1000)  # worth 2000
-    with pytest.raises(expected_exception=TransactionFailed, match="lock more collateral"):
+    with pytest.raises(TransactionFailed, match="lock more collateral"):
         bank.borrow(person=alice, amount=1501)
     bank.borrow(person=alice, amount=1500)
-    with pytest.raises(expected_exception=TransactionFailed, match="the loan needs this collateral"):
+    with pytest.raises(TransactionFailed, match="the loan needs this collateral"):
         bank.unlock(person=alice, amount=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="too much is lent out"):
+    with pytest.raises(TransactionFailed, match="too much is lent out"):
         bank.withdraw(lender)
     bank.repay(person=alice, at_most=750)
     bank.unlock(person=alice, amount=500)
@@ -156,15 +156,15 @@ def test_liquidation(bank: Bank) -> None:
     bank.lock(person=alice, amount=1000)
     bank.borrow(person=alice, amount=1500)
     bank.set_price(1.9)
-    with pytest.raises(expected_exception=TransactionFailed, match="this loan is covered"):
+    with pytest.raises(TransactionFailed, match="this loan is covered"):
         bank.liquidate(person=keeper, borrower=alice, at_most=100)
     bank.set_price(1.8)
-    with pytest.raises(expected_exception=TransactionFailed, match="the price has changed"):
+    with pytest.raises(TransactionFailed, match="the price has changed"):
         bank.liquidate(person=keeper, borrower=alice, at_most=180, at_least=106)
     assert bank.liquidate(person=keeper, borrower=alice, at_most=180) == 105  # 5 % more than 100 gold
     bank.liquidate(person=keeper, borrower=alice, at_most=10**9)  # at most half of the rest
     assert bank.dollars(keeper) == 10_000 - 180 - 660
-    with pytest.raises(expected_exception=TransactionFailed, match="this loan is covered"):
+    with pytest.raises(TransactionFailed, match="this loan is covered"):
         bank.liquidate(person=keeper, borrower=alice, at_most=1)
 
 
@@ -195,16 +195,16 @@ def test_wrong_accounts(bank: Bank) -> None:
     bank.lend(person=lender, amount=1000)
     bank.lock(person=alice, amount=1000)
     bank.lock(person=mallory, amount=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your loan"):
+    with pytest.raises(TransactionFailed, match="not your loan"):
         bank.borrow(person=mallory, amount=100, loan=bank.loan(alice))
     # A feed of the same oracle, but of somebody else.
     bank.oracle.create_feed(admin=mallory, name="gold", max_age=100, needed=1)
     fake = bank.oracle.Feed.address(admin=mallory, name="gold")
     bank.oracle.add_reporter(admin=mallory, feed=fake, reporter=mallory)
     bank.oracle.report(reporter=mallory, feed=fake, price=2**60)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong price feed"):
+    with pytest.raises(TransactionFailed, match="wrong price feed"):
         bank.borrow(person=mallory, amount=100, feed=fake)
-    with pytest.raises(expected_exception=TransactionFailed, match="account `oracle`"):
+    with pytest.raises(TransactionFailed, match="account `oracle`"):
         bank.program.borrow(borrower=mallory, pool=bank.pool, pot=bank.state.pot, amount=1, loan=bank.loan(mallory),
                             target=token_address(owner=mallory, mint=bank.dollar), feed=bank.feed,
                             oracle=bank.program.address)
@@ -268,7 +268,7 @@ def test_a_loan_belongs_to_its_pool(bank: Bank) -> None:
     bank.program.create_pool(admin=mallory, loan_mint=bank.dollar, collateral_mint=bank.gold,
                              pot=token_address(owner=pool, mint=bank.dollar),
                              locked=token_address(owner=pool, mint=bank.gold), feed=bank.feed, rate=0)
-    with pytest.raises(expected_exception=TransactionFailed, match="loan of another pool"):
+    with pytest.raises(TransactionFailed, match="loan of another pool"):
         bank.program.liquidate(
             liquidator=mallory, pool=pool, loan=bank.loan(alice), pot=token_address(owner=pool, mint=bank.dollar),
             locked=token_address(owner=pool, mint=bank.gold), source=token_address(owner=mallory, mint=bank.dollar),
@@ -284,16 +284,16 @@ def test_rules_for_a_new_pool(bank: Bank) -> None:
             admin=admin, loan_mint=bank.dollar, collateral_mint=collateral_mint, feed=bank.feed, rate=rate,
             pot=token_address(owner=pool, mint=bank.dollar), locked=token_address(owner=pool, mint=collateral_mint))
 
-    with pytest.raises(expected_exception=TransactionFailed, match="two different tokens are needed"):
+    with pytest.raises(TransactionFailed, match="two different tokens are needed"):
         create(collateral_mint=bank.dollar, rate=0)
-    with pytest.raises(expected_exception=TransactionFailed, match="more than 0.0001 % in a second"):
+    with pytest.raises(TransactionFailed, match="more than 0.0001 % in a second"):
         create(collateral_mint=bank.gold, rate=1000)
     create(collateral_mint=bank.gold, rate=999)
 
 
 def test_a_deposit_of_nothing(bank: Bank) -> None:
     lender = bank.person(dollars=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="too little"):
+    with pytest.raises(TransactionFailed, match="too little"):
         bank.lend(person=lender, amount=0)
     bank.lend(person=lender, amount=1)
 
@@ -303,6 +303,6 @@ def test_borrowing_what_is_in_the_pot(bank: Bank) -> None:
     bank.lend(person=lender, amount=1000)
     bank.lock(person=alice, amount=1000)  # enough for 1500
     for amount in (0, 1001):
-        with pytest.raises(expected_exception=TransactionFailed, match="the pot does not have that much"):
+        with pytest.raises(TransactionFailed, match="the pot does not have that much"):
             bank.borrow(person=alice, amount=amount)
     bank.borrow(person=alice, amount=1000)

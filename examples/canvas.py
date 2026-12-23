@@ -55,7 +55,7 @@ def create(
     owner: Payer, canvas: Init[Canvas], pixels: Mut[AnyAccount], title: Annotated[str, Max(32)], wait: i64, price: u64,
 ) -> None:
     """``grow`` is needed three times after this."""
-    require(condition=title != "" and wait >= 0, message="a title, and a time to wait")
+    require(title != "" and wait >= 0, "a title, and a time to wait")
     canvas.owner = owner.key
     canvas.title = title
     canvas.pixels = pixels.key
@@ -67,9 +67,9 @@ def create(
 @instruction
 def grow(payer: Mut[Signer], canvas: Canvas, pixels: Mut[AnyAccount]) -> u64:
     """Anybody may help. Returns the new size."""
-    require(condition=canvas.pixels == pixels.key, message="another picture")
+    require(canvas.pixels == pixels.key, "another picture")
     size = min(data_size(pixels) + STEP, BYTES)
-    require(condition=size > data_size(pixels), message="it has its full size")
+    require(size > data_size(pixels), "it has its full size")
     rent = minimum_balance(size)
     transfer_lamports(source=payer, target=pixels, amount=max(rent, lamports_of(pixels)) - lamports_of(pixels))
     resize(account=pixels, size=size)
@@ -93,16 +93,16 @@ def paint(
     pays: bool,
 ) -> u8:
     """Who does not want to wait can pay. Returns the old color."""
-    require(condition=canvas.pixels == pixels.key, message="another picture")
-    require(condition=not canvas.is_frozen, message="this picture is finished")
-    require(condition=color < 16, message="there are 16 colors")
+    require(canvas.pixels == pixels.key, "another picture")
+    require(not canvas.is_frozen, "this picture is finished")
+    require(color < 16, "there are 16 colors")
     painter.canvas = address_of(canvas)
     painter.person = person.key
     if pays:
-        require(condition=canvas.price > 0, message="here everybody has to wait")
+        require(canvas.price > 0, "here everybody has to wait")
         transfer_lamports(source=person, target=canvas, amount=canvas.price)
     else:
-        require(condition=now() >= painter.next_at, message="wait a moment")
+        require(now() >= painter.next_at, "wait a moment")
         painter.next_at = now() + canvas.wait
     painter.painted += 1
     canvas.painted += 1
@@ -116,13 +116,13 @@ def stamp(
     colors: Annotated[list[u8], Max(256)],
 ) -> None:
     """The owner paints a small picture at once; 255 leaves a pixel as it is."""
-    require(condition=canvas.owner == owner.key and canvas.pixels == pixels.key, message="not your picture")
-    require(condition=not canvas.is_frozen, message="this picture is finished")
-    require(condition=width > 0 and len(colors) % u64(width) == 0, message="rows of the same length")
+    require(canvas.owner == owner.key and canvas.pixels == pixels.key, "not your picture")
+    require(not canvas.is_frozen, "this picture is finished")
+    require(width > 0 and len(colors) % u64(width) == 0, "rows of the same length")
     for i, color in enumerate(colors):
         if color == 255:
             continue
-        require(condition=color < 16, message="there are 16 colors")
+        require(color < 16, "there are 16 colors")
         down, right = divmod(i, u64(width))
         put(pixels=pixels, x=u8(u64(x) + right), y=u8(u64(y) + down), color=color)
 
@@ -130,7 +130,7 @@ def stamp(
 @instruction
 def count_color(canvas: Canvas, pixels: AnyAccount, y: u8, color: u8) -> u64:
     """How many pixels of a row have this color."""
-    require(condition=canvas.pixels == pixels.key, message="another picture")
+    require(canvas.pixels == pixels.key, "another picture")
     row = read(account=pixels, offset=u64(y) * SIZE // 2, type=Row)
     return sum(u64(both & 0x0F == color) + u64(both >> 4 == color) for both in row)
 
@@ -138,11 +138,11 @@ def count_color(canvas: Canvas, pixels: AnyAccount, y: u8, color: u8) -> u64:
 @instruction
 def freeze(owner: Signer, canvas: Mut[Canvas]) -> None:
     """Nobody can change the picture any more."""
-    require(condition=canvas.owner == owner.key, message="not your picture")
+    require(canvas.owner == owner.key, "not your picture")
     canvas.is_frozen = True
 
 
 @instruction
 def withdraw(owner: Mut[Signer], canvas: Mut[Canvas], amount: u64) -> None:
-    require(condition=canvas.owner == owner.key, message="not your picture")
+    require(canvas.owner == owner.key, "not your picture")
     transfer_lamports(source=canvas, target=owner, amount=amount)

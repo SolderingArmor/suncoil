@@ -54,7 +54,7 @@ def game(chain: LocalChain) -> Game:
 def test_walks_and_tools(game: Game) -> None:
     ann = game.player()
     assert [game.walk(ann) for _ in range(5)] == ["WOOD", "WOOD", "STONE", "IRON", "WOOD"]
-    with pytest.raises(expected_exception=TransactionFailed, match="not enough items") as failure:
+    with pytest.raises(TransactionFailed, match="not enough items") as failure:
         game.craft(player=ann, item="AXE")
     assert any("1 more needed of item 2" in line for line in failure.value.logs)
     for _ in range(3):
@@ -63,7 +63,7 @@ def test_walks_and_tools(game: Game) -> None:
     assert game.items(ann) == {"WOOD": 1, "IRON": 2, "AXE": 1}, "the stones are used up"
     assert game.walk(ann) == "WOOD"
     assert game.items(ann)["WOOD"] == 4, "three at once with an axe"
-    with pytest.raises(expected_exception=TransactionFailed, match="cannot be made"):
+    with pytest.raises(TransactionFailed, match="cannot be made"):
         game.craft(player=ann, item="STONE")
 
 
@@ -71,7 +71,7 @@ def test_rest(game: Game) -> None:
     ann = game.player()
     game.program.walk(owner=ann, hero=game.hero(ann))
     game.chain.advance(seconds=59)
-    with pytest.raises(expected_exception=TransactionFailed, match="needs a rest"):
+    with pytest.raises(TransactionFailed, match="needs a rest"):
         game.walk(ann)
     game.chain.advance(seconds=1)
     game.walk(ann)
@@ -89,11 +89,11 @@ def test_chests(game: Game) -> None:
     program.create_chest(owner=ann, number=1, friends={bob.address})
     chest = program.Chest.address(owner=ann, number=1)
     program.store(user=ann, hero=game.hero(ann), chest=chest, items={"WOOD": 2})
-    with pytest.raises(expected_exception=TransactionFailed, match="not a friend"):
+    with pytest.raises(TransactionFailed, match="not a friend"):
         program.fetch(user=mallory, hero=game.hero(mallory), chest=chest, items={"WOOD": 1})
-    with pytest.raises(expected_exception=TransactionFailed, match="not yours"):
+    with pytest.raises(TransactionFailed, match="not yours"):
         program.store(user=bob, hero=game.hero(ann), chest=chest, items={"WOOD": 1})
-    with pytest.raises(expected_exception=TransactionFailed, match="not enough items"):
+    with pytest.raises(TransactionFailed, match="not enough items"):
         program.fetch(user=bob, hero=game.hero(bob), chest=chest, items={"WOOD": 3})
     program.fetch(user=bob, hero=game.hero(bob), chest=chest, items={"WOOD": 2})
     assert (game.items(bob), named(program.Chest.at(chest)["items"])) == ({"WOOD": 2}, {})
@@ -106,9 +106,9 @@ def test_trades(game: Game) -> None:
     program.trade(first=ann, second=bob, mine=mine, theirs=theirs, give={"WOOD": 2}, get={"STONE": 1})
     after = {name: game.items(ann).get(name, 0) + game.items(bob).get(name, 0) for name in ("WOOD", "STONE", "IRON")}
     assert after == before and game.items(ann)["STONE"] >= 1
-    with pytest.raises(expected_exception=TransactionFailed, match="not enough items"):
+    with pytest.raises(TransactionFailed, match="not enough items"):
         program.trade(first=ann, second=bob, mine=mine, theirs=theirs, give={"SWORD": 1}, get={})
-    with pytest.raises(expected_exception=TransactionFailed, match="not yours"):
+    with pytest.raises(TransactionFailed, match="not yours"):
         program.trade(first=ann, second=ann, mine=mine, theirs=theirs, give={}, get={"WOOD": 1})
     with pytest.raises(TransactionFailed):  # the same hero twice would copy items
         program.trade(first=ann, second=ann, mine=mine, theirs=mine, give={"WOOD": 1}, get={})

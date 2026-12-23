@@ -70,7 +70,7 @@ def test_signs_of_life(family: Family) -> None:
     family.write()
     for action in ("alive", "send", "change_will"):
         family.chain.advance(seconds=100 * DAY)
-        with pytest.raises(expected_exception=TransactionFailed, match="still has time"):
+        with pytest.raises(TransactionFailed, match="still has time"):
             family.open()
         choices: dict[str, dict[str, object]] = {
             "alive": {},
@@ -78,16 +78,16 @@ def test_signs_of_life(family: Family) -> None:
             "change_will": {"heirs": family.shares_of_all(), "last_words": "x"},
         }
         arguments = choices[action]
-        with pytest.raises(expected_exception=TransactionFailed, match="not your will"):
+        with pytest.raises(TransactionFailed, match="not your will"):
             getattr(family.program, action)(owner=family.heirs[0], will=family.will, **arguments)
         getattr(family.program, action)(owner=family.owner, will=family.will, **arguments)
     family.chain.advance(seconds=100 * DAY + 1)
-    with pytest.raises(expected_exception=TransactionFailed, match="open the will first"):
+    with pytest.raises(TransactionFailed, match="open the will first"):
         family.inherit(family.heirs[0])
     assert family.open() == ["x"]
-    with pytest.raises(expected_exception=TransactionFailed, match="the heirs have it"):
+    with pytest.raises(TransactionFailed, match="the heirs have it"):
         family.program.tear_up(owner=family.owner, will=family.will)
-    with pytest.raises(expected_exception=TransactionFailed, match="open already"):
+    with pytest.raises(TransactionFailed, match="open already"):
         family.open()
 
 
@@ -99,9 +99,9 @@ def test_shares(family: Family) -> None:
     first, second, third = family.heirs
     before = [family.chain.balance(heir) for heir in family.heirs]
     assert family.inherit(second) == sol(10) * 3333 // 10_000
-    with pytest.raises(expected_exception=TransactionFailed, match="paid already"):
+    with pytest.raises(TransactionFailed, match="paid already"):
         family.inherit(second)
-    with pytest.raises(expected_exception=TransactionFailed, match="not an heir"):
+    with pytest.raises(TransactionFailed, match="not an heir"):
         family.inherit(family.owner)
     # A blocked wallet does not stop the others.
     account = family.chain.account(third.address)
@@ -119,11 +119,11 @@ def test_no_tricks_with_tokens(family: Family) -> None:
     family.write()
     coin, other = family.add_coin(1000), family.add_coin(5)
     first, second, _ = family.heirs
-    with pytest.raises(expected_exception=TransactionFailed, match="open the will first"):
+    with pytest.raises(TransactionFailed, match="open the will first"):
         family.inherit_tokens(coin=coin, heir=first)
     family.chain.advance(seconds=101 * DAY)
     family.open()
-    with pytest.raises(expected_exception=TransactionFailed, match="not a safe of this will"):
+    with pytest.raises(TransactionFailed, match="not a safe of this will"):
         family.inherit_tokens(coin=coin, heir=first, safe=token_address(owner=family.will, mint=other))
     # A second, empty account of the will: heirs would count as paid.
     empty = Keypair().address
@@ -131,26 +131,26 @@ def test_no_tricks_with_tokens(family: Family) -> None:
     assert account is not None
     family.chain.set_account(address=empty,
                              account=replace(account, data=account.data[:64] + bytes(8) + account.data[72:]))
-    with pytest.raises(expected_exception=TransactionFailed, match="not a safe of this will"):
+    with pytest.raises(TransactionFailed, match="not a safe of this will"):
         family.inherit_tokens(coin=coin, heir=first, safe=empty)
-    with pytest.raises(expected_exception=TransactionFailed, match="not the tokens of this heir"):
+    with pytest.raises(TransactionFailed, match="not the tokens of this heir"):
         family.inherit_tokens(coin=coin, heir=first,
                               target=family.chain.create_token_account(payer=second, owner=second, mint=coin))
     assert family.inherit_tokens(coin=coin, heir=first) == 500
 
 
 def test_bad_wills(family: Family) -> None:
-    with pytest.raises(expected_exception=TransactionFailed, match="at least 30 days"):
+    with pytest.raises(TransactionFailed, match="at least 30 days"):
         family.write(days=29)
-    with pytest.raises(expected_exception=TransactionFailed, match="must be 10000"):
+    with pytest.raises(TransactionFailed, match="must be 10000"):
         replace(family, shares=[5000, 3000, 1000]).write()
-    with pytest.raises(expected_exception=TransactionFailed, match="twice"):
+    with pytest.raises(TransactionFailed, match="twice"):
         replace(family, heirs=[family.heirs[0]] * 3).write()
     family.write()
     coin = family.add_coin(9)
     safe = token_address(owner=family.will, mint=coin)
     target = family.chain.create_token_account(payer=family.owner, owner=family.owner, mint=coin)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your will"):
+    with pytest.raises(TransactionFailed, match="not your will"):
         family.program.send_tokens(owner=family.heirs[0], will=family.will, safe=safe, target=target, amount=9)
     family.program.send_tokens(owner=family.owner, will=family.will, safe=safe, target=target, amount=9)
     family.program.tear_up(owner=family.owner, will=family.will)
@@ -180,8 +180,8 @@ def test_tokens_only_once(family: Family) -> None:
     family.open()
     first, second, _ = family.heirs
     assert family.inherit_tokens(coin=coin, heir=first) == 500
-    with pytest.raises(expected_exception=TransactionFailed, match="paid already"):
+    with pytest.raises(TransactionFailed, match="paid already"):
         family.inherit_tokens(coin=coin, heir=first)
     assert family.inherit_tokens(coin=coin, heir=second) == 333
-    with pytest.raises(expected_exception=TransactionFailed, match="paid already"):
+    with pytest.raises(TransactionFailed, match="paid already"):
         family.inherit_tokens(coin=coin, heir=first)

@@ -22,15 +22,15 @@ def open(owner: Payer, vault: Init[Vault]) -> None:
 
 @instruction
 def deposit(owner: Mut[Signer], vault: Mut[Vault], amount: u64) -> None:
-    require(condition=vault.owner == owner.key, message="not your vault")
+    require(vault.owner == owner.key, "not your vault")
     transfer_lamports(source=owner, target=vault, amount=amount)
     vault.balance += amount
 
 
 @instruction
 def withdraw(owner: Mut[Signer], vault: Mut[Vault], amount: u64) -> None:
-    require(condition=vault.owner == owner.key, message="not your vault")
-    require(condition=amount <= vault.balance, message="not enough in the vault")
+    require(vault.owner == owner.key, "not your vault")
+    require(amount <= vault.balance, "not enough in the vault")
     vault.balance -= amount
     transfer_lamports(source=vault, target=owner, amount=amount)
 
@@ -38,5 +38,5 @@ def withdraw(owner: Mut[Signer], vault: Mut[Vault], amount: u64) -> None:
 @instruction
 def close(owner: Mut[Signer], vault: Mut[Vault]) -> None:
     """Pays everything out and deletes the vault."""
-    require(condition=vault.owner == owner.key, message="not your vault")
+    require(vault.owner == owner.key, "not your vault")
     close_account(account=vault, target=owner)

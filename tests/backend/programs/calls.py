@@ -62,7 +62,7 @@ def report(who: Signer, amount: u64, mood: Mood) -> None:
 
 @instruction
 def clock() -> i64:
-    require(condition=current_slot() > 0 or current_epoch() == 0, message="no clock")
+    require(current_slot() > 0 or current_epoch() == 0, "no clock")
     return now()
 
 
@@ -89,7 +89,7 @@ def pot_by_invoke(player: Signer, pot: Mut[AnyAccount], target: Mut[AnyAccount],
 
 @instruction
 def bump(owner: Signer, state: Mut[State], amount: u64) -> u64:
-    require(condition=state.owner == owner.key, message="not yours")
+    require(state.owner == owner.key, "not yours")
     state.value += amount
     return state.value
 
@@ -98,7 +98,7 @@ def bump(owner: Signer, state: Mut[State], amount: u64) -> u64:
 def call_myself(owner: Signer, state: Mut[State], me: Program, amount: u64) -> None:
     state.value += 1
     invoke(program=me, accounts=[owner, state], data=(discriminator("global:bump"), amount))
-    require(condition=returned_value(program=me, type=u64) == state.value, message="sees the change made by the call")
+    require(returned_value(program=me, type=u64) == state.value, "sees the change made by the call")
     state.value += 1
 
 
@@ -118,7 +118,7 @@ def raw_data(payer: Payer, buffer: Mut[AnyAccount], count: u64) -> u64:
     resize(account=buffer, size=20)
     write(account=buffer, offset=12, value=count + 1)
     header = read(account=buffer, offset=0, type=Header)
-    require(condition=header.magic == 7 and header.count == count, message="header")
+    require(header.magic == 7 and header.count == count, "header")
     return read(account=buffer, offset=12, type=u64)
 
 

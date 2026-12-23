@@ -23,7 +23,7 @@ def program_at(transaction: Transaction, index: u64) -> Address:
 @instruction
 def account_at(transaction: Transaction, index: u64, position: u8) -> Address:
     found = transaction.instructions[index]
-    require(condition=len(found.accounts) > 0, message="no accounts")
+    require(len(found.accounts) > 0, "no accounts")
     return found.accounts[position]
 
 
@@ -60,8 +60,7 @@ def count_markers(transaction: Transaction, third: AnyAccount) -> u64:
 @instruction
 def only_directly(transaction: Transaction) -> None:
     """Refuses to be called by other programs."""
-    require(condition=transaction.instructions[transaction.current_index].program == program_id(),
-            message="do not call this")
+    require(transaction.instructions[transaction.current_index].program == program_id(), "do not call this")
 
 
 @instruction

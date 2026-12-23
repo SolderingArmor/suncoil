@@ -245,21 +245,21 @@ fn ix_buy(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     rt::check_distinct(&a_config, &a_coins).at("accounts `config` and `coins`")?;
     rt::check_distinct(&a_curve, &a_coins).at("accounts `curve` and `coins`")?;
     let returned: u64 = 'body: {
-        // require(condition=fees.key == config.fees_to, message="wrong account for fees")
+        // require(fees.key == config.fees_to, "wrong account for fees")
         rt::require(*a_fees.address() == d_config.fees_to, 6000, "launchpad.py:89: wrong account for fees")?;
-        // require(condition=curve.mint == mint.key and curve.safe == safe.key, message="wrong coin")
+        // require(curve.mint == mint.key and curve.safe == safe.key, "wrong coin")
         rt::require((d_curve.mint == *a_mint.address()) && (d_curve.safe == *a_safe.address()), 6001, "launchpad.py:92: wrong coin")?;
-        // require(condition=not curve.is_complete, message="all coins are sold")
+        // require(not curve.is_complete, "all coins are sold")
         rt::require(!d_curve.is_complete, 6002, "launchpad.py:93: all coins are sold")?;
         // bought = min(amount, FOR_SALE - curve.sold)
         let mut l_bought: u64 = arg_amount.min(800000000000000u64.py_sub(d_curve.sold).at("launchpad.py:95")?);
-        // require(condition=bought > 0, message="nothing to buy")
+        // require(bought > 0, "nothing to buy")
         rt::require(l_bought > 0u64, 6003, "launchpad.py:96: nothing to buy")?;
         // cost = curve.cost(bought)
         let mut l_cost: u64 = m_Curve_cost(program_id, &mut *d_curve, l_bought)?;
         // fee = mul_div_up(a=cost, b=FEE, divisor=10_000)
         let mut l_fee: u64 = rt::mul_div_up(l_cost, 100u64, 10000u64).at("launchpad.py:98")?;
-        // require(condition=cost + fee <= at_most, message="the price has changed")
+        // require(cost + fee <= at_most, "the price has changed")
         rt::require(l_cost.py_add(l_fee).at("launchpad.py:99")? <= arg_at_most, 6004, "launchpad.py:99: the price has changed")?;
         // curve.sol += cost
         d_curve.sol = d_curve.sol.py_add(l_cost).at("launchpad.py:101")?;
@@ -326,19 +326,19 @@ fn ix_sell(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_distinct(&a_trader, &a_curve).at("accounts `trader` and `curve`")?;
     rt::check_distinct(&a_config, &a_curve).at("accounts `config` and `curve`")?;
     let returned: u64 = 'body: {
-        // require(condition=fees.key == config.fees_to, message="wrong account for fees")
+        // require(fees.key == config.fees_to, "wrong account for fees")
         rt::require(*a_fees.address() == d_config.fees_to, 6000, "launchpad.py:118: wrong account for fees")?;
-        // require(condition=curve.mint == mint.key and curve.safe == safe.key, message="wrong coin")
+        // require(curve.mint == mint.key and curve.safe == safe.key, "wrong coin")
         rt::require((d_curve.mint == *a_mint.address()) && (d_curve.safe == *a_safe.address()), 6001, "launchpad.py:119: wrong coin")?;
-        // require(condition=not curve.is_complete, message="all coins are sold")
+        // require(not curve.is_complete, "all coins are sold")
         rt::require(!d_curve.is_complete, 6002, "launchpad.py:120: all coins are sold")?;
-        // require(condition=amount > 0, message="nothing to sell")
+        // require(amount > 0, "nothing to sell")
         rt::require(arg_amount > 0u64, 6005, "launchpad.py:121: nothing to sell")?;
         // proceeds = curve.proceeds(amount)
         let mut l_proceeds: u64 = m_Curve_proceeds(program_id, &mut *d_curve, arg_amount)?;
         // fee = mul_div_up(a=proceeds, b=FEE, divisor=10_000)
         let mut l_fee: u64 = rt::mul_div_up(l_proceeds, 100u64, 10000u64).at("launchpad.py:124")?;
-        // require(condition=proceeds - fee >= at_least, message="the price has changed")
+        // require(proceeds - fee >= at_least, "the price has changed")
         rt::require(l_proceeds.py_sub(l_fee).at("launchpad.py:125")? >= arg_at_least, 6004, "launchpad.py:125: the price has changed")?;
         // curve.sol -= proceeds
         d_curve.sol = d_curve.sol.py_sub(l_proceeds).at("launchpad.py:127")?;
@@ -402,13 +402,13 @@ fn ix_graduate(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
     rt::check_distinct(&a_config, &a_coins).at("accounts `config` and `coins`")?;
     rt::check_distinct(&a_curve, &a_coins).at("accounts `curve` and `coins`")?;
     'body: {
-        // require(condition=config.admin == admin.key, message="only the admin")
+        // require(config.admin == admin.key, "only the admin")
         rt::require(d_config.admin == *a_admin.address(), 6006, "launchpad.py:141: only the admin")?;
-        // require(condition=curve.mint == mint.key and curve.safe == safe.key, message="wrong coin")
+        // require(curve.mint == mint.key and curve.safe == safe.key, "wrong coin")
         rt::require((d_curve.mint == *a_mint.address()) && (d_curve.safe == *a_safe.address()), 6001, "launchpad.py:142: wrong coin")?;
-        // require(condition=curve.is_complete, message="not all coins are sold")
+        // require(curve.is_complete, "not all coins are sold")
         rt::require(d_curve.is_complete, 6007, "launchpad.py:143: not all coins are sold")?;
-        // require(condition=curve.sol > 0, message="done already")
+        // require(curve.sol > 0, "done already")
         rt::require(d_curve.sol > 0u64, 6008, "launchpad.py:144: done already")?;
         // collected = curve.sol
         let mut l_collected: u64 = d_curve.sol;

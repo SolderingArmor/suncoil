@@ -90,7 +90,7 @@ def test_program_on_a_cluster(cluster: Cluster, bank: Program) -> None:
     vault = bank.Vault.address(owner=alice)
     assert bank.Vault.get(owner=alice).balance == sol(2)
     assert list(bank.Vault.all()) == [vault]
-    with pytest.raises(expected_exception=TransactionFailed, match="not your vault") as caught:
+    with pytest.raises(TransactionFailed, match="not your vault") as caught:
         bank.withdraw(owner=mallory, vault=vault, amount=1)
     assert (caught.value.code, caught.value.place) == (6000, "bank.py:32")
     assert bank.withdraw.simulate(owner=alice, amount=1).units > 0
@@ -126,9 +126,9 @@ def test_upgrade_keeps_address_and_data(cluster: Cluster, project: Path, bank: P
 
 
 def test_errors(cluster: Cluster) -> None:
-    with pytest.raises(expected_exception=RpcError, match="Method not found"):
+    with pytest.raises(RpcError, match="Method not found"):
         cluster.request("getNothing")
-    with pytest.raises(expected_exception=RpcError, match="cannot reach"):
+    with pytest.raises(RpcError, match="cannot reach"):
         Cluster(f"http://127.0.0.1:{free_port()}").slot
-    with pytest.raises(expected_exception=TransactionFailed, match="insufficient lamports"):
+    with pytest.raises(TransactionFailed, match="insufficient lamports"):
         cluster.transfer(source=cluster.wallet(sol(1)), target=Keypair(), lamports=sol(3))

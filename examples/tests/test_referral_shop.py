@@ -47,7 +47,7 @@ def test_rewards(shop: Shop) -> None:
     before = shop.chain.balance(ann)
     assert shop.take(ann) == sol(0.3)
     assert shop.chain.balance(ann) - before == sol(0.3)
-    with pytest.raises(expected_exception=TransactionFailed, match="no reward yet"):
+    with pytest.raises(TransactionFailed, match="no reward yet"):
         shop.take(ann)
     assert shop.program.collect(owner=shop.owner, shop=shop.address).returned == sol(3.7)
     state = shop.program.Shop.at(shop.address)
@@ -60,10 +60,10 @@ def test_the_first_referrer_stays(shop: Shop) -> None:
     shop.buy(carol)
     shop.buy(person=bob, referrer=ann)
     for other in (None, carol):  # leaving the account out does not save the reward
-        with pytest.raises(expected_exception=TransactionFailed, match="pass the referrer of the first purchase"):
+        with pytest.raises(TransactionFailed, match="pass the referrer of the first purchase"):
             shop.buy(person=bob, referrer=other)
     assert shop.buy(person=bob, referrer=ann) == sol(0.1)
-    with pytest.raises(expected_exception=TransactionFailed, match="pass the referrer of the first purchase"):
+    with pytest.raises(TransactionFailed, match="pass the referrer of the first purchase"):
         shop.buy(person=ann, referrer=bob)  # she came without one
 
 
@@ -79,12 +79,12 @@ def test_customers_of_another_shop(shop: Shop) -> None:
     other = Shop(chain=shop.chain, program=shop.program)
     ann, bob = shop.chain.wallet(), shop.chain.wallet()
     other.buy(ann)
-    with pytest.raises(expected_exception=TransactionFailed, match="not a customer of this shop"):
+    with pytest.raises(TransactionFailed, match="not a customer of this shop"):
         shop.program.buy(buyer=bob, shop=shop.address, referrer=other.customer(ann), count=1, at_most=sol(1))
     other.buy(person=bob, referrer=ann)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your account"):
+    with pytest.raises(TransactionFailed, match="not your account"):
         shop.program.take_reward(owner=ann, shop=shop.address, customer=other.customer(ann))
-    with pytest.raises(expected_exception=TransactionFailed, match="not your account"):
+    with pytest.raises(TransactionFailed, match="not your account"):
         shop.program.take_reward(owner=bob, shop=other.address, customer=other.customer(ann))
 
 
@@ -92,13 +92,13 @@ def test_money_of_the_owner(shop: Shop) -> None:
     ann, bob = shop.chain.wallet(), shop.chain.wallet()
     shop.buy(ann)
     shop.buy(person=bob, referrer=ann)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your shop"):
+    with pytest.raises(TransactionFailed, match="not your shop"):
         shop.program.collect(owner=ann, shop=shop.address)
     shop.program.collect(owner=shop.owner, shop=shop.address)
     assert shop.take(ann) == sol(0.1), "the owner cannot take what is owed"
-    with pytest.raises(expected_exception=TransactionFailed, match="the price has changed"):
+    with pytest.raises(TransactionFailed, match="the price has changed"):
         shop.buy(person=ann, count=2, at_most=sol(1))
-    with pytest.raises(expected_exception=TransactionFailed, match="at most half"):
+    with pytest.raises(TransactionFailed, match="at most half"):
         Shop(chain=shop.chain, program=shop.program, reward=5001)
     with pytest.raises(TransactionFailed):  # overflow, not a cheap purchase
         shop.buy(person=ann, count=2**62)
@@ -106,8 +106,8 @@ def test_money_of_the_owner(shop: Shop) -> None:
 
 def test_nothing_is_free(shop: Shop) -> None:
     owner, ann = shop.chain.wallet(), shop.chain.wallet()
-    with pytest.raises(expected_exception=TransactionFailed, match="give a price"):
+    with pytest.raises(TransactionFailed, match="give a price"):
         shop.program.open_shop(owner=owner, price=0, reward=1000)
     shop.program.open_shop(owner=owner, price=1, reward=1000)
-    with pytest.raises(expected_exception=TransactionFailed, match="buy something"):
+    with pytest.raises(TransactionFailed, match="buy something"):
         shop.buy(person=ann, count=0)

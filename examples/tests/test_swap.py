@@ -21,7 +21,7 @@ def test_swap(chain: LocalChain) -> None:
 
     to_silver = {"trader": alice, "pool": pool, "vault_in": gold_vault, "vault_out": silver_vault,
                  "source": alice_gold, "target": alice_silver}
-    with pytest.raises(expected_exception=TransactionFailed, match="the price has changed"):
+    with pytest.raises(TransactionFailed, match="the price has changed"):
         program.swap(**to_silver, amount=10_000, at_least=40_000)
     received = program.swap(**to_silver, amount=10_000, at_least=39_000).returned
     assert received == 39_486  # a bit less than 40,000: the fee, and the price that the swap itself moves
@@ -29,9 +29,9 @@ def test_swap(chain: LocalChain) -> None:
                         target=alice_gold, amount=received, at_least=0).returned
     assert back < 10_000  # the pool earned the fee twice
 
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong vaults"):
+    with pytest.raises(TransactionFailed, match="wrong vaults"):
         program.swap(**{**to_silver, "vault_in": alice_gold}, amount=1, at_least=0)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your pool"):
+    with pytest.raises(TransactionFailed, match="not your pool"):
         program.withdraw(owner=alice, pool=pool, vault=silver_vault, target=alice_silver, amount=1)
     owner_silver = chain.create_token_account(payer=owner, owner=owner, mint=silver)
     program.withdraw(owner=owner, pool=pool, vault=silver_vault, target=owner_silver, amount=500)
@@ -43,5 +43,5 @@ def test_a_pool_needs_two_tokens(chain: LocalChain) -> None:
     owner = chain.wallet()
     gold = chain.create_mint(owner)
     vault = token_address(owner=program.Pool.address(owner=owner, mint_a=gold, mint_b=gold), mint=gold)
-    with pytest.raises(expected_exception=TransactionFailed, match="a pool needs two different tokens"):
+    with pytest.raises(TransactionFailed, match="a pool needs two different tokens"):
         program.create_pool(owner=owner, mint_a=gold, mint_b=gold, vault_a=vault, vault_b=vault)

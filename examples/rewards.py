@@ -57,7 +57,7 @@ def create(distributor: Payer, rewards: Init[Rewards], mint: Mint, safe: Mut[Any
 
 @instruction
 def propose(distributor: Signer, rewards: Mut[Rewards], root: Annotated[bytes, Exactly(32)]) -> None:
-    require(condition=rewards.distributor == distributor.key, message="only the distributor")
+    require(rewards.distributor == distributor.key, "only the distributor")
     accept_waiting_root(rewards)
     rewards.next_root = root
     rewards.next_from = now() + DELAY
@@ -67,7 +67,7 @@ def propose(distributor: Signer, rewards: Mut[Rewards], root: Annotated[bytes, E
 @instruction
 def reject(guardian: Signer, rewards: Mut[Rewards]) -> None:
     """The proposed root is wrong. The old one stays."""
-    require(condition=rewards.guardian == guardian.key, message="only the guardian")
+    require(rewards.guardian == guardian.key, "only the guardian")
     accept_waiting_root(rewards)
     rewards.next_from = 0
 
@@ -88,14 +88,14 @@ def claim(
 ) -> u64:
     """Anybody can pay for a claim, but the tokens go to ``person``."""
     accept_waiting_root(rewards)
-    require(condition=is_in_tree(root=rewards.root, person=person, rewards=address_of(rewards), earned=earned,
-                                 proof=proof), message="not in the tree")
-    require(condition=target.owner == person, message="these are not the tokens of this person")
-    require(condition=safe.owner == address_of(rewards) and safe.mint == rewards.mint, message="wrong safe")
+    require(is_in_tree(root=rewards.root, person=person, rewards=address_of(rewards), earned=earned,
+                       proof=proof), "not in the tree")
+    require(target.owner == person, "these are not the tokens of this person")
+    require(safe.owner == address_of(rewards) and safe.mint == rewards.mint, "wrong safe")
 
     claimed.rewards = address_of(rewards)
     claimed.person = person
-    require(condition=earned > claimed.total, message="nothing new")
+    require(earned > claimed.total, "nothing new")
     amount = earned - claimed.total
     claimed.total = earned
     transfer_tokens(source=safe, target=target, authority=rewards, amount=amount)

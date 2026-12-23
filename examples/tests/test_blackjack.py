@@ -137,21 +137,21 @@ def test_random_games(chain: LocalChain, program: Program) -> None:
 
 def test_the_bank_cannot_choose_cards(chain: LocalChain, program: Program) -> None:
     game = new_game(chain=chain, program=program)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong people"):
+    with pytest.raises(TransactionFailed, match="wrong people"):
         game.deal()
     game.links = chain_of_hashes(b"seed")[:-1]
     game.sit_down()
     good = game.links[-1]
     for bad in (sha256(b"better").digest(), game.links[-2], sha256(good).digest()):
         game.links.append(bad)
-        with pytest.raises(expected_exception=TransactionFailed, match="not the next link"):
+        with pytest.raises(TransactionFailed, match="not the next link"):
             game.deal()
     game.deal_first()
-    with pytest.raises(expected_exception=TransactionFailed, match="wait for the player"):
+    with pytest.raises(TransactionFailed, match="wait for the player"):
         game.deal()
-    with pytest.raises(expected_exception=TransactionFailed, match="not your turn"):
+    with pytest.raises(TransactionFailed, match="not your turn"):
         program.choose_luck(player=game.player, table=game.address, luck=bytes(32))
-    with pytest.raises(expected_exception=TransactionFailed, match="there is a player"):
+    with pytest.raises(TransactionFailed, match="there is a player"):
         program.close_table(bank=game.bank, table=game.address)
 
 
@@ -160,7 +160,7 @@ def test_a_bank_that_stops_loses_its_deposit(chain: LocalChain, program: Program
     game.sit_down()
     before = chain.balance(game.player)
     chain.advance(seconds=HOUR - 1)
-    with pytest.raises(expected_exception=TransactionFailed, match="still time"):
+    with pytest.raises(TransactionFailed, match="still time"):
         game.claim()
     chain.advance(seconds=1)
     # A bank that gives its wallet away cannot block this.
@@ -180,7 +180,7 @@ def test_a_player_who_leaves_loses(chain: LocalChain, program: Program, has_luck
         assert game.deal_first() is None
     else:
         program.sit_down(player=game.player, table=game.address, bet=BET)
-        with pytest.raises(expected_exception=TransactionFailed, match="wait for the player"):
+        with pytest.raises(TransactionFailed, match="wait for the player"):
             game.deal()
     player, bank = chain.balance(game.player), chain.balance(game.bank)
     chain.advance(seconds=HOUR)
@@ -190,20 +190,20 @@ def test_a_player_who_leaves_loses(chain: LocalChain, program: Program, has_luck
 
 def test_wrong_moves(chain: LocalChain, program: Program) -> None:
     game = new_game(chain=chain, program=program)
-    with pytest.raises(expected_exception=TransactionFailed, match="another bet"):
+    with pytest.raises(TransactionFailed, match="another bet"):
         program.sit_down(player=game.player, table=game.address, bet=BET + 1)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your table"):
+    with pytest.raises(TransactionFailed, match="not your table"):
         program.close_table(bank=game.player, table=game.address)
     game.sit_down()
-    with pytest.raises(expected_exception=TransactionFailed, match="this table is taken"):
+    with pytest.raises(TransactionFailed, match="this table is taken"):
         program.sit_down(player=chain.wallet(), table=game.address, bet=BET)
     game.deal_first()
     game.act("hit")
-    with pytest.raises(expected_exception=TransactionFailed, match="not your turn"):
+    with pytest.raises(TransactionFailed, match="not your turn"):
         game.act("stand")
     game.deal()
     if program.Table.exists(bank=game.bank, id=0):
-        with pytest.raises(expected_exception=TransactionFailed, match="only with two cards|not your turn"):
+        with pytest.raises(TransactionFailed, match="only with two cards|not your turn"):
             game.act("double")
 
 
@@ -211,6 +211,6 @@ def test_a_bet_can_be_halved(chain: LocalChain, program: Program) -> None:
     """A blackjack pays one and a half bets, so one lamport is too little."""
     bank = chain.wallet()
     for bet in (0, 1):
-        with pytest.raises(expected_exception=TransactionFailed, match="a bet is missing"):
+        with pytest.raises(TransactionFailed, match="a bet is missing"):
             program.open_table(bank=bank, id=1, bet=bet, link=bytes(32))
     program.open_table(bank=bank, id=1, bet=2, link=bytes(32))

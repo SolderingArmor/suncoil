@@ -78,10 +78,10 @@ def test_five_days(saver: Saver) -> None:
     keeper, total = saver.chain.wallet(), 0
     for _ in range(5):
         total += saver.buy(keeper)
-        with pytest.raises(expected_exception=TransactionFailed, match="not due yet"):
+        with pytest.raises(TransactionFailed, match="not due yet"):
             saver.buy(keeper)
         saver.chain.advance(seconds=DAY, slots=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="nothing is left"):
+    with pytest.raises(TransactionFailed, match="nothing is left"):
         saver.buy(keeper)
     assert saver.chain.token_balance(mint=saver.gold, owner=saver.alice) == total == 1242
     assert saver.chain.balance(keeper.address) == sol(100.05)
@@ -90,7 +90,7 @@ def test_five_days(saver: Saver) -> None:
 def test_a_long_break(saver: Saver) -> None:
     saver.chain.advance(seconds=100 * DAY, slots=1)
     saver.buy()
-    with pytest.raises(expected_exception=TransactionFailed, match="not due yet"):
+    with pytest.raises(TransactionFailed, match="not due yet"):
         saver.buy()
 
 
@@ -99,7 +99,7 @@ def test_a_keeper_cannot_move_the_price(saver: Saver) -> None:
     saver.chain.mint_tokens(mint=saver.dollar, owner=mallory, authority=saver.maker, amount=10**6)
     saver.chain.create_token_account(payer=mallory, owner=mallory, mint=saver.gold)
     saver.trade(person=mallory, amount=500_000)
-    with pytest.raises(expected_exception=TransactionFailed, match="the price has changed"):
+    with pytest.raises(TransactionFailed, match="the price has changed"):
         saver.buy(mallory)
     saver.program.change_price(owner=saver.alice, plan=saver.plan, highest_price=6 * ONE)
     saver.buy(mallory)
@@ -110,7 +110,7 @@ def test_cancel(saver: Saver) -> None:
     before = saver.chain.balance(saver.alice.address)
     accounts = {"plan": saver.plan, "safe": token_address(owner=saver.plan, mint=saver.dollar),
                 "target": token_address(owner=saver.alice, mint=saver.dollar)}
-    with pytest.raises(expected_exception=TransactionFailed, match="not your plan"):
+    with pytest.raises(TransactionFailed, match="not your plan"):
         saver.program.cancel(owner=saver.maker, **accounts)
     saver.program.cancel(owner=saver.alice, **accounts)
     assert saver.chain.token_balance(mint=saver.dollar, owner=saver.alice) == 4000
@@ -121,15 +121,15 @@ def test_cancel(saver: Saver) -> None:
 def test_attacks(saver: Saver) -> None:
     mallory = saver.chain.wallet()
     theirs = saver.chain.create_token_account(payer=mallory, owner=mallory, mint=saver.gold)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong token accounts"):
+    with pytest.raises(TransactionFailed, match="wrong token accounts"):
         saver.buy(keeper=mallory, bought_to=theirs)
     # A pool of their own, with a bad price.
     pool = open_pool(chain=saver.chain, exchange=saver.exchange, maker=mallory, gold=saver.gold, dollar=saver.dollar)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong pool"):
+    with pytest.raises(TransactionFailed, match="wrong pool"):
         saver.buy(keeper=mallory, pool=pool)
     with pytest.raises(TransactionFailed):  # another program instead of the exchange
         saver.buy(keeper=mallory, exchange=saver.program.address)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your plan"):
+    with pytest.raises(TransactionFailed, match="not your plan"):
         saver.program.change_price(owner=mallory, plan=saver.plan, highest_price=10**12)
 
 
@@ -144,14 +144,13 @@ def test_rules_for_a_plan(saver: Saver) -> None:
             purchases=purchases, highest_price=highest_price, period=period, fee=0)
 
     for wrong in ({"amount": 0}, {"purchases": 0}, {"highest_price": 0}):
-        with pytest.raises(expected_exception=TransactionFailed,
-                           match="amount, purchases and price must be more than 0"):
+        with pytest.raises(TransactionFailed, match="amount, purchases and price must be more than 0"):
             create(**wrong)
-    with pytest.raises(expected_exception=TransactionFailed, match="at least a minute between two purchases"):
+    with pytest.raises(TransactionFailed, match="at least a minute between two purchases"):
         create(period=59)
     create(period=60)
 
 
 def test_the_price_cannot_become_0(saver: Saver) -> None:
-    with pytest.raises(expected_exception=TransactionFailed, match="the price must be more than 0"):
+    with pytest.raises(TransactionFailed, match="the price must be more than 0"):
         saver.program.change_price(owner=saver.alice, plan=saver.plan, highest_price=0)

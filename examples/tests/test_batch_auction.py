@@ -117,7 +117,7 @@ def test_no_trade(chain: LocalChain, program: Program) -> None:
 
 def test_an_empty_batch(chain: LocalChain, program: Program) -> None:
     batch = Batch(chain=chain, program=program)
-    with pytest.raises(expected_exception=TransactionFailed, match="settle all orders first"):
+    with pytest.raises(TransactionFailed, match="settle all orders first"):
         batch.close()
     assert batch.match() == 0
     batch.close()
@@ -179,39 +179,39 @@ def test_the_largest_orders(chain: LocalChain, program: Program) -> None:
     for number in range(32):
         batch.settle(number)
     other = Batch(chain=chain, program=program)
-    with pytest.raises(expected_exception=TransactionFailed, match="an amount and a price are needed"):
+    with pytest.raises(TransactionFailed, match="an amount and a price are needed"):
         other.order(owner=other.person(), side="SELL", amount=2**58 + 1, limit=1)
 
 
 def test_wrong_actions(chain: LocalChain, program: Program) -> None:
     batch = Batch(chain=chain, program=program, smallest=100)
     ann, mallory = batch.person(), batch.person()
-    with pytest.raises(expected_exception=TransactionFailed, match="too small"):
+    with pytest.raises(TransactionFailed, match="too small"):
         batch.order(owner=mallory, side="SELL", amount=99, limit=1)
     for amount, limit in ((0, 1), (100, 0)):
-        with pytest.raises(expected_exception=TransactionFailed, match="an amount and a price are needed"):
+        with pytest.raises(TransactionFailed, match="an amount and a price are needed"):
             batch.order(owner=mallory, side="SELL", amount=amount, limit=limit)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong safe"):  # to an account of their own
+    with pytest.raises(TransactionFailed, match="wrong safe"):  # to an account of their own
         program.order(owner=mallory, batch=batch.address, source=token_address(owner=mallory, mint=batch.token),
                       safe=token_address(owner=ann, mint=batch.token), side=program.Side.SELL, amount=100, limit=1)
     batch.order(owner=ann, side="SELL", amount=100, limit=UNIT)
-    with pytest.raises(expected_exception=TransactionFailed, match="not now"):
+    with pytest.raises(TransactionFailed, match="not now"):
         program.match_orders(batch=batch.address)
-    with pytest.raises(expected_exception=TransactionFailed, match="match the orders first"):
+    with pytest.raises(TransactionFailed, match="match the orders first"):
         batch.settle(0)
     batch.match()
-    with pytest.raises(expected_exception=TransactionFailed, match="not now"):
+    with pytest.raises(TransactionFailed, match="not now"):
         batch.match()
-    with pytest.raises(expected_exception=TransactionFailed, match="too late"):
+    with pytest.raises(TransactionFailed, match="too late"):
         batch.order(owner=ann, side="SELL", amount=100, limit=UNIT)
-    with pytest.raises(expected_exception=TransactionFailed, match="not the owner's accounts"):
+    with pytest.raises(TransactionFailed, match="not the owner's accounts"):
         batch.settle(number=0, owner=mallory)
-    with pytest.raises(expected_exception=TransactionFailed, match="settle all orders first"):
+    with pytest.raises(TransactionFailed, match="settle all orders first"):
         batch.close()
     batch.settle(0)
-    with pytest.raises(expected_exception=TransactionFailed, match="settled already"):
+    with pytest.raises(TransactionFailed, match="settled already"):
         batch.settle(0)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your batch"):
+    with pytest.raises(TransactionFailed, match="not your batch"):
         batch.close(mallory)
     # Tokens that somebody sends do not block the end.
     chain.transfer_tokens(mint=batch.token, source=mallory, target=batch.address, amount=5)
@@ -228,8 +228,8 @@ def test_wrong_batches(chain: LocalChain, program: Program) -> None:
         program.create(creator=creator, token=token, money=money, token_safe=token_address(owner=batch, mint=token),
                        money_safe=token_address(owner=batch, mint=money), id=1, ends_at=ends_at, smallest=1)
 
-    with pytest.raises(expected_exception=TransactionFailed, match="already over"):
+    with pytest.raises(TransactionFailed, match="already over"):
         create(money=money, ends_at=NOW)
-    with pytest.raises(expected_exception=TransactionFailed, match="two different tokens"):
+    with pytest.raises(TransactionFailed, match="two different tokens"):
         create(money=token, ends_at=NOW + 1)
     create(money=money, ends_at=NOW + 1)

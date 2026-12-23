@@ -186,7 +186,7 @@ def test_the_last_one_out(chain: LocalChain, program: Program) -> None:
     shares = pool.add(person=ann, amounts=[10**9, 2 * 10**9, 3 * 10**9])
     pool.remove(person=ann, shares=shares)
     assert pool.held(ann) == before and pool.amounts() == [0, 0, 0]
-    with pytest.raises(expected_exception=TransactionFailed, match="begin with all three coins"):
+    with pytest.raises(TransactionFailed, match="begin with all three coins"):
         pool.add(person=ann, amounts=[10**9, 0, 10**9])
     pool.add(person=ann, amounts=[10**9, 1, 10**9])
 
@@ -196,29 +196,29 @@ def test_wrong_accounts(chain: LocalChain, program: Program) -> None:
     ann, mallory = pool.person(), pool.person()
     pool.add(person=ann, amounts=[10**9] * 3)
     own, safes = pool.accounts(mallory)[:3], pool.accounts(mallory)[3:]
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong safe"):
+    with pytest.raises(TransactionFailed, match="wrong safe"):
         pool.add(person=mallory, amounts=[10**6] * 3, accounts=[*own, *pool.accounts(ann)[:3]])
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong safe"):
+    with pytest.raises(TransactionFailed, match="wrong safe"):
         pool.add(person=mallory, amounts=[10**6] * 3, accounts=[*own, safes[0], safes[0], safes[2]])
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong accounts"):
+    with pytest.raises(TransactionFailed, match="wrong accounts"):
         pool.add(person=mallory, amounts=[10**6] * 3, accounts=own)
     with pytest.raises(TransactionFailed):  # the coins of ann
         pool.add(person=mallory, amounts=[10**6] * 3, accounts=pool.accounts(ann))
     with pytest.raises(TransactionFailed):  # the shares of ann
         program.remove(user=mallory, pool=pool.address, share=pool.share.address, shares=1, at_least=[0, 0, 0],
                        shares_from=token_address(owner=ann, mint=pool.share.address), accounts=pool.accounts(mallory))
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong safes"):
+    with pytest.raises(TransactionFailed, match="wrong safes"):
         program.swap(user=mallory, pool=pool.address, source=own[0], safe_in=own[0], safe_out=safes[1], target=own[1],
                      amount=5000, at_least=0)
-    with pytest.raises(expected_exception=TransactionFailed, match="swap two different coins"):
+    with pytest.raises(TransactionFailed, match="swap two different coins"):
         program.swap(user=mallory, pool=pool.address, source=own[0], safe_in=safes[0], safe_out=safes[0], target=own[0],
                      amount=5000, at_least=0)
-    with pytest.raises(expected_exception=TransactionFailed, match="the price has changed"):
+    with pytest.raises(TransactionFailed, match="the price has changed"):
         pool.swap(person=mallory, coin_in=0, coin_out=1, amount=10**6, at_least=10**6)
-    with pytest.raises(expected_exception=TransactionFailed, match="the pool has changed"):
+    with pytest.raises(TransactionFailed, match="the pool has changed"):
         pool.remove(person=ann, shares=3 * 10**6, at_least=[10**6 + 1, 0, 0])
     fake = chain.create_mint(authority=mallory, decimals=6)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong accounts"):
+    with pytest.raises(TransactionFailed, match="wrong accounts"):
         program.add(user=mallory, pool=pool.address, share=fake,
                     shares_to=chain.create_token_account(payer=mallory, owner=mallory, mint=fake),
                     amounts=[1, 1, 1], at_least=0, accounts=pool.accounts(mallory))
@@ -227,13 +227,13 @@ def test_wrong_accounts(chain: LocalChain, program: Program) -> None:
 def test_wrong_pools(chain: LocalChain, program: Program) -> None:
     pool = Pool(chain=chain, program=program)
     a, b, c = pool.mints
-    with pytest.raises(expected_exception=TransactionFailed, match="three different coins"):
+    with pytest.raises(TransactionFailed, match="three different coins"):
         pool.create(mints=[a, b, b], share=Keypair(), id=2, strength=100, fee=4)
-    with pytest.raises(expected_exception=TransactionFailed, match="the same decimals"):
+    with pytest.raises(TransactionFailed, match="the same decimals"):
         pool.create(mints=[a, b, chain.create_mint(authority=pool.creator, decimals=9)], share=Keypair(), id=2,
                     strength=100, fee=4)
     for strength, fee in ((0, 4), (10_001, 4), (100, 101)):
-        with pytest.raises(expected_exception=TransactionFailed, match="a strength up to"):
+        with pytest.raises(TransactionFailed, match="a strength up to"):
             pool.create(mints=[a, b, c], share=Keypair(), id=2, strength=strength, fee=fee)
 
 
@@ -250,9 +250,9 @@ def test_too_few_shares(chain: LocalChain, program: Program) -> None:
     pool = Pool(chain=chain, program=program)
     ann = pool.person()
     pool.add(person=ann, amounts=[10**9] * 3)
-    with pytest.raises(expected_exception=TransactionFailed, match="add something"):
+    with pytest.raises(TransactionFailed, match="add something"):
         pool.add(person=ann, amounts=[0, 0, 0])
-    with pytest.raises(expected_exception=TransactionFailed, match="too few shares"):
+    with pytest.raises(TransactionFailed, match="too few shares"):
         pool.add(person=ann, amounts=[10**6] * 3, at_least=3 * 10**6 + 1)
     assert pool.add(person=ann, amounts=[10**6] * 3, at_least=3 * 10**6) == 3 * 10**6
 
@@ -263,5 +263,5 @@ def test_nothing_is_left_after_the_fee(chain: LocalChain, program: Program) -> N
     ann = pool.person()
     pool.add(person=ann, amounts=[10**12, 10**6, 10**6])
     for amounts in ([1, 1, 0], [2, 0, 0]):  # a loss, and a gain of less than one share
-        with pytest.raises(expected_exception=TransactionFailed, match="too few shares"):
+        with pytest.raises(TransactionFailed, match="too few shares"):
             pool.add(person=ann, amounts=amounts)

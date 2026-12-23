@@ -26,7 +26,7 @@ def open(owner: Payer, pool: Init[Pool], mint: Mint) -> None:
 
 @instruction
 def open_account(owner: Payer, pool: Pool, tokens: Mut[AnyAccount], mint: Mint) -> None:
-    require(condition=pool.owner == owner.key and pool.mint == mint.key, message="wrong pool")
+    require(pool.owner == owner.key and pool.mint == mint.key, "wrong pool")
     create_token_account(payer=owner, account=tokens, owner=pool, mint=mint)
 
 
@@ -34,20 +34,20 @@ def open_account(owner: Payer, pool: Pool, tokens: Mut[AnyAccount], mint: Mint) 
 def put(owner: Signer, source: Mut[TokenAccount], target: Mut[TokenAccount], amount: u64) -> None:
     before = target.amount
     transfer_tokens(source=source, target=target, authority=owner, amount=amount)
-    require(condition=target.amount == before + amount, message="balance not updated")
+    require(target.amount == before + amount, "balance not updated")
 
 
 @instruction
 def take(owner: Signer, pool: Pool, mint: Mint, source: Mut[TokenAccount], target: Mut[TokenAccount],
          amount: u64) -> None:
-    require(condition=pool.owner == owner.key, message="not your pool")
-    require(condition=source.mint == pool.mint and target.owner == owner.key, message="wrong account")
+    require(pool.owner == owner.key, "not your pool")
+    require(source.mint == pool.mint and target.owner == owner.key, "wrong account")
     transfer_tokens(source=source, target=target, authority=pool, amount=amount, mint=mint)
 
 
 @instruction
 def finish(owner: Mut[Signer], pool: Pool, source: Mut[TokenAccount]) -> None:
-    require(condition=pool.owner == owner.key, message="not your pool")
+    require(pool.owner == owner.key, "not your pool")
     close_token_account(account=source, target=owner, authority=pool)
 
 
@@ -66,7 +66,7 @@ def issue(payer: Payer, coin: Mut[Mint], minter: Wallet, tokens: Mut[AnyAccount]
     """Creates the payer's token account and mints into it."""
     create_token_account(payer=payer, account=tokens, owner=payer, mint=coin)
     mint_tokens(mint=coin, target=tokens, authority=minter, amount=amount, seeds=("minter",))
-    require(condition=coin.supply >= amount, message="supply not updated")
+    require(coin.supply >= amount, "supply not updated")
 
 
 @instruction
@@ -87,11 +87,10 @@ def new_nft(payer: Payer, pool: Pool, nft: Mut[Signer], tokens: Mut[AnyAccount],
 
 @instruction
 def finish_nft(owner: Signer, pool: Pool, nft: Mut[Mint], tokens: Mut[TokenAccount]) -> None:
-    require(condition=nft.mint_authority == address_of(pool) and nft.freeze_authority == address_of(pool),
-            message="authorities")
+    require(nft.mint_authority == address_of(pool) and nft.freeze_authority == address_of(pool), "authorities")
     mint_tokens(mint=nft, target=tokens, authority=pool, amount=1)
     set_mint_authority(mint=nft, authority=pool, new_authority=None)
-    require(condition=nft.mint_authority is None, message="nobody can mint")
+    require(nft.mint_authority is None, "nobody can mint")
 
 
 @instruction
@@ -100,26 +99,26 @@ def lock(pool: Pool, nft: Mint, tokens: Mut[TokenAccount], locked: bool) -> None
         freeze_tokens(account=tokens, mint=nft, authority=pool)
     else:
         thaw_tokens(account=tokens, mint=nft, authority=pool)
-    require(condition=tokens.is_frozen == locked, message="state")
+    require(tokens.is_frozen == locked, "state")
 
 
 @instruction
 def give_up_freezing(pool: Pool, nft: Mut[Mint]) -> None:
     set_freeze_authority(mint=nft, authority=pool, new_authority=None)
-    require(condition=nft.freeze_authority is None, message="nobody can freeze")
+    require(nft.freeze_authority is None, "nobody can freeze")
 
 
 @instruction
 def allow(owner: Signer, tokens: Mut[TokenAccount], friend: Wallet, amount: u64) -> None:
-    require(condition=tokens.delegate is None, message="one at a time")
+    require(tokens.delegate is None, "one at a time")
     approve_tokens(source=tokens, delegate=friend, authority=owner, amount=amount)
-    require(condition=tokens.delegate == friend.key and tokens.delegated_amount == amount, message="delegate")
+    require(tokens.delegate == friend.key and tokens.delegated_amount == amount, "delegate")
 
 
 @instruction
 def forbid(owner: Signer, tokens: Mut[TokenAccount]) -> None:
     revoke_tokens(source=tokens, authority=owner)
-    require(condition=tokens.delegate is None and tokens.delegated_amount == 0, message="delegate")
+    require(tokens.delegate is None and tokens.delegated_amount == 0, "delegate")
 
 
 @instruction

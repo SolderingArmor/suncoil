@@ -35,7 +35,7 @@ class Option:
         return ("option", self.writer, self.number)
 
     def check_safes(self, tokens: TokenAccount, money: TokenAccount) -> None:
-        require(condition=tokens.key == self.token_safe and money.key == self.money_safe, message="wrong safes")
+        require(tokens.key == self.token_safe and money.key == self.money_safe, "wrong safes")
 
 
 @instruction
@@ -45,9 +45,9 @@ def write_option(
     expires_at: i64,
 ) -> None:
     """``source`` pays the tokens for a call, or the money for a put."""
-    require(condition=token_mint.key != money_mint.key, message="two different tokens are needed")
-    require(condition=size > 0 and strike > 0 and premium > 0, message="size, strike and premium must be more than 0")
-    require(condition=expires_at > now(), message="that is in the past")
+    require(token_mint.key != money_mint.key, "two different tokens are needed")
+    require(size > 0 and strike > 0 and premium > 0, "size, strike and premium must be more than 0")
+    require(expires_at > now(), "that is in the past")
     create_token_account(payer=writer, account=token_safe, owner=option, mint=token_mint)
     create_token_account(payer=writer, account=money_safe, owner=option, mint=money_mint)
     option.writer = writer.key
@@ -72,17 +72,16 @@ def write_option(
 def buy(buyer: Signer, option: Mut[Option], source: Mut[TokenAccount], target: Mut[TokenAccount]) -> None:
     """An option never changes after it was written, so the buyer gets what
     they have seen."""
-    require(condition=option.holder is None, message="sold already")
-    require(condition=now() < option.expires_at, message="this option has expired")
-    require(condition=target.owner == option.writer and target.mint == option.money_mint,
-            message="the premium belongs to the writer")
+    require(option.holder is None, "sold already")
+    require(now() < option.expires_at, "this option has expired")
+    require(target.owner == option.writer and target.mint == option.money_mint, "the premium belongs to the writer")
     option.holder = buyer.key
     transfer_tokens(source=source, target=target, authority=buyer, amount=option.premium)
 
 
 @instruction
 def give(holder: Signer, option: Mut[Option], new_holder: Address) -> None:
-    require(condition=option.holder == holder.key, message="not your option")
+    require(option.holder == holder.key, "not your option")
     option.holder = new_holder
 
 
@@ -93,9 +92,9 @@ def exercise(
 ) -> None:
     """The holder pays into a safe, not to the writer: so the writer cannot
     stop this by closing an account."""
-    require(condition=option.holder == holder.key, message="not your option")
-    require(condition=not option.is_exercised, message="exercised already")
-    require(condition=now() < option.expires_at, message="this option has expired")
+    require(option.holder == holder.key, "not your option")
+    require(not option.is_exercised, "exercised already")
+    require(now() < option.expires_at, "this option has expired")
     option.check_safes(tokens=token_safe, money=money_safe)
     option.is_exercised = True
     match option.kind:
@@ -114,9 +113,9 @@ def finish(
 ) -> None:
     """Everything in the safes goes to the writer once nobody has a right to
     it: after the option was used, has expired, or before it was sold."""
-    require(condition=option.writer == writer.key, message="not your option")
+    require(option.writer == writer.key, "not your option")
     is_over = option.is_exercised or option.holder is None or now() >= option.expires_at
-    require(condition=is_over, message="the holder can still use this option")
+    require(is_over, "the holder can still use this option")
     option.check_safes(tokens=token_safe, money=money_safe)
     if token_safe.amount > 0:
         transfer_tokens(source=token_safe, target=writer_tokens, authority=option, amount=token_safe.amount)

@@ -58,11 +58,11 @@ def test_once_a_month(shop: Shop) -> None:
         shop.collect()
     shop.allow(25)
     shop.collect()
-    with pytest.raises(expected_exception=TransactionFailed, match="not due yet"):
+    with pytest.raises(TransactionFailed, match="not due yet"):
         shop.collect()
     shop.chain.advance(seconds=3 * MONTH, slots=1)
     shop.collect()
-    with pytest.raises(expected_exception=TransactionFailed, match="not due yet"):  # missed months are not paid later
+    with pytest.raises(TransactionFailed, match="not due yet"):  # missed months are not paid later
         shop.collect()
     assert shop.left() == 80
     shop.chain.advance(seconds=MONTH, slots=1)
@@ -73,7 +73,7 @@ def test_once_a_month(shop: Shop) -> None:
 def test_cancel(shop: Shop) -> None:
     shop.allow(100)
     shop.collect()
-    with pytest.raises(expected_exception=TransactionFailed, match="not your subscription"):
+    with pytest.raises(TransactionFailed, match="not your subscription"):
         shop.program.cancel(customer=shop.merchant, subscription=shop.subscription)
     shop.program.cancel(customer=shop.alice, subscription=shop.subscription)
     shop.chain.advance(seconds=MONTH, slots=1)
@@ -85,7 +85,7 @@ def test_cancel(shop: Shop) -> None:
 def test_closed_plan(shop: Shop) -> None:
     shop.allow(100)
     shop.program.close_plan(merchant=shop.merchant, plan=shop.plan)
-    with pytest.raises(expected_exception=TransactionFailed, match="this plan is closed"):
+    with pytest.raises(TransactionFailed, match="this plan is closed"):
         shop.collect()
 
 
@@ -94,20 +94,20 @@ def test_thieves(shop: Shop) -> None:
     mallory = shop.chain.wallet()
     mint = shop.chain.token_account(shop.tokens).mint
     theirs = shop.chain.create_token_account(payer=mallory, owner=mallory, mint=mint)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong token accounts"):
+    with pytest.raises(TransactionFailed, match="wrong token accounts"):
         shop.collect(paid_to=theirs)
     # A plan of their own, to which Alice did not subscribe.
     shop.program.create_plan(merchant=mallory, paid_to=theirs, name="Trap", price=100, period=3600)
     trap = shop.program.Plan.address(merchant=mallory, name="Trap")
-    with pytest.raises(expected_exception=TransactionFailed, match="subscription to another plan"):
+    with pytest.raises(TransactionFailed, match="subscription to another plan"):
         shop.collect(plan=trap, paid_to=theirs)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong token account"):
+    with pytest.raises(TransactionFailed, match="wrong token account"):
         shop.program.subscribe(customer=mallory, plan=trap, tokens=shop.tokens)
     # Their own puller has no rights on Alice's tokens.
     other = Address.derive(shop.program.address, "puller", mallory.address)
     with pytest.raises(TransactionFailed):
         shop.collect(puller=other)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong puller"):
+    with pytest.raises(TransactionFailed, match="wrong puller"):
         shop.program.allow(customer=shop.alice, tokens=shop.tokens, puller=mallory.address, amount=1)
     assert shop.left() == 100
 
@@ -115,16 +115,16 @@ def test_thieves(shop: Shop) -> None:
 def test_nobody_allows_for_others(shop: Shop) -> None:
     """Also not with a right to use the tokens, which does not include this."""
     puller = Address.derive(shop.program.address, "puller", shop.merchant.address)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your tokens"):
+    with pytest.raises(TransactionFailed, match="not your tokens"):
         shop.program.allow(customer=shop.merchant, tokens=shop.tokens, puller=puller, amount=1)
     shop.program.close_plan(merchant=shop.merchant, plan=shop.plan)
-    with pytest.raises(expected_exception=TransactionFailed, match="this plan is closed"):
+    with pytest.raises(TransactionFailed, match="this plan is closed"):
         shop.program.subscribe(customer=shop.merchant, plan=shop.plan, tokens=shop.paid_to)
 
 
 def test_wrong_plans(shop: Shop) -> None:
     for price, period in ((0, MONTH), (1, 3599)):
-        with pytest.raises(expected_exception=TransactionFailed, match="a price, and at least an hour"):
+        with pytest.raises(TransactionFailed, match="a price, and at least an hour"):
             shop.program.create_plan(merchant=shop.merchant, paid_to=shop.paid_to, name="News", price=price,
                                      period=period)
     shop.program.create_plan(merchant=shop.merchant, paid_to=shop.paid_to, name="News", price=1, period=3600)

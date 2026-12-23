@@ -112,7 +112,7 @@ fn ix_create_feed(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     rt::check_distinct(&a_admin, &a_feed).at("accounts `admin` and `feed`")?;
     let prefunded_feed = a_feed.lamports();
     'body: {
-        // require(condition=max_age > 0 and needed > 0, message="both limits must be more than 0")
+        // require(max_age > 0 and needed > 0, "both limits must be more than 0")
         rt::require((arg_max_age > 0i64) && (arg_needed > 0u8), 6001, "oracle.py:60: both limits must be more than 0")?;
         // feed.admin = admin.key
         d_feed.admin = *a_admin.address();
@@ -147,14 +147,14 @@ fn ix_add_reporter(program_id: &Address, accounts: &mut [AccountView], data: &[u
     let d_feed = rt::load::<types::Feed>(&a_feed, program_id, &types::Feed::DISCRIMINATOR).at("account `feed`")?;
     d_feed.with_seeds(|seeds| rt::check_pda(&a_feed, program_id, seeds, d_feed.bump)).at("account `feed`")?;
     'body: {
-        // require(condition=feed.admin == admin.key, message="only the admin")
+        // require(feed.admin == admin.key, "only the admin")
         rt::require(d_feed.admin == *a_admin.address(), 6002, "oracle.py:69: only the admin")?;
         // for report in feed.reports:
         let mut position = 0usize;
         while let Some(item) = d_feed.reports.as_slice().get(position) {
             let mut l_report = *item;
             position += 1;
-            // require(condition=report.reporter != reporter, message="is a reporter already")
+            // require(report.reporter != reporter, "is a reporter already")
             rt::require(l_report.reporter != arg_reporter, 6003, "oracle.py:71: is a reporter already")?;
         }
         // feed.reports.append(Report(reporter=reporter, price=0, reported_at=0))
@@ -183,7 +183,7 @@ fn ix_remove_reporter(program_id: &Address, accounts: &mut [AccountView], data: 
     let d_feed = rt::load::<types::Feed>(&a_feed, program_id, &types::Feed::DISCRIMINATOR).at("account `feed`")?;
     d_feed.with_seeds(|seeds| rt::check_pda(&a_feed, program_id, seeds, d_feed.bump)).at("account `feed`")?;
     'body: {
-        // require(condition=feed.admin == admin.key, message="only the admin")
+        // require(feed.admin == admin.key, "only the admin")
         rt::require(d_feed.admin == *a_admin.address(), 6002, "oracle.py:77: only the admin")?;
         // del feed.reports[feed.position_of(reporter)]
         { let index = m_Feed_position_of(program_id, &mut *d_feed, arg_reporter)?; d_feed.reports.pop_at(index).at("oracle.py:78")? };
@@ -210,7 +210,7 @@ fn ix_report(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     let d_feed = rt::load::<types::Feed>(&a_feed, program_id, &types::Feed::DISCRIMINATOR).at("account `feed`")?;
     d_feed.with_seeds(|seeds| rt::check_pda(&a_feed, program_id, seeds, d_feed.bump)).at("account `feed`")?;
     'body: {
-        // require(condition=price > 0, message="a price cannot be 0")
+        // require(price > 0, "a price cannot be 0")
         rt::require(arg_price > 0u64, 6004, "oracle.py:83: a price cannot be 0")?;
         // position = feed.position_of(reporter.key)
         let mut l_position: u64 = { let value_0 = *a_reporter.address(); m_Feed_position_of(program_id, &mut *d_feed, value_0)? };
@@ -241,7 +241,7 @@ fn ix_price(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     let returned: u64 = 'body: {
         // prices = feed.fresh_prices()
         let mut l_prices: rt::List<u64, 15> = m_Feed_fresh_prices(program_id, &mut *d_feed)?;
-        // require(condition=len(prices) >= u64(feed.needed), message="not enough fresh prices")
+        // require(len(prices) >= u64(feed.needed), "not enough fresh prices")
         rt::require((l_prices.as_slice().len() as u64) >= rt::convert::<_, u64>(d_feed.needed).at("oracle.py:95")?, 6005, "oracle.py:95: not enough fresh prices")?;
         // return prices[(len(prices) - 1) // 2]
         break 'body *rt::item(l_prices.as_slice(), (l_prices.as_slice().len() as u64).py_sub(1u64).at("oracle.py:97")?.py_floordiv(2u64).at("oracle.py:97")?).at("oracle.py:97")?;

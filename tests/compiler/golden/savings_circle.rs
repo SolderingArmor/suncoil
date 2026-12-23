@@ -136,9 +136,9 @@ fn ix_found(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::check_distinct(&a_founder, &a_circle).at("accounts `founder` and `circle`")?;
     let prefunded_circle = a_circle.lamports();
     'body: {
-        // require(condition=2 <= size <= 12, message="two to twelve members")
+        // require(2 <= size <= 12, "two to twelve members")
         rt::require((2u8 <= arg_size) && (arg_size <= 12u8), 6001, "savings_circle.py:77: two to twelve members")?;
-        // require(condition=payment > 0 and days > 0, message="how much, and how often?")
+        // require(payment > 0 and days > 0, "how much, and how often?")
         rt::require((arg_payment > 0u64) && (arg_days > 0u8), 6002, "savings_circle.py:78: how much, and how often?")?;
         // circle.founder = founder.key
         d_circle.founder = *a_founder.address();
@@ -183,11 +183,11 @@ fn ix_join(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_system_program(&p_system_program).at("account `system_program`")?;
     rt::check_distinct(&a_member, &a_circle).at("accounts `member` and `circle`")?;
     'body: {
-        // require(condition=not circle.has_started, message="the circle has started")
+        // require(not circle.has_started, "the circle has started")
         rt::require(!m_Circle_has_started(program_id, &mut *d_circle)?, 6003, "savings_circle.py:90: the circle has started")?;
-        // require(condition=(payment, deposit, days) == (circle.payment, circle.deposit, circle.days), message="other rules")
+        // require((payment, deposit, days) == (circle.payment, circle.deposit, circle.days), "other rules")
         rt::require((types::Tuple_1 { item_0: arg_payment, item_1: arg_deposit, item_2: arg_days }) == (types::Tuple_1 { item_0: d_circle.payment, item_1: d_circle.deposit, item_2: d_circle.days }), 6004, "savings_circle.py:91: other rules")?;
-        // require(condition=all(other.address != member.key for other in circle.members), message="you are in already")
+        // require(all(other.address != member.key for other in circle.members), "you are in already")
         rt::require({
             let mut l_1_all: bool = true;
             let mut position = 0usize;
@@ -235,7 +235,7 @@ fn ix_leave(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     d_circle.with_seeds(|seeds| rt::check_pda(&a_circle, program_id, seeds, d_circle.bump)).at("account `circle`")?;
     rt::check_distinct(&a_member, &a_circle).at("accounts `member` and `circle`")?;
     'body: {
-        // require(condition=not circle.has_started, message="the circle has started")
+        // require(not circle.has_started, "the circle has started")
         rt::require(!m_Circle_has_started(program_id, &mut *d_circle)?, 6003, "savings_circle.py:101: the circle has started")?;
         // left = circle.members.pop(circle.number_of(member.key))
         let mut l_left: types::Member = { let index = { let value_0 = *a_member.address(); m_Circle_number_of(program_id, &mut *d_circle, value_0)? }; d_circle.members.pop_at(index).at("savings_circle.py:102")? };
@@ -269,15 +269,15 @@ fn ix_pay(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     rt::check_system_program(&p_system_program).at("account `system_program`")?;
     rt::check_distinct(&a_payer, &a_circle).at("accounts `payer` and `circle`")?;
     'body: {
-        // require(condition=circle.has_started and not circle.is_finished, message="not now")
+        // require(circle.has_started and not circle.is_finished, "not now")
         rt::require(m_Circle_has_started(program_id, &mut *d_circle)? && !m_Circle_is_finished(program_id, &mut *d_circle)?, 6006, "savings_circle.py:109: not now")?;
-        // require(condition=now() < circle.ends_at, message="this round is over")
+        // require(now() < circle.ends_at, "this round is over")
         rt::require(rt::now().at("savings_circle.py:110")? < d_circle.ends_at, 6007, "savings_circle.py:110: this round is over")?;
         // paying = circle.members[circle.number_of(member)]
         let mut l_1_home: u64 = m_Circle_number_of(program_id, &mut *d_circle, arg_member)?;
         // paying = circle.members[circle.number_of(member)]
         let mut l_paying: types::Member = *rt::item(d_circle.members.as_slice(), l_1_home).at("savings_circle.py:111")?;
-        // require(condition=not paying.has_paid, message="paid already")
+        // require(not paying.has_paid, "paid already")
         rt::require(!l_paying.has_paid, 6008, "savings_circle.py:112: paid already")?;
         // paying.has_paid = True
         l_paying.has_paid = true;
@@ -311,11 +311,11 @@ fn ix_pay_out(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     rt::check_writable(&a_receiver).at("account `receiver`")?;
     rt::check_distinct(&a_circle, &a_receiver).at("accounts `circle` and `receiver`")?;
     let returned: u64 = 'body: {
-        // require(condition=circle.has_started and not circle.is_finished, message="not now")
+        // require(circle.has_started and not circle.is_finished, "not now")
         rt::require(m_Circle_has_started(program_id, &mut *d_circle)? && !m_Circle_is_finished(program_id, &mut *d_circle)?, 6006, "savings_circle.py:122: not now")?;
-        // require(condition=circle.members[circle.round].address == receiver.key, message="somebody else has their turn")
+        // require(circle.members[circle.round].address == receiver.key, "somebody else has their turn")
         rt::require(rt::item(d_circle.members.as_slice(), d_circle.round).at("savings_circle.py:123")?.address == *a_receiver.address(), 6009, "savings_circle.py:123: somebody else has their turn")?;
-        // require(condition=all(member.has_paid for member in circle.members) or now() >= circle.ends_at,
+        // require(all(member.has_paid for member in circle.members) or now() >= circle.ends_at, "somebody can still pay")
         rt::require(({
             let mut l_1_all: bool = true;
             let mut position = 0usize;
@@ -332,7 +332,7 @@ fn ix_pay_out(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
         // amount = circle.close_round()
         let mut l_amount: u64 = m_Circle_close_round(program_id, &mut *d_circle)?;
         // transfer_lamports(source=circle, target=receiver, amount=amount)
-        rt::withdraw(&mut a_circle, &mut a_receiver, l_amount).at("savings_circle.py:127")?;
+        rt::withdraw(&mut a_circle, &mut a_receiver, l_amount).at("savings_circle.py:126")?;
         // return amount
         break 'body l_amount;
     };
@@ -359,28 +359,28 @@ fn ix_finish(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_writable(&a_founder).at("account `founder`")?;
     rt::check_distinct(&a_circle, &a_founder).at("accounts `circle` and `founder`")?;
     'body: {
-        // require(condition=circle.is_finished and founder.key == circle.founder, message="not finished, or another founder")
-        rt::require(m_Circle_is_finished(program_id, &mut *d_circle)? && (*a_founder.address() == d_circle.founder), 6011, "savings_circle.py:134: not finished, or another founder")?;
-        // require(condition=len(members) == len(circle.members), message="pass all members")
-        rt::require((rest.len() as u64) == (d_circle.members.as_slice().len() as u64), 6012, "savings_circle.py:135: pass all members")?;
+        // require(circle.is_finished and founder.key == circle.founder, "not finished, or another founder")
+        rt::require(m_Circle_is_finished(program_id, &mut *d_circle)? && (*a_founder.address() == d_circle.founder), 6011, "savings_circle.py:133: not finished, or another founder")?;
+        // require(len(members) == len(circle.members), "pass all members")
+        rt::require((rest.len() as u64) == (d_circle.members.as_slice().len() as u64), 6012, "savings_circle.py:134: pass all members")?;
         // share = circle.kept_back // u64(circle.size)
-        let mut l_share: u64 = d_circle.kept_back.py_floordiv(rt::divisor(rt::convert::<_, u64>(d_circle.size).at("savings_circle.py:136")?)).at("savings_circle.py:136")?;
+        let mut l_share: u64 = d_circle.kept_back.py_floordiv(rt::divisor(rt::convert::<_, u64>(d_circle.size).at("savings_circle.py:135")?)).at("savings_circle.py:135")?;
         // for wallet, member in zip(members, circle.members):
         for mut l_1_index in 0u64..(rest.len() as u64).min(d_circle.members.as_slice().len() as u64) {
             // for wallet, member in zip(members, circle.members):
-            let mut a_wallet = *rt::item(rest, l_1_index).at("savings_circle.py:137")?;
-            rt::check_writable(&a_wallet).at("savings_circle.py:137")?;
-            rt::check_distinct(&a_wallet, &a_circle).at("savings_circle.py:137")?;
+            let mut a_wallet = *rt::item(rest, l_1_index).at("savings_circle.py:136")?;
+            rt::check_writable(&a_wallet).at("savings_circle.py:136")?;
+            rt::check_distinct(&a_wallet, &a_circle).at("savings_circle.py:136")?;
             // for wallet, member in zip(members, circle.members):
-            let mut l_member: types::Member = *rt::item(d_circle.members.as_slice(), l_1_index).at("savings_circle.py:137")?;
-            // require(condition=wallet.key == member.address, message="wrong order")
-            rt::require(*a_wallet.address() == l_member.address, 6013, "savings_circle.py:138: wrong order")?;
+            let mut l_member: types::Member = *rt::item(d_circle.members.as_slice(), l_1_index).at("savings_circle.py:136")?;
+            // require(wallet.key == member.address, "wrong order")
+            rt::require(*a_wallet.address() == l_member.address, 6013, "savings_circle.py:137: wrong order")?;
             // transfer_lamports(source=circle, target=wallet, amount=member.deposit + share)
-            let amount = l_member.deposit.py_add(l_share).at("savings_circle.py:139")?;
-            rt::withdraw(&mut a_circle, &mut a_wallet, amount).at("savings_circle.py:139")?;
+            let amount = l_member.deposit.py_add(l_share).at("savings_circle.py:138")?;
+            rt::withdraw(&mut a_circle, &mut a_wallet, amount).at("savings_circle.py:138")?;
         }
         // close_account(account=circle, target=founder)
-        rt::close(&mut a_circle, &mut a_founder).at("savings_circle.py:140")?;
+        rt::close(&mut a_circle, &mut a_founder).at("savings_circle.py:139")?;
     }
     if a_circle.data_len() != 0 { // not closed
         rt::store(&mut a_circle, &types::Circle::DISCRIMINATOR, d_circle)?;

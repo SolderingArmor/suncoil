@@ -54,7 +54,7 @@ class Mine:
 def create(creator: Payer, mine: Init[Mine], coin: Mut[Signer], zero_bits: u64) -> None:
     """``coin`` is a new keypair. ``zero_bits`` is the difficulty to begin
     with: how many bits of a hash have to be zero."""
-    require(condition=2 <= zero_bits <= 64, message="too easy, or too hard")
+    require(2 <= zero_bits <= 64, "too easy, or too hard")
     create_mint(payer=creator, mint=coin, authority=address_of(mine), decimals=6)
     mine.coin = coin.key
     mine.last_hash = keccak256("the first block", coin.key)
@@ -66,9 +66,9 @@ def create(creator: Payer, mine: Init[Mine], coin: Mut[Signer], zero_bits: u64) 
 def submit(miner: Signer, mine: Mut[Mine], coin: Mut[Mint], coins_to: Mut[TokenAccount], number: u64) -> u64:
     """The hash contains the miner, so nobody can steal a number that was
     found, and the last hash, so nobody can search in advance."""
-    require(condition=coin.key == mine.coin, message="wrong coin")
+    require(coin.key == mine.coin, "wrong coin")
     hash = keccak256(mine.last_hash, miner.key, number)
-    require(condition=u128.from_bytes(bytes=hash[:16], byteorder="big") < mine.target, message="the hash is too large")
+    require(u128.from_bytes(bytes=hash[:16], byteorder="big") < mine.target, "the hash is too large")
     reward = mine.reward
     mine.blocks += 1
     mine.last_hash = hash

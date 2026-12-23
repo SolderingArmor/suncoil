@@ -118,9 +118,9 @@ fn ix_start(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::check_distinct(&a_creator, &a_campaign).at("accounts `creator` and `campaign`")?;
     let prefunded_campaign = a_campaign.lamports();
     'body: {
-        // require(condition=goal > 0, message="the goal must be positive")
+        // require(goal > 0, "the goal must be positive")
         rt::require(arg_goal > 0u64, 6000, "crowdfunding.py:37: the goal must be positive")?;
-        // require(condition=ends_at > now(), message="the end is in the past")
+        // require(ends_at > now(), "the end is in the past")
         rt::require(arg_ends_at > rt::now().at("crowdfunding.py:38")?, 6001, "crowdfunding.py:38: the end is in the past")?;
         // campaign.creator = creator.key
         d_campaign.creator = *a_creator.address();
@@ -169,7 +169,7 @@ fn ix_back(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_distinct(&a_campaign, &a_pledge).at("accounts `campaign` and `pledge`")?;
     let prefunded_pledge = a_pledge.lamports();
     'body: {
-        // require(condition=now() < campaign.ends_at, message="the campaign has ended")
+        // require(now() < campaign.ends_at, "the campaign has ended")
         rt::require(rt::now().at("crowdfunding.py:48")? < d_campaign.ends_at, 6002, "crowdfunding.py:48: the campaign has ended")?;
         // pledge.campaign = address_of(campaign)
         d_pledge.campaign = *a_campaign.address();
@@ -212,13 +212,13 @@ fn ix_collect(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     d_campaign.with_seeds(|seeds| rt::check_pda(&a_campaign, program_id, seeds, d_campaign.bump)).at("account `campaign`")?;
     rt::check_distinct(&a_creator, &a_campaign).at("accounts `creator` and `campaign`")?;
     'body: {
-        // require(condition=campaign.creator == creator.key, message="not your campaign")
+        // require(campaign.creator == creator.key, "not your campaign")
         rt::require(d_campaign.creator == *a_creator.address(), 6003, "crowdfunding.py:58: not your campaign")?;
-        // require(condition=now() >= campaign.ends_at, message="the campaign is still running")
+        // require(now() >= campaign.ends_at, "the campaign is still running")
         rt::require(rt::now().at("crowdfunding.py:59")? >= d_campaign.ends_at, 6004, "crowdfunding.py:59: the campaign is still running")?;
-        // require(condition=campaign.raised >= campaign.goal, message="the goal was not reached")
+        // require(campaign.raised >= campaign.goal, "the goal was not reached")
         rt::require(d_campaign.raised >= d_campaign.goal, 6005, "crowdfunding.py:60: the goal was not reached")?;
-        // require(condition=not campaign.collected, message="already collected")
+        // require(not campaign.collected, "already collected")
         rt::require(!d_campaign.collected, 6006, "crowdfunding.py:61: already collected")?;
         // campaign.collected = True
         d_campaign.collected = true;
@@ -255,18 +255,18 @@ fn ix_leave(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::check_distinct(&a_backer, &a_pledge).at("accounts `backer` and `pledge`")?;
     rt::check_distinct(&a_campaign, &a_pledge).at("accounts `campaign` and `pledge`")?;
     'body: {
-        // require(condition=pledge.campaign == address_of(campaign) and pledge.backer == backer.key,
+        // require(pledge.campaign == address_of(campaign) and pledge.backer == backer.key, "not your pledge")
         rt::require((d_pledge.campaign == *a_campaign.address()) && (d_pledge.backer == *a_backer.address()), 6007, "crowdfunding.py:70: not your pledge")?;
-        // require(condition=now() >= campaign.ends_at, message="the campaign is still running")
-        rt::require(rt::now().at("crowdfunding.py:72")? >= d_campaign.ends_at, 6004, "crowdfunding.py:72: the campaign is still running")?;
+        // require(now() >= campaign.ends_at, "the campaign is still running")
+        rt::require(rt::now().at("crowdfunding.py:71")? >= d_campaign.ends_at, 6004, "crowdfunding.py:71: the campaign is still running")?;
         // if campaign.raised < campaign.goal:
         if d_campaign.raised < d_campaign.goal {
             // transfer_lamports(source=campaign, target=backer, amount=pledge.amount)
             let amount = d_pledge.amount;
-            rt::withdraw(&mut a_campaign, &mut a_backer, amount).at("crowdfunding.py:74")?;
+            rt::withdraw(&mut a_campaign, &mut a_backer, amount).at("crowdfunding.py:73")?;
         }
         // close_account(account=pledge, target=backer)
-        rt::close(&mut a_pledge, &mut a_backer).at("crowdfunding.py:75")?;
+        rt::close(&mut a_pledge, &mut a_backer).at("crowdfunding.py:74")?;
     }
     rt::store(&mut a_campaign, &types::Campaign::DISCRIMINATOR, d_campaign)?;
     if a_pledge.data_len() != 0 { // not closed

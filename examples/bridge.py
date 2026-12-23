@@ -33,10 +33,8 @@ class Bridge:
         return ("bridge", self.token)
 
     def set_guardians(self, guardians: Guardians, needed: u8) -> None:
-        require(condition=all(guardians.count(guardian) == 1 for guardian in guardians),
-                message="a guardian is there twice")
-        require(condition=len(guardians) // 2 < u64(needed) <= len(guardians),
-                message="more than half of the guardians must sign")
+        require(all(guardians.count(guardian) == 1 for guardian in guardians), "a guardian is there twice")
+        require(len(guardians) // 2 < u64(needed) <= len(guardians), "more than half of the guardians must sign")
         self.guardians = guardians
         self.needed = needed
 
@@ -45,7 +43,7 @@ class Bridge:
         if self.day != today:
             self.day, self.minted_today = today, 0
         self.minted_today += amount
-        require(condition=self.minted_today <= self.daily_limit, message="the limit for today is reached")
+        require(self.minted_today <= self.daily_limit, "the limit for today is reached")
 
 
 @account
@@ -80,7 +78,7 @@ def create(
 
 @instruction
 def change(admin: Signer, bridge: Mut[Bridge], guardians: Guardians, needed: u8, daily_limit: u64, is_paused: bool) -> None:
-    require(condition=bridge.admin == admin.key, message="only the admin")
+    require(bridge.admin == admin.key, "only the admin")
     bridge.daily_limit = daily_limit
     bridge.is_paused = is_paused
     bridge.set_guardians(guardians=guardians, needed=needed)
@@ -93,19 +91,19 @@ def claim(
 ) -> None:
     """``signers`` are positions in ``bridge.guardians``. Their signature
     checks come right before this instruction, in the same order."""
-    require(condition=not bridge.is_paused, message="the bridge is paused")
-    require(condition=token.key == bridge.token, message="wrong token")
-    require(condition=len(signers) >= u64(bridge.needed), message="not enough signatures")
-    require(condition=len(signers) <= transaction.current_index, message="the signature checks are missing")
+    require(not bridge.is_paused, "the bridge is paused")
+    require(token.key == bridge.token, "wrong token")
+    require(len(signers) >= u64(bridge.needed), "not enough signatures")
+    require(len(signers) <= transaction.current_index, "the signature checks are missing")
     first = transaction.current_index - len(signers)
     for i, signer in enumerate(signers):
         # In order, so no signature counts twice.
-        require(condition=i == 0 or signers[i - 1] < signer, message="signers must be in order")
+        require(i == 0 or signers[i - 1] < signer, "signers must be in order")
         check = transaction.instructions[first + i]
         # The bridge is in the message: a signature for another one is not valid here.
         is_signed = check.verifies(
             bridge.guardians[signer], DEPOSIT, address_of(bridge), number, target.key, amount)
-        require(condition=is_signed, message="a guardian did not sign this")
+        require(is_signed, "a guardian did not sign this")
     claimed.bridge = address_of(bridge)
     claimed.number = number
     bridge.count_minted(amount)
@@ -117,9 +115,9 @@ def burn(
     owner: Signer, bridge: Mut[Bridge], token: Mut[Mint], source: Mut[TokenAccount], amount: u64,
     receiver: Annotated[bytes, Exactly(32)],
 ) -> None:
-    require(condition=not bridge.is_paused, message="the bridge is paused")
-    require(condition=token.key == bridge.token, message="wrong token")
-    require(condition=amount > 0, message="nothing to burn")
+    require(not bridge.is_paused, "the bridge is paused")
+    require(token.key == bridge.token, "wrong token")
+    require(amount > 0, "nothing to burn")
     emit(Burned(bridge=address_of(bridge), number=bridge.burned, amount=amount, receiver=receiver))
     bridge.burned += 1
     burn_tokens(source=source, mint=token, authority=owner, amount=amount)

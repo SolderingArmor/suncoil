@@ -74,8 +74,8 @@ class Circle:
 
 @instruction
 def found(founder: Payer, circle: Init[Circle], id: u64, payment: u64, deposit: u64, size: u8, days: u8) -> None:
-    require(condition=2 <= size <= 12, message="two to twelve members")
-    require(condition=payment > 0 and days > 0, message="how much, and how often?")
+    require(2 <= size <= 12, "two to twelve members")
+    require(payment > 0 and days > 0, "how much, and how often?")
     circle.founder = founder.key
     circle.id = id
     circle.payment = payment
@@ -87,9 +87,9 @@ def found(founder: Payer, circle: Init[Circle], id: u64, payment: u64, deposit: 
 @instruction
 def join(member: Mut[Signer], circle: Mut[Circle], payment: u64, deposit: u64, days: u8) -> None:
     """The first round starts when everybody is there."""
-    require(condition=not circle.has_started, message="the circle has started")
-    require(condition=(payment, deposit, days) == (circle.payment, circle.deposit, circle.days), message="other rules")
-    require(condition=all(other.address != member.key for other in circle.members), message="you are in already")
+    require(not circle.has_started, "the circle has started")
+    require((payment, deposit, days) == (circle.payment, circle.deposit, circle.days), "other rules")
+    require(all(other.address != member.key for other in circle.members), "you are in already")
     circle.members.append(Member(address=member.key, deposit=deposit))
     if len(circle.members) == circle.size:
         circle.ends_at = now() + i64(days) * DAY
@@ -98,7 +98,7 @@ def join(member: Mut[Signer], circle: Mut[Circle], payment: u64, deposit: u64, d
 
 @instruction
 def leave(member: Mut[Signer], circle: Mut[Circle]) -> None:
-    require(condition=not circle.has_started, message="the circle has started")
+    require(not circle.has_started, "the circle has started")
     left = circle.members.pop(circle.number_of(member.key))
     transfer_lamports(source=circle, target=member, amount=left.deposit)
 
@@ -106,10 +106,10 @@ def leave(member: Mut[Signer], circle: Mut[Circle]) -> None:
 @instruction
 def pay(payer: Mut[Signer], circle: Mut[Circle], member: Address) -> None:
     """Anybody may pay for a member."""
-    require(condition=circle.has_started and not circle.is_finished, message="not now")
-    require(condition=now() < circle.ends_at, message="this round is over")
+    require(circle.has_started and not circle.is_finished, "not now")
+    require(now() < circle.ends_at, "this round is over")
     paying = circle.members[circle.number_of(member)]
-    require(condition=not paying.has_paid, message="paid already")
+    require(not paying.has_paid, "paid already")
     paying.has_paid = True
     circle.pot += circle.payment
     transfer_lamports(source=payer, target=circle, amount=circle.payment)
@@ -119,10 +119,9 @@ def pay(payer: Mut[Signer], circle: Mut[Circle], member: Address) -> None:
 def pay_out(circle: Mut[Circle], receiver: Mut[AnyAccount]) -> u64:
     """Ends a round as soon as all have paid, or when its time is over.
     Anybody may call it."""
-    require(condition=circle.has_started and not circle.is_finished, message="not now")
-    require(condition=circle.members[circle.round].address == receiver.key, message="somebody else has their turn")
-    require(condition=all(member.has_paid for member in circle.members) or now() >= circle.ends_at,
-            message="somebody can still pay")
+    require(circle.has_started and not circle.is_finished, "not now")
+    require(circle.members[circle.round].address == receiver.key, "somebody else has their turn")
+    require(all(member.has_paid for member in circle.members) or now() >= circle.ends_at, "somebody can still pay")
     amount = circle.close_round()
     transfer_lamports(source=circle, target=receiver, amount=amount)
     return amount
@@ -131,10 +130,10 @@ def pay_out(circle: Mut[Circle], receiver: Mut[AnyAccount]) -> u64:
 @instruction
 def finish(circle: Mut[Circle], founder: Mut[AnyAccount], members: list[Mut[AnyAccount]]) -> None:
     """Returns the deposits. Anybody may call it, with all members in order."""
-    require(condition=circle.is_finished and founder.key == circle.founder, message="not finished, or another founder")
-    require(condition=len(members) == len(circle.members), message="pass all members")
+    require(circle.is_finished and founder.key == circle.founder, "not finished, or another founder")
+    require(len(members) == len(circle.members), "pass all members")
     share = circle.kept_back // u64(circle.size)
     for wallet, member in zip(members, circle.members):
-        require(condition=wallet.key == member.address, message="wrong order")
+        require(wallet.key == member.address, "wrong order")
         transfer_lamports(source=circle, target=wallet, amount=member.deposit + share)
     close_account(account=circle, target=founder)

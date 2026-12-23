@@ -163,9 +163,9 @@ fn ix_join(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_system_program(&p_system_program).at("account `system_program`")?;
     rt::check_distinct(&a_player, &a_game).at("accounts `player` and `game`")?;
     'body: {
-        // require(condition=game.player is None, message="there is a player already")
+        // require(game.player is None, "there is a player already")
         rt::require(d_game.player.is_none(), 6001, "word_game.py:102: there is a player already")?;
-        // require(condition=game.stake == stake and game.words == words, message="another game")
+        // require(game.stake == stake and game.words == words, "another game")
         rt::require((d_game.stake == arg_stake) && (d_game.words == arg_words), 6002, "word_game.py:103: another game")?;
         // game.player = player.key
         d_game.player = Some(*a_player.address());
@@ -196,11 +196,11 @@ fn ix_guess(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     let d_game = rt::load::<types::Game>(&a_game, program_id, &types::Game::DISCRIMINATOR).at("account `game`")?;
     d_game.with_seeds(|seeds| rt::check_pda(&a_game, program_id, seeds, d_game.bump)).at("account `game`")?;
     'body: {
-        // require(condition=game.player == player.key, message="not your game")
+        // require(game.player == player.key, "not your game")
         rt::require(d_game.player == Some(*a_player.address()), 6003, "word_game.py:111: not your game")?;
-        // require(condition=not game.waits_for_host, message="wait for the host")
+        // require(not game.waits_for_host, "wait for the host")
         rt::require(!m_Game_waits_for_host(program_id, &mut *d_game)?, 6004, "word_game.py:112: wait for the host")?;
-        // require(condition=is_word(word), message="five small letters")
+        // require(is_word(word), "five small letters")
         rt::require(f_is_word(program_id, arg_word)?, 6005, "word_game.py:113: five small letters")?;
         // game.guesses.append(Guess(word=word, marks=""))
         let value = types::Guess { word: arg_word, marks: rt::Text::<5>::of("") };
@@ -230,11 +230,11 @@ fn ix_answer(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     let d_game = rt::load::<types::Game>(&a_game, program_id, &types::Game::DISCRIMINATOR).at("account `game`")?;
     d_game.with_seeds(|seeds| rt::check_pda(&a_game, program_id, seeds, d_game.bump)).at("account `game`")?;
     'body: {
-        // require(condition=game.host == host.key, message="not your game")
+        // require(game.host == host.key, "not your game")
         rt::require(d_game.host == *a_host.address(), 6003, "word_game.py:120: not your game")?;
-        // require(condition=len(game.guesses) > 0 and not game.guesses[-1].marks, message="there is no guess")
+        // require(len(game.guesses) > 0 and not game.guesses[-1].marks, "there is no guess")
         rt::require(((d_game.guesses.as_slice().len() as u64) > 0u64) && !((rt::item(d_game.guesses.as_slice(), rt::FromEnd(1)).at("word_game.py:121")?.marks.as_slice().len() as u64) > 0u64), 6006, "word_game.py:121: there is no guess")?;
-        // require(condition=len(marks) == LENGTH and all(mark in "GY-" for mark in marks), message="five of G, Y and -")
+        // require(len(marks) == LENGTH and all(mark in "GY-" for mark in marks), "five of G, Y and -")
         rt::require((rt::characters(arg_marks.as_str()) == rt::convert::<_, u64>(5u8).at("word_game.py:122")?) && ({
             let mut l_1_all: bool = true;
             let text = arg_marks;
@@ -282,9 +282,9 @@ fn ix_show(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_distinct(&a_game, &a_host).at("accounts `game` and `host`")?;
     rt::check_distinct(&a_game, &a_player).at("accounts `game` and `player`")?;
     let returned: bool = 'body: {
-        // require(condition=game.is_over, message="the player can still guess")
+        // require(game.is_over, "the player can still guess")
         rt::require(m_Game_is_over(program_id, &mut *d_game)?, 6008, "word_game.py:134: the player can still guess")?;
-        // require(condition=sha256(word, salt) == game.hash, message="this is not the hidden word")
+        // require(sha256(word, salt) == game.hash, "this is not the hidden word")
         rt::require(rt::sha256(rt::Buffer::<41>::new().content(arg_word).content(arg_salt).as_slice()) == d_game.hash, 6009, "word_game.py:135: this is not the hidden word")?;
         // is_honest = is_in_list(word=word, root=game.words, proof=proof) and all(
         let mut l_is_honest: bool = ({ let value_1 = d_game.words; f_is_in_list(program_id, arg_word, value_1, arg_proof)? }) && ({
@@ -347,7 +347,7 @@ fn ix_claim(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::check_distinct(&a_game, &a_host).at("accounts `game` and `host`")?;
     rt::check_distinct(&a_game, &a_player).at("accounts `game` and `player`")?;
     'body: {
-        // require(condition=now() >= game.moved_at + TIME_TO_ANSWER, message="there is still time")
+        // require(now() >= game.moved_at + TIME_TO_ANSWER, "there is still time")
         rt::require(rt::now().at("word_game.py:148")? >= d_game.moved_at.py_add(86400i64).at("word_game.py:148")?, 6010, "word_game.py:148: there is still time")?;
         // pay(game=game, host=host, player=player, has_player_won=game.waits_for_host)
         { let value_3 = m_Game_waits_for_host(program_id, &mut *d_game)?; f_pay(program_id, a_game, &mut *d_game, a_host, a_player, value_3)? };
@@ -379,7 +379,7 @@ fn ix_cancel(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     d_game.with_seeds(|seeds| rt::check_pda(&a_game, program_id, seeds, d_game.bump)).at("account `game`")?;
     rt::check_distinct(&a_host, &a_game).at("accounts `host` and `game`")?;
     'body: {
-        // require(condition=game.host == host.key and game.player is None, message="not your game, or it has begun")
+        // require(game.host == host.key and game.player is None, "not your game, or it has begun")
         rt::require((d_game.host == *a_host.address()) && d_game.player.is_none(), 6011, "word_game.py:155: not your game, or it has begun")?;
         // close_account(account=game, target=host)
         rt::close(&mut a_game, &mut a_host).at("word_game.py:156")?;
@@ -502,7 +502,7 @@ fn f_is_in_list(program_id: &Address, arg_word: rt::Text<5>, arg_root: [u8; 32],
 // ---- def pay(game: Mut[Game], host: Mut[AnyAccount], player: Mut[AnyAccount], has_player_won: bool) -> None: ----
 
 fn f_pay(program_id: &Address, mut a_game: AccountView, d_game: &mut types::Game, mut a_host: AccountView, mut a_player: AccountView, arg_has_player_won: bool) -> ProgramResult {
-    // require(condition=host.key == game.host and player.key == game.player, message="wrong players")
+    // require(host.key == game.host and player.key == game.player, "wrong players")
     rt::require((*a_host.address() == d_game.host) && (Some(*a_player.address()) == d_game.player), 6000, "word_game.py:81: wrong players")?;
     // if has_player_won:
     if arg_has_player_won {

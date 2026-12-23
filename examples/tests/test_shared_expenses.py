@@ -43,7 +43,7 @@ def test_a_trip(trip: Trip) -> None:
     assert trip.balances() == [sol(3), sol(1), -sol(2), -sol(2)]
     payment = trip.program.next_payment(trip=trip.address).returned
     assert payment.creditor == ann.address and payment.debtor in (carol.address, dave.address) and payment.amount == sol(2)
-    with pytest.raises(expected_exception=TransactionFailed, match="somebody still owes"):
+    with pytest.raises(TransactionFailed, match="somebody still owes"):
         trip.program.end(host=ann, trip=trip.address)
     before = trip.chain.balance(ann)
     trip.settle(debtor=carol, creditor=ann.address, amount=sol(2))
@@ -62,7 +62,7 @@ def test_wrong_expenses(trip: Trip) -> None:
         (stranger, 5, [ann], "not on this trip"), (ann, 5, [stranger], "not on this trip"),
         (ann, 0, [bob], "nothing to share"), (ann, 5, [], "nothing to share"),
     ]:
-        with pytest.raises(expected_exception=TransactionFailed, match=message):
+        with pytest.raises(TransactionFailed, match=message):
             trip.spend(payer=payer, amount=amount, friends=friends)
     with pytest.raises(TransactionFailed):  # more than an i64
         trip.spend(payer=ann, amount=2**63, friends=[bob])
@@ -73,8 +73,7 @@ def test_wrong_payments(trip: Trip) -> None:
     trip.spend(payer=ann, amount=100, friends=[bob])
     for debtor, creditor, amount in [(bob, ann, 101), (bob, ann, 0), (bob, carol, 1), (carol, ann, 1), (ann, bob, 1),
                                      (trip.chain.wallet(), ann, 1), (bob, ann, 2**64 - 1)]:
-        with pytest.raises(expected_exception=TransactionFailed,
-                           match="more than is owed|could not|too large|overflow|does not fit"):
+        with pytest.raises(TransactionFailed, match="more than is owed|could not|too large|overflow|does not fit"):
             trip.settle(debtor=debtor, creditor=creditor.address, amount=amount)
     assert trip.balances() == [100, -100, 0, 0]
 
@@ -82,14 +81,14 @@ def test_wrong_payments(trip: Trip) -> None:
 def test_who_may_change_the_trip(trip: Trip) -> None:
     ann, bob, *_ = trip.people
     new = trip.chain.wallet()
-    with pytest.raises(expected_exception=TransactionFailed, match="only the host"):
+    with pytest.raises(TransactionFailed, match="only the host"):
         trip.program.add_friend(host=bob, trip=trip.address, friend=new.address)
     trip.spend(payer=ann, amount=100, friends=[bob])
     trip.program.add_friend(host=ann, trip=trip.address, friend=bob.address)  # keeps the balance
     assert trip.balances() == [100, -100, 0, 0]
     trip.program.add_friend(host=ann, trip=trip.address, friend=new.address)
     trip.spend(payer=new, amount=7, friends=[new, ann])
-    with pytest.raises(expected_exception=TransactionFailed, match="only the host"):
+    with pytest.raises(TransactionFailed, match="only the host"):
         trip.program.end(host=bob, trip=trip.address)
 
 

@@ -44,9 +44,9 @@ class Game:
 
     def drop(self, column: u64) -> u64:
         """Puts the mark on top of the column and returns its cell."""
-        require(condition=column < WIDTH, message="there are seven columns")
+        require(column < WIDTH, "there are seven columns")
         row = self.board[column::7].find(".")
-        require(condition=row >= 0, message="this column is full")
+        require(row >= 0, "this column is full")
         cell = u64(row) * WIDTH + column
         self.board = self.board[:cell] + self.mark + self.board[cell + 1:]
         return cell
@@ -90,9 +90,9 @@ def create(host: Payer, game: Init[Game], id: u64, stake: u64) -> None:
 
 @instruction
 def join(guest: Mut[Signer], game: Mut[Game], stake: u64) -> None:
-    require(condition=game.guest is None, message="there is a guest already")
-    require(condition=game.host != guest.key, message="play with somebody else")
-    require(condition=game.stake == stake, message="another stake")
+    require(game.guest is None, "there is a guest already")
+    require(game.host != guest.key, "play with somebody else")
+    require(game.stake == stake, "another stake")
     game.guest = guest.key
     game.moved_at = now()
     transfer_lamports(source=guest, target=game, amount=stake)
@@ -101,9 +101,9 @@ def join(guest: Mut[Signer], game: Mut[Game], stake: u64) -> None:
 @instruction
 def move(player: Signer, game: Mut[Game], host: Mut[AnyAccount], guest: Mut[AnyAccount], column: u8) -> bool:
     """Returns True if this move ends the game."""
-    require(condition=game.player() == player.key, message="not your turn")
-    require(condition=host.key == game.host and guest.key == game.guest, message="wrong players")
-    require(condition=now() < game.moved_at + TIME_TO_MOVE, message="too late")
+    require(game.player() == player.key, "not your turn")
+    require(host.key == game.host and guest.key == game.guest, "wrong players")
+    require(now() < game.moved_at + TIME_TO_MOVE, "too late")
     four = game.mark * 4
     cell = game.drop(u64(column))
     down, across, rising, falling = lines_through(board=game.board, cell=cell)
@@ -124,8 +124,8 @@ def move(player: Signer, game: Mut[Game], host: Mut[AnyAccount], guest: Mut[AnyA
 @instruction
 def claim(game: Mut[Game], host: Mut[AnyAccount], guest: Mut[AnyAccount]) -> None:
     """The other player did not move in time. Anybody may call it."""
-    require(condition=host.key == game.host and guest.key == game.guest, message="wrong players")
-    require(condition=now() >= game.moved_at + TIME_TO_MOVE, message="there is still time")
+    require(host.key == game.host and guest.key == game.guest, "wrong players")
+    require(now() >= game.moved_at + TIME_TO_MOVE, "there is still time")
     late = game.player()
     pay_winner(game=game, winner=guest.key if late == game.host else host.key, host=host, guest=guest)
     close_account(account=game, target=host)
@@ -133,6 +133,6 @@ def claim(game: Mut[Game], host: Mut[AnyAccount], guest: Mut[AnyAccount]) -> Non
 
 @instruction
 def cancel(host: Mut[Signer], game: Mut[Game]) -> None:
-    require(condition=game.host == host.key, message="not your game")
-    require(condition=game.guest is None, message="the game has begun")
+    require(game.host == host.key, "not your game")
+    require(game.guest is None, "the game has begun")
     close_account(account=game, target=host)

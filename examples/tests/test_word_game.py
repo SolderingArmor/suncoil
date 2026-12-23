@@ -89,10 +89,10 @@ def program(chain: LocalChain) -> Program:
 def test_the_player_wins(chain: LocalChain, program: Program) -> None:
     game = Game(chain=chain, program=program)
     game.turn("apple")
-    with pytest.raises(expected_exception=TransactionFailed, match="the player can still guess"):
+    with pytest.raises(TransactionFailed, match="the player can still guess"):
         game.show()
     game.turn("paper")
-    with pytest.raises(expected_exception=TransactionFailed, match="wait for the host"):
+    with pytest.raises(TransactionFailed, match="wait for the host"):
         game.guess("world")
     assert program.Game.at(game.address).guesses[0].marks == "YYG-Y"
     before = game.balances()
@@ -131,7 +131,7 @@ def test_another_word(chain: LocalChain, program: Program) -> None:
     for _ in range(6):
         game.turn("world")
     for word, salt in (("apple", SALT), ("paper", b"x" * 32)):
-        with pytest.raises(expected_exception=TransactionFailed, match="this is not the hidden word"):
+        with pytest.raises(TransactionFailed, match="this is not the hidden word"):
             game.show(word=word, salt=salt)
 
 
@@ -153,7 +153,7 @@ def test_who_is_late(chain: LocalChain, program: Program, moves: int) -> None:
         game.turn("world")
     elif moves == 3:
         game.turn("paper")
-    with pytest.raises(expected_exception=TransactionFailed, match="there is still time"):
+    with pytest.raises(TransactionFailed, match="there is still time"):
         game.claim()
     chain.advance(seconds=DAY)
     before = game.balances()
@@ -165,27 +165,27 @@ def test_who_is_late(chain: LocalChain, program: Program, moves: int) -> None:
 def test_wrong_input(chain: LocalChain, program: Program) -> None:
     game = Game(chain=chain, program=program)
     mallory = chain.wallet()
-    with pytest.raises(expected_exception=TransactionFailed, match="not your game"):
+    with pytest.raises(TransactionFailed, match="not your game"):
         game.guess(word="world", player=mallory)
     for word in ("worl", "World", "wor d", "wörl", ""):
-        with pytest.raises(expected_exception=TransactionFailed, match="five small letters"):
+        with pytest.raises(TransactionFailed, match="five small letters"):
             game.guess(word)
-    with pytest.raises(expected_exception=TransactionFailed, match="there is no guess"):
+    with pytest.raises(TransactionFailed, match="there is no guess"):
         game.answer("-----")
     game.guess("world")
     for marks in ("----", "XXXXX", ""):
-        with pytest.raises(expected_exception=TransactionFailed, match="five of G, Y and -"):
+        with pytest.raises(TransactionFailed, match="five of G, Y and -"):
             game.answer(marks)
-    with pytest.raises(expected_exception=TransactionFailed, match="there is a player already"):
+    with pytest.raises(TransactionFailed, match="there is a player already"):
         program.join(player=mallory, game=game.address, stake=sol(1), words=game.root)
-    with pytest.raises(expected_exception=TransactionFailed, match="it has begun"):
+    with pytest.raises(TransactionFailed, match="it has begun"):
         program.cancel(host=game.host, game=game.address)
 
 
 def test_paying_somebody_else(chain: LocalChain, program: Program) -> None:
     game = Game(chain=chain, program=program)
     game.turn("paper")
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong players"):
+    with pytest.raises(TransactionFailed, match="wrong players"):
         program.show(game=game.address, host=game.host.address, player=chain.wallet().address, word="paper", salt=SALT,
                      proof=proof("paper"))
 
@@ -217,5 +217,5 @@ def test_the_player_knows_the_rules(chain: LocalChain, program: Program) -> None
     program.create(host=host, id=1, stake=sol(1), hash=digest(b"paper", SALT), words=root)
     game = program.Game.address(host=host, id=1)
     for stake, words in ((sol(2), root), (sol(1), digest(b"other"))):
-        with pytest.raises(expected_exception=TransactionFailed, match="another game"):
+        with pytest.raises(TransactionFailed, match="another game"):
             program.join(player=player, game=game, stake=stake, words=words)

@@ -124,9 +124,9 @@ fn ix_open_shop(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     rt::check_distinct(&a_owner, &a_shop).at("accounts `owner` and `shop`")?;
     let prefunded_shop = a_shop.lamports();
     'body: {
-        // require(condition=reward <= 5_000, message="at most half of the price")
+        // require(reward <= 5_000, "at most half of the price")
         rt::require(arg_reward <= 5000u16, 6000, "referral_shop.py:50: at most half of the price")?;
-        // require(condition=price > 0, message="give a price")
+        // require(price > 0, "give a price")
         rt::require(arg_price > 0u64, 6001, "referral_shop.py:51: give a price")?;
         // shop.owner = owner.key
         d_shop.owner = *a_owner.address();
@@ -183,11 +183,11 @@ fn ix_buy(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     if rt::is_given(&a_referrer, program_id) { rt::check_distinct(&a_customer, &a_referrer).at("accounts `customer` and `referrer`")?; }
     let prefunded_customer = a_customer.lamports();
     let returned: u64 = 'body: {
-        // require(condition=count > 0, message="buy something")
+        // require(count > 0, "buy something")
         rt::require(arg_count > 0u64, 6002, "referral_shop.py:63: buy something")?;
         // cost = shop.price * count
         let mut l_cost: u64 = d_shop.price.py_mul(arg_count).at("referral_shop.py:64")?;
-        // require(condition=cost <= at_most, message="the price has changed")
+        // require(cost <= at_most, "the price has changed")
         rt::require(l_cost <= arg_at_most, 6003, "referral_shop.py:65: the price has changed")?;
         // customer.shop = address_of(shop)
         d_customer.shop = *a_shop.address();
@@ -200,27 +200,27 @@ fn ix_buy(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
             // customer.referrer = given
             d_customer.referrer = l_given;
         }
-        // require(condition=customer.referrer == given, message="pass the referrer of the first purchase")
+        // require(customer.referrer == given, "pass the referrer of the first purchase")
         rt::require(d_customer.referrer == l_given, 6004, "referral_shop.py:71: pass the referrer of the first purchase")?;
         // reward: u64 = 0
         let mut l_reward: u64 = 0u64;
         // if referrer is not None:
         if rt::is_given(&a_referrer, program_id) {
-            // require(condition=referrer.shop == address_of(shop) and not referrer.is_new,
+            // require(referrer.shop == address_of(shop) and not referrer.is_new, "not a customer of this shop")
             rt::require((d_referrer.shop == *a_shop.address()) && !m_Customer_is_new(program_id, &mut *d_referrer)?, 6005, "referral_shop.py:76: not a customer of this shop")?;
             // reward = mul_div(a=cost, b=u64(shop.reward), divisor=10_000)
-            l_reward = rt::mul_div(l_cost, rt::convert::<_, u64>(d_shop.reward).at("referral_shop.py:78")?, 10000u64).at("referral_shop.py:78")?;
+            l_reward = rt::mul_div(l_cost, rt::convert::<_, u64>(d_shop.reward).at("referral_shop.py:77")?, 10000u64).at("referral_shop.py:77")?;
             // referrer.earned += reward
-            d_referrer.earned = d_referrer.earned.py_add(l_reward).at("referral_shop.py:79")?;
+            d_referrer.earned = d_referrer.earned.py_add(l_reward).at("referral_shop.py:78")?;
         }
         // shop.owed += reward
-        d_shop.owed = d_shop.owed.py_add(l_reward).at("referral_shop.py:80")?;
+        d_shop.owed = d_shop.owed.py_add(l_reward).at("referral_shop.py:79")?;
         // shop.income += cost - reward
-        d_shop.income = d_shop.income.py_add(l_cost.py_sub(l_reward).at("referral_shop.py:81")?).at("referral_shop.py:81")?;
+        d_shop.income = d_shop.income.py_add(l_cost.py_sub(l_reward).at("referral_shop.py:80")?).at("referral_shop.py:80")?;
         // customer.bought += count
-        d_customer.bought = d_customer.bought.py_add(arg_count).at("referral_shop.py:82")?;
+        d_customer.bought = d_customer.bought.py_add(arg_count).at("referral_shop.py:81")?;
         // transfer_lamports(source=buyer, target=shop, amount=cost)
-        rt::transfer(&a_buyer, &a_shop, l_cost, &[]).at("referral_shop.py:83")?;
+        rt::transfer(&a_buyer, &a_shop, l_cost, &[]).at("referral_shop.py:82")?;
         // emit(Bought(customer=buyer.key, count=count, referrer=given, reward=reward))
         rt::emit(rt::Buffer::<89>::new().value(events::Bought).value(*a_buyer.address()).value(arg_count).value(l_given).value(l_reward).as_slice());
         // return reward
@@ -264,20 +264,20 @@ fn ix_take_reward(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     rt::check_distinct(&a_owner, &a_customer).at("accounts `owner` and `customer`")?;
     rt::check_distinct(&a_shop, &a_customer).at("accounts `shop` and `customer`")?;
     let returned: u64 = 'body: {
-        // require(condition=customer.owner == owner.key and customer.shop == address_of(shop), message="not your account")
-        rt::require((d_customer.owner == *a_owner.address()) && (d_customer.shop == *a_shop.address()), 6006, "referral_shop.py:90: not your account")?;
+        // require(customer.owner == owner.key and customer.shop == address_of(shop), "not your account")
+        rt::require((d_customer.owner == *a_owner.address()) && (d_customer.shop == *a_shop.address()), 6006, "referral_shop.py:89: not your account")?;
         // amount, customer.earned = customer.earned, 0
         let mut l_1_value: u64 = d_customer.earned;
         // amount, customer.earned = customer.earned, 0
         let mut l_amount: u64 = l_1_value;
         // amount, customer.earned = customer.earned, 0
         d_customer.earned = 0u64;
-        // require(condition=amount > 0, message="no reward yet")
-        rt::require(l_amount > 0u64, 6007, "referral_shop.py:92: no reward yet")?;
+        // require(amount > 0, "no reward yet")
+        rt::require(l_amount > 0u64, 6007, "referral_shop.py:91: no reward yet")?;
         // shop.owed -= amount
-        d_shop.owed = d_shop.owed.py_sub(l_amount).at("referral_shop.py:93")?;
+        d_shop.owed = d_shop.owed.py_sub(l_amount).at("referral_shop.py:92")?;
         // transfer_lamports(source=shop, target=owner, amount=amount)
-        rt::withdraw(&mut a_shop, &mut a_owner, l_amount).at("referral_shop.py:94")?;
+        rt::withdraw(&mut a_shop, &mut a_owner, l_amount).at("referral_shop.py:93")?;
         // return amount
         break 'body l_amount;
     };
@@ -306,8 +306,8 @@ fn ix_collect(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     d_shop.with_seeds(|seeds| rt::check_pda(&a_shop, program_id, seeds, d_shop.bump)).at("account `shop`")?;
     rt::check_distinct(&a_owner, &a_shop).at("accounts `owner` and `shop`")?;
     let returned: u64 = 'body: {
-        // require(condition=shop.owner == owner.key, message="not your shop")
-        rt::require(d_shop.owner == *a_owner.address(), 6008, "referral_shop.py:100: not your shop")?;
+        // require(shop.owner == owner.key, "not your shop")
+        rt::require(d_shop.owner == *a_owner.address(), 6008, "referral_shop.py:99: not your shop")?;
         // amount, shop.income = shop.income, 0
         let mut l_1_value: u64 = d_shop.income;
         // amount, shop.income = shop.income, 0
@@ -315,7 +315,7 @@ fn ix_collect(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
         // amount, shop.income = shop.income, 0
         d_shop.income = 0u64;
         // transfer_lamports(source=shop, target=owner, amount=amount)
-        rt::withdraw(&mut a_shop, &mut a_owner, l_amount).at("referral_shop.py:102")?;
+        rt::withdraw(&mut a_shop, &mut a_owner, l_amount).at("referral_shop.py:101")?;
         // return amount
         break 'body l_amount;
     };

@@ -231,11 +231,11 @@ fn ix_send_as_app(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     rt::check_writable(&a_target).at("account `target`")?;
     rt::check_system_owned(&a_target).at("account `target`")?;
     'body: {
-        // require(condition=wallet.app == app.key, message="not the app of this wallet")
+        // require(wallet.app == app.key, "not the app of this wallet")
         rt::require(d_wallet.app == Some(*a_app.address()), 6002, "smart_wallet.py:79: not the app of this wallet")?;
-        // require(condition=now() <= wallet.app_until, message="the time of this app is over")
+        // require(now() <= wallet.app_until, "the time of this app is over")
         rt::require(rt::now().at("smart_wallet.py:80")? <= d_wallet.app_until, 6003, "smart_wallet.py:80: the time of this app is over")?;
-        // require(condition=amount <= wallet.app_limit, message="more than the app may send")
+        // require(amount <= wallet.app_limit, "more than the app may send")
         rt::require(arg_amount <= d_wallet.app_limit, 6004, "smart_wallet.py:81: more than the app may send")?;
         // wallet.app_limit -= amount
         d_wallet.app_limit = d_wallet.app_limit.py_sub(arg_amount).at("smart_wallet.py:82")?;
@@ -264,7 +264,7 @@ fn ix_start_recovery(program_id: &Address, accounts: &mut [AccountView], data: &
     let d_wallet = rt::load::<types::SmartWallet>(&a_wallet, program_id, &types::SmartWallet::DISCRIMINATOR).at("account `wallet`")?;
     d_wallet.with_seeds(|seeds| rt::check_pda(&a_wallet, program_id, seeds, d_wallet.bump)).at("account `wallet`")?;
     'body: {
-        // require(condition=wallet.guardian == guardian.key, message="not the guardian")
+        // require(wallet.guardian == guardian.key, "not the guardian")
         rt::require(d_wallet.guardian == *a_guardian.address(), 6005, "smart_wallet.py:88: not the guardian")?;
         // wallet.next_owner = next_owner
         d_wallet.next_owner = Some(arg_next_owner);
@@ -328,7 +328,7 @@ fn ix_finish_recovery(program_id: &Address, accounts: &mut [AccountView], data: 
             // raise ValueError("no recovery has started")
             return Err(rt::fail(rt::err(6006), "smart_wallet.py:105: no recovery has started"));
         }
-        // require(condition=now() >= wallet.next_owner_from, message="too early")
+        // require(now() >= wallet.next_owner_from, "too early")
         rt::require(rt::now().at("smart_wallet.py:106")? >= d_wallet.next_owner_from, 6007, "smart_wallet.py:106: too early")?;
         // wallet.owner = wallet.next_owner
         d_wallet.owner = rt::some(d_wallet.next_owner).at("smart_wallet.py:107")?;
@@ -344,9 +344,9 @@ fn ix_finish_recovery(program_id: &Address, accounts: &mut [AccountView], data: 
 // ---- def use_message(self, is_signed: bool, valid_until: i64) -> None: ----
 
 fn m_SmartWallet_use_message(program_id: &Address, d_self: &mut types::SmartWallet, arg_is_signed: bool, arg_valid_until: i64) -> ProgramResult {
-    // require(condition=is_signed, message="the owner did not sign this")
+    // require(is_signed, "the owner did not sign this")
     rt::require(arg_is_signed, 6000, "smart_wallet.py:36: the owner did not sign this")?;
-    // require(condition=now() <= valid_until, message="this message is too old")
+    // require(now() <= valid_until, "this message is too old")
     rt::require(rt::now().at("smart_wallet.py:37")? <= arg_valid_until, 6001, "smart_wallet.py:37: this message is too old")?;
     // self.messages += 1
     d_self.messages = d_self.messages.py_add(1u64).at("smart_wallet.py:38")?;

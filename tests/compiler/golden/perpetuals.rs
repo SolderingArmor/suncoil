@@ -147,7 +147,7 @@ fn ix_create_market(program_id: &Address, accounts: &mut [AccountView], data: &[
     rt::check_distinct(&a_market, &a_safe).at("accounts `market` and `safe`")?;
     let prefunded_market = a_market.lamports();
     'body: {
-        // require(condition=i128(rate) <= ONE // 86_400, message="at most the whole value in a day")
+        // require(i128(rate) <= ONE // 86_400, "at most the whole value in a day")
         rt::require(rt::convert::<_, i128>(arg_rate).at("perpetuals.py:98")? <= 11574i128, 6002, "perpetuals.py:98: at most the whole value in a day")?;
         // market.admin = admin.key
         d_market.admin = *a_admin.address();
@@ -198,9 +198,9 @@ fn ix_add_to_pool(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     'body: {
-        // require(condition=market.admin == admin.key, message="only the admin")
+        // require(market.admin == admin.key, "only the admin")
         rt::require(d_market.admin == *a_admin.address(), 6003, "perpetuals.py:110: only the admin")?;
-        // require(condition=safe.key == market.safe, message="wrong safe")
+        // require(safe.key == market.safe, "wrong safe")
         rt::require(*a_safe.address() == d_market.safe, 6004, "perpetuals.py:111: wrong safe")?;
         // market.pool += amount
         d_market.pool = d_market.pool.py_add(arg_amount).at("perpetuals.py:112")?;
@@ -244,9 +244,9 @@ fn ix_take_from_pool(program_id: &Address, accounts: &mut [AccountView], data: &
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_market, &a_feed).at("accounts `market` and `feed`")?;
     'body: {
-        // require(condition=market.admin == admin.key, message="only the admin")
+        // require(market.admin == admin.key, "only the admin")
         rt::require(d_market.admin == *a_admin.address(), 6003, "perpetuals.py:121: only the admin")?;
-        // require(condition=safe.key == market.safe, message="wrong safe")
+        // require(safe.key == market.safe, "wrong safe")
         rt::require(*a_safe.address() == d_market.safe, 6004, "perpetuals.py:122: wrong safe")?;
         // market.pool -= amount
         d_market.pool = d_market.pool.py_sub(arg_amount).at("perpetuals.py:123")?;
@@ -306,13 +306,13 @@ fn ix_open_position(program_id: &Address, accounts: &mut [AccountView], data: &[
     rt::check_distinct(&a_position, &a_feed).at("accounts `position` and `feed`")?;
     let prefunded_position = a_position.lamports();
     'body: {
-        // require(condition=safe.key == market.safe, message="wrong safe")
+        // require(safe.key == market.safe, "wrong safe")
         rt::require(*a_safe.address() == d_market.safe, 6004, "perpetuals.py:133: wrong safe")?;
-        // require(condition=size != 0, message="a position cannot be empty")
+        // require(size != 0, "a position cannot be empty")
         rt::require(arg_size != 0i64, 6005, "perpetuals.py:134: a position cannot be empty")?;
         // price = price_of(oracle=oracle, feed=feed, market=market)
         let mut l_price: u64 = f_price_of(program_id, a_oracle, a_feed, a_market, &mut *d_market)?;
-        // require(condition=price <= worst_price if size > 0 else price >= worst_price, message="the price has changed")
+        // require(price <= worst_price if size > 0 else price >= worst_price, "the price has changed")
         rt::require(if arg_size > 0i64 { l_price <= arg_worst_price } else { l_price >= arg_worst_price }, 6006, "perpetuals.py:136: the price has changed")?;
         // market.update(price)
         m_Market_update(program_id, &mut *d_market, l_price)?;
@@ -332,7 +332,7 @@ fn ix_open_position(program_id: &Address, accounts: &mut [AccountView], data: &[
         d_position.funding = d_market.funding;
         // value = position.value(price)
         let mut l_value: i128 = m_Position_value(program_id, &mut *d_position, l_price)?;
-        // require(condition=value > 0 and value <= i128(margin) * LARGEST_LEVERAGE, message="more margin is needed")
+        // require(value > 0 and value <= i128(margin) * LARGEST_LEVERAGE, "more margin is needed")
         rt::require((l_value > 0i128) && (l_value <= rt::convert::<_, i128>(arg_margin).at("perpetuals.py:146")?.py_mul(10i128).at("perpetuals.py:146")?), 6007, "perpetuals.py:146: more margin is needed")?;
         // market.check_pool(price)
         m_Market_check_pool(program_id, &mut *d_market, l_price)?;
@@ -388,10 +388,10 @@ fn ix_close_position(program_id: &Address, accounts: &mut [AccountView], data: &
     rt::check_distinct(&a_market, &a_feed).at("accounts `market` and `feed`")?;
     rt::check_distinct(&a_position, &a_feed).at("accounts `position` and `feed`")?;
     let returned: u64 = 'body: {
-        // require(condition=position.market == address_of(market) and position.trader == trader.key,
+        // require(position.market == address_of(market) and position.trader == trader.key, "not your position")
         rt::require((d_position.market == *a_market.address()) && (d_position.trader == *a_trader.address()), 6008, "perpetuals.py:156: not your position")?;
-        // require(condition=safe.key == market.safe, message="wrong safe")
-        rt::require(*a_safe.address() == d_market.safe, 6004, "perpetuals.py:158: wrong safe")?;
+        // require(safe.key == market.safe, "wrong safe")
+        rt::require(*a_safe.address() == d_market.safe, 6004, "perpetuals.py:157: wrong safe")?;
         // price = price_of(oracle=oracle, feed=feed, market=market)
         let mut l_price: u64 = f_price_of(program_id, a_oracle, a_feed, a_market, &mut *d_market)?;
         // market.update(price)
@@ -399,17 +399,17 @@ fn ix_close_position(program_id: &Address, accounts: &mut [AccountView], data: &
         // market.subtract(position.size)
         { let value_0 = d_position.size; m_Market_subtract(program_id, &mut *d_market, value_0)? };
         // all_coins = market.pool + position.margin
-        let mut l_all_coins: u64 = d_market.pool.py_add(d_position.margin).at("perpetuals.py:162")?;
+        let mut l_all_coins: u64 = d_market.pool.py_add(d_position.margin).at("perpetuals.py:161")?;
         // amount = u64(min(max(position.worth(price=price, funding=market.funding), 0), i128(all_coins)))
-        let mut l_amount: u64 = rt::convert::<_, u64>(({ let value_1 = d_market.funding; m_Position_worth(program_id, &mut *d_position, l_price, value_1)? }).max(0i128).min(rt::convert::<_, i128>(l_all_coins).at("perpetuals.py:163")?)).at("perpetuals.py:163")?;
-        // require(condition=amount >= at_least, message="the price has changed")
-        rt::require(l_amount >= arg_at_least, 6006, "perpetuals.py:164: the price has changed")?;
+        let mut l_amount: u64 = rt::convert::<_, u64>(({ let value_1 = d_market.funding; m_Position_worth(program_id, &mut *d_position, l_price, value_1)? }).max(0i128).min(rt::convert::<_, i128>(l_all_coins).at("perpetuals.py:162")?)).at("perpetuals.py:162")?;
+        // require(amount >= at_least, "the price has changed")
+        rt::require(l_amount >= arg_at_least, 6006, "perpetuals.py:163: the price has changed")?;
         // market.pool = all_coins - amount
-        d_market.pool = l_all_coins.py_sub(l_amount).at("perpetuals.py:165")?;
+        d_market.pool = l_all_coins.py_sub(l_amount).at("perpetuals.py:164")?;
         // transfer_tokens(source=safe, target=target, authority=market, amount=amount)
-        d_market.with_seeds(|seeds| rt::with_pda_signer(seeds, d_market.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_market, l_amount, signers))).at("perpetuals.py:166")?;
+        d_market.with_seeds(|seeds| rt::with_pda_signer(seeds, d_market.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_market, l_amount, signers))).at("perpetuals.py:165")?;
         // close_account(account=position, target=trader)
-        rt::close(&mut a_position, &mut a_trader).at("perpetuals.py:167")?;
+        rt::close(&mut a_position, &mut a_trader).at("perpetuals.py:166")?;
         // return amount
         break 'body l_amount;
     };
@@ -461,10 +461,10 @@ fn ix_liquidate(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     rt::check_distinct(&a_position, &a_trader).at("accounts `position` and `trader`")?;
     rt::check_distinct(&a_position, &a_feed).at("accounts `position` and `feed`")?;
     let returned: u64 = 'body: {
-        // require(condition=position.market == address_of(market) and position.trader == trader.key, message="wrong position")
-        rt::require((d_position.market == *a_market.address()) && (d_position.trader == *a_trader.address()), 6009, "perpetuals.py:178: wrong position")?;
-        // require(condition=safe.key == market.safe, message="wrong safe")
-        rt::require(*a_safe.address() == d_market.safe, 6004, "perpetuals.py:179: wrong safe")?;
+        // require(position.market == address_of(market) and position.trader == trader.key, "wrong position")
+        rt::require((d_position.market == *a_market.address()) && (d_position.trader == *a_trader.address()), 6009, "perpetuals.py:177: wrong position")?;
+        // require(safe.key == market.safe, "wrong safe")
+        rt::require(*a_safe.address() == d_market.safe, 6004, "perpetuals.py:178: wrong safe")?;
         // price = price_of(oracle=oracle, feed=feed, market=market)
         let mut l_price: u64 = f_price_of(program_id, a_oracle, a_feed, a_market, &mut *d_market)?;
         // market.update(price)
@@ -475,18 +475,18 @@ fn ix_liquidate(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
         let mut l_value: i128 = m_Position_value(program_id, &mut *d_position, l_price)?;
         // worth = position.worth(price=price, funding=market.funding)
         let mut l_worth: i128 = { let value_1 = d_market.funding; m_Position_worth(program_id, &mut *d_position, l_price, value_1)? };
-        // require(condition=worth * SMALLEST_MARGIN < value, message="this position has enough margin")
-        rt::require(l_worth.py_mul(50i128).at("perpetuals.py:185")? < l_value, 6010, "perpetuals.py:185: this position has enough margin")?;
+        // require(worth * SMALLEST_MARGIN < value, "this position has enough margin")
+        rt::require(l_worth.py_mul(50i128).at("perpetuals.py:184")? < l_value, 6010, "perpetuals.py:184: this position has enough margin")?;
         // all_coins = market.pool + position.margin
-        let mut l_all_coins: u64 = d_market.pool.py_add(d_position.margin).at("perpetuals.py:186")?;
+        let mut l_all_coins: u64 = d_market.pool.py_add(d_position.margin).at("perpetuals.py:185")?;
         // reward = u64(min(value // REWARD, i128(position.margin)))
-        let mut l_reward: u64 = rt::convert::<_, u64>(l_value.py_floordiv(200i128).at("perpetuals.py:187")?.min(rt::convert::<_, i128>(d_position.margin).at("perpetuals.py:187")?)).at("perpetuals.py:187")?;
+        let mut l_reward: u64 = rt::convert::<_, u64>(l_value.py_floordiv(200i128).at("perpetuals.py:186")?.min(rt::convert::<_, i128>(d_position.margin).at("perpetuals.py:186")?)).at("perpetuals.py:186")?;
         // market.pool = all_coins - reward
-        d_market.pool = l_all_coins.py_sub(l_reward).at("perpetuals.py:188")?;
+        d_market.pool = l_all_coins.py_sub(l_reward).at("perpetuals.py:187")?;
         // transfer_tokens(source=safe, target=target, authority=market, amount=reward)
-        d_market.with_seeds(|seeds| rt::with_pda_signer(seeds, d_market.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_market, l_reward, signers))).at("perpetuals.py:189")?;
+        d_market.with_seeds(|seeds| rt::with_pda_signer(seeds, d_market.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_market, l_reward, signers))).at("perpetuals.py:188")?;
         // close_account(account=position, target=trader)
-        rt::close(&mut a_position, &mut a_trader).at("perpetuals.py:190")?;
+        rt::close(&mut a_position, &mut a_trader).at("perpetuals.py:189")?;
         // return reward
         break 'body l_reward;
     };
@@ -538,7 +538,7 @@ fn m_Market_add(program_id: &Address, d_self: &mut types::Market, arg_size: i64)
 fn m_Market_check_pool(program_id: &Address, d_self: &mut types::Market, arg_price: u64) -> ProgramResult {
     // at_risk = i128(max(self.longs, self.shorts)) * i128(price) // ONE
     let mut l_at_risk: i128 = rt::convert::<_, i128>(d_self.longs.max(d_self.shorts)).at("perpetuals.py:55")?.py_mul(rt::convert::<_, i128>(arg_price).at("perpetuals.py:55")?).at("perpetuals.py:55")?.py_floordiv(1000000000i128).at("perpetuals.py:55")?;
-    // require(condition=at_risk <= i128(self.pool), message="the pool is too small for this")
+    // require(at_risk <= i128(self.pool), "the pool is too small for this")
     rt::require(l_at_risk <= rt::convert::<_, i128>(d_self.pool).at("perpetuals.py:56")?, 6001, "perpetuals.py:56: the pool is too small for this")?;
     Ok(())
 }
@@ -578,7 +578,7 @@ fn m_Position_worth(program_id: &Address, d_self: &mut types::Position, arg_pric
 // ---- def price_of(oracle: Program, feed: AnyAccount, market: Market) -> u64: ----
 
 fn f_price_of(program_id: &Address, mut a_oracle: AccountView, mut a_feed: AccountView, mut a_market: AccountView, d_market: &mut types::Market) -> Result<u64, rt::ProgramError> {
-    // require(condition=feed.key == market.feed, message="wrong price feed")
+    // require(feed.key == market.feed, "wrong price feed")
     rt::require(*a_feed.address() == d_market.feed, 6000, "perpetuals.py:89: wrong price feed")?;
     // invoke(program=oracle, accounts=[readonly(feed)], data=discriminator("global:price"))
     let data = rt::Buffer::<8>::new().value(*b"\x81U\xef\xe5=\xe1\xda\x14");

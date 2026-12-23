@@ -241,7 +241,7 @@ fn ix_put_in(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         d_deposit.owner = *a_owner.address();
         // shares = mul_div(a=amount, b=pool.shares + 1, divisor=pool.money + 1)
         let mut l_shares: u64 = rt::mul_div(arg_amount, d_pool.shares.py_add(1u64).at("insurance.py:116")?, rt::divisor(d_pool.money.py_add(1u64).at("insurance.py:116")?)).at("insurance.py:116")?;
-        // require(condition=shares > 0, message="too little")
+        // require(shares > 0, "too little")
         rt::require(l_shares > 0u64, 6003, "insurance.py:117: too little")?;
         // pool.money += amount
         d_pool.money = d_pool.money.py_add(arg_amount).at("insurance.py:118")?;
@@ -292,7 +292,7 @@ fn ix_take_out(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
     rt::check_distinct(&a_owner, &a_deposit).at("accounts `owner` and `deposit`")?;
     rt::check_distinct(&a_pool, &a_deposit).at("accounts `pool` and `deposit`")?;
     let returned: u64 = 'body: {
-        // require(condition=deposit.owner == owner.key and deposit.pool == address_of(pool), message="not your deposit")
+        // require(deposit.owner == owner.key and deposit.pool == address_of(pool), "not your deposit")
         rt::require((d_deposit.owner == *a_owner.address()) && (d_deposit.pool == *a_pool.address()), 6004, "insurance.py:127: not your deposit")?;
         // amount = mul_div(a=shares, b=pool.money + 1, divisor=pool.shares + 1)
         let mut l_amount: u64 = rt::mul_div(arg_shares, d_pool.money.py_add(1u64).at("insurance.py:128")?, rt::divisor(d_pool.shares.py_add(1u64).at("insurance.py:128")?)).at("insurance.py:128")?;
@@ -302,7 +302,7 @@ fn ix_take_out(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
         d_pool.shares = d_pool.shares.py_sub(arg_shares).at("insurance.py:131")?;
         // pool.money -= amount
         d_pool.money = d_pool.money.py_sub(l_amount).at("insurance.py:132")?;
-        // require(condition=pool.promised <= pool.money, message="the pool has not enough money")
+        // require(pool.promised <= pool.money, "the pool has not enough money")
         rt::require(d_pool.promised <= d_pool.money, 6000, "insurance.py:102: the pool has not enough money")?;
         // transfer_lamports(source=pool, target=owner, amount=amount)
         rt::withdraw(&mut a_pool, &mut a_owner, l_amount).at("insurance.py:133")?;
@@ -347,7 +347,7 @@ fn ix_insure_flight(program_id: &Address, accounts: &mut [AccountView], data: &[
     rt::check_distinct(&a_pool, &a_policy).at("accounts `pool` and `policy`")?;
     let prefunded_policy = a_policy.lamports();
     'body: {
-        // require(condition=flight == flight.strip().upper() and len(flight) >= 3, message="write the flight like LH123")
+        // require(flight == flight.strip().upper() and len(flight) >= 3, "write the flight like LH123")
         rt::require((arg_flight == rt::upper::<8>(rt::strip::<8, true, true>(arg_flight.as_str()).at("insurance.py:149")?.as_str()).at("insurance.py:149")?) && (rt::characters(arg_flight.as_str()) >= 3u64), 6005, "insurance.py:149: write the flight like LH123")?;
         // policy.owner = owner.key
         d_policy.owner = *a_owner.address();
@@ -401,7 +401,7 @@ fn ix_insure_rain(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     rt::check_distinct(&a_pool, &a_policy).at("accounts `pool` and `policy`")?;
     let prefunded_policy = a_policy.lamports();
     'body: {
-        // require(condition=needed <= 100, message="nowhere rains that much")
+        // require(needed <= 100, "nowhere rains that much")
         rt::require(arg_needed <= 100u16, 6006, "insurance.py:162: nowhere rains that much")?;
         // policy.owner = owner.key
         d_policy.owner = *a_owner.address();
@@ -450,11 +450,11 @@ fn ix_report_flight(program_id: &Address, accounts: &mut [AccountView], data: &[
     rt::check_distinct(&a_pool, &a_owner).at("accounts `pool` and `owner`")?;
     rt::check_distinct(&a_policy, &a_owner).at("accounts `policy` and `owner`")?;
     let returned: bool = 'body: {
-        // require(condition=pool.reporter == reporter.key and policy.pool == address_of(pool), message="not the reporter")
+        // require(pool.reporter == reporter.key and policy.pool == address_of(pool), "not the reporter")
         rt::require((d_pool.reporter == *a_reporter.address()) && (d_policy.pool == *a_pool.address()), 6007, "insurance.py:184: not the reporter")?;
-        // require(condition=policy.owner == owner.key, message="wrong owner")
+        // require(policy.owner == owner.key, "wrong owner")
         rt::require(d_policy.owner == *a_owner.address(), 6008, "insurance.py:185: wrong owner")?;
-        // require(condition=now() >= policy.starts_at, message="the flight has not left")
+        // require(now() >= policy.starts_at, "the flight has not left")
         rt::require(rt::now().at("insurance.py:186")? >= d_policy.starts_at, 6009, "insurance.py:186: the flight has not left")?;
         // is_bad = policy.is_bad(minutes_late)
         let mut l_is_bad: bool = m_FlightPolicy_is_bad(program_id, &mut *d_policy, arg_minutes_late)?;
@@ -500,11 +500,11 @@ fn ix_report_rain(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     rt::check_distinct(&a_pool, &a_owner).at("accounts `pool` and `owner`")?;
     rt::check_distinct(&a_policy, &a_owner).at("accounts `policy` and `owner`")?;
     let returned: bool = 'body: {
-        // require(condition=pool.reporter == reporter.key and policy.pool == address_of(pool), message="not the reporter")
+        // require(pool.reporter == reporter.key and policy.pool == address_of(pool), "not the reporter")
         rt::require((d_pool.reporter == *a_reporter.address()) && (d_policy.pool == *a_pool.address()), 6007, "insurance.py:197: not the reporter")?;
-        // require(condition=policy.owner == owner.key, message="wrong owner")
+        // require(policy.owner == owner.key, "wrong owner")
         rt::require(d_policy.owner == *a_owner.address(), 6008, "insurance.py:198: wrong owner")?;
-        // require(condition=now() >= policy.ends_at, message="it can still rain")
+        // require(now() >= policy.ends_at, "it can still rain")
         rt::require(rt::now().at("insurance.py:199")? >= d_policy.ends_at, 6010, "insurance.py:199: it can still rain")?;
         // is_bad = policy.is_bad(millimeters)
         let mut l_is_bad: bool = m_RainPolicy_is_bad(program_id, &mut *d_policy, arg_millimeters)?;
@@ -533,9 +533,9 @@ fn m_Pool_free(program_id: &Address, d_self: &mut types::Pool) -> Result<u64, rt
 // ---- def sign(self, pool: Address, payout: u64, starts_at: i64, ends_at: i64) -> None: ----
 
 fn m_Policy_sign(program_id: &Address, d_self: &mut types::Policy, arg_pool: Address, arg_payout: u64, arg_starts_at: i64, arg_ends_at: i64) -> ProgramResult {
-    // require(condition=payout > 0, message="insure something")
+    // require(payout > 0, "insure something")
     rt::require(arg_payout > 0u64, 6001, "insurance.py:61: insure something")?;
-    // require(condition=now() + DAY <= starts_at < ends_at <= now() + 365 * DAY, message="too soon, or too late")
+    // require(now() + DAY <= starts_at < ends_at <= now() + 365 * DAY, "too soon, or too late")
     rt::require((rt::now().at("insurance.py:63")?.py_add(86400i64).at("insurance.py:63")? <= arg_starts_at) && (arg_starts_at < arg_ends_at) && (arg_ends_at <= rt::now().at("insurance.py:63")?.py_add(31536000i64).at("insurance.py:63")?), 6002, "insurance.py:63: too soon, or too late")?;
     // self.pool = pool
     d_self.pool = arg_pool;
@@ -551,9 +551,9 @@ fn m_Policy_sign(program_id: &Address, d_self: &mut types::Policy, arg_pool: Add
 // ---- def sign(self, pool: Address, payout: u64, starts_at: i64, ends_at: i64) -> None: ----
 
 fn m_FlightPolicy_sign(program_id: &Address, d_self: &mut types::FlightPolicy, arg_pool: Address, arg_payout: u64, arg_starts_at: i64, arg_ends_at: i64) -> ProgramResult {
-    // require(condition=payout > 0, message="insure something")
+    // require(payout > 0, "insure something")
     rt::require(arg_payout > 0u64, 6001, "insurance.py:61: insure something")?;
-    // require(condition=now() + DAY <= starts_at < ends_at <= now() + 365 * DAY, message="too soon, or too late")
+    // require(now() + DAY <= starts_at < ends_at <= now() + 365 * DAY, "too soon, or too late")
     rt::require((rt::now().at("insurance.py:63")?.py_add(86400i64).at("insurance.py:63")? <= arg_starts_at) && (arg_starts_at < arg_ends_at) && (arg_ends_at <= rt::now().at("insurance.py:63")?.py_add(31536000i64).at("insurance.py:63")?), 6002, "insurance.py:63: too soon, or too late")?;
     // self.pool = pool
     d_self.pool = arg_pool;
@@ -576,9 +576,9 @@ fn m_FlightPolicy_is_bad(program_id: &Address, d_self: &mut types::FlightPolicy,
 // ---- def sign(self, pool: Address, payout: u64, starts_at: i64, ends_at: i64) -> None: ----
 
 fn m_RainPolicy_sign(program_id: &Address, d_self: &mut types::RainPolicy, arg_pool: Address, arg_payout: u64, arg_starts_at: i64, arg_ends_at: i64) -> ProgramResult {
-    // require(condition=payout > 0, message="insure something")
+    // require(payout > 0, "insure something")
     rt::require(arg_payout > 0u64, 6001, "insurance.py:61: insure something")?;
-    // require(condition=now() + DAY <= starts_at < ends_at <= now() + 365 * DAY, message="too soon, or too late")
+    // require(now() + DAY <= starts_at < ends_at <= now() + 365 * DAY, "too soon, or too late")
     rt::require((rt::now().at("insurance.py:63")?.py_add(86400i64).at("insurance.py:63")? <= arg_starts_at) && (arg_starts_at < arg_ends_at) && (arg_ends_at <= rt::now().at("insurance.py:63")?.py_add(31536000i64).at("insurance.py:63")?), 6002, "insurance.py:63: too soon, or too late")?;
     // self.pool = pool
     d_self.pool = arg_pool;
@@ -605,7 +605,7 @@ fn f_pay_premium(program_id: &Address, mut a_owner: AccountView, mut a_pool: Acc
     d_pool.promised = d_pool.promised.py_add(arg_payout).at("insurance.py:139")?;
     // pool.money += premium
     d_pool.money = d_pool.money.py_add(arg_premium).at("insurance.py:140")?;
-    // require(condition=pool.promised <= pool.money, message="the pool has not enough money")
+    // require(pool.promised <= pool.money, "the pool has not enough money")
     rt::require(d_pool.promised <= d_pool.money, 6000, "insurance.py:102: the pool has not enough money")?;
     // transfer_lamports(source=owner, target=pool, amount=premium)
     rt::transfer(&a_owner, &a_pool, arg_premium, &[]).at("insurance.py:141")?;
@@ -622,7 +622,7 @@ fn f_finish(program_id: &Address, mut a_pool: AccountView, d_pool: &mut types::P
         // pool.money -= payout
         d_pool.money = d_pool.money.py_sub(arg_payout).at("insurance.py:175")?;
     }
-    // require(condition=pool.promised <= pool.money, message="the pool has not enough money")
+    // require(pool.promised <= pool.money, "the pool has not enough money")
     rt::require(d_pool.promised <= d_pool.money, 6000, "insurance.py:102: the pool has not enough money")?;
     // if is_bad:
     if arg_is_bad {

@@ -94,7 +94,7 @@ def test_many_periods(rewards: Distribution) -> None:
             assert amount == earned[person.address] - got[person.address]
             got[person.address] += amount
             chain.advance(slots=1)
-            with pytest.raises(expected_exception=TransactionFailed, match="nothing new"):
+            with pytest.raises(TransactionFailed, match="nothing new"):
                 rewards.claim(person=person, tree=tree)
         assert rewards.program.Rewards.at(rewards.address).period == period
     assert {p.address: chain.token_balance(mint=rewards.mint, owner=p) for p in people} == earned
@@ -113,17 +113,17 @@ def test_wrong_claims(rewards: Distribution) -> None:
     alice, bob, mallory = chain.wallet(), chain.wallet(), chain.wallet()
     tree = Tree(rewards=rewards.address, earned={alice.address: 100, bob.address: 200})
     rewards.propose(tree)
-    with pytest.raises(expected_exception=TransactionFailed, match="not in the tree"):
+    with pytest.raises(TransactionFailed, match="not in the tree"):
         rewards.claim(person=alice, tree=tree, earned=101)
     forged = Tree(rewards=rewards.address, earned={mallory.address: 10**9, bob.address: 200})
-    with pytest.raises(expected_exception=TransactionFailed, match="not in the tree"):
+    with pytest.raises(TransactionFailed, match="not in the tree"):
         rewards.claim(person=mallory, tree=forged)
     other = Tree(rewards=mallory.address,
                  earned={alice.address: 100, bob.address: 200})  # made for another distribution
-    with pytest.raises(expected_exception=TransactionFailed, match="not in the tree"):
+    with pytest.raises(TransactionFailed, match="not in the tree"):
         rewards.claim(person=alice, tree=other)
     theirs = chain.create_token_account(payer=mallory, owner=mallory, mint=rewards.mint)
-    with pytest.raises(expected_exception=TransactionFailed, match="not the tokens of this person"):
+    with pytest.raises(TransactionFailed, match="not the tokens of this person"):
         rewards.claim(person=alice, tree=tree, payer=mallory, target=theirs)
     assert rewards.claim(person=alice, tree=tree, payer=mallory) == 100  # a gift: Mallory pays, Alice gets it
     assert chain.token_balance(mint=rewards.mint, owner=alice) == 100
@@ -142,10 +142,10 @@ def test_wrong_safes(rewards: Distribution) -> None:
     # Alice would get a worthless coin, and her claim would be used up.
     coin = chain.create_mint(mallory)
     worthless = chain.mint_tokens(mint=coin, owner=rewards.address, authority=mallory, amount=100)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong safe"):
+    with pytest.raises(TransactionFailed, match="wrong safe"):
         claim(mint=coin, safe=worthless)
     others = chain.mint_tokens(mint=rewards.mint, owner=mallory, authority=rewards.distributor, amount=100)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong safe"):
+    with pytest.raises(TransactionFailed, match="wrong safe"):
         claim(mint=rewards.mint, safe=others)
     claim(mint=rewards.mint, safe=rewards.safe)
     assert chain.token_balance(mint=rewards.mint, owner=alice) == 100
@@ -156,14 +156,14 @@ def test_new_roots_wait(rewards: Distribution) -> None:
     good, bad = (Tree(rewards=rewards.address, earned={alice.address: n}) for n in (50, 10**11))
     rewards.propose(good)
     rewards.propose(tree=bad, wait=HOUR - 10)
-    with pytest.raises(expected_exception=TransactionFailed, match="not in the tree"):
+    with pytest.raises(TransactionFailed, match="not in the tree"):
         rewards.claim(person=alice, tree=bad)
-    with pytest.raises(expected_exception=TransactionFailed, match="only the guardian"):
+    with pytest.raises(TransactionFailed, match="only the guardian"):
         rewards.program.reject(guardian=mallory, rewards=rewards.address)
     rewards.program.reject(guardian=rewards.guardian, rewards=rewards.address)
     rewards.chain.advance(seconds=HOUR)
-    with pytest.raises(expected_exception=TransactionFailed, match="not in the tree"):
+    with pytest.raises(TransactionFailed, match="not in the tree"):
         rewards.claim(person=alice, tree=bad)
     assert rewards.claim(person=alice, tree=good) == 50
-    with pytest.raises(expected_exception=TransactionFailed, match="only the distributor"):
+    with pytest.raises(TransactionFailed, match="only the distributor"):
         rewards.program.propose(distributor=mallory, rewards=rewards.address, root=bad.root)

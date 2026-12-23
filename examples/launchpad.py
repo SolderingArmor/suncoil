@@ -86,17 +86,17 @@ def buy(
     coins: Mut[AnyAccount], amount: u64, at_most: u64,
 ) -> u64:
     """Buys ``amount`` coins, or those that are left. Returns the price."""
-    require(condition=fees.key == config.fees_to, message="wrong account for fees")
+    require(fees.key == config.fees_to, "wrong account for fees")
     # The curve can own other token accounts; coins sold into one of them
     # would be missing here.
-    require(condition=curve.mint == mint.key and curve.safe == safe.key, message="wrong coin")
-    require(condition=not curve.is_complete, message="all coins are sold")
+    require(curve.mint == mint.key and curve.safe == safe.key, "wrong coin")
+    require(not curve.is_complete, "all coins are sold")
 
     bought = min(amount, FOR_SALE - curve.sold)
-    require(condition=bought > 0, message="nothing to buy")
+    require(bought > 0, "nothing to buy")
     cost = curve.cost(bought)
     fee = mul_div_up(a=cost, b=FEE, divisor=10_000)
-    require(condition=cost + fee <= at_most, message="the price has changed")
+    require(cost + fee <= at_most, "the price has changed")
 
     curve.sol += cost
     curve.sold += bought
@@ -115,14 +115,14 @@ def sell(
     coins: Mut[TokenAccount], amount: u64, at_least: u64,
 ) -> u64:
     """Sells coins back to the curve. Returns what the trader gets."""
-    require(condition=fees.key == config.fees_to, message="wrong account for fees")
-    require(condition=curve.mint == mint.key and curve.safe == safe.key, message="wrong coin")
-    require(condition=not curve.is_complete, message="all coins are sold")
-    require(condition=amount > 0, message="nothing to sell")
+    require(fees.key == config.fees_to, "wrong account for fees")
+    require(curve.mint == mint.key and curve.safe == safe.key, "wrong coin")
+    require(not curve.is_complete, "all coins are sold")
+    require(amount > 0, "nothing to sell")
 
     proceeds = curve.proceeds(amount)
     fee = mul_div_up(a=proceeds, b=FEE, divisor=10_000)
-    require(condition=proceeds - fee >= at_least, message="the price has changed")
+    require(proceeds - fee >= at_least, "the price has changed")
 
     curve.sol -= proceeds
     curve.sold -= amount
@@ -138,10 +138,10 @@ def graduate(
     admin: Payer, config: Config, curve: Mut[Curve], mint: Mint, safe: Mut[TokenAccount], coins: Mut[AnyAccount],
 ) -> None:
     """Hands SOL and coins to the admin, who opens a pool with them."""
-    require(condition=config.admin == admin.key, message="only the admin")
-    require(condition=curve.mint == mint.key and curve.safe == safe.key, message="wrong coin")
-    require(condition=curve.is_complete, message="not all coins are sold")
-    require(condition=curve.sol > 0, message="done already")
+    require(config.admin == admin.key, "only the admin")
+    require(curve.mint == mint.key and curve.safe == safe.key, "wrong coin")
+    require(curve.is_complete, "not all coins are sold")
+    require(curve.sol > 0, "done already")
     collected = curve.sol
     curve.sol = 0
     create_token_account(payer=admin, account=coins, owner=admin, mint=mint)

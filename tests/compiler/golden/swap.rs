@@ -101,7 +101,7 @@ fn ix_create_pool(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     rt::check_distinct(&a_pool, &a_vault_b).at("accounts `pool` and `vault_b`")?;
     let prefunded_pool = a_pool.lamports();
     'body: {
-        // require(condition=mint_a.key != mint_b.key, message="a pool needs two different tokens")
+        // require(mint_a.key != mint_b.key, "a pool needs two different tokens")
         rt::require(*a_mint_a.address() != *a_mint_b.address(), 6000, "swap.py:32: a pool needs two different tokens")?;
         // create_token_account(payer=owner, account=vault_a, owner=pool, mint=mint_a)
         rt::token::create_account(&a_owner, &a_vault_a, &a_pool, &a_mint_a, &p_system_program, &p_token_program, &p_token_2022_program).at("swap.py:33")?;
@@ -158,13 +158,13 @@ fn ix_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     let returned: u64 = 'body: {
-        // require(condition=pool.is_pair(first=vault_in.key, second=vault_out.key), message="wrong vaults")
+        // require(pool.is_pair(first=vault_in.key, second=vault_out.key), "wrong vaults")
         rt::require({ let value_0 = *a_vault_in.address(); let value_1 = *a_vault_out.address(); m_Pool_is_pair(program_id, &mut *d_pool, value_0, value_1)? }, 6001, "swap.py:50: wrong vaults")?;
         // after_fee = u128(amount) * (1000 - FEE)
         let mut l_after_fee: u128 = rt::convert::<_, u128>(arg_amount).at("swap.py:51")?.py_mul(997u128).at("swap.py:51")?;
         // received = u64(u128(vault_out.amount) * after_fee // (u128(vault_in.amount) * 1000 + after_fee))
         let mut l_received: u64 = rt::convert::<_, u64>(rt::convert::<_, u128>(rt::token::account_amount(&a_vault_out).at("swap.py:52")?).at("swap.py:52")?.py_mul(l_after_fee).at("swap.py:52")?.py_floordiv(rt::divisor(rt::convert::<_, u128>(rt::token::account_amount(&a_vault_in).at("swap.py:52")?).at("swap.py:52")?.py_mul(1000u128).at("swap.py:52")?.py_add(l_after_fee).at("swap.py:52")?)).at("swap.py:52")?).at("swap.py:52")?;
-        // require(condition=received > 0 and received >= at_least, message="the price has changed")
+        // require(received > 0 and received >= at_least, "the price has changed")
         rt::require((l_received > 0u64) && (l_received >= arg_at_least), 6002, "swap.py:53: the price has changed")?;
         // transfer_tokens(source=source, target=vault_in, authority=trader, amount=amount)
         rt::token::transfer(&a_source, &a_vault_in, &a_trader, arg_amount, &[]).at("swap.py:54")?;
@@ -204,7 +204,7 @@ fn ix_withdraw(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     'body: {
-        // require(condition=pool.owner == owner.key, message="not your pool")
+        // require(pool.owner == owner.key, "not your pool")
         rt::require(d_pool.owner == *a_owner.address(), 6003, "swap.py:61: not your pool")?;
         // transfer_tokens(source=vault, target=target, authority=pool, amount=amount)
         d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer(&a_vault, &a_target, &a_pool, arg_amount, signers))).at("swap.py:62")?;

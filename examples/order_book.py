@@ -92,7 +92,7 @@ class Market:
         """Behind all orders with the same price or a better one. A full book
         drops its worst order."""
         if len(self.buys) == u64(MAX_ORDERS):
-            require(condition=self.buys[-1].price < order.price, message="the book is full of better orders")
+            require(self.buys[-1].price < order.price, "the book is full of better orders")
             self.give_back(order=self.buys.pop(), side=Side.BUY)
         self.seats[order.seat].quote -= order.lots * order.price
         position: u64 = 0
@@ -102,7 +102,7 @@ class Market:
 
     def add_sell(self, order: Order) -> None:
         if len(self.sells) == u64(MAX_ORDERS):
-            require(condition=self.sells[-1].price > order.price, message="the book is full of better orders")
+            require(self.sells[-1].price > order.price, "the book is full of better orders")
             self.give_back(order=self.sells.pop(), side=Side.SELL)
         self.seats[order.seat].base -= order.lots * self.lot
         position: u64 = 0
@@ -130,8 +130,8 @@ def create_market(
     admin: Payer, market: Init[Market], base: Mint, quote: Mint, base_vault: Mut[AnyAccount],
     quote_vault: Mut[AnyAccount], lot: u64,
 ) -> None:
-    require(condition=base.key != quote.key, message="a market needs two different tokens")
-    require(condition=lot > 0, message="a lot cannot be empty")
+    require(base.key != quote.key, "a market needs two different tokens")
+    require(lot > 0, "a lot cannot be empty")
     market.admin = admin.key
     market.base = base.key
     market.quote = quote.key
@@ -145,9 +145,9 @@ def create_market(
 @instruction
 def add_seat(admin: Signer, market: Mut[Market], trader: Address) -> None:
     """The admin decides who trades, or one person could take all seats."""
-    require(condition=market.admin == admin.key, message="only the admin")
+    require(market.admin == admin.key, "only the admin")
     for seat in market.seats:
-        require(condition=seat.trader != trader, message="has a seat already")
+        require(seat.trader != trader, "has a seat already")
     market.seats.append(Seat(trader=trader, base=0, quote=0))
 
 
@@ -157,7 +157,7 @@ def deposit(trader: Signer, market: Mut[Market], vault: Mut[TokenAccount], sourc
     if vault.key == market.base_vault:
         market.seats[seat].base += amount
     else:
-        require(condition=vault.key == market.quote_vault, message="wrong vault")
+        require(vault.key == market.quote_vault, "wrong vault")
         market.seats[seat].quote += amount
     transfer_tokens(source=source, target=vault, authority=trader, amount=amount)
 
@@ -166,11 +166,11 @@ def deposit(trader: Signer, market: Mut[Market], vault: Mut[TokenAccount], sourc
 def withdraw(trader: Signer, market: Mut[Market], vault: Mut[TokenAccount], target: Mut[TokenAccount], amount: u64) -> None:
     seat = market.seat_of(trader.key)
     if vault.key == market.base_vault:
-        require(condition=market.seats[seat].base >= amount, message="not enough")
+        require(market.seats[seat].base >= amount, "not enough")
         market.seats[seat].base -= amount
     else:
-        require(condition=vault.key == market.quote_vault, message="wrong vault")
-        require(condition=market.seats[seat].quote >= amount, message="not enough")
+        require(vault.key == market.quote_vault, "wrong vault")
+        require(market.seats[seat].quote >= amount, "not enough")
         market.seats[seat].quote -= amount
     transfer_tokens(source=vault, target=target, authority=market, amount=amount)
 
@@ -178,12 +178,12 @@ def withdraw(trader: Signer, market: Mut[Market], vault: Mut[TokenAccount], targ
 @instruction
 def place(trader: Signer, market: Mut[Market], side: Side, price: u64, lots: u64) -> u64 | None:
     """Trades what fits; the rest waits in the book. Returns its number."""
-    require(condition=price > 0 and lots > 0, message="empty order")
+    require(price > 0 and lots > 0, "empty order")
     seat = market.seat_of(trader.key)
     if side == Side.BUY:
-        require(condition=market.seats[seat].quote >= price * lots, message="not enough")
+        require(market.seats[seat].quote >= price * lots, "not enough")
     else:
-        require(condition=market.seats[seat].base >= lots * market.lot, message="not enough")
+        require(market.seats[seat].base >= lots * market.lot, "not enough")
     left = (market.match_buy(seat=seat, price=price, lots=lots) if side == Side.BUY
             else market.match_sell(seat=seat, price=price, lots=lots))
     if left == 0:
@@ -203,7 +203,7 @@ def cancel(trader: Signer, market: Mut[Market], side: Side, order_id: u64) -> No
     orders = market.buys if side == Side.BUY else market.sells
     for i, order in enumerate(orders):
         if order.id == order_id:
-            require(condition=order.seat == seat, message="not your order")
+            require(order.seat == seat, "not your order")
             market.give_back(order=order, side=side)
             if side == Side.BUY:
                 del market.buys[i]

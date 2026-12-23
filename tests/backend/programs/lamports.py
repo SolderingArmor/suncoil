@@ -37,27 +37,27 @@ def open(owner: Payer, vault: Init[Vault], amount: u64) -> None:
 
 @instruction
 def deposit(owner: Mut[Signer], vault: Mut[Vault], amount: u64) -> None:
-    require(condition=vault.owner == owner.key, message="not your vault")
+    require(vault.owner == owner.key, "not your vault")
     transfer_lamports(source=owner, target=vault, amount=amount)
     vault.deposited += amount
 
 
 @instruction
 def withdraw(owner: Mut[Signer], vault: Mut[Vault], amount: u64) -> None:
-    require(condition=vault.owner == owner.key, message="not your vault")
+    require(vault.owner == owner.key, "not your vault")
     pay(source=vault, target=owner, amount=amount)
 
 
 @instruction
 def drain(owner: Mut[Signer], vault: Mut[Vault]) -> None:
     """Takes too much: the vault would lose its rent."""
-    require(condition=vault.owner == owner.key, message="not your vault")
+    require(vault.owner == owner.key, "not your vault")
     transfer_lamports(source=vault, target=owner, amount=lamports_of(vault))
 
 
 @instruction
 def close(owner: Mut[Signer], vault: Mut[Vault], really: bool) -> None:
-    require(condition=vault.owner == owner.key, message="not your vault")
+    require(vault.owner == owner.key, "not your vault")
     vault.deposited = 0
     if really:
         close_account(account=vault, target=owner)
@@ -65,7 +65,7 @@ def close(owner: Mut[Signer], vault: Mut[Vault], really: bool) -> None:
 
 @instruction
 def pot_in(player: Mut[Signer], pot: Mut[Wallet], amount: u64) -> None:
-    require(condition=pot.key == find_address("pot", player.key), message="wrong pot")
+    require(pot.key == find_address("pot", player.key), "wrong pot")
     transfer_lamports(source=player, target=pot, amount=amount)
 
 
@@ -84,8 +84,8 @@ def create_raw(payer: Payer, data: Mut[Signer], size: u64) -> None:
 def create_raw_pda(payer: Payer, data: Mut[AnyAccount], size: u64, number: u64) -> None:
     create_account(payer=payer, account=data, size=size, seeds=("raw", number))
     write(account=data, offset=size - 8, value=number)
-    require(condition=read(account=data, offset=size - 8, type=u64) == number and owner_of(data) == program_id(),
-            message="not written")
+    require(read(account=data, offset=size - 8, type=u64) == number and owner_of(data) == program_id(),
+            "not written")
 
 
 @instruction
@@ -95,17 +95,17 @@ def grow(data: Mut[AnyAccount], size: u64) -> None:
 
 @instruction
 def facts(vault: Vault, other: AnyAccount, who: Signer) -> None:
-    require(condition=owner_of(vault) == program_id(), message="owner")
-    require(condition=data_size(vault) == 49, message="size")
-    require(condition=lamports_of(vault) >= minimum_balance(49), message="balance")
-    require(condition=address_of(vault) == find_address("vault", vault.owner), message="address")
-    require(condition=not is_signer(other) and not is_writable(other) and is_signer(who), message="rights")
+    require(owner_of(vault) == program_id(), "owner")
+    require(data_size(vault) == 49, "size")
+    require(lamports_of(vault) >= minimum_balance(49), "balance")
+    require(address_of(vault) == find_address("vault", vault.owner), "address")
+    require(not is_signer(other) and not is_writable(other) and is_signer(who), "rights")
 
 
 @instruction
 def move(owner: Mut[Signer], payer: Payer, old: Mut[Vault], new: Init[Vault], amount: u64, others: list[Mut[AnyAccount]]) -> None:
     """Takes lamports out of an account, and creates another one."""
-    require(condition=old.owner == owner.key, message="not your vault")
+    require(old.owner == owner.key, "not your vault")
     new.owner = payer.key
     new.deposited = amount
     transfer_lamports(source=old, target=new, amount=amount)
@@ -125,7 +125,7 @@ def share(source: Mut[Signer], amount: u64, targets: list[Mut[AnyAccount]]) -> N
 
 @instruction
 def send(owner: Mut[Signer], vault: Mut[Vault], amount: u64) -> None:
-    require(condition=vault.owner == owner.key, message="not your vault")
+    require(vault.owner == owner.key, "not your vault")
     vault.send(target=owner, amount=amount)
 
 

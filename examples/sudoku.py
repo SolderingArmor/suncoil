@@ -58,11 +58,10 @@ def is_solution(grid: Grid, puzzle: Grid) -> bool:
 
 @instruction
 def create(author: Payer, puzzle: Init[Puzzle], id: u64, prize: u64, ends_at: i64, grid: Grid) -> None:
-    require(condition=ends_at > now(), message="already over")
+    require(ends_at > now(), "already over")
     for group in groups_of(grid):
         digits = [digit for digit in group if digit != 0]
-        require(condition=len(digits) == len(set(digits)) and max(group) <= 9,
-                message="a digit is there twice, or is none")
+        require(len(digits) == len(set(digits)) and max(group) <= 9, "a digit is there twice, or is none")
     puzzle.author = author.key
     puzzle.id = id
     puzzle.prize = prize
@@ -74,7 +73,7 @@ def create(author: Payer, puzzle: Init[Puzzle], id: u64, prize: u64, ends_at: i6
 @instruction
 def hide(solver: Payer, puzzle: Puzzle, claim: InitIfNeeded[Claim], hash: Hash) -> None:
     """``hash`` is ``sha256(puzzle, solver, all 81 digits, salt)``."""
-    require(condition=puzzle.solver is None, message="somebody was faster")
+    require(puzzle.solver is None, "somebody was faster")
     claim.puzzle = address_of(puzzle)
     claim.solver = solver.key
     claim.hash = hash
@@ -83,12 +82,12 @@ def hide(solver: Payer, puzzle: Puzzle, claim: InitIfNeeded[Claim], hash: Hash) 
 
 @instruction
 def show(solver: Mut[Signer], puzzle: Mut[Puzzle], claim: Mut[Claim], grid: Grid, salt: Hash) -> None:
-    require(condition=puzzle.solver is None, message="somebody was faster")
-    require(condition=claim.puzzle == address_of(puzzle) and claim.solver == solver.key, message="not your claim")
-    require(condition=current_slot() > claim.slot, message="wait for the next block")
+    require(puzzle.solver is None, "somebody was faster")
+    require(claim.puzzle == address_of(puzzle) and claim.solver == solver.key, "not your claim")
+    require(current_slot() > claim.slot, "wait for the next block")
     digits = b"".join([bytes(row) for row in grid])
-    require(condition=sha256(claim.puzzle, solver.key, digits, salt) == claim.hash, message="this is not what you hid")
-    require(condition=is_solution(grid=grid, puzzle=puzzle.grid), message="not a solution")
+    require(sha256(claim.puzzle, solver.key, digits, salt) == claim.hash, "this is not what you hid")
+    require(is_solution(grid=grid, puzzle=puzzle.grid), "not a solution")
     puzzle.solver = solver.key
     transfer_lamports(source=puzzle, target=solver, amount=puzzle.prize)
     close_account(account=claim, target=solver)
@@ -97,12 +96,12 @@ def show(solver: Mut[Signer], puzzle: Mut[Puzzle], claim: Mut[Claim], grid: Grid
 @instruction
 def give_up(solver: Mut[Signer], claim: Mut[Claim]) -> None:
     """Returns the rent of a claim that came too late."""
-    require(condition=claim.solver == solver.key, message="not your claim")
+    require(claim.solver == solver.key, "not your claim")
     close_account(account=claim, target=solver)
 
 
 @instruction
 def close(author: Mut[AnyAccount], puzzle: Mut[Puzzle]) -> None:
-    require(condition=puzzle.author == author.key, message="wrong author")
-    require(condition=puzzle.solver is not None or now() >= puzzle.ends_at, message="still open")
+    require(puzzle.author == author.key, "wrong author")
+    require(puzzle.solver is not None or now() >= puzzle.ends_at, "still open")
     close_account(account=puzzle, target=author)

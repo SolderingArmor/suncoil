@@ -30,11 +30,11 @@ def test_places(chain: LocalChain, program: Program) -> None:
     assert int.from_bytes(bytes=run(chain, program, memo("a"), memo("b"), count), byteorder="little") == 302
     assert "301" in chain.send(memo("a"), count, memo("b")).printed
     assert run(chain, program, memo("a"), program.second_to_last.instruction()) == MEMO_PROGRAM
-    with pytest.raises(expected_exception=TransactionFailed, match="the index is out of range"):
+    with pytest.raises(TransactionFailed, match="the index is out of range"):
         program.second_to_last()
-    with pytest.raises(expected_exception=TransactionFailed, match="the index is out of range"):
+    with pytest.raises(TransactionFailed, match="the index is out of range"):
         program.program_at(index=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="the index is out of range"):
+    with pytest.raises(TransactionFailed, match="the index is out of range"):
         program.program_at(index=2**64 - 1)
 
 
@@ -44,7 +44,7 @@ def test_accounts(chain: LocalChain, program: Program) -> None:
     look = program.account_at.instruction(index=0, position=0)
     assert run(chain, program, note, look, signers=(alice,)) == alice.address
     beyond = program.account_at.instruction(index=0, position=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="the index is out of range"):
+    with pytest.raises(TransactionFailed, match="the index is out of range"):
         chain.send(note, beyond, signers=[alice])
 
 
@@ -52,7 +52,7 @@ def test_data_ends_with_the_instruction(chain: LocalChain, program: Program) -> 
     """Never the bytes of the next instruction."""
     assert run(chain, program, memo("xyz"), program.byte_at.instruction(index=0, offset=2)) == b"z"
     for offset in (3, 40, 2**64 - 1):
-        with pytest.raises(expected_exception=TransactionFailed, match="outside the account's data"):
+        with pytest.raises(TransactionFailed, match="outside the account's data"):
             chain.send(memo("xyz"), program.byte_at.instruction(index=0, offset=offset))
 
 
@@ -65,7 +65,7 @@ def test_calls(chain: LocalChain, program: Program) -> None:
     count = program.count_markers.instruction(third=third)
     found = run(chain, program, marker, other_account, other_program, marker, count, signers=(alice,))
     assert int.from_bytes(bytes=found, byteorder="little") == 2
-    with pytest.raises(expected_exception=TransactionFailed, match="needs 3 accounts"):
+    with pytest.raises(TransactionFailed, match="needs 3 accounts"):
         chain.send(too_few, count, signers=[alice])  # it fails itself; `calls` is also false, not an error
 
 
@@ -73,12 +73,12 @@ def test_called_by_another_program(chain: LocalChain, program: Program) -> None:
     caller = chain.load(PROGRAMS / "transaction.py")  # the same code at another address
     target = program.only_directly.instruction()
     program.only_directly()
-    with pytest.raises(expected_exception=TransactionFailed, match="do not call this"):
+    with pytest.raises(TransactionFailed, match="do not call this"):
         caller.call_it(program=program, transaction=INSTRUCTIONS_SYSVAR, data=target.data)
 
 
 def test_only_the_real_sysvar(chain: LocalChain, program: Program) -> None:
-    with pytest.raises(expected_exception=TransactionFailed, match="this is not the expected address"):
+    with pytest.raises(TransactionFailed, match="this is not the expected address"):
         program.count(transaction=chain.wallet())
 
 
@@ -97,7 +97,7 @@ def test_signatures(chain: LocalChain, program: Program) -> None:
     assert not is_accepted(memo("no check"))
     with pytest.raises(TransactionFailed):  # the Ed25519 program refuses it
         is_accepted(signature_check(signer=oracle, message=message, signature=mallory.sign(message)))
-    with pytest.raises(expected_exception=TransactionFailed, match="arithmetic overflow"):
+    with pytest.raises(TransactionFailed, match="arithmetic overflow"):
         program.signed(wallet=oracle, price=150, note="SOL")
 
 

@@ -160,7 +160,7 @@ class Fight:
 def challenge(first: Payer, fight: Init[Fight], id: u64, bet: u64, code: Code) -> None:
     """The code is public, so the second player can prepare for it. Only
     challenge with a program that is good against many others."""
-    require(condition=len(code) > 0, message="a program is missing")
+    require(len(code) > 0, "a program is missing")
     fight.first = first.key
     fight.id = id
     fight.bet = bet
@@ -170,9 +170,9 @@ def challenge(first: Payer, fight: Init[Fight], id: u64, bet: u64, code: Code) -
 
 @instruction
 def join(second: Mut[Signer], fight: Mut[Fight], bet: u64, code: Code) -> None:
-    require(condition=fight.second is None, message="there are two players already")
-    require(condition=fight.bet == bet, message="another bet")
-    require(condition=len(code) > 0, message="a program is missing")
+    require(fight.second is None, "there are two players already")
+    require(fight.bet == bet, "another bet")
+    require(len(code) > 0, "a program is missing")
     fight.second = second.key
     fight.second_code = code
     fight.robots = [Robot(x=2, y=2, stack=[]), Robot(x=FIELD - 3, y=FIELD - 3, stack=[])]
@@ -183,7 +183,7 @@ def join(second: Mut[Signer], fight: Mut[Fight], bet: u64, code: Code) -> None:
 def run(fight: Mut[Fight], first: Mut[AnyAccount], second: Mut[AnyAccount]) -> bool:
     """Runs the next commands. Anybody can send this. Returns True, and pays,
     when the fight is over."""
-    require(condition=first.key == fight.first and second.key == fight.second, message="wrong players")
+    require(first.key == fight.first and second.key == fight.second, "wrong players")
     is_over = False
     for _ in range(STEPS):
         fight.step(0)
@@ -212,6 +212,6 @@ def run(fight: Mut[Fight], first: Mut[AnyAccount], second: Mut[AnyAccount]) -> b
 @instruction
 def cancel(first: Mut[Signer], fight: Mut[Fight]) -> None:
     """While nobody has joined."""
-    require(condition=fight.first == first.key, message="not your fight")
-    require(condition=fight.second is None, message="the fight has begun")
+    require(fight.first == first.key, "not your fight")
+    require(fight.second is None, "the fight has begun")
     close_account(account=fight, target=first)

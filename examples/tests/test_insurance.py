@@ -72,7 +72,7 @@ def test_a_late_flight(pool: Pool) -> None:
     policy = pool.flight(person=bob, id=1, payout=sol(5))
     state = pool.program.Pool.at(pool.address)
     assert (state.money, state.promised) == (sol(10.5) + 1, sol(5))
-    with pytest.raises(expected_exception=TransactionFailed, match="the flight has not left"):
+    with pytest.raises(TransactionFailed, match="the flight has not left"):
         pool.report_flight(policy=policy, owner=bob, minutes=200)
     pool.chain.advance(seconds=DAY)
     before = pool.chain.balance(bob)
@@ -87,7 +87,7 @@ def test_enough_rain(pool: Pool) -> None:
     shares = pool.put_in(person=ann, amount=sol(10))
     policies = [pool.rain(person=bob, id=id, payout=sol(4)) for id in (1, 2)]
     pool.chain.advance(seconds=30 * DAY)
-    with pytest.raises(expected_exception=TransactionFailed, match="it can still rain"):
+    with pytest.raises(TransactionFailed, match="it can still rain"):
         pool.report_rain(policy=policies[0], owner=bob, millimeters=0)
     pool.chain.advance(seconds=2 * DAY)
     assert not pool.report_rain(policy=policies[0], owner=bob, millimeters=20)
@@ -98,12 +98,12 @@ def test_enough_rain(pool: Pool) -> None:
 def test_promises_are_covered(pool: Pool) -> None:
     ann, bob = pool.chain.wallet(), pool.chain.wallet()
     shares = pool.put_in(person=ann, amount=sol(10))
-    with pytest.raises(expected_exception=TransactionFailed, match="the pool has not enough money"):
+    with pytest.raises(TransactionFailed, match="the pool has not enough money"):
         pool.flight(person=bob, id=1, payout=sol(12))
     pool.flight(person=bob, id=1, payout=sol(11))  # with its premium, the pool has 11.1
-    with pytest.raises(expected_exception=TransactionFailed, match="the pool has not enough money"):
+    with pytest.raises(TransactionFailed, match="the pool has not enough money"):
         pool.take_out(person=ann, shares=shares)
-    with pytest.raises(expected_exception=TransactionFailed, match="the pool has not enough money"):
+    with pytest.raises(TransactionFailed, match="the pool has not enough money"):
         pool.flight(person=bob, id=2, payout=sol(1))
 
 
@@ -126,11 +126,11 @@ def test_who_reports(pool: Pool) -> None:
     policy = pool.flight(person=mallory, id=1, payout=sol(5))
     other = Pool(chain=pool.chain, program=pool.program)
     pool.chain.advance(seconds=DAY)
-    with pytest.raises(expected_exception=TransactionFailed, match="not the reporter"):
+    with pytest.raises(TransactionFailed, match="not the reporter"):
         pool.report_flight(policy=policy, owner=mallory, minutes=999, reporter=mallory)
-    with pytest.raises(expected_exception=TransactionFailed, match="not the reporter"):
+    with pytest.raises(TransactionFailed, match="not the reporter"):
         other.report_flight(policy=policy, owner=mallory, minutes=999)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong owner"):
+    with pytest.raises(TransactionFailed, match="wrong owner"):
         pool.report_flight(policy=policy, owner=ann, minutes=999)
 
 
@@ -139,12 +139,12 @@ def test_wrong_policies(pool: Pool) -> None:
     pool.put_in(person=ann, amount=sol(10))
     now = pool.chain.time
     for starts_at in (now + DAY - 60, now - DAY, now + 364 * DAY):
-        with pytest.raises(expected_exception=TransactionFailed, match="too soon, or too late"):
+        with pytest.raises(TransactionFailed, match="too soon, or too late"):
             pool.flight(person=ann, id=1, payout=sol(1), starts_at=starts_at)
     for flight in ("lh123", " LH1", "LH"):
-        with pytest.raises(expected_exception=TransactionFailed, match="write the flight like LH123"):
+        with pytest.raises(TransactionFailed, match="write the flight like LH123"):
             pool.flight(person=ann, id=1, payout=sol(1), flight=flight)
-    with pytest.raises(expected_exception=TransactionFailed, match="insure something"):
+    with pytest.raises(TransactionFailed, match="insure something"):
         pool.flight(person=ann, id=1, payout=0)
 
 
@@ -158,12 +158,12 @@ def test_wrong_rain_policies(pool: Pool) -> None:
         pool.program.insure_rain(owner=ann, pool=pool.address, id=id, payout=payout, place="Farm", needed=needed,
                                  starts_at=starts_at, ends_at=ends_at)
 
-    with pytest.raises(expected_exception=TransactionFailed, match="insure something"):
+    with pytest.raises(TransactionFailed, match="insure something"):
         insure(payout=0)
-    with pytest.raises(expected_exception=TransactionFailed, match="nowhere rains that much"):
+    with pytest.raises(TransactionFailed, match="nowhere rains that much"):
         insure(needed=101)
     for starts_at, ends_at in ((first - 1, last), (first, last + 1), (first, first), (last, first)):
-        with pytest.raises(expected_exception=TransactionFailed, match="too soon, or too late"):
+        with pytest.raises(TransactionFailed, match="too soon, or too late"):
             insure(starts_at=starts_at, ends_at=ends_at)
     insure(id=1)
     insure(id=2, ends_at=first + 1)
@@ -172,11 +172,11 @@ def test_wrong_rain_policies(pool: Pool) -> None:
 def test_a_deposit_without_a_share(pool: Pool) -> None:
     """The money would belong to the others."""
     ann, bob = pool.chain.wallet(), pool.chain.wallet()
-    with pytest.raises(expected_exception=TransactionFailed, match="too little"):
+    with pytest.raises(TransactionFailed, match="too little"):
         pool.put_in(person=ann, amount=0)
     pool.put_in(person=ann, amount=sol(10))
     pool.flight(person=bob, id=1, payout=sol(5))  # the premium makes a share worth more than one lamport
-    with pytest.raises(expected_exception=TransactionFailed, match="too little"):
+    with pytest.raises(TransactionFailed, match="too little"):
         pool.put_in(person=bob, amount=1)
     assert pool.put_in(person=bob, amount=2) == 1
 

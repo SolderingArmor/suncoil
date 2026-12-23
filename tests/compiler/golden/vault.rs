@@ -114,7 +114,7 @@ fn ix_deposit(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     rt::check_system_program(&p_system_program).at("account `system_program`")?;
     rt::check_distinct(&a_owner, &a_vault).at("accounts `owner` and `vault`")?;
     'body: {
-        // require(condition=vault.owner == owner.key, message="not your vault")
+        // require(vault.owner == owner.key, "not your vault")
         rt::require(d_vault.owner == *a_owner.address(), 6000, "vault.py:25: not your vault")?;
         // transfer_lamports(source=owner, target=vault, amount=amount)
         rt::transfer(&a_owner, &a_vault, arg_amount, &[]).at("vault.py:26")?;
@@ -145,9 +145,9 @@ fn ix_withdraw(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
     d_vault.with_seeds(|seeds| rt::check_pda(&a_vault, program_id, seeds, d_vault.bump)).at("account `vault`")?;
     rt::check_distinct(&a_owner, &a_vault).at("accounts `owner` and `vault`")?;
     'body: {
-        // require(condition=vault.owner == owner.key, message="not your vault")
+        // require(vault.owner == owner.key, "not your vault")
         rt::require(d_vault.owner == *a_owner.address(), 6000, "vault.py:32: not your vault")?;
-        // require(condition=amount <= vault.balance, message="not enough in the vault")
+        // require(amount <= vault.balance, "not enough in the vault")
         rt::require(arg_amount <= d_vault.balance, 6001, "vault.py:33: not enough in the vault")?;
         // vault.balance -= amount
         d_vault.balance = d_vault.balance.py_sub(arg_amount).at("vault.py:34")?;
@@ -177,7 +177,7 @@ fn ix_close(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     d_vault.with_seeds(|seeds| rt::check_pda(&a_vault, program_id, seeds, d_vault.bump)).at("account `vault`")?;
     rt::check_distinct(&a_owner, &a_vault).at("accounts `owner` and `vault`")?;
     'body: {
-        // require(condition=vault.owner == owner.key, message="not your vault")
+        // require(vault.owner == owner.key, "not your vault")
         rt::require(d_vault.owner == *a_owner.address(), 6000, "vault.py:41: not your vault")?;
         // close_account(account=vault, target=owner)
         rt::close(&mut a_vault, &mut a_owner).at("vault.py:42")?;

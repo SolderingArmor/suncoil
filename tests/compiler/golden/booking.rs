@@ -155,8 +155,8 @@ fn ix_change_price(program_id: &Address, accounts: &mut [AccountView], data: &[u
     let d_flat = rt::load::<types::Flat>(&a_flat, program_id, &types::Flat::DISCRIMINATOR).at("account `flat`")?;
     d_flat.with_seeds(|seeds| rt::check_pda(&a_flat, program_id, seeds, d_flat.bump)).at("account `flat`")?;
     'body: {
-        // require(condition=flat.owner == owner.key, message="not your flat")
-        rt::require(d_flat.owner == *a_owner.address(), 6003, "booking.py:100: not your flat")?;
+        // require(flat.owner == owner.key, "not your flat")
+        rt::require(d_flat.owner == *a_owner.address(), 6003, "booking.py:98: not your flat")?;
         // flat.price, flat.weekend_price = price, weekend_price
         let mut l_1_value: u64 = arg_price;
         // flat.price, flat.weekend_price = price, weekend_price
@@ -196,15 +196,15 @@ fn ix_book(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     let returned: rt::Text<10> = 'body: {
         // first = day_of(arrival)
         let mut l_first: i64 = f_day_of(program_id, arg_arrival)?;
-        // require(condition=now() < first * DAY + CHECK_IN and first <= now() // DAY + 365,
-        rt::require((rt::now().at("booking.py:108")? < l_first.py_mul(86400i64).at("booking.py:108")?.py_add(54000i64).at("booking.py:108")?) && (l_first <= rt::now().at("booking.py:108")?.py_floordiv(86400i64).at("booking.py:108")?.py_add(365i64).at("booking.py:108")?), 6004, "booking.py:108: in the past, or too far away")?;
-        // require(condition=1 <= nights <= 28, message="one night to four weeks")
-        rt::require((1u8 <= arg_nights) && (arg_nights <= 28u8), 6005, "booking.py:110: one night to four weeks")?;
+        // require(now() < first * DAY + CHECK_IN and first <= now() // DAY + 365, "in the past, or too far away")
+        rt::require((rt::now().at("booking.py:106")? < l_first.py_mul(86400i64).at("booking.py:106")?.py_add(54000i64).at("booking.py:106")?) && (l_first <= rt::now().at("booking.py:106")?.py_floordiv(86400i64).at("booking.py:106")?.py_add(365i64).at("booking.py:106")?), 6004, "booking.py:106: in the past, or too far away")?;
+        // require(1 <= nights <= 28, "one night to four weeks")
+        rt::require((1u8 <= arg_nights) && (arg_nights <= 28u8), 6005, "booking.py:107: one night to four weeks")?;
         // new = Booking(guest=guest.key, first=first, nights=i64(nights), paid=flat.price_of(first=first, nights=i64(nights)))
-        let mut l_new: types::Booking = types::Booking { guest: *a_guest.address(), first: l_first, nights: rt::convert::<_, i64>(arg_nights).at("booking.py:111")?, paid: { let value_1 = rt::convert::<_, i64>(arg_nights).at("booking.py:111")?; m_Flat_price_of(program_id, &mut *d_flat, l_first, value_1)? } };
-        // require(condition=new.paid <= at_most, message="the price has changed")
-        rt::require(l_new.paid <= arg_at_most, 6006, "booking.py:112: the price has changed")?;
-        // require(condition=all(new.last <= other.first or other.last <= new.first for other in flat.bookings),
+        let mut l_new: types::Booking = types::Booking { guest: *a_guest.address(), first: l_first, nights: rt::convert::<_, i64>(arg_nights).at("booking.py:108")?, paid: { let value_1 = rt::convert::<_, i64>(arg_nights).at("booking.py:108")?; m_Flat_price_of(program_id, &mut *d_flat, l_first, value_1)? } };
+        // require(new.paid <= at_most, "the price has changed")
+        rt::require(l_new.paid <= arg_at_most, 6006, "booking.py:109: the price has changed")?;
+        // require(all(new.last <= other.first or other.last <= new.first for other in flat.bookings), "not free")
         rt::require({
             let mut l_1_all: bool = true;
             let mut position = 0usize;
@@ -217,9 +217,9 @@ fn ix_book(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
                 }
             }
             l_1_all
-        }, 6007, "booking.py:113: not free")?;
+        }, 6007, "booking.py:110: not free")?;
         // flat.bookings.append(new)
-        d_flat.bookings.append(l_new).at("booking.py:115")?;
+        d_flat.bookings.append(l_new).at("booking.py:111")?;
         // flat.bookings.sort(key=lambda booking: booking.first)
         if true {
             // flat.bookings.sort(key=lambda booking: booking.first)
@@ -231,14 +231,14 @@ fn ix_book(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
                 position += 1;
                 // flat.bookings.sort(key=lambda booking: booking.first)
                 let value = l_3_item.first;
-                l_2_keys.append(value).at("booking.py:116")?;
+                l_2_keys.append(value).at("booking.py:112")?;
             }
             // flat.bookings.sort(key=lambda booking: booking.first)
             rt::sort_by_keys(d_flat.bookings.as_mut_slice(), l_2_keys.as_mut_slice(), false);
         }
         // transfer_lamports(source=guest, target=flat, amount=new.paid)
         let amount = l_new.paid;
-        rt::transfer(&a_guest, &a_flat, amount, &[]).at("booking.py:117")?;
+        rt::transfer(&a_guest, &a_flat, amount, &[]).at("booking.py:113")?;
         // return date_of(new.last)
         break 'body ({ let value_0 = m_Booking_last(program_id, l_new)?; f_date_of(program_id, value_0)? });
     };
@@ -272,19 +272,19 @@ fn ix_cancel(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     let returned: u64 = 'body: {
         // booking = take(flat=flat, first=day_of(arrival))
         let mut l_booking: types::Booking = { let value_1 = f_day_of(program_id, arg_arrival)?; f_take(program_id, a_flat, &mut *d_flat, value_1)? };
-        // require(condition=booking.guest == guest.key and flat.owner == owner.key, message="not your booking")
-        rt::require((l_booking.guest == *a_guest.address()) && (d_flat.owner == *a_owner.address()), 6008, "booking.py:133: not your booking")?;
+        // require(booking.guest == guest.key and flat.owner == owner.key, "not your booking")
+        rt::require((l_booking.guest == *a_guest.address()) && (d_flat.owner == *a_owner.address()), 6008, "booking.py:129: not your booking")?;
         // today = now() // DAY
-        let mut l_today: i64 = rt::now().at("booking.py:134")?.py_floordiv(86400i64).at("booking.py:134")?;
-        // require(condition=now() < booking.first * DAY + CHECK_IN, message="too late")
-        rt::require(rt::now().at("booking.py:135")? < l_booking.first.py_mul(86400i64).at("booking.py:135")?.py_add(54000i64).at("booking.py:135")?, 6009, "booking.py:135: too late")?;
+        let mut l_today: i64 = rt::now().at("booking.py:130")?.py_floordiv(86400i64).at("booking.py:130")?;
+        // require(now() < booking.first * DAY + CHECK_IN, "too late")
+        rt::require(rt::now().at("booking.py:131")? < l_booking.first.py_mul(86400i64).at("booking.py:131")?.py_add(54000i64).at("booking.py:131")?, 6009, "booking.py:131: too late")?;
         // back = booking.paid if booking.first - today >= FREE_UNTIL else booking.paid // 2
-        let mut l_back: u64 = if l_booking.first.py_sub(l_today).at("booking.py:136")? >= 7i64 { l_booking.paid } else { l_booking.paid.py_floordiv(2u64).at("booking.py:136")? };
+        let mut l_back: u64 = if l_booking.first.py_sub(l_today).at("booking.py:132")? >= 7i64 { l_booking.paid } else { l_booking.paid.py_floordiv(2u64).at("booking.py:132")? };
         // transfer_lamports(source=flat, target=guest, amount=back)
-        rt::withdraw(&mut a_flat, &mut a_guest, l_back).at("booking.py:137")?;
+        rt::withdraw(&mut a_flat, &mut a_guest, l_back).at("booking.py:133")?;
         // transfer_lamports(source=flat, target=owner, amount=booking.paid - back)
-        let amount = l_booking.paid.py_sub(l_back).at("booking.py:138")?;
-        rt::withdraw(&mut a_flat, &mut a_owner, amount).at("booking.py:138")?;
+        let amount = l_booking.paid.py_sub(l_back).at("booking.py:134")?;
+        rt::withdraw(&mut a_flat, &mut a_owner, amount).at("booking.py:134")?;
         // return back
         break 'body l_back;
     };
@@ -316,13 +316,13 @@ fn ix_refuse(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     'body: {
         // booking = take(flat=flat, first=day_of(arrival))
         let mut l_booking: types::Booking = { let value_1 = f_day_of(program_id, arg_arrival)?; f_take(program_id, a_flat, &mut *d_flat, value_1)? };
-        // require(condition=flat.owner == owner.key and booking.guest == guest.key, message="not your flat, or another guest")
-        rt::require((d_flat.owner == *a_owner.address()) && (l_booking.guest == *a_guest.address()), 6010, "booking.py:146: not your flat, or another guest")?;
-        // require(condition=now() < booking.first * DAY + CHECK_IN, message="too late")
-        rt::require(rt::now().at("booking.py:147")? < l_booking.first.py_mul(86400i64).at("booking.py:147")?.py_add(54000i64).at("booking.py:147")?, 6009, "booking.py:147: too late")?;
+        // require(flat.owner == owner.key and booking.guest == guest.key, "not your flat, or another guest")
+        rt::require((d_flat.owner == *a_owner.address()) && (l_booking.guest == *a_guest.address()), 6010, "booking.py:142: not your flat, or another guest")?;
+        // require(now() < booking.first * DAY + CHECK_IN, "too late")
+        rt::require(rt::now().at("booking.py:143")? < l_booking.first.py_mul(86400i64).at("booking.py:143")?.py_add(54000i64).at("booking.py:143")?, 6009, "booking.py:143: too late")?;
         // transfer_lamports(source=flat, target=guest, amount=booking.paid)
         let amount = l_booking.paid;
-        rt::withdraw(&mut a_flat, &mut a_guest, amount).at("booking.py:148")?;
+        rt::withdraw(&mut a_flat, &mut a_guest, amount).at("booking.py:144")?;
     }
     rt::store(&mut a_flat, &types::Flat::DISCRIMINATOR, d_flat)?;
     Ok(())
@@ -347,8 +347,8 @@ fn ix_collect(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     d_flat.with_seeds(|seeds| rt::check_pda(&a_flat, program_id, seeds, d_flat.bump)).at("account `flat`")?;
     rt::check_distinct(&a_owner, &a_flat).at("accounts `owner` and `flat`")?;
     let returned: u64 = 'body: {
-        // require(condition=flat.owner == owner.key, message="not your flat")
-        rt::require(d_flat.owner == *a_owner.address(), 6003, "booking.py:154: not your flat")?;
+        // require(flat.owner == owner.key, "not your flat")
+        rt::require(d_flat.owner == *a_owner.address(), 6003, "booking.py:150: not your flat")?;
         // total: u64 = 0
         let mut l_total: u64 = 0u64;
         // for booking in flat.bookings:
@@ -358,22 +358,22 @@ fn ix_collect(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
             let mut l_1_home = position as u64;
             position += 1;
             // if booking.first * DAY + CHECK_IN <= now():
-            if l_booking.first.py_mul(86400i64).at("booking.py:157")?.py_add(54000i64).at("booking.py:157")? <= rt::now().at("booking.py:157")? {
+            if l_booking.first.py_mul(86400i64).at("booking.py:153")?.py_add(54000i64).at("booking.py:153")? <= rt::now().at("booking.py:153")? {
                 // total += booking.paid
-                l_total = l_total.py_add(l_booking.paid).at("booking.py:158")?;
+                l_total = l_total.py_add(l_booking.paid).at("booking.py:154")?;
                 // booking.paid = 0 # it is kept until the last night, so that the calendar is right
                 l_booking.paid = 0u64;
                 // for booking in flat.bookings:
-                *rt::item_mut(d_flat.bookings.as_mut_slice(), l_1_home).at("booking.py:156")? = l_booking;
+                *rt::item_mut(d_flat.bookings.as_mut_slice(), l_1_home).at("booking.py:152")? = l_booking;
             }
         }
         // while flat.bookings and flat.bookings[0].last * DAY <= now():
-        while ((d_flat.bookings.as_slice().len() as u64) > 0u64) && (({ let value_0 = *rt::item(d_flat.bookings.as_slice(), 0u64).at("booking.py:160")?; m_Booking_last(program_id, value_0)? }).py_mul(86400i64).at("booking.py:160")? <= rt::now().at("booking.py:160")?) {
+        while ((d_flat.bookings.as_slice().len() as u64) > 0u64) && (({ let value_0 = *rt::item(d_flat.bookings.as_slice(), 0u64).at("booking.py:156")?; m_Booking_last(program_id, value_0)? }).py_mul(86400i64).at("booking.py:156")? <= rt::now().at("booking.py:156")?) {
             // flat.bookings.pop(0)
-            d_flat.bookings.pop_at(0u64).at("booking.py:161")?;
+            d_flat.bookings.pop_at(0u64).at("booking.py:157")?;
         }
         // transfer_lamports(source=flat, target=owner, amount=total)
-        rt::withdraw(&mut a_flat, &mut a_owner, l_total).at("booking.py:162")?;
+        rt::withdraw(&mut a_flat, &mut a_owner, l_total).at("booking.py:158")?;
         // return total
         break 'body l_total;
     };
@@ -398,15 +398,15 @@ fn ix_calendar(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
     d_flat.with_seeds(|seeds| rt::check_pda(&a_flat, program_id, seeds, d_flat.bump)).at("account `flat`")?;
     let returned: rt::Text<31> = 'body: {
         // first = day_of(month + "-01")
-        let mut l_first: i64 = { let value_0 = rt::Line::new().show(arg_month).text("-01").to_text::<10>().at("booking.py:169")?; f_day_of(program_id, value_0)? };
+        let mut l_first: i64 = { let value_0 = rt::Line::new().show(arg_month).text("-01").to_text::<10>().at("booking.py:165")?; f_day_of(program_id, value_0)? };
         // year, number = i64(month[:4]), i64(month[5:])
-        let mut l_year: i64 = rt::parse::<i64>(({ let start = None; let stop = Some(4); rt::slice_text::<7>(arg_month.as_str(), start, stop, 1).at("booking.py:170")? }).as_str()).at("booking.py:170")?;
+        let mut l_year: i64 = rt::parse::<i64>(({ let start = None; let stop = Some(4); rt::slice_text::<7>(arg_month.as_str(), start, stop, 1).at("booking.py:166")? }).as_str()).at("booking.py:166")?;
         // year, number = i64(month[:4]), i64(month[5:])
-        let mut l_number: i64 = rt::parse::<i64>(({ let start = Some(5); let stop = None; rt::slice_text::<7>(arg_month.as_str(), start, stop, 1).at("booking.py:170")? }).as_str()).at("booking.py:170")?;
+        let mut l_number: i64 = rt::parse::<i64>(({ let start = Some(5); let stop = None; rt::slice_text::<7>(arg_month.as_str(), start, stop, 1).at("booking.py:166")? }).as_str()).at("booking.py:166")?;
         // nights: Annotated[list[Annotated[str, Max(1)]], Max(31)] = [
         let mut l_nights: rt::List<rt::Text<1>, 31> = {
             let mut l_1_list: rt::List<rt::Text<1>, 31> = rt::List::<rt::Text<1>, 31>::of(&[]);
-            for mut l_night in l_first..l_first.py_add(f_days_in(program_id, l_year, l_number)?).at("booking.py:173")? {
+            for mut l_night in l_first..l_first.py_add(f_days_in(program_id, l_year, l_number)?).at("booking.py:169")? {
                 let value = if {
                     let mut l_2_any: bool = false;
                     let mut position = 0usize;
@@ -420,12 +420,12 @@ fn ix_calendar(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
                     }
                     l_2_any
                 } { rt::Text::<1>::of("x") } else { rt::Text::<1>::of(".") };
-                l_1_list.append(value).at("booking.py:171")?;
+                l_1_list.append(value).at("booking.py:167")?;
             }
             l_1_list
         };
         // return "".join(nights)
-        break 'body rt::fitted::<31>(({ let separator = rt::Text::<0>::of(""); let parts = l_nights; rt::join::<61, _>(separator.as_str(), parts.as_slice()).at("booking.py:175")? }).as_str()).at("booking.py:175")?;
+        break 'body rt::fitted::<31>(({ let separator = rt::Text::<0>::of(""); let parts = l_nights; rt::join::<61, _>(separator.as_str(), parts.as_slice()).at("booking.py:171")? }).as_str()).at("booking.py:171")?;
     };
     rt::return_value(rt::Buffer::<35>::new().value(returned).as_slice());
     Ok(())
@@ -475,7 +475,7 @@ fn f_days_before(program_id: &Address, arg_year: i64) -> Result<i64, rt::Program
 fn f_day_of(program_id: &Address, arg_date: rt::Text<10>) -> Result<i64, rt::ProgramError> {
     // parts = date.split("-")
     let mut l_parts: rt::List<rt::Text<10>, 11> = rt::split::<11, 10, { usize::MAX }>(arg_date.as_str(), "-").at("booking.py:68")?;
-    // require(condition=len(date) == 10 and [len(part) for part in parts] == [4, 2, 2],
+    // require(len(date) == 10 and [len(part) for part in parts] == [4, 2, 2], "write dates like 2027-07-31")
     rt::require((rt::characters(arg_date.as_str()) == 10u64) && (({
         let mut l_1_list: rt::List<u64, 11> = rt::List::<u64, 11>::of(&[]);
         let mut position = 0usize;
@@ -487,61 +487,61 @@ fn f_day_of(program_id: &Address, arg_date: rt::Text<10>) -> Result<i64, rt::Pro
         }
         l_1_list
     }) == rt::List::<u64, 11>::of(&[4u64, 2u64, 2u64])), 6000, "booking.py:69: write dates like 2027-07-31")?;
-    // require(condition=all(part.isdigit() for part in parts), message="write dates like 2027-07-31")
+    // require(all(part.isdigit() for part in parts), "write dates like 2027-07-31")
     rt::require({
         let mut l_2_all: bool = true;
         let mut position = 0usize;
         while let Some(item) = l_parts.as_slice().get(position) {
             let mut l_part = *item;
             position += 1;
-            if !rt::is_digit(l_part.as_str()).at("booking.py:71")? {
+            if !rt::is_digit(l_part.as_str()).at("booking.py:70")? {
                 l_2_all = false;
                 break;
             }
         }
         l_2_all
-    }, 6000, "booking.py:71: write dates like 2027-07-31")?;
+    }, 6000, "booking.py:70: write dates like 2027-07-31")?;
     // year, month, day = i64(parts[0]), i64(parts[1]), i64(parts[2])
-    let mut l_year: i64 = rt::parse::<i64>(rt::item(l_parts.as_slice(), 0u64).at("booking.py:72")?.as_str()).at("booking.py:72")?;
+    let mut l_year: i64 = rt::parse::<i64>(rt::item(l_parts.as_slice(), 0u64).at("booking.py:71")?.as_str()).at("booking.py:71")?;
     // year, month, day = i64(parts[0]), i64(parts[1]), i64(parts[2])
-    let mut l_month: i64 = rt::parse::<i64>(rt::item(l_parts.as_slice(), 1u64).at("booking.py:72")?.as_str()).at("booking.py:72")?;
+    let mut l_month: i64 = rt::parse::<i64>(rt::item(l_parts.as_slice(), 1u64).at("booking.py:71")?.as_str()).at("booking.py:71")?;
     // year, month, day = i64(parts[0]), i64(parts[1]), i64(parts[2])
-    let mut l_day: i64 = rt::parse::<i64>(rt::item(l_parts.as_slice(), 2u64).at("booking.py:72")?.as_str()).at("booking.py:72")?;
-    // require(condition=year >= 1970 and 1 <= month <= 12 and 1 <= day <= days_in(year=year, month=month),
-    rt::require((l_year >= 1970i64) && ((1i64 <= l_month) && (l_month <= 12i64)) && ((1i64 <= l_day) && (({ let left = l_day; left }) <= f_days_in(program_id, l_year, l_month)?)), 6001, "booking.py:73: there is no such day")?;
+    let mut l_day: i64 = rt::parse::<i64>(rt::item(l_parts.as_slice(), 2u64).at("booking.py:71")?.as_str()).at("booking.py:71")?;
+    // require(year >= 1970 and 1 <= month <= 12 and 1 <= day <= days_in(year=year, month=month), "there is no such day")
+    rt::require((l_year >= 1970i64) && ((1i64 <= l_month) && (l_month <= 12i64)) && ((1i64 <= l_day) && (({ let left = l_day; left }) <= f_days_in(program_id, l_year, l_month)?)), 6001, "booking.py:72: there is no such day")?;
     // return days_before(year) + sum(days_in(year=year, month=earlier) for earlier in range(1, month)) + day - 1
     return Ok(f_days_before(program_id, l_year)?.py_add({
         let mut l_3_sum: i64 = 0i64;
         for mut l_earlier in 1i64..l_month {
-            l_3_sum = l_3_sum.py_add(f_days_in(program_id, l_year, l_earlier)?).at("booking.py:75")?;
+            l_3_sum = l_3_sum.py_add(f_days_in(program_id, l_year, l_earlier)?).at("booking.py:73")?;
         }
         l_3_sum
-    }).at("booking.py:75")?.py_add(l_day).at("booking.py:75")?.py_sub(1i64).at("booking.py:75")?);
+    }).at("booking.py:73")?.py_add(l_day).at("booking.py:73")?.py_sub(1i64).at("booking.py:73")?);
 }
 
 // ---- def date_of(day: i64) -> Date: ----
 
 fn f_date_of(program_id: &Address, arg_day: i64) -> Result<rt::Text<10>, rt::ProgramError> {
     // year = 1970 + day // 366
-    let mut l_year: i64 = 1970i64.py_add(arg_day.py_floordiv(366i64).at("booking.py:79")?).at("booking.py:79")?;
+    let mut l_year: i64 = 1970i64.py_add(arg_day.py_floordiv(366i64).at("booking.py:77")?).at("booking.py:77")?;
     // while days_before(year + 1) <= day:
-    while ({ let value_0 = l_year.py_add(1i64).at("booking.py:80")?; f_days_before(program_id, value_0)? }) <= arg_day {
+    while ({ let value_0 = l_year.py_add(1i64).at("booking.py:78")?; f_days_before(program_id, value_0)? }) <= arg_day {
         // year += 1
-        l_year = l_year.py_add(1i64).at("booking.py:81")?;
+        l_year = l_year.py_add(1i64).at("booking.py:79")?;
     }
     // left = day - days_before(year)
-    let mut l_left: i64 = arg_day.py_sub(f_days_before(program_id, l_year)?).at("booking.py:82")?;
+    let mut l_left: i64 = arg_day.py_sub(f_days_before(program_id, l_year)?).at("booking.py:80")?;
     // month: i64 = 1
     let mut l_month: i64 = 1i64;
     // while left >= days_in(year=year, month=month):
     while ({ let left = l_left; left }) >= f_days_in(program_id, l_year, l_month)? {
         // left -= days_in(year=year, month=month)
-        l_left = l_left.py_sub(f_days_in(program_id, l_year, l_month)?).at("booking.py:85")?;
+        l_left = l_left.py_sub(f_days_in(program_id, l_year, l_month)?).at("booking.py:83")?;
         // month += 1
-        l_month = l_month.py_add(1i64).at("booking.py:86")?;
+        l_month = l_month.py_add(1i64).at("booking.py:84")?;
     }
     // return f"{year}-{month:02}-{left + 1:02}"
-    return Ok(rt::Line::new().show(l_year).text("-").show(rt::format_number::<20>(l_month, &rt::Layout { fill: '0', align: b'=', sign: b'-', base: 10, is_upper: false, prefix: "", width: 2, separator: 0 }).at("booking.py:87")?).text("-").show(rt::format_number::<20>(l_left.py_add(1i64).at("booking.py:87")?, &rt::Layout { fill: '0', align: b'=', sign: b'-', base: 10, is_upper: false, prefix: "", width: 2, separator: 0 }).at("booking.py:87")?).to_text::<10>().at("booking.py:87")?);
+    return Ok(rt::Line::new().show(l_year).text("-").show(rt::format_number::<20>(l_month, &rt::Layout { fill: '0', align: b'=', sign: b'-', base: 10, is_upper: false, prefix: "", width: 2, separator: 0 }).at("booking.py:85")?).text("-").show(rt::format_number::<20>(l_left.py_add(1i64).at("booking.py:85")?, &rt::Layout { fill: '0', align: b'=', sign: b'-', base: 10, is_upper: false, prefix: "", width: 2, separator: 0 }).at("booking.py:85")?).to_text::<10>().at("booking.py:85")?);
 }
 
 // ---- def take(flat: Mut[Flat], first: i64) -> Booking: ----
@@ -556,11 +556,11 @@ fn f_take(program_id: &Address, mut a_flat: AccountView, d_flat: &mut types::Fla
         // if booking.first == first:
         if l_booking.first == arg_first {
             // return flat.bookings.pop(i)
-            return Ok(d_flat.bookings.pop_at(l_i).at("booking.py:125")?);
+            return Ok(d_flat.bookings.pop_at(l_i).at("booking.py:121")?);
         }
     }
     // raise ValueError("there is no such booking")
-    return Err(rt::fail(rt::err(6002), "booking.py:126: there is no such booking"));
+    return Err(rt::fail(rt::err(6002), "booking.py:122: there is no such booking"));
 }
 
 // ---- def last(self) -> i64: ----

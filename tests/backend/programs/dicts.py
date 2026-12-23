@@ -48,8 +48,8 @@ def create(payer: Payer, board: Init[Board], shares: Shares) -> None:
 
 @instruction
 def add_share(owner: Signer, board: Mut[Board], holder: Address, amount: u64) -> u64:
-    require(condition=owner.key == board.owner, message="only the owner")
-    require(condition=holder not in board.banned, message="this holder is banned")
+    require(owner.key == board.owner, "only the owner")
+    require(holder not in board.banned, "this holder is banned")
     board.shares[holder] = board.shares.get(holder, 0) + amount
     emit(Changed(shares=board.shares, banned=board.banned))
     return sum(board.shares.values())

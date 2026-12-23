@@ -109,7 +109,7 @@ def test_the_rule_itself(shares: Shares) -> None:
 
     execute(target=bob, allowed=shares.allowed(bob))
     for allowed in (shares.allowed(bob), shares.allowed(person=mallory, mint=other)):
-        with pytest.raises(expected_exception=TransactionFailed, match="this person may not have the token"):
+        with pytest.raises(TransactionFailed, match="this person may not have the token"):
             execute(target=mallory, allowed=allowed)
 
 
@@ -129,12 +129,12 @@ def test_nobody_can_block_the_list(chain: LocalChain) -> None:
 
 def test_only_the_issuer(shares: Shares) -> None:
     mallory = shares.person()
-    with pytest.raises(expected_exception=TransactionFailed, match="only the authority"):
+    with pytest.raises(TransactionFailed, match="only the authority"):
         shares.program.allow(authority=mallory, mint=shares.mint, person=mallory.address)
     shares.allow(mallory)
-    with pytest.raises(expected_exception=TransactionFailed, match="only the authority"):
+    with pytest.raises(TransactionFailed, match="only the authority"):
         shares.program.forbid(authority=mallory, mint=shares.mint, allowed=shares.allowed(mallory))
-    with pytest.raises(expected_exception=TransactionFailed, match="only the authority"):
+    with pytest.raises(TransactionFailed, match="only the authority"):
         shares.program.create_account_list(authority=mallory, mint=shares.mint, account_list=shares.account_list())
     with pytest.raises(TransactionFailed):  # it exists already
         shares.program.create_account_list(authority=shares.issuer, mint=shares.mint, account_list=shares.account_list())

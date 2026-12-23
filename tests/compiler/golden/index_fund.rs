@@ -166,13 +166,13 @@ fn ix_add_token(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     rt::check_distinct(&a_manager, &a_fund).at("accounts `manager` and `fund`")?;
     rt::check_distinct(&a_fund, &a_safe).at("accounts `fund` and `safe`")?;
     'body: {
-        // require(condition=fund.manager == manager.key, message="only the manager")
+        // require(fund.manager == manager.key, "only the manager")
         rt::require(d_fund.manager == *a_manager.address(), 6000, "index_fund.py:46: only the manager")?;
-        // require(condition=not fund.is_open, message="the basket never changes after opening")
+        // require(not fund.is_open, "the basket never changes after opening")
         rt::require(!d_fund.is_open, 6001, "index_fund.py:47: the basket never changes after opening")?;
-        // require(condition=mint.key not in fund.basket and mint.key != fund.share, message="this token is in the basket")
+        // require(mint.key not in fund.basket and mint.key != fund.share, "this token is in the basket")
         rt::require(!d_fund.basket.has(&(*a_mint.address())) && (*a_mint.address() != d_fund.share), 6002, "index_fund.py:48: this token is in the basket")?;
-        // require(condition=amount > 0, message="how much of it?")
+        // require(amount > 0, "how much of it?")
         rt::require(arg_amount > 0u64, 6003, "index_fund.py:49: how much of it?")?;
         // create_token_account(payer=manager, account=safe, owner=fund, mint=mint)
         rt::token::create_account(&a_manager, &a_safe, &a_fund, &a_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("index_fund.py:50")?;
@@ -203,9 +203,9 @@ fn ix_open_fund(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     let d_fund = rt::load::<types::Fund>(&a_fund, program_id, &types::Fund::DISCRIMINATOR).at("account `fund`")?;
     d_fund.with_seeds(|seeds| rt::check_pda(&a_fund, program_id, seeds, d_fund.bump)).at("account `fund`")?;
     'body: {
-        // require(condition=fund.manager == manager.key, message="only the manager")
+        // require(fund.manager == manager.key, "only the manager")
         rt::require(d_fund.manager == *a_manager.address(), 6000, "index_fund.py:56: only the manager")?;
-        // require(condition=len(fund.basket) >= 2, message="a basket needs two tokens")
+        // require(len(fund.basket) >= 2, "a basket needs two tokens")
         rt::require((d_fund.basket.as_slice().len() as u64) >= 2u64, 6004, "index_fund.py:57: a basket needs two tokens")?;
         // fund.is_open = True
         d_fund.is_open = true;
@@ -241,11 +241,11 @@ fn ix_buy(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     'body: {
-        // require(condition=fund.is_open and share.key == fund.share, message="wrong share, or not open yet")
+        // require(fund.is_open and share.key == fund.share, "wrong share, or not open yet")
         rt::require(d_fund.is_open && (*a_share.address() == d_fund.share), 6005, "index_fund.py:68: wrong share, or not open yet")?;
-        // require(condition=shares > 0, message="buy something")
+        // require(shares > 0, "buy something")
         rt::require(arg_shares > 0u64, 6006, "index_fund.py:69: buy something")?;
-        // require(condition=len(accounts) == 2 * len(fund.basket), message="pass two accounts for each token")
+        // require(len(accounts) == 2 * len(fund.basket), "pass two accounts for each token")
         rt::require((rest.len() as u64) == 2u64.py_mul(d_fund.basket.as_slice().len() as u64).at("index_fund.py:70")?, 6007, "index_fund.py:70: pass two accounts for each token")?;
         // missing = set(fund.basket)
         let mut l_missing: rt::Set<Address, 8> = {
@@ -274,13 +274,13 @@ fn ix_buy(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
             { let key = rt::token::account_mint(&a_safe).at("index_fund.py:75")?; l_missing.remove(&key).at("index_fund.py:75")? };
             // part = fund.basket[safe.mint]
             let mut l_part: types::Part = *d_fund.basket.at(&rt::token::account_mint(&a_safe).at("index_fund.py:76")?).at("index_fund.py:76")?;
-            // require(condition=safe.key == part.safe, message="wrong safe")
+            // require(safe.key == part.safe, "wrong safe")
             rt::require(*a_safe.address() == l_part.safe, 6008, "index_fund.py:77: wrong safe")?;
             // transfer_tokens(source=source, target=safe, authority=user,
             let amount = rt::mul_div_up(l_part.amount, arg_shares, 1000000u64).at("index_fund.py:80")?;
             rt::token::transfer(&a_source, &a_safe, &a_user, amount, &[]).at("index_fund.py:79")?;
         }
-        // require(condition=not missing, message="a token is missing")
+        // require(not missing, "a token is missing")
         rt::require(!((l_missing.as_slice().len() as u64) > 0u64), 6009, "index_fund.py:81: a token is missing")?;
         // mint_tokens(mint=share, target=shares_to, authority=fund, amount=shares)
         d_fund.with_seeds(|seeds| rt::with_pda_signer(seeds, d_fund.bump, |signers| rt::token::mint(&a_share, &a_shares_to, &a_fund, arg_shares, signers))).at("index_fund.py:82")?;
@@ -315,9 +315,9 @@ fn ix_sell(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     'body: {
-        // require(condition=share.key == fund.share, message="wrong share")
+        // require(share.key == fund.share, "wrong share")
         rt::require(*a_share.address() == d_fund.share, 6010, "index_fund.py:93: wrong share")?;
-        // require(condition=shares > 0 and len(accounts) % 2 == 0, message="pass two accounts for each token")
+        // require(shares > 0 and len(accounts) % 2 == 0, "pass two accounts for each token")
         rt::require((arg_shares > 0u64) && ((rest.len() as u64).py_mod(2u64).at("index_fund.py:94")? == 0u64), 6007, "index_fund.py:94: pass two accounts for each token")?;
         // burn_tokens(source=shares_from, mint=share, authority=user, amount=shares)
         rt::token::burn(&a_shares_from, &a_share, &a_user, arg_shares, &[]).at("index_fund.py:95")?;
@@ -335,18 +335,18 @@ fn ix_sell(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
             rt::check_writable(&a_target).at("index_fund.py:99")?;
             rt::token::check_account(&a_target).at("index_fund.py:99")?;
             rt::check_distinct(&a_target, &a_fund).at("index_fund.py:99")?;
-            // require(condition=safe.mint in fund.basket and safe.mint not in paid,
+            // require(safe.mint in fund.basket and safe.mint not in paid, "not in the basket, or there twice")
             rt::require(d_fund.basket.has(&rt::token::account_mint(&a_safe).at("index_fund.py:100")?) && !l_paid.has(&rt::token::account_mint(&a_safe).at("index_fund.py:100")?), 6011, "index_fund.py:100: not in the basket, or there twice")?;
             // paid.add(safe.mint)
-            let value_0 = rt::token::account_mint(&a_safe).at("index_fund.py:102")?;
-            l_paid.add(value_0).at("index_fund.py:102")?;
+            let value_0 = rt::token::account_mint(&a_safe).at("index_fund.py:101")?;
+            l_paid.add(value_0).at("index_fund.py:101")?;
             // part = fund.basket[safe.mint]
-            let mut l_part: types::Part = *d_fund.basket.at(&rt::token::account_mint(&a_safe).at("index_fund.py:103")?).at("index_fund.py:103")?;
-            // require(condition=safe.key == part.safe, message="wrong safe")
-            rt::require(*a_safe.address() == l_part.safe, 6008, "index_fund.py:104: wrong safe")?;
+            let mut l_part: types::Part = *d_fund.basket.at(&rt::token::account_mint(&a_safe).at("index_fund.py:102")?).at("index_fund.py:102")?;
+            // require(safe.key == part.safe, "wrong safe")
+            rt::require(*a_safe.address() == l_part.safe, 6008, "index_fund.py:103: wrong safe")?;
             // transfer_tokens(source=safe, target=target, authority=fund,
-            let amount = rt::mul_div(l_part.amount, arg_shares, 1000000u64).at("index_fund.py:106")?;
-            d_fund.with_seeds(|seeds| rt::with_pda_signer(seeds, d_fund.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_fund, amount, signers))).at("index_fund.py:105")?;
+            let amount = rt::mul_div(l_part.amount, arg_shares, 1000000u64).at("index_fund.py:105")?;
+            d_fund.with_seeds(|seeds| rt::with_pda_signer(seeds, d_fund.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_fund, amount, signers))).at("index_fund.py:104")?;
         }
     }
     Ok(())

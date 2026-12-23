@@ -59,7 +59,7 @@ def test_a_name(names: Names) -> None:
     names.program.give(owner=alice, name=anna, new_owner=bob.address)
     assert names.resolve(anna) == bob.address
     assert names.program.Name.at(anna).records == []
-    with pytest.raises(expected_exception=TransactionFailed, match="not your name"):
+    with pytest.raises(TransactionFailed, match="not your name"):
         names.program.set_target(owner=alice, name=anna, target=None)
 
 
@@ -74,7 +74,7 @@ def test_prices(names: Names, text: str, price: int) -> None:
 @pytest.mark.parametrize(argnames="text", argvalues=["", "Anna", "an na", "-anna", "anna-", "änna", "anna.", "анна"])
 def test_names_that_look_wrong(names: Names, text: str) -> None:
     """Capital letters and other alphabets could imitate a name."""
-    with pytest.raises(expected_exception=TransactionFailed, match="use a-z|start or end"):
+    with pytest.raises(TransactionFailed, match="use a-z|start or end"):
         names.register(buyer=names.chain.wallet(), text=text)
 
 
@@ -82,19 +82,19 @@ def test_names_end(names: Names) -> None:
     alice, bob, mallory = names.chain.wallet(), names.chain.wallet(), names.chain.wallet()
     anna = names.register(buyer=alice, text="anna1")
     names.program.set_target(owner=alice, name=anna, target=alice.address)
-    with pytest.raises(expected_exception=TransactionFailed, match="this name is taken"):
+    with pytest.raises(TransactionFailed, match="this name is taken"):
         names.register(buyer=mallory, text="anna1")
     names.wait(YEAR + DAY)
-    with pytest.raises(expected_exception=TransactionFailed, match="this name has ended"):
+    with pytest.raises(TransactionFailed, match="this name has ended"):
         names.resolve(anna)
-    with pytest.raises(expected_exception=TransactionFailed, match="this name has ended"):
+    with pytest.raises(TransactionFailed, match="this name has ended"):
         names.program.set_target(owner=alice, name=anna, target=None)
-    with pytest.raises(expected_exception=TransactionFailed, match="this name is taken"):  # Alice still has some days
+    with pytest.raises(TransactionFailed, match="this name is taken"):  # Alice still has some days
         names.register(buyer=mallory, text="anna1")
     names.renew(payer=bob, name=anna)  # a friend pays; it stays hers
     assert names.resolve(anna) == alice.address
     names.wait(YEAR + 30 * DAY)
-    with pytest.raises(expected_exception=TransactionFailed, match="too late"):
+    with pytest.raises(TransactionFailed, match="too late"):
         names.renew(payer=alice, name=anna)
     names.register(buyer=bob, text="anna1")
     assert names.resolve(anna) == bob.address  # and not Alice's old target
@@ -103,11 +103,11 @@ def test_names_end(names: Names) -> None:
 def test_years(names: Names) -> None:
     alice = names.chain.wallet()
     for years in (0, 11, 2**64 - 1):
-        with pytest.raises(expected_exception=TransactionFailed, match="between 1 and 10 years"):
+        with pytest.raises(TransactionFailed, match="between 1 and 10 years"):
             names.register(buyer=alice, text="anna1", years=years)
     anna = names.register(buyer=alice, text="anna1", years=9)
     names.renew(payer=alice, name=anna)
-    with pytest.raises(expected_exception=TransactionFailed, match="at most 10 years ahead"):
+    with pytest.raises(TransactionFailed, match="at most 10 years ahead"):
         names.renew(payer=alice, name=anna)
     with pytest.raises(TransactionFailed):  # overflow, not a year in the past
         names.renew(payer=alice, name=anna, years=2**63)
@@ -116,12 +116,12 @@ def test_years(names: Names) -> None:
 def test_money(names: Names) -> None:
     alice = names.chain.wallet()
     names.program.set_price(admin=names.admin, registry=names.registry, price=sol(2))
-    with pytest.raises(expected_exception=TransactionFailed, match="the price has changed"):
+    with pytest.raises(TransactionFailed, match="the price has changed"):
         names.register(buyer=alice, text="anna1", at_most=sol(1))
     names.register(buyer=alice, text="anna1", at_most=sol(2))
-    with pytest.raises(expected_exception=TransactionFailed, match="only the admin"):
+    with pytest.raises(TransactionFailed, match="only the admin"):
         names.program.collect(admin=alice, registry=names.registry, amount=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="only the admin"):
+    with pytest.raises(TransactionFailed, match="only the admin"):
         names.program.set_price(admin=alice, registry=names.registry, price=0)
     names.program.collect(admin=names.admin, registry=names.registry, amount=sol(2))
     with pytest.raises(TransactionFailed):  # the rent stays
@@ -136,19 +136,19 @@ def test_a_registry_of_mallory(names: Names) -> None:
     theirs = names.program.Registry.address(admin=mallory)
     names.program.register(buyer=mallory, registry=theirs, text="anna1", years=1, at_most=0)
     assert names.resolve(anna) == alice.address
-    with pytest.raises(expected_exception=TransactionFailed, match="name of another registry"):
+    with pytest.raises(TransactionFailed, match="name of another registry"):
         names.program.renew(payer=mallory, registry=theirs, name=anna, years=1, at_most=0)
 
 
 def test_a_limit_for_the_price(names: Names) -> None:
     alice = names.chain.wallet()
     anna = names.register(buyer=alice, text="anna-maria")
-    with pytest.raises(expected_exception=TransactionFailed, match="the price has changed"):
+    with pytest.raises(TransactionFailed, match="the price has changed"):
         names.program.renew(payer=alice, registry=names.registry, name=anna, years=1, at_most=sol(1) - 1)
 
 
 def test_a_record_needs_a_key(names: Names) -> None:
     alice = names.chain.wallet()
     anna = names.register(buyer=alice, text="anna-maria")
-    with pytest.raises(expected_exception=TransactionFailed, match="a record needs a key"):
+    with pytest.raises(TransactionFailed, match="a record needs a key"):
         names.program.set_record(owner=alice, name=anna, key="", value="a.example")

@@ -26,9 +26,9 @@ def create(owner: Payer, pool: Init[Pool]) -> None:
 def borrow(borrower: Mut[Signer], pool: Mut[Pool], transaction: Transaction, amount: u64) -> None:
     # The last instruction always runs, or the whole transaction is undone.
     last = transaction.instructions[-1]
-    require(condition=last.calls(repay, pool=address_of(pool)), message="the last instruction must repay this pool")
+    require(last.calls(repay, pool=address_of(pool)), "the last instruction must repay this pool")
     # Without this, one repayment would be enough for two loans.
-    require(condition=pool.owed == 0, message="repay the first loan first")
+    require(pool.owed == 0, "repay the first loan first")
     pool.owed = amount + amount // 1000 + 1  # a fee of 0.1 %
     transfer_lamports(source=pool, target=borrower, amount=amount)
 
@@ -42,6 +42,6 @@ def repay(borrower: Mut[Signer], pool: Mut[Pool]) -> None:
 
 @instruction
 def withdraw(owner: Mut[Signer], pool: Mut[Pool], amount: u64) -> None:
-    require(condition=pool.owner == owner.key, message="not your pool")
-    require(condition=pool.owed == 0, message="not during a loan")
+    require(pool.owner == owner.key, "not your pool")
+    require(pool.owed == 0, "not during a loan")
     transfer_lamports(source=pool, target=owner, amount=amount)

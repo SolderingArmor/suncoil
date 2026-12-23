@@ -39,8 +39,8 @@ class Will:
 
     def check_owner(self, owner: Address) -> None:
         """Every use counts as a sign of life."""
-        require(condition=self.owner == owner, message="not your will")
-        require(condition=not self.is_open, message="the heirs have it already")
+        require(self.owner == owner, "not your will")
+        require(not self.is_open, "the heirs have it already")
         self.seen_at = now()
 
     def share_of(self, person: Address) -> u64:
@@ -69,8 +69,8 @@ class Token:
 
 
 def check_heirs(heirs: Annotated[list[Heir], Max(MAX_HEIRS)]) -> None:
-    require(condition=sum(u64(heir.share) for heir in heirs) == ALL, message="all shares together must be 10000")
-    require(condition=len({heir.person for heir in heirs}) == len(heirs), message="a person is there twice")
+    require(sum(u64(heir.share) for heir in heirs) == ALL, "all shares together must be 10000")
+    require(len({heir.person for heir in heirs}) == len(heirs), "a person is there twice")
 
 
 @instruction
@@ -78,7 +78,7 @@ def write_will(
     owner: Payer, will: Init[Will], days: u16, heirs: Annotated[list[Heir], Max(MAX_HEIRS)],
     last_words: Annotated[str, Max(200)],
 ) -> None:
-    require(condition=days >= 30, message="at least 30 days, so holidays are not a problem")
+    require(days >= 30, "at least 30 days, so holidays are not a problem")
     check_heirs(heirs)
     will.owner = owner.key
     will.silence = i64(days) * DAY
@@ -129,8 +129,8 @@ def send_tokens(owner: Signer, will: Mut[Will], safe: Mut[TokenAccount], target:
 @instruction
 def open_will(will: Mut[Will]) -> None:
     """After the silence. Anybody can send this, for example an heir."""
-    require(condition=not will.is_open, message="it is open already")
-    require(condition=now() > will.seen_at + will.silence, message="the owner still has time to show up")
+    require(not will.is_open, "it is open already")
+    require(now() > will.seen_at + will.silence, "the owner still has time to show up")
     will.is_open = True
     will.sol = will.free_sol
     print(will.last_words)
@@ -139,8 +139,8 @@ def open_will(will: Mut[Will]) -> None:
 @instruction
 def inherit(will: Mut[Will], heir: Mut[AnyAccount]) -> u64:
     """Pays the SOL of an heir. The last one gets what remains."""
-    require(condition=will.is_open, message="open the will first")
-    require(condition=heir.key not in will.paid, message="paid already")
+    require(will.is_open, "open the will first")
+    require(heir.key not in will.paid, "paid already")
     part = mul_div(a=will.sol, b=will.share_of(heir.key), divisor=ALL)
     will.paid.append(heir.key)
     if len(will.paid) == len(will.heirs):
@@ -154,12 +154,12 @@ def inherit_tokens(
     will: Will, token: Mut[Token], safe: Mut[TokenAccount], heir: Address, target: Mut[TokenAccount],
 ) -> u64:
     """The same for a token. Anybody can send this."""
-    require(condition=will.is_open, message="open the will first")
-    require(condition=token.will == address_of(will) and token.safe == safe.key, message="not a safe of this will")
-    require(condition=target.owner == heir, message="not the tokens of this heir")
+    require(will.is_open, "open the will first")
+    require(token.will == address_of(will) and token.safe == safe.key, "not a safe of this will")
+    require(target.owner == heir, "not the tokens of this heir")
     if not token.paid:
         token.amount = safe.amount
-    require(condition=heir not in token.paid, message="paid already")
+    require(heir not in token.paid, "paid already")
     part = mul_div(a=token.amount, b=will.share_of(heir), divisor=ALL)
     token.paid.append(heir)
     if len(token.paid) == len(will.heirs):

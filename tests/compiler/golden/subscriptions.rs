@@ -137,9 +137,9 @@ fn ix_create_plan(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     rt::check_distinct(&a_merchant, &a_plan).at("accounts `merchant` and `plan`")?;
     let prefunded_plan = a_plan.lamports();
     'body: {
-        // require(condition=price > 0 and period >= 3600, message="a price, and at least an hour")
+        // require(price > 0 and period >= 3600, "a price, and at least an hour")
         rt::require((arg_price > 0u64) && (arg_period >= 3600i64), 6000, "subscriptions.py:51: a price, and at least an hour")?;
-        // require(condition=paid_to.owner == merchant.key, message="not your token account")
+        // require(paid_to.owner == merchant.key, "not your token account")
         rt::require(rt::token::account_owner(&a_paid_to).at("subscriptions.py:52")? == *a_merchant.address(), 6001, "subscriptions.py:52: not your token account")?;
         // plan.merchant = merchant.key
         d_plan.merchant = *a_merchant.address();
@@ -179,7 +179,7 @@ fn ix_close_plan(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     let d_plan = rt::load::<types::Plan>(&a_plan, program_id, &types::Plan::DISCRIMINATOR).at("account `plan`")?;
     d_plan.with_seeds(|seeds| rt::check_pda(&a_plan, program_id, seeds, d_plan.bump)).at("account `plan`")?;
     'body: {
-        // require(condition=plan.merchant == merchant.key, message="only the merchant")
+        // require(plan.merchant == merchant.key, "only the merchant")
         rt::require(d_plan.merchant == *a_merchant.address(), 6002, "subscriptions.py:65: only the merchant")?;
         // plan.is_open = False
         d_plan.is_open = false;
@@ -218,9 +218,9 @@ fn ix_subscribe(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     rt::check_distinct(&a_plan, &a_subscription).at("accounts `plan` and `subscription`")?;
     let prefunded_subscription = a_subscription.lamports();
     'body: {
-        // require(condition=plan.is_open, message="this plan is closed")
+        // require(plan.is_open, "this plan is closed")
         rt::require(d_plan.is_open, 6003, "subscriptions.py:73: this plan is closed")?;
-        // require(condition=tokens.owner == customer.key and tokens.mint == plan.mint, message="wrong token account")
+        // require(tokens.owner == customer.key and tokens.mint == plan.mint, "wrong token account")
         rt::require((rt::token::account_owner(&a_tokens).at("subscriptions.py:74")? == *a_customer.address()) && (rt::token::account_mint(&a_tokens).at("subscriptions.py:74")? == d_plan.mint), 6004, "subscriptions.py:74: wrong token account")?;
         // subscription.plan = address_of(plan)
         d_subscription.plan = *a_plan.address();
@@ -260,9 +260,9 @@ fn ix_allow(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     'body: {
-        // require(condition=tokens.owner == customer.key, message="not your tokens")
+        // require(tokens.owner == customer.key, "not your tokens")
         rt::require(rt::token::account_owner(&a_tokens).at("subscriptions.py:86")? == *a_customer.address(), 6005, "subscriptions.py:86: not your tokens")?;
-        // require(condition=puller.key == puller_of(customer.key), message="wrong puller")
+        // require(puller.key == puller_of(customer.key), "wrong puller")
         rt::require(*a_puller.address() == ({ let value_0 = *a_customer.address(); f_puller_of(program_id, value_0)? }), 6006, "subscriptions.py:88: wrong puller")?;
         // approve_tokens(source=tokens, delegate=puller, authority=customer, amount=amount)
         rt::token::approve(&a_tokens, &a_puller, &a_customer, arg_amount, &[]).at("subscriptions.py:89")?;
@@ -301,13 +301,13 @@ fn ix_collect(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_plan, &a_subscription).at("accounts `plan` and `subscription`")?;
     'body: {
-        // require(condition=subscription.plan == address_of(plan), message="subscription to another plan")
+        // require(subscription.plan == address_of(plan), "subscription to another plan")
         rt::require(d_subscription.plan == *a_plan.address(), 6007, "subscriptions.py:101: subscription to another plan")?;
-        // require(condition=tokens.key == subscription.tokens and paid_to.key == plan.paid_to, message="wrong token accounts")
+        // require(tokens.key == subscription.tokens and paid_to.key == plan.paid_to, "wrong token accounts")
         rt::require((*a_tokens.address() == d_subscription.tokens) && (*a_paid_to.address() == d_plan.paid_to), 6008, "subscriptions.py:102: wrong token accounts")?;
-        // require(condition=plan.is_open, message="this plan is closed")
+        // require(plan.is_open, "this plan is closed")
         rt::require(d_plan.is_open, 6003, "subscriptions.py:103: this plan is closed")?;
-        // require(condition=now() >= subscription.next_payment, message="not due yet")
+        // require(now() >= subscription.next_payment, "not due yet")
         rt::require(rt::now().at("subscriptions.py:104")? >= d_subscription.next_payment, 6009, "subscriptions.py:104: not due yet")?;
         // subscription.next_payment = now() + plan.period
         d_subscription.next_payment = rt::now().at("subscriptions.py:106")?.py_add(d_plan.period).at("subscriptions.py:106")?;
@@ -343,7 +343,7 @@ fn ix_cancel(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     d_subscription.with_seeds(|seeds| rt::check_pda(&a_subscription, program_id, seeds, d_subscription.bump)).at("account `subscription`")?;
     rt::check_distinct(&a_customer, &a_subscription).at("accounts `customer` and `subscription`")?;
     'body: {
-        // require(condition=subscription.customer == customer.key, message="not your subscription")
+        // require(subscription.customer == customer.key, "not your subscription")
         rt::require(d_subscription.customer == *a_customer.address(), 6010, "subscriptions.py:115: not your subscription")?;
         // close_account(account=subscription, target=customer)
         rt::close(&mut a_subscription, &mut a_customer).at("subscriptions.py:116")?;

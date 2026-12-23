@@ -533,9 +533,9 @@ fn ix_order(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
         d_data.total = 1u64;
         // data.total = data.total + data.add(10)
         d_data.total = d_data.total.py_add(m_Data_add(program_id, &mut *d_data, 10u64)?).at("language.py:166")?;
-        // require(condition=data.total == 12, message="left side first")
+        // require(data.total == 12, "left side first")
         rt::require(d_data.total == 12u64, 6001, "language.py:167: left side first")?;
-        // require(condition=data.total != data.add(1), message="compares the old value")
+        // require(data.total != data.add(1), "compares the old value")
         rt::require(({ let left = d_data.total; left }) != m_Data_add(program_id, &mut *d_data, 1u64)?, 6002, "language.py:168: compares the old value")?;
         // data.numbers = [0, 0, 0]
         d_data.numbers = rt::List::<u64, 8>::of(&[0u64, 0u64, 0u64]);
@@ -545,7 +545,7 @@ fn ix_order(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
         let value = d_data.total;
         let l_1 = m_Data_add(program_id, &mut *d_data, 1u64)?;
         *rt::item_mut(d_data.numbers.as_mut_slice(), l_1).at("language.py:171")? = value;
-        // require(condition=data.numbers[2] == 1, message="value before target")
+        // require(data.numbers[2] == 1, "value before target")
         rt::require(*rt::item(d_data.numbers.as_slice(), 2u64).at("language.py:172")? == 1u64, 6003, "language.py:172: value before target")?;
     }
     rt::store(&mut a_data, &types::Data::DISCRIMINATOR, d_data)?;

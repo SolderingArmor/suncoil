@@ -58,11 +58,11 @@ def test_rent(sword: Sword) -> None:
     assert sword.user == sword.owner.address
     sword.rent(renter=alice, hours=3)
     assert sword.user == alice.address
-    with pytest.raises(expected_exception=TransactionFailed, match="not free now"):
+    with pytest.raises(TransactionFailed, match="not free now"):
         sword.rent(renter=bob, hours=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="it is rented"):
+    with pytest.raises(TransactionFailed, match="it is rented"):
         sword.take_back()
-    with pytest.raises(expected_exception=TransactionFailed, match="it is rented"):
+    with pytest.raises(TransactionFailed, match="it is rented"):
         sword.program.collect(rental=sword.rental, owner=sword.owner.address)
     sword.chain.advance(seconds=3 * HOUR)
     assert sword.user == sword.owner.address
@@ -74,41 +74,41 @@ def test_rent(sword: Sword) -> None:
 def test_give_back_early(sword: Sword) -> None:
     alice = sword.chain.wallet()
     sword.rent(renter=alice, hours=5)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your rental"):
+    with pytest.raises(TransactionFailed, match="not your rental"):
         sword.give_back(sword.chain.wallet())
     sword.chain.advance(seconds=HOUR + 1)  # three full hours are left
     renter, owner = sword.chain.balance(alice), sword.chain.balance(sword.owner)
     sword.give_back(alice)
     assert renter + 3 * PRICE - sword.chain.balance(alice) in range(10_000)
     assert sword.chain.balance(sword.owner) == owner + 2 * PRICE
-    with pytest.raises(expected_exception=TransactionFailed, match="not your rental"):
+    with pytest.raises(TransactionFailed, match="not your rental"):
         sword.give_back(alice)
 
 
 def test_refused(sword: Sword) -> None:
     alice = sword.chain.wallet()
     for hours in (0, 49):
-        with pytest.raises(expected_exception=TransactionFailed, match="not so long"):
+        with pytest.raises(TransactionFailed, match="not so long"):
             sword.rent(renter=alice, hours=hours)
     sword.program.change(owner=sword.owner, rental=sword.rental, price=2 * PRICE, is_offered=True)
-    with pytest.raises(expected_exception=TransactionFailed, match="the price has changed"):
+    with pytest.raises(TransactionFailed, match="the price has changed"):
         sword.rent(renter=alice, hours=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="not yours"):
+    with pytest.raises(TransactionFailed, match="not yours"):
         sword.program.change(owner=alice, rental=sword.rental, price=0, is_offered=True)
     sword.program.change(owner=sword.owner, rental=sword.rental, price=PRICE, is_offered=False)
-    with pytest.raises(expected_exception=TransactionFailed, match="not free now"):
+    with pytest.raises(TransactionFailed, match="not free now"):
         sword.rent(renter=alice, hours=1)
     sword.chain.create_token_account(payer=alice, owner=alice, mint=sword.nft)
-    with pytest.raises(expected_exception=TransactionFailed, match="not yours"):
+    with pytest.raises(TransactionFailed, match="not yours"):
         sword.take_back(alice)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong owner"):
+    with pytest.raises(TransactionFailed, match="wrong owner"):
         sword.program.collect(rental=sword.rental, owner=alice.address)
     sword.take_back()
     assert sword.chain.token_balance(mint=sword.nft, owner=sword.owner) == 1
 
     coin = sword.chain.create_mint(authority=alice, decimals=0)
     sword.chain.mint_tokens(mint=coin, owner=alice, authority=alice, amount=2)
-    with pytest.raises(expected_exception=TransactionFailed, match="not an NFT"):
+    with pytest.raises(TransactionFailed, match="not an NFT"):
         sword.program.offer(owner=alice, nft=coin, source=token_address(owner=alice, mint=coin), price=1, max_hours=1,
                             safe=token_address(owner=sword.program.Rental.address(nft=coin), mint=coin))
 
@@ -124,7 +124,7 @@ def test_the_longest_time(sword: Sword) -> None:
                             price=PRICE, max_hours=max_hours)
 
     for max_hours in (0, 365 * 24 + 1):
-        with pytest.raises(expected_exception=TransactionFailed, match="from an hour to a year"):
+        with pytest.raises(TransactionFailed, match="from an hour to a year"):
             offer(max_hours)
     offer(365 * 24)
 
@@ -142,7 +142,7 @@ def test_random_rentals(sword: Sword) -> None:
         assert sword.user == (renter if is_rented and renter else sword.owner).address
         if rng.random() < 0.5:
             if is_rented:
-                with pytest.raises(expected_exception=TransactionFailed, match="not free now"):
+                with pytest.raises(TransactionFailed, match="not free now"):
                     sword.rent(renter=person, hours=1)
                 continue
             used += hours

@@ -130,7 +130,7 @@ fn ix_set_royalty(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     rt::check_distinct(&a_authority, &a_royalty).at("accounts `authority` and `royalty`")?;
     let prefunded_royalty = a_royalty.lamports();
     'body: {
-        // require(condition=mint.mint_authority == authority.key, message="only the mint authority")
+        // require(mint.mint_authority == authority.key, "only the mint authority")
         rt::require(rt::token::mint_mint_authority(&a_mint).at("nft_market.py:55")? == Some(*a_authority.address()), 6000, "nft_market.py:55: only the mint authority")?;
         // total: u64 = 0
         let mut l_total: u64 = 0u64;
@@ -142,7 +142,7 @@ fn ix_set_royalty(program_id: &Address, accounts: &mut [AccountView], data: &[u8
             // total += u64(creator.share)
             l_total = l_total.py_add(rt::convert::<_, u64>(l_creator.share).at("nft_market.py:58")?).at("nft_market.py:58")?;
         }
-        // require(condition=total <= 5000, message="at most half of the price")
+        // require(total <= 5000, "at most half of the price")
         rt::require(l_total <= 5000u64, 6001, "nft_market.py:59: at most half of the price")?;
         // royalty.mint = mint.key
         d_royalty.mint = *a_mint.address();
@@ -179,7 +179,7 @@ fn ix_set_no_royalty(program_id: &Address, accounts: &mut [AccountView], data: &
     rt::check_distinct(&a_payer, &a_royalty).at("accounts `payer` and `royalty`")?;
     let prefunded_royalty = a_royalty.lamports();
     'body: {
-        // require(condition=mint.mint_authority is None, message="the creators can still ask for a part")
+        // require(mint.mint_authority is None, "the creators can still ask for a part")
         rt::require(rt::token::mint_mint_authority(&a_mint).at("nft_market.py:67")?.is_none(), 6002, "nft_market.py:67: the creators can still ask for a part")?;
         // royalty.mint = mint.key
         d_royalty.mint = *a_mint.address();
@@ -229,9 +229,9 @@ fn ix_sell(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_distinct(&a_listing, &a_safe).at("accounts `listing` and `safe`")?;
     let prefunded_listing = a_listing.lamports();
     'body: {
-        // require(condition=mint.decimals == 0 and mint.supply == 1 and mint.mint_authority is None, message="not an NFT")
+        // require(mint.decimals == 0 and mint.supply == 1 and mint.mint_authority is None, "not an NFT")
         rt::require((rt::token::mint_decimals(&a_mint).at("nft_market.py:76")? == 0u8) && (rt::token::mint_supply(&a_mint).at("nft_market.py:76")? == 1u64) && rt::token::mint_mint_authority(&a_mint).at("nft_market.py:76")?.is_none(), 6003, "nft_market.py:76: not an NFT")?;
-        // require(condition=first_price >= last_price and duration >= 0, message="the price cannot rise")
+        // require(first_price >= last_price and duration >= 0, "the price cannot rise")
         rt::require((arg_first_price >= arg_last_price) && (arg_duration >= 0i64), 6004, "nft_market.py:77: the price cannot rise")?;
         // listing.seller = seller.key
         d_listing.seller = *a_seller.address();
@@ -287,7 +287,7 @@ fn ix_cancel(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_seller, &a_listing).at("accounts `seller` and `listing`")?;
     'body: {
-        // require(condition=listing.seller == seller.key and listing.mint == mint.key, message="not your listing")
+        // require(listing.seller == seller.key and listing.mint == mint.key, "not your listing")
         rt::require((d_listing.seller == *a_seller.address()) && (d_listing.mint == *a_mint.address()), 6005, "nft_market.py:92: not your listing")?;
         // transfer_tokens(source=safe, target=target, authority=listing, amount=1, mint=mint)
         d_listing.with_seeds(|seeds| rt::with_pda_signer(seeds, d_listing.bump, |signers| rt::token::transfer_checked(&a_safe, &a_mint, &a_target, &a_listing, 1u64, signers))).at("nft_market.py:93")?;
@@ -347,15 +347,15 @@ fn ix_buy(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     rt::check_distinct(&a_listing, &a_target).at("accounts `listing` and `target`")?;
     rt::check_distinct(&a_royalty, &a_target).at("accounts `royalty` and `target`")?;
     let returned: u64 = 'body: {
-        // require(condition=listing.seller == seller.key and listing.mint == mint.key, message="wrong listing")
+        // require(listing.seller == seller.key and listing.mint == mint.key, "wrong listing")
         rt::require((d_listing.seller == *a_seller.address()) && (d_listing.mint == *a_mint.address()), 6006, "nft_market.py:104: wrong listing")?;
-        // require(condition=royalty.mint == mint.key, message="wrong royalty")
+        // require(royalty.mint == mint.key, "wrong royalty")
         rt::require(d_royalty.mint == *a_mint.address(), 6007, "nft_market.py:105: wrong royalty")?;
         // price = listing.price()
         let mut l_price: u64 = m_Listing_price(program_id, &mut *d_listing)?;
-        // require(condition=price <= at_most, message="too expensive")
+        // require(price <= at_most, "too expensive")
         rt::require(l_price <= arg_at_most, 6008, "nft_market.py:107: too expensive")?;
-        // require(condition=len(creators) == len(royalty.creators), message="pass every creator")
+        // require(len(creators) == len(royalty.creators), "pass every creator")
         rt::require((rest.len() as u64) == (d_royalty.creators.as_slice().len() as u64), 6009, "nft_market.py:109: pass every creator")?;
         // left = price
         let mut l_left: u64 = l_price;
@@ -368,7 +368,7 @@ fn ix_buy(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
             rt::check_distinct(&a_receiver, &a_royalty).at("nft_market.py:111")?;
             // creator = royalty.creators[i]
             let mut l_creator: types::Creator = *rt::item(d_royalty.creators.as_slice(), l_i).at("nft_market.py:112")?;
-            // require(condition=receiver.key == creator.address, message="wrong creator")
+            // require(receiver.key == creator.address, "wrong creator")
             rt::require(*a_receiver.address() == l_creator.address, 6010, "nft_market.py:113: wrong creator")?;
             // part = mul_div(a=price, b=u64(creator.share), divisor=10_000)
             let mut l_part: u64 = rt::mul_div(l_price, rt::convert::<_, u64>(l_creator.share).at("nft_market.py:114")?, 10000u64).at("nft_market.py:114")?;

@@ -98,7 +98,7 @@ def test_whole_tournaments(chain: LocalChain, program: Program, size: int) -> No
         assert cup.report(player=pair[1], number=number, winner=best)
         losers[number] = next(player.address for player in pair if player is not best)
     places = [max(skill, key=lambda address: skill[address]), losers[1], losers[2], losers[3]]
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong winners"):
+    with pytest.raises(TransactionFailed, match="wrong winners"):
         cup.pay([places[1], places[0], *places[2:]])
     before = [chain.balance(place) for place in places]
     cup.pay(places)
@@ -114,7 +114,7 @@ def test_the_draw(chain: LocalChain, program: Program, missing: int) -> None:
         cup.enter(player)
     slot = cup.state.draw_slot
     cup.set_hashes([slot - 2, slot - 1])
-    with pytest.raises(expected_exception=TransactionFailed, match="a moment"):
+    with pytest.raises(TransactionFailed, match="a moment"):
         program.start(tournament=cup.address)
     first = slot + missing
     cup.set_hashes([*range(slot - 50, slot), *range(first, first + 20)])
@@ -126,7 +126,7 @@ def test_the_draw(chain: LocalChain, program: Program, missing: int) -> None:
     program.start(tournament=cup.address)
     assert cup.state.players == expected
     chain.advance(slots=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="runs already"):
+    with pytest.raises(TransactionFailed, match="runs already"):
         program.start(tournament=cup.address)
 
 
@@ -142,7 +142,7 @@ def test_a_late_draw(chain: LocalChain, program: Program) -> None:
 
 @pytest.mark.parametrize(argnames="size", argvalues=[0, 2, 5, 63, 128])
 def test_wrong_sizes(chain: LocalChain, program: Program, size: int) -> None:
-    with pytest.raises(expected_exception=TransactionFailed, match="4, 8, 16, 32 or 64 players"):
+    with pytest.raises(TransactionFailed, match="4, 8, 16, 32 or 64 players"):
         Cup(chain=chain, program=program, size=size)
 
 
@@ -150,7 +150,7 @@ def test_no_prizes_before_the_start(chain: LocalChain, program: Program) -> None
     cup = Cup(chain=chain, program=program, size=4)
     for player in cup.people.values():
         cup.enter(player)
-    with pytest.raises(expected_exception=TransactionFailed, match="it has not started"):
+    with pytest.raises(TransactionFailed, match="it has not started"):
         cup.pay(list(cup.people))
 
 
@@ -158,22 +158,22 @@ def test_enter_and_leave(chain: LocalChain, program: Program) -> None:
     cup = Cup(chain=chain, program=program, size=4)
     first, second, *others = cup.people.values()
     cup.enter(first)
-    with pytest.raises(expected_exception=TransactionFailed, match="you are in already"):
+    with pytest.raises(TransactionFailed, match="you are in already"):
         cup.enter(first)
     cup.enter(second)
-    with pytest.raises(expected_exception=TransactionFailed, match="there are players"):
+    with pytest.raises(TransactionFailed, match="there are players"):
         program.cancel(host=cup.host, tournament=cup.address)
-    with pytest.raises(expected_exception=TransactionFailed, match="not full"):
+    with pytest.raises(TransactionFailed, match="not full"):
         program.start(tournament=cup.address)
     program.leave(player=first, tournament=cup.address)
     chain.advance(slots=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="not a player"):
+    with pytest.raises(TransactionFailed, match="not a player"):
         program.leave(player=first, tournament=cup.address)
     for player in (*others, first):
         cup.enter(player)
-    with pytest.raises(expected_exception=TransactionFailed, match="it is full"):
+    with pytest.raises(TransactionFailed, match="it is full"):
         cup.enter(chain.wallet())
-    with pytest.raises(expected_exception=TransactionFailed, match="it is full"):
+    with pytest.raises(TransactionFailed, match="it is full"):
         program.leave(player=second, tournament=cup.address)
 
 
@@ -182,22 +182,22 @@ def test_disputes(chain: LocalChain, program: Program) -> None:
     cup.begin()
     first, second = cup.pair(4)
     stranger = cup.pair(5)[0]
-    with pytest.raises(expected_exception=TransactionFailed, match="not your match"):
+    with pytest.raises(TransactionFailed, match="not your match"):
         cup.report(player=stranger, number=4, winner=first)
-    with pytest.raises(expected_exception=TransactionFailed, match="did not play"):
+    with pytest.raises(TransactionFailed, match="did not play"):
         cup.report(player=first, number=4, winner=stranger)
-    with pytest.raises(expected_exception=TransactionFailed, match="not known yet"):
+    with pytest.raises(TransactionFailed, match="not known yet"):
         cup.report(player=first, number=2, winner=first)
     cup.report(player=first, number=4, winner=first)
-    with pytest.raises(expected_exception=TransactionFailed, match="still have time"):
+    with pytest.raises(TransactionFailed, match="still have time"):
         cup.decide(sender=cup.referee, number=4, winner=first)
-    with pytest.raises(expected_exception=TransactionFailed, match="only the referee"):
+    with pytest.raises(TransactionFailed, match="only the referee"):
         cup.decide(sender=first, number=4, winner=first)
     cup.report(player=second, number=4, winner=second)
-    with pytest.raises(expected_exception=TransactionFailed, match="only the referee"):
+    with pytest.raises(TransactionFailed, match="only the referee"):
         cup.decide(sender=first, number=4, winner=first)
     cup.decide(sender=cup.referee, number=4, winner=second)
-    with pytest.raises(expected_exception=TransactionFailed, match="is over"):
+    with pytest.raises(TransactionFailed, match="is over"):
         cup.report(player=first, number=4, winner=second)
     assert cup.state.matches[2].first == cup.state.matches[4].winner
 
@@ -205,33 +205,33 @@ def test_disputes(chain: LocalChain, program: Program) -> None:
     first, second = cup.pair(5)
     cup.report(player=second, number=5, winner=second)
     chain.advance(seconds=DAY)
-    with pytest.raises(expected_exception=TransactionFailed, match="nobody has said this"):
+    with pytest.raises(TransactionFailed, match="nobody has said this"):
         cup.decide(sender=stranger, number=5, winner=first)
     cup.decide(sender=stranger, number=5, winner=second)
     first, second = cup.pair(6)
-    with pytest.raises(expected_exception=TransactionFailed, match="nobody has said this"):
+    with pytest.raises(TransactionFailed, match="nobody has said this"):
         cup.decide(sender=first, number=6, winner=first)
     chain.advance(seconds=7 * DAY)
-    with pytest.raises(expected_exception=TransactionFailed, match="nobody has said this"):
+    with pytest.raises(TransactionFailed, match="nobody has said this"):
         cup.decide(sender=second, number=6, winner=second)
     cup.decide(sender=first, number=6, winner=first)
-    with pytest.raises(expected_exception=TransactionFailed, match="the final is not over"):
+    with pytest.raises(TransactionFailed, match="the final is not over"):
         cup.pay([first.address] * 4)
 
 
 def test_wrong_decisions(chain: LocalChain, program: Program) -> None:
     cup = Cup(chain=chain, program=program, size=4)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your tournament"):
+    with pytest.raises(TransactionFailed, match="not your tournament"):
         program.cancel(host=chain.wallet(), tournament=cup.address)
     cup.begin()
     first, second = cup.pair(3)
     third, _ = cup.pair(2)
-    with pytest.raises(expected_exception=TransactionFailed, match="the players are not known yet"):
+    with pytest.raises(TransactionFailed, match="the players are not known yet"):
         cup.decide(sender=cup.referee, number=1, winner=first)
-    with pytest.raises(expected_exception=TransactionFailed, match="did not play in this match"):
+    with pytest.raises(TransactionFailed, match="did not play in this match"):
         cup.decide(sender=cup.referee, number=3, winner=third)
     cup.report(player=first, number=3, winner=first)
     cup.report(player=second, number=3, winner=second)
     cup.decide(sender=cup.referee, number=3, winner=first)
-    with pytest.raises(expected_exception=TransactionFailed, match="this match is over"):
+    with pytest.raises(TransactionFailed, match="this match is over"):
         cup.decide(sender=cup.referee, number=3, winner=second)

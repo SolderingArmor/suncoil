@@ -69,7 +69,7 @@ class Guild:
 
 @instruction
 def found(founder: Payer, guild: Init[Guild], name: Annotated[str, Max(24)]) -> None:
-    require(condition=name.strip() == name and len(name) >= 3, message="use a name of three letters or more")
+    require(name.strip() == name and len(name) >= 3, "use a name of three letters or more")
     guild.founder = founder.key
     guild.name = name
     guild.members = {founder.key: Role.LEADER}
@@ -94,12 +94,12 @@ def remove(signer: Signer, guild: Mut[Guild], member: Address) -> None:
     if member != signer.key and not guild.role_of(signer.key).is_above(old):
         raise NotAllowed("this member's role is as high as yours")
     del guild.members[member]
-    require(condition=any(role == Role.LEADER for role in guild.members.values()), message="a guild needs a leader")
+    require(any(role == Role.LEADER for role in guild.members.values()), "a guild needs a leader")
 
 
 @instruction
 def give_leadership(leader: Signer, guild: Mut[Guild], member: Address) -> None:
-    require(condition=guild.role_of(leader.key) == Role.LEADER, message="only the leader")
+    require(guild.role_of(leader.key) == Role.LEADER, "only the leader")
     guild.role_of(member)
     guild.members |= {leader.key: Role.OFFICER, member: Role.LEADER}
 
@@ -122,19 +122,19 @@ def propose(signer: Signer, guild: Mut[Guild], receiver: Address, amount: u64) -
 def vote(signer: Signer, guild: Mut[Guild], number: u32, receiver: Address, amount: u64) -> u64:
     """``receiver`` and ``amount`` say what the voter believes to vote for."""
     guild.role_of(signer.key)
-    require(condition=number in guild.payments, message="no such payment")
+    require(number in guild.payments, "no such payment")
     payment = guild.payments[number]
-    require(condition=(payment.receiver, payment.amount) == (receiver, amount), message="another payment")
-    require(condition=signer.key not in payment.voters, message="you have voted")
+    require((payment.receiver, payment.amount) == (receiver, amount), "another payment")
+    require(signer.key not in payment.voters, "you have voted")
     guild.payments[number].voters.add(signer.key)
     return guild.votes_for(guild.payments[number])
 
 
 @instruction
 def pay(guild: Mut[Guild], receiver: Mut[AnyAccount], number: u32) -> None:
-    require(condition=number in guild.payments, message="no such payment")
+    require(number in guild.payments, "no such payment")
     payment = guild.payments.pop(number)
-    require(condition=now() < payment.ends_at, message="too late")
-    require(condition=payment.receiver == receiver.key, message="wrong receiver")
-    require(condition=guild.votes_for(payment) * 2 > guild.all_votes, message="not enough votes")
+    require(now() < payment.ends_at, "too late")
+    require(payment.receiver == receiver.key, "wrong receiver")
+    require(guild.votes_for(payment) * 2 > guild.all_votes, "not enough votes")
     transfer_lamports(source=guild, target=receiver, amount=payment.amount)

@@ -81,8 +81,8 @@ def create_pool(
     payer: Payer, pool: Init[Pool], mint_x: Mint, mint_y: Mint, vault_x: Mut[AnyAccount], vault_y: Mut[AnyAccount],
     step: u16, fee: u16, active: i32,
 ) -> None:
-    require(condition=mint_x.key < mint_y.key, message="pass the mint with the smaller address first")
-    require(condition=0 < step <= 100 and fee < 1000 and abs(active) <= FARTHEST, message="wrong settings")
+    require(mint_x.key < mint_y.key, "pass the mint with the smaller address first")
+    require(0 < step <= 100 and fee < 1000 and abs(active) <= FARTHEST, "wrong settings")
     pool.mint_x = mint_x.key
     pool.mint_y = mint_y.key
     pool.vault_x = vault_x.key
@@ -107,11 +107,11 @@ def add(
     most_y: u64,
 ) -> u128:
     """Adds to one bin. Returns the new shares."""
-    require(condition=array.pool == address_of(pool) and bin_id // BINS_SIGNED == array.index, message="wrong bins")
-    require(condition=vault_x.key == pool.vault_x and vault_y.key == pool.vault_y, message="wrong vaults")
-    require(condition=abs(bin_id) <= FARTHEST, message="this price is too far away")
-    require(condition=most_x == 0 or bin_id >= pool.active, message="below the price are only y")
-    require(condition=most_y == 0 or bin_id <= pool.active, message="above the price are only x")
+    require(array.pool == address_of(pool) and bin_id // BINS_SIGNED == array.index, "wrong bins")
+    require(vault_x.key == pool.vault_x and vault_y.key == pool.vault_y, "wrong vaults")
+    require(abs(bin_id) <= FARTHEST, "this price is too far away")
+    require(most_x == 0 or bin_id >= pool.active, "below the price are only y")
+    require(most_y == 0 or bin_id <= pool.active, "above the price are only x")
 
     i = u64(bin_id % BINS_SIGNED)
     current = array.bins[i]
@@ -129,7 +129,7 @@ def add(
             shares = min(shares, mul_div(a=u128(most_y), b=current.shares, divisor=u128(current.y)))
         amount_x = u64(mul_div_up(a=shares, b=u128(current.x), divisor=current.shares))
         amount_y = u64(mul_div_up(a=shares, b=u128(current.y), divisor=current.shares))
-    require(condition=shares > 0, message="too little")
+    require(shares > 0, "too little")
 
     position.owner = owner.key
     position.pool = address_of(pool)
@@ -146,11 +146,11 @@ def remove(
     owner: Signer, pool: Pool, array: Mut[BinArray], position: Mut[Position], vault_x: Mut[TokenAccount],
     vault_y: Mut[TokenAccount], user_x: Mut[TokenAccount], user_y: Mut[TokenAccount], bin_id: i32, shares: u128,
 ) -> None:
-    require(condition=array.pool == address_of(pool) and bin_id // BINS_SIGNED == array.index, message="wrong bins")
-    require(condition=position.owner == owner.key and position.pool == address_of(pool), message="not your position")
-    require(condition=position.index == array.index, message="position of other bins")
-    require(condition=vault_x.key == pool.vault_x and vault_y.key == pool.vault_y, message="wrong vaults")
-    require(condition=shares > 0, message="nothing to remove")
+    require(array.pool == address_of(pool) and bin_id // BINS_SIGNED == array.index, "wrong bins")
+    require(position.owner == owner.key and position.pool == address_of(pool), "not your position")
+    require(position.index == array.index, "position of other bins")
+    require(vault_x.key == pool.vault_x and vault_y.key == pool.vault_y, "wrong vaults")
+    require(shares > 0, "nothing to remove")
 
     i = u64(bin_id % BINS_SIGNED)
     current = array.bins[i]
@@ -171,14 +171,14 @@ def swap(
     price: down if x comes in, up if y comes in."""
     is_x_in = vault_in.key == pool.vault_x
     if is_x_in:
-        require(condition=vault_out.key == pool.vault_y, message="wrong vaults")
+        require(vault_out.key == pool.vault_y, "wrong vaults")
     else:
-        require(condition=vault_in.key == pool.vault_y and vault_out.key == pool.vault_x, message="wrong vaults")
+        require(vault_in.key == pool.vault_y and vault_out.key == pool.vault_x, "wrong vaults")
 
     left = amount
     received: u64 = 0
     for array in arrays:
-        require(condition=array.pool == address_of(pool), message="bins of another pool")
+        require(array.pool == address_of(pool), "bins of another pool")
         while left > 0 and pool.active // BINS_SIGNED == array.index:
             i = u64(pool.active % BINS_SIGNED)
             available = array.bins[i].y if is_x_in else array.bins[i].x
@@ -209,8 +209,8 @@ def swap(
                 array.bins[i].x -= given
                 if left > 0:
                     pool.active += 1
-    require(condition=left == 0, message="not enough in these bins")
-    require(condition=received > 0 and received >= at_least, message="the price has changed")
+    require(left == 0, "not enough in these bins")
+    require(received > 0 and received >= at_least, "the price has changed")
     transfer_tokens(source=source, target=vault_in, authority=user, amount=amount)
     transfer_tokens(source=vault_out, target=target, authority=pool, amount=received)
     return received

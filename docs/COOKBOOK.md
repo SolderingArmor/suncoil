@@ -58,8 +58,8 @@ def set_up(admin: Annotated[Payer, At(DEPLOYER)], settings: Init[Settings]) -> N
 
 @instruction
 def set_fee(admin: Signer, settings: Mut[Settings], fee: u16) -> None:
-    require(condition=settings.admin == admin.key, message="only the admin can do this")
-    require(condition=fee <= 1000, message="at most 10 %")
+    require(settings.admin == admin.key, "only the admin can do this")
+    require(fee <= 1000, "at most 10 %")
     settings.fee = fee
 ```
 
@@ -84,13 +84,13 @@ def open(owner: Payer, shop: Init[Shop]) -> None:
 
 @instruction
 def offer_to(owner: Signer, shop: Mut[Shop], next_owner: Address) -> None:
-    require(condition=shop.owner == owner.key, message="not your shop")
+    require(shop.owner == owner.key, "not your shop")
     shop.next_owner = next_owner
 
 
 @instruction
 def take_over(next_owner: Signer, shop: Mut[Shop]) -> None:
-    require(condition=shop.next_owner == next_owner.key, message="the shop was not offered to you")
+    require(shop.next_owner == next_owner.key, "the shop was not offered to you")
     shop.owner = next_owner.key
     shop.next_owner = None
 ```
@@ -143,15 +143,15 @@ def found(captain: Payer, team: Init[Team]) -> None:
 
 @instruction
 def add(captain: Signer, team: Mut[Team], member: Address) -> None:
-    require(condition=team.captain == captain.key, message="not your team")
-    require(condition=member not in team.members, message="already in the team")
+    require(team.captain == captain.key, "not your team")
+    require(member not in team.members, "already in the team")
     team.members.append(member)
 
 
 @instruction
 def remove(captain: Signer, team: Mut[Team], position: u64) -> None:
     """The last member takes the free place."""
-    require(condition=team.captain == captain.key, message="not your team")
+    require(team.captain == captain.key, "not your team")
     team.members[position] = team.members[len(team.members) - 1]
     team.members.pop()
 ```
@@ -216,7 +216,7 @@ class Reward:
 
 @instruction
 def claim(user: Payer, reward: InitIfNeeded[Reward]) -> None:
-    require(condition=now() >= reward.last + DAY, message="come back tomorrow")
+    require(now() >= reward.last + DAY, "come back tomorrow")
     reward.user = user.key
     reward.last = now()
     reward.points += 1
@@ -251,8 +251,8 @@ def choose(player: Payer, move: Init[Move], hidden: Annotated[bytes, Exactly(32)
 
 @instruction
 def show(player: Signer, move: Mut[Move], choice: u8, salt: Annotated[bytes, Exactly(32)]) -> None:
-    require(condition=move.player == player.key, message="not your move")
-    require(condition=sha256(player.key, choice, salt) == move.hidden, message="this is not what you chose")
+    require(move.player == player.key, "not your move")
+    require(sha256(player.key, choice, salt) == move.hidden, "this is not what you chose")
     move.shown = choice
 ```
 
@@ -274,9 +274,9 @@ MEMBER_TOKEN: Address = Address("So11111111111111111111111111111111111111112")  
 
 @instruction
 def enter(visitor: Signer, membership: TokenAccount) -> None:
-    require(condition=membership.owner == visitor.key, message="not your token account")
-    require(condition=membership.mint == MEMBER_TOKEN, message="the wrong token")
-    require(condition=membership.amount > 0, message="members only")
+    require(membership.owner == visitor.key, "not your token account")
+    require(membership.mint == MEMBER_TOKEN, "the wrong token")
+    require(membership.amount > 0, "members only")
     print("welcome")
 ```
 
@@ -312,8 +312,8 @@ def open(owner: Payer, bakery: Init[Bakery], cookie: Mut[Signer]) -> None:
 
 @instruction
 def reward(owner: Payer, bakery: Bakery, cookie: Mut[Mint], guest: AnyAccount, tokens: Mut[AnyAccount]) -> None:
-    require(condition=bakery.owner == owner.key, message="only the baker gives cookies")
-    require(condition=bakery.cookie == cookie.key, message="not our cookies")
+    require(bakery.owner == owner.key, "only the baker gives cookies")
+    require(bakery.cookie == cookie.key, "not our cookies")
     create_token_account(payer=owner, account=tokens, owner=guest, mint=cookie)
     mint_tokens(mint=cookie, target=tokens, authority=bakery, amount=1_000_000)  # one cookie, with 6 decimals
 ```
@@ -374,7 +374,7 @@ def open_school(teacher: Payer, school: Init[School]) -> None:
 @instruction
 def award(teacher: Payer, school: School, student: Wallet, badge: Mut[Signer], tokens: Mut[AnyAccount]) -> None:
     """``badge`` is a new keypair."""
-    require(condition=school.teacher == teacher.key, message="only the teacher")
+    require(school.teacher == teacher.key, "only the teacher")
     create_mint(payer=teacher, mint=badge, authority=address_of(school), decimals=0,
                 freeze_authority=address_of(school), name="Passed", symbol="PASS",
                 uri="https://example.com/passed.json")
@@ -413,8 +413,8 @@ def open(owner: Payer, safe: Init[Safe], mint: Mint, tokens: Mut[AnyAccount]) ->
 
 @instruction
 def withdraw(owner: Signer, safe: Safe, tokens: Mut[TokenAccount], target: Mut[TokenAccount], amount: u64) -> None:
-    require(condition=safe.owner == owner.key, message="not your safe")
-    require(condition=tokens.owner == address_of(safe), message="wrong account")
+    require(safe.owner == owner.key, "not your safe")
+    require(tokens.owner == address_of(safe), "wrong account")
     transfer_tokens(source=tokens, target=target, authority=safe, amount=amount)
 ```
 
@@ -457,7 +457,7 @@ from suncoil import Mut, Signer, Wallet, instruction, require, transfer_lamports
 
 @instruction
 def tip(guest: Mut[Signer], waiter: Mut[Wallet], amount: u64) -> None:
-    require(condition=amount > 0, message="the tip is empty")
+    require(amount > 0, "the tip is empty")
     if amount > 1_000_000_000:
         print(f"tip: {amount}")  # shown with the error
         raise ValueError("more than one SOL is surely a mistake")
@@ -491,7 +491,7 @@ from suncoil import AnyAccount, Mut, Signer, instruction, require, transfer_lamp
 
 @instruction
 def pay_all(payer: Mut[Signer], amount: u64, people: list[Mut[AnyAccount]]) -> None:
-    require(condition=len(people) > 0, message="nobody to pay")
+    require(len(people) > 0, "nobody to pay")
     for person in people:
         transfer_lamports(source=payer, target=person, amount=amount)
 ```
@@ -526,7 +526,7 @@ def join(judge: Payer, score: Init[Score], player: Address) -> None:
 @instruction
 def add_points(judge: Signer, scores: list[Mut[Score]], points: u64) -> None:
     for score in scores:
-        require(condition=score.judge == judge.key, message="not your player")
+        require(score.judge == judge.key, "not your player")
         score.points += points
 ```
 
@@ -567,8 +567,8 @@ COUNTER_TYPE: u64 = 0x197CFDBCF504B0FF
 
 @instruction
 def is_popular(counter: AnyAccount) -> bool:
-    require(condition=owner_of(counter) == COUNTER, message="not data of the counter program")
-    require(condition=read(account=counter, offset=0, type=u64) == COUNTER_TYPE, message="not a counter")
+    require(owner_of(counter) == COUNTER, "not data of the counter program")
+    require(read(account=counter, offset=0, type=u64) == COUNTER_TYPE, "not a counter")
     count = read(account=counter, offset=8 + 32, type=u64)  # after the type and an Address
     return count > 100
 ```
@@ -620,7 +620,7 @@ def redeem(user: Payer, shop: Mut[Shop], used: Init[Used], transaction: Transact
     used.voucher = voucher
     check = transaction.instructions[transaction.current_index - 1]
     signed = check.verifies(shop.owner, address_of(shop), user.key, voucher, amount)
-    require(condition=signed, message="the owner did not sign this")
+    require(signed, "the owner did not sign this")
     transfer_lamports(source=shop, target=user, amount=amount)
 ```
 
@@ -648,7 +648,7 @@ from suncoil import Signer, Transaction, instruction, program_id, require
 @instruction
 def draw(player: Signer, transaction: Transaction) -> None:
     current = transaction.instructions[transaction.current_index]
-    require(condition=current.program == program_id(), message="call this directly")
+    require(current.program == program_id(), "call this directly")
 ```
 
 A program that calls yours can undo everything if it does not like the result.
@@ -670,7 +670,7 @@ class Switch:
         return ("switch",)
 
     def require_running(self) -> None:
-        require(condition=not self.paused, message="paused for maintenance")
+        require(not self.paused, "paused for maintenance")
 
 
 @instruction
@@ -680,7 +680,7 @@ def set_up(admin: Payer, switch: Init[Switch]) -> None:
 
 @instruction
 def set_paused(admin: Signer, switch: Mut[Switch], paused: bool) -> None:
-    require(condition=switch.admin == admin.key, message="only the admin can do this")
+    require(switch.admin == admin.key, "only the admin can do this")
     switch.paused = paused
 
 

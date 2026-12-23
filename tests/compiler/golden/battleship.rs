@@ -186,19 +186,19 @@ fn ix_join(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_system_program(&p_system_program).at("account `system_program`")?;
     rt::check_distinct(&a_guest, &a_game).at("accounts `guest` and `game`")?;
     'body: {
-        // require(condition=len(game.players) == 1, message="there are two players already")
+        // require(len(game.players) == 1, "there are two players already")
         rt::require((d_game.players.as_slice().len() as u64) == 1u64, 6002, "battleship.py:97: there are two players already")?;
-        // require(condition=game.stake == stake, message="another stake")
+        // require(game.stake == stake, "another stake")
         rt::require(d_game.stake == arg_stake, 6003, "battleship.py:98: another stake")?;
-        // require(condition=guest.key != game.players[0].address and sea != game.players[0].sea,
+        // require(guest.key != game.players[0].address and sea != game.players[0].sea, "play with somebody else")
         rt::require((*a_guest.address() != rt::item(d_game.players.as_slice(), 0u64).at("battleship.py:100")?.address) && (arg_sea != rt::item(d_game.players.as_slice(), 0u64).at("battleship.py:100")?.sea), 6004, "battleship.py:100: play with somebody else")?;
         // game.players.append(Player(address=guest.key, sea=sea))
         let value = types::Player { address: *a_guest.address(), sea: arg_sea, shots: 0u64, hits: 0u8 };
-        d_game.players.append(value).at("battleship.py:102")?;
+        d_game.players.append(value).at("battleship.py:101")?;
         // game.moved_at = now()
-        d_game.moved_at = rt::now().at("battleship.py:103")?;
+        d_game.moved_at = rt::now().at("battleship.py:102")?;
         // transfer_lamports(source=guest, target=game, amount=stake)
-        rt::transfer(&a_guest, &a_game, arg_stake, &[]).at("battleship.py:104")?;
+        rt::transfer(&a_guest, &a_game, arg_stake, &[]).at("battleship.py:103")?;
     }
     rt::store(&mut a_game, &types::Game::DISCRIMINATOR, d_game)?;
     Ok(())
@@ -222,26 +222,26 @@ fn ix_shoot(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     let d_game = rt::load::<types::Game>(&a_game, program_id, &types::Game::DISCRIMINATOR).at("account `game`")?;
     d_game.with_seeds(|seeds| rt::check_pda(&a_game, program_id, seeds, d_game.bump)).at("account `game`")?;
     'body: {
-        // require(condition=len(game.players) == 2 and game.winner is None, message="not now")
-        rt::require(((d_game.players.as_slice().len() as u64) == 2u64) && m_Game_winner(program_id, &mut *d_game)?.is_none(), 6005, "battleship.py:109: not now")?;
-        // require(condition=game.target is None and game.players[game.turn].address == player.key, message="not your turn")
-        rt::require(d_game.target.is_none() && (rt::item(d_game.players.as_slice(), d_game.turn).at("battleship.py:110")?.address == *a_player.address()), 6006, "battleship.py:110: not your turn")?;
-        // require(condition=cell < CELLS, message="outside the sea")
-        rt::require(arg_cell < 64u8, 6007, "battleship.py:111: outside the sea")?;
+        // require(len(game.players) == 2 and game.winner is None, "not now")
+        rt::require(((d_game.players.as_slice().len() as u64) == 2u64) && m_Game_winner(program_id, &mut *d_game)?.is_none(), 6005, "battleship.py:108: not now")?;
+        // require(game.target is None and game.players[game.turn].address == player.key, "not your turn")
+        rt::require(d_game.target.is_none() && (rt::item(d_game.players.as_slice(), d_game.turn).at("battleship.py:109")?.address == *a_player.address()), 6006, "battleship.py:109: not your turn")?;
+        // require(cell < CELLS, "outside the sea")
+        rt::require(arg_cell < 64u8, 6007, "battleship.py:110: outside the sea")?;
         // shooter = game.players[game.turn]
         let mut l_1_home: u8 = d_game.turn;
         // shooter = game.players[game.turn]
-        let mut l_shooter: types::Player = *rt::item(d_game.players.as_slice(), l_1_home).at("battleship.py:112")?;
-        // require(condition=shooter.shots & (1 << cell) == 0, message="you shot there before")
-        rt::require((l_shooter.shots & 1u64.py_shl(rt::convert::<_, u32>(arg_cell).at("battleship.py:113")?).at("battleship.py:113")?) == 0u64, 6008, "battleship.py:113: you shot there before")?;
+        let mut l_shooter: types::Player = *rt::item(d_game.players.as_slice(), l_1_home).at("battleship.py:111")?;
+        // require(shooter.shots & (1 << cell) == 0, "you shot there before")
+        rt::require((l_shooter.shots & 1u64.py_shl(rt::convert::<_, u32>(arg_cell).at("battleship.py:112")?).at("battleship.py:112")?) == 0u64, 6008, "battleship.py:112: you shot there before")?;
         // shooter.shots |= 1 << cell
-        l_shooter.shots = l_shooter.shots | 1u64.py_shl(rt::convert::<_, u32>(arg_cell).at("battleship.py:114")?).at("battleship.py:114")?;
+        l_shooter.shots = l_shooter.shots | 1u64.py_shl(rt::convert::<_, u32>(arg_cell).at("battleship.py:113")?).at("battleship.py:113")?;
         // shooter = game.players[game.turn]
-        *rt::item_mut(d_game.players.as_mut_slice(), l_1_home).at("battleship.py:112")? = l_shooter;
+        *rt::item_mut(d_game.players.as_mut_slice(), l_1_home).at("battleship.py:111")? = l_shooter;
         // game.target = cell
         d_game.target = Some(arg_cell);
         // game.moved_at = now()
-        d_game.moved_at = rt::now().at("battleship.py:116")?;
+        d_game.moved_at = rt::now().at("battleship.py:115")?;
     }
     rt::store(&mut a_game, &types::Game::DISCRIMINATOR, d_game)?;
     Ok(())
@@ -272,14 +272,14 @@ fn ix_answer(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         // if cell is None:
         if l_cell.is_none() {
             // raise ValueError("there was no shot")
-            return Err(rt::fail(rt::err(6009), "battleship.py:124: there was no shot"));
+            return Err(rt::fail(rt::err(6009), "battleship.py:123: there was no shot"));
         }
         // defender = game.players[1 - game.turn]
-        let mut l_defender: types::Player = *rt::item(d_game.players.as_slice(), 1u8.py_sub(d_game.turn).at("battleship.py:125")?).at("battleship.py:125")?;
-        // require(condition=defender.address == player.key, message="the other player answers")
-        rt::require(l_defender.address == *a_player.address(), 6010, "battleship.py:126: the other player answers")?;
+        let mut l_defender: types::Player = *rt::item(d_game.players.as_slice(), 1u8.py_sub(d_game.turn).at("battleship.py:124")?).at("battleship.py:124")?;
+        // require(defender.address == player.key, "the other player answers")
+        rt::require(l_defender.address == *a_player.address(), 6010, "battleship.py:125: the other player answers")?;
         // node = leaf(cell=cell, is_ship=is_hit, secret=secret)
-        let mut l_node: [u8; 32] = { let value_0 = rt::some(l_cell).at("battleship.py:127")?; f_leaf(program_id, value_0, arg_is_hit, arg_secret)? };
+        let mut l_node: [u8; 32] = { let value_0 = rt::some(l_cell).at("battleship.py:126")?; f_leaf(program_id, value_0, arg_is_hit, arg_secret)? };
         // for level, other in enumerate(proof):
         let mut position = 0usize;
         while let Some(item) = arg_proof.as_slice().get(position) {
@@ -287,7 +287,7 @@ fn ix_answer(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
             let mut l_level = position as u64;
             position += 1;
             // is_right = cell >> level & 1 == 1
-            let mut l_is_right: bool = (rt::some(l_cell).at("battleship.py:129")?.py_shr(rt::convert::<_, u32>(l_level).at("battleship.py:129")?) & 1u8) == 1u8;
+            let mut l_is_right: bool = (rt::some(l_cell).at("battleship.py:128")?.py_shr(rt::convert::<_, u32>(l_level).at("battleship.py:128")?) & 1u8) == 1u8;
             // left, right = (other, node) if is_right else (node, other)
             let mut l_1_values: types::Tuple_1 = if l_is_right { types::Tuple_1 { item_0: l_other, item_1: l_node } } else { types::Tuple_1 { item_0: l_node, item_1: l_other } };
             // left, right = (other, node) if is_right else (node, other)
@@ -297,20 +297,20 @@ fn ix_answer(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
             // node = sha256(b"\x01", left, right)
             l_node = rt::sha256(rt::Buffer::<65>::new().content(*b"\x01").content(l_left).content(l_right).as_slice());
         }
-        // require(condition=node == defender.sea, message="wrong answer")
-        rt::require(l_node == l_defender.sea, 6011, "battleship.py:132: wrong answer")?;
+        // require(node == defender.sea, "wrong answer")
+        rt::require(l_node == l_defender.sea, 6011, "battleship.py:131: wrong answer")?;
         // if is_hit:
         if arg_is_hit {
             // game.players[game.turn].hits += 1
             let l_1 = d_game.turn;
-            rt::item_mut(d_game.players.as_mut_slice(), l_1).at("battleship.py:134")?.hits = rt::item(d_game.players.as_slice(), l_1).at("battleship.py:134")?.hits.py_add(1u8).at("battleship.py:134")?;
+            rt::item_mut(d_game.players.as_mut_slice(), l_1).at("battleship.py:133")?.hits = rt::item(d_game.players.as_slice(), l_1).at("battleship.py:133")?.hits.py_add(1u8).at("battleship.py:133")?;
         }
         // game.turn = 1 - game.turn
-        d_game.turn = 1u8.py_sub(d_game.turn).at("battleship.py:135")?;
+        d_game.turn = 1u8.py_sub(d_game.turn).at("battleship.py:134")?;
         // game.target = None
         d_game.target = None;
         // game.moved_at = now()
-        d_game.moved_at = rt::now().at("battleship.py:137")?;
+        d_game.moved_at = rt::now().at("battleship.py:136")?;
     }
     rt::store(&mut a_game, &types::Game::DISCRIMINATOR, d_game)?;
     Ok(())
@@ -344,16 +344,16 @@ fn ix_show(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
         // if number is None:
         if l_number.is_none() {
             // raise ValueError("nobody has won yet")
-            return Err(rt::fail(rt::err(6012), "battleship.py:147: nobody has won yet"));
+            return Err(rt::fail(rt::err(6012), "battleship.py:146: nobody has won yet"));
         }
         // cells: Annotated[set[u8], Max(11)] = set()
         let mut l_cells: rt::Set<u8, 11> = <rt::Set<u8, 11> as rt::Value>::ZERO;
         // for ship, length in zip(ships, FLEET):
         for mut l_1_index in 0u64..(arg_ships.as_slice().len() as u64).min(4u64) {
             // for ship, length in zip(ships, FLEET):
-            let mut l_ship: types::Ship = *rt::item(arg_ships.as_slice(), l_1_index).at("battleship.py:149")?;
+            let mut l_ship: types::Ship = *rt::item(arg_ships.as_slice(), l_1_index).at("battleship.py:148")?;
             // for ship, length in zip(ships, FLEET):
-            let mut l_length: u8 = *rt::item(LIST_FLEET.as_slice(), l_1_index).at("battleship.py:149")?;
+            let mut l_length: u8 = *rt::item(LIST_FLEET.as_slice(), l_1_index).at("battleship.py:148")?;
             // cells.update(ship.cells(length))
             if true {
                 // cells.update(ship.cells(length))
@@ -363,36 +363,36 @@ fn ix_show(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
                     let mut l_2_item = *item;
                     position += 1;
                     // cells.update(ship.cells(length))
-                    l_cells.add(l_2_item).at("battleship.py:150")?;
+                    l_cells.add(l_2_item).at("battleship.py:149")?;
                 }
             }
         }
-        // require(condition=len(cells) == sum(FLEET), message="two ships are in the same place")
+        // require(len(cells) == sum(FLEET), "two ships are in the same place")
         rt::require((l_cells.as_slice().len() as u64) == rt::convert::<_, u64>({
             let mut l_3_sum: u8 = 0u8;
             let mut position = 0usize;
             while let Some(item) = LIST_FLEET.as_slice().get(position) {
                 let mut l_4_item = *item;
                 position += 1;
-                l_3_sum = l_3_sum.py_add(l_4_item).at("battleship.py:151")?;
+                l_3_sum = l_3_sum.py_add(l_4_item).at("battleship.py:150")?;
             }
             l_3_sum
-        }).at("battleship.py:151")?, 6013, "battleship.py:151: two ships are in the same place")?;
-        // require(condition=root_of(ships=sum(1 << cell for cell in cells), seed=seed) == game.players[number].sea,
+        }).at("battleship.py:150")?, 6013, "battleship.py:150: two ships are in the same place")?;
+        // require(root_of(ships=sum(1 << cell for cell in cells), seed=seed) == game.players[number].sea,
         rt::require(({ let value_0 = {
             let mut l_5_sum: u64 = 0u64;
             let mut position = 0usize;
             while let Some(item) = l_cells.as_slice().get(position) {
                 let mut l_cell = *item;
                 position += 1;
-                l_5_sum = l_5_sum.py_add(1u64.py_shl(rt::convert::<_, u32>(l_cell).at("battleship.py:152")?).at("battleship.py:152")?).at("battleship.py:152")?;
+                l_5_sum = l_5_sum.py_add(1u64.py_shl(rt::convert::<_, u32>(l_cell).at("battleship.py:151")?).at("battleship.py:151")?).at("battleship.py:151")?;
             }
             l_5_sum
-        }; f_root_of(program_id, value_0, arg_seed)? }) == rt::item(d_game.players.as_slice(), rt::some(l_number).at("battleship.py:152")?).at("battleship.py:152")?.sea, 6014, "battleship.py:152: this is not what you hid")?;
+        }; f_root_of(program_id, value_0, arg_seed)? }) == rt::item(d_game.players.as_slice(), rt::some(l_number).at("battleship.py:151")?).at("battleship.py:151")?.sea, 6014, "battleship.py:151: this is not what you hid")?;
         // pay(game=game, host=host, winner=winner, number=number)
-        { let value_3 = rt::some(l_number).at("battleship.py:154")?; f_pay(program_id, a_game, &mut *d_game, a_host, a_winner, value_3)? };
+        { let value_3 = rt::some(l_number).at("battleship.py:153")?; f_pay(program_id, a_game, &mut *d_game, a_host, a_winner, value_3)? };
         // close_account(account=game, target=host)
-        rt::close(&mut a_game, &mut a_host).at("battleship.py:155")?;
+        rt::close(&mut a_game, &mut a_host).at("battleship.py:154")?;
     }
     if a_game.data_len() != 0 { // not closed
         rt::store(&mut a_game, &types::Game::DISCRIMINATOR, d_game)?;
@@ -421,14 +421,14 @@ fn ix_claim(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::check_distinct(&a_game, &a_host).at("accounts `game` and `host`")?;
     rt::check_distinct(&a_game, &a_winner).at("accounts `game` and `winner`")?;
     'body: {
-        // require(condition=len(game.players) == 2, message="the game has not begun")
-        rt::require((d_game.players.as_slice().len() as u64) == 2u64, 6015, "battleship.py:161: the game has not begun")?;
-        // require(condition=now() >= game.moved_at + TIME_TO_MOVE, message="there is still time")
-        rt::require(rt::now().at("battleship.py:162")? >= d_game.moved_at.py_add(86400i64).at("battleship.py:162")?, 6016, "battleship.py:162: there is still time")?;
+        // require(len(game.players) == 2, "the game has not begun")
+        rt::require((d_game.players.as_slice().len() as u64) == 2u64, 6015, "battleship.py:160: the game has not begun")?;
+        // require(now() >= game.moved_at + TIME_TO_MOVE, "there is still time")
+        rt::require(rt::now().at("battleship.py:161")? >= d_game.moved_at.py_add(86400i64).at("battleship.py:161")?, 6016, "battleship.py:161: there is still time")?;
         // pay(game=game, host=host, winner=winner, number=1 - game.awaited)
-        { let value_3 = 1u8.py_sub(m_Game_awaited(program_id, &mut *d_game)?).at("battleship.py:163")?; f_pay(program_id, a_game, &mut *d_game, a_host, a_winner, value_3)? };
+        { let value_3 = 1u8.py_sub(m_Game_awaited(program_id, &mut *d_game)?).at("battleship.py:162")?; f_pay(program_id, a_game, &mut *d_game, a_host, a_winner, value_3)? };
         // close_account(account=game, target=host)
-        rt::close(&mut a_game, &mut a_host).at("battleship.py:164")?;
+        rt::close(&mut a_game, &mut a_host).at("battleship.py:163")?;
     }
     if a_game.data_len() != 0 { // not closed
         rt::store(&mut a_game, &types::Game::DISCRIMINATOR, d_game)?;
@@ -455,10 +455,10 @@ fn ix_cancel(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     d_game.with_seeds(|seeds| rt::check_pda(&a_game, program_id, seeds, d_game.bump)).at("account `game`")?;
     rt::check_distinct(&a_host, &a_game).at("accounts `host` and `game`")?;
     'body: {
-        // require(condition=len(game.players) == 1 and game.players[0].address == host.key,
-        rt::require(((d_game.players.as_slice().len() as u64) == 1u64) && (rt::item(d_game.players.as_slice(), 0u64).at("battleship.py:169")?.address == *a_host.address()), 6017, "battleship.py:169: not your game, or it has begun")?;
+        // require(len(game.players) == 1 and game.players[0].address == host.key, "not your game, or it has begun")
+        rt::require(((d_game.players.as_slice().len() as u64) == 1u64) && (rt::item(d_game.players.as_slice(), 0u64).at("battleship.py:168")?.address == *a_host.address()), 6017, "battleship.py:168: not your game, or it has begun")?;
         // close_account(account=game, target=host)
-        rt::close(&mut a_game, &mut a_host).at("battleship.py:171")?;
+        rt::close(&mut a_game, &mut a_host).at("battleship.py:169")?;
     }
     if a_game.data_len() != 0 { // not closed
         rt::store(&mut a_game, &types::Game::DISCRIMINATOR, d_game)?;
@@ -542,22 +542,22 @@ fn f_root_of(program_id: &Address, arg_ships: u64, arg_seed: [u8; 32]) -> Result
 // ---- def pay(game: Mut[Game], host: Mut[AnyAccount], winner: Mut[AnyAccount], number: u8) -> None: ----
 
 fn f_pay(program_id: &Address, mut a_game: AccountView, d_game: &mut types::Game, mut a_host: AccountView, mut a_winner: AccountView, arg_number: u8) -> ProgramResult {
-    // require(condition=host.key == game.players[0].address and winner.key == game.players[number].address,
-    rt::require((*a_host.address() == rt::item(d_game.players.as_slice(), 0u64).at("battleship.py:175")?.address) && (*a_winner.address() == rt::item(d_game.players.as_slice(), arg_number).at("battleship.py:175")?.address), 6000, "battleship.py:175: wrong players")?;
+    // require(host.key == game.players[0].address and winner.key == game.players[number].address, "wrong players")
+    rt::require((*a_host.address() == rt::item(d_game.players.as_slice(), 0u64).at("battleship.py:173")?.address) && (*a_winner.address() == rt::item(d_game.players.as_slice(), arg_number).at("battleship.py:173")?.address), 6000, "battleship.py:173: wrong players")?;
     // transfer_lamports(source=game, target=winner, amount=2 * game.stake)
-    let amount = 2u64.py_mul(d_game.stake).at("battleship.py:177")?;
-    rt::withdraw(&mut a_game, &mut a_winner, amount).at("battleship.py:177")?;
+    let amount = 2u64.py_mul(d_game.stake).at("battleship.py:174")?;
+    rt::withdraw(&mut a_game, &mut a_winner, amount).at("battleship.py:174")?;
     Ok(())
 }
 
 // ---- def cells(self, length: u8) -> Annotated[list[u8], Max(4)]: ----
 
 fn m_Ship_cells(program_id: &Address, arg_self: types::Ship, arg_length: u8) -> Result<rt::List<u8, 4>, rt::ProgramError> {
-    // require(condition=self.row < SIZE and self.column < SIZE, message="a ship leaves the sea")
+    // require(self.row < SIZE and self.column < SIZE, "a ship leaves the sea")
     rt::require((arg_self.row < 8u8) && (arg_self.column < 8u8), 6001, "battleship.py:27: a ship leaves the sea")?;
     // end = (self.row if self.is_vertical else self.column) + length
     let mut l_end: u8 = (if arg_self.is_vertical { arg_self.row } else { arg_self.column }).py_add(arg_length).at("battleship.py:28")?;
-    // require(condition=end <= SIZE, message="a ship leaves the sea")
+    // require(end <= SIZE, "a ship leaves the sea")
     rt::require(l_end <= 8u8, 6001, "battleship.py:29: a ship leaves the sea")?;
     // start = self.row * SIZE + self.column
     let mut l_start: u8 = arg_self.row.py_mul(8u8).at("battleship.py:30")?.py_add(arg_self.column).at("battleship.py:30")?;

@@ -73,31 +73,31 @@ def test_four_in_a_row(chain: LocalChain, program: Program, columns: str, won: t
 
 def test_wrong_moves(chain: LocalChain, program: Program) -> None:
     match = Match(chain=chain, program=program)
-    with pytest.raises(expected_exception=TransactionFailed, match="there is no guest yet"):
+    with pytest.raises(TransactionFailed, match="there is no guest yet"):
         match.move(player=match.host, column=0)
     match.join()
-    with pytest.raises(expected_exception=TransactionFailed, match="not your turn"):
+    with pytest.raises(TransactionFailed, match="not your turn"):
         match.move(player=match.guest, column=0)
-    with pytest.raises(expected_exception=TransactionFailed, match="there are seven columns"):
+    with pytest.raises(TransactionFailed, match="there are seven columns"):
         match.move(player=match.host, column=7)
     match.play("000000")
-    with pytest.raises(expected_exception=TransactionFailed, match="this column is full"):
+    with pytest.raises(TransactionFailed, match="this column is full"):
         match.move(player=match.host, column=0)
     mallory = chain.wallet()
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong players"):
+    with pytest.raises(TransactionFailed, match="wrong players"):
         program.move(player=match.host, game=match.address, host=mallory.address, guest=match.guest.address, column=1)
 
 
 def test_guests(chain: LocalChain, program: Program) -> None:
     match = Match(chain=chain, program=program)
-    with pytest.raises(expected_exception=TransactionFailed, match="play with somebody else"):
+    with pytest.raises(TransactionFailed, match="play with somebody else"):
         match.join(match.host)
-    with pytest.raises(expected_exception=TransactionFailed, match="another stake"):
+    with pytest.raises(TransactionFailed, match="another stake"):
         match.join(stake=sol(2))
     match.join()
-    with pytest.raises(expected_exception=TransactionFailed, match="there is a guest already"):
+    with pytest.raises(TransactionFailed, match="there is a guest already"):
         match.join(chain.wallet())
-    with pytest.raises(expected_exception=TransactionFailed, match="the game has begun"):
+    with pytest.raises(TransactionFailed, match="the game has begun"):
         program.cancel(host=match.host, game=match.address)
 
 
@@ -107,10 +107,10 @@ def test_time(chain: LocalChain, program: Program) -> None:
     chain.advance(seconds=23 * HOUR)
     match.play("3")
     chain.advance(seconds=23 * HOUR)
-    with pytest.raises(expected_exception=TransactionFailed, match="there is still time"):
+    with pytest.raises(TransactionFailed, match="there is still time"):
         match.claim()
     chain.advance(seconds=HOUR)
-    with pytest.raises(expected_exception=TransactionFailed, match="too late"):
+    with pytest.raises(TransactionFailed, match="too late"):
         match.move(player=match.guest, column=3)
     match.claim()
     assert match.won() == (1, -1)
@@ -118,7 +118,7 @@ def test_time(chain: LocalChain, program: Program) -> None:
 
 def test_cancel(chain: LocalChain, program: Program) -> None:
     match = Match(chain=chain, program=program)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your game"):
+    with pytest.raises(TransactionFailed, match="not your game"):
         program.cancel(host=match.guest, game=match.address)
     program.cancel(host=match.host, game=match.address)
     assert match.won() == (0, 0)

@@ -77,11 +77,11 @@ def test_the_winner_pays_the_second_price(sale: Sale, order: tuple[int, ...]) ->
     for i in order:
         sale.show(bidders[i])
     sale.chain.set_time(NOW + 200)
-    with pytest.raises(expected_exception=TransactionFailed, match="for all bids first"):
+    with pytest.raises(TransactionFailed, match="for all bids first"):
         sale.close()
-    with pytest.raises(expected_exception=TransactionFailed, match="this bid has won"):
+    with pytest.raises(TransactionFailed, match="this bid has won"):
         sale.refund(bidders[2])
-    with pytest.raises(expected_exception=TransactionFailed, match="not the winner"):
+    with pytest.raises(TransactionFailed, match="not the winner"):
         sale.settle(bidders[1])
     sale.settle(bidders[2])
     sale.refund(bidders[0])
@@ -117,7 +117,7 @@ def test_nobody_bids_enough(sale: Sale) -> None:
     sale.chain.set_time(NOW + 100)
     sale.show(low)
     sale.chain.set_time(NOW + 200)
-    with pytest.raises(expected_exception=TransactionFailed, match="not the time"):
+    with pytest.raises(TransactionFailed, match="not the time"):
         sale.show(silent)
     sale.refund(low)
     sale.refund(silent)
@@ -128,26 +128,26 @@ def test_nobody_bids_enough(sale: Sale) -> None:
 
 def test_cheating(sale: Sale) -> None:
     alice, poor = sale.bid(amount=sol(5), deposit=sol(6)), sale.bid(amount=sol(8), deposit=sol(1))
-    with pytest.raises(expected_exception=TransactionFailed, match="not the time"):  # others could still react
+    with pytest.raises(TransactionFailed, match="not the time"):  # others could still react
         sale.show(alice)
-    with pytest.raises(expected_exception=TransactionFailed, match="bids can still be shown"):
+    with pytest.raises(TransactionFailed, match="bids can still be shown"):
         sale.refund(alice)
     sale.chain.set_time(NOW + 100)
-    with pytest.raises(expected_exception=TransactionFailed, match="too late for a bid"):
+    with pytest.raises(TransactionFailed, match="too late for a bid"):
         sale.bid(sol(9))
-    with pytest.raises(expected_exception=TransactionFailed, match="this is not what was bid"):
+    with pytest.raises(TransactionFailed, match="this is not what was bid"):
         sale.show(bidder=alice, amount=sol(6))
-    with pytest.raises(expected_exception=TransactionFailed, match="the deposit does not cover"):
+    with pytest.raises(TransactionFailed, match="the deposit does not cover"):
         sale.show(poor)
     sale.show(alice)
-    with pytest.raises(expected_exception=TransactionFailed, match="shown already"):
+    with pytest.raises(TransactionFailed, match="shown already"):
         sale.show(alice)
     sale.chain.set_time(NOW + 200)
     mallory = sale.chain.wallet()
     theirs = sale.chain.create_token_account(payer=mallory, owner=mallory, mint=sale.mint)
-    with pytest.raises(expected_exception=TransactionFailed, match="the tokens belong to the winner"):
+    with pytest.raises(TransactionFailed, match="the tokens belong to the winner"):
         sale.settle(bidder=alice, target=theirs)
-    with pytest.raises(expected_exception=TransactionFailed, match="not this bidder"):
+    with pytest.raises(TransactionFailed, match="not this bidder"):
         sale.program.refund(bidder=mallory.address, auction=sale.auction, bid=sale.bid_of(poor))
 
 
@@ -157,7 +157,7 @@ def test_a_copied_bid_is_worth_nothing(sale: Sale) -> None:
     sale.program.place_bid(bidder=mallory, auction=sale.auction, hash=copied, deposit=sol(5))
     sale.chain.set_time(NOW + 100)
     sale.secrets[mallory.address] = sale.secrets[alice.address]
-    with pytest.raises(expected_exception=TransactionFailed, match="this is not what was bid"):
+    with pytest.raises(TransactionFailed, match="this is not what was bid"):
         sale.show(mallory)
 
 
@@ -165,7 +165,7 @@ def test_nothing_ends_too_early(sale: Sale) -> None:
     low, high = sale.bid(sol(3)), sale.bid(sol(5))
     sale.chain.set_time(NOW + 100)
     sale.show(low)
-    with pytest.raises(expected_exception=TransactionFailed, match="bids can still be shown"):
+    with pytest.raises(TransactionFailed, match="bids can still be shown"):
         sale.settle(low)  # the best until now
     sale.show(high)
     sale.chain.set_time(NOW + 200)
@@ -181,12 +181,12 @@ def test_wrong_auctions(sale: Sale) -> None:
                             source=source, number=2, amount=amount, lowest_price=lowest_price, bids_until=bids_until,
                             shown_until=shown_until)
 
-    with pytest.raises(expected_exception=TransactionFailed, match="an amount and a price are needed"):
+    with pytest.raises(TransactionFailed, match="an amount and a price are needed"):
         create(amount=0)
-    with pytest.raises(expected_exception=TransactionFailed, match="an amount and a price are needed"):
+    with pytest.raises(TransactionFailed, match="an amount and a price are needed"):
         create(lowest_price=0)
     for bids_until, shown_until in ((NOW, NOW + 2), (NOW + 1, NOW + 1)):
-        with pytest.raises(expected_exception=TransactionFailed, match="first bids, then the time to show them"):
+        with pytest.raises(TransactionFailed, match="first bids, then the time to show them"):
             create(bids_until=bids_until, shown_until=shown_until)
     create()
 
@@ -194,7 +194,7 @@ def test_wrong_auctions(sale: Sale) -> None:
 def test_the_seller_cannot_stop_the_auction(sale: Sale) -> None:
     """Without bids, only the time keeps the tokens in the safe."""
     sale.chain.set_time(NOW + 199)
-    with pytest.raises(expected_exception=TransactionFailed, match="bids can still be shown"):
+    with pytest.raises(TransactionFailed, match="bids can still be shown"):
         sale.close()
     sale.chain.set_time(NOW + 200)
     sale.close()

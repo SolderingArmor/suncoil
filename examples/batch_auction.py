@@ -82,8 +82,8 @@ def create(
     creator: Payer, batch: Init[Batch], token: Mint, money: Mint, token_safe: Mut[AnyAccount],
     money_safe: Mut[AnyAccount], id: u64, ends_at: i64, smallest: u64,
 ) -> None:
-    require(condition=ends_at > now(), message="already over")
-    require(condition=token.key != money.key, message="two different tokens")
+    require(ends_at > now(), "already over")
+    require(token.key != money.key, "two different tokens")
     create_token_account(payer=creator, account=token_safe, owner=batch, mint=token)
     create_token_account(payer=creator, account=money_safe, owner=batch, mint=money)
     batch.creator = creator.key
@@ -103,10 +103,10 @@ def order(
 ) -> u64:
     """Pays the tokens, or the money at the highest price. Returns the number
     of the order."""
-    require(condition=now() < batch.ends_at, message="too late")
-    require(condition=0 < amount <= MAX_AMOUNT and limit > 0, message="an amount and a price are needed")
-    require(condition=amount >= batch.smallest, message="too small")
-    require(condition=safe.key == (batch.money_safe if side == Side.BUY else batch.token_safe), message="wrong safe")
+    require(now() < batch.ends_at, "too late")
+    require(0 < amount <= MAX_AMOUNT and limit > 0, "an amount and a price are needed")
+    require(amount >= batch.smallest, "too small")
+    require(safe.key == (batch.money_safe if side == Side.BUY else batch.token_safe), "wrong safe")
     batch.orders.append(Order(owner=owner.key, side=side, amount=amount, limit=limit))
     transfer_tokens(source=source, target=safe, authority=owner,
                     amount=mul_div_up(a=amount, b=limit, divisor=UNIT) if side == Side.BUY else amount)
@@ -116,7 +116,7 @@ def order(
 @instruction
 def match_orders(batch: Mut[Batch]) -> u64:
     """Finds the price, and returns it. Anybody may call it, once."""
-    require(condition=now() >= batch.ends_at and not batch.is_matched, message="not now")
+    require(now() >= batch.ends_at and not batch.is_matched, "not now")
     batch.price, batch.traded = batch.best_price()
     batch.is_matched = True
     batch.fill(Side.BUY)
@@ -130,12 +130,11 @@ def settle(
     money_to: Mut[TokenAccount], number: u64,
 ) -> None:
     """Pays what was traded, and returns the rest. Anybody may call it."""
-    require(condition=batch.is_matched, message="match the orders first")
-    require(condition=token_safe.key == batch.token_safe and money_safe.key == batch.money_safe, message="wrong safes")
+    require(batch.is_matched, "match the orders first")
+    require(token_safe.key == batch.token_safe and money_safe.key == batch.money_safe, "wrong safes")
     order = batch.orders[number]
-    require(condition=not order.is_settled, message="settled already")
-    require(condition=tokens_to.owner == order.owner and money_to.owner == order.owner,
-            message="not the owner's accounts")
+    require(not order.is_settled, "settled already")
+    require(tokens_to.owner == order.owner and money_to.owner == order.owner, "not the owner's accounts")
     batch.orders[number].is_settled = True
 
     if order.side == Side.BUY:
@@ -156,10 +155,9 @@ def close(
     tokens_to: Mut[TokenAccount], money_to: Mut[TokenAccount],
 ) -> None:
     """The creator gets the rent, and the last units that rounding left."""
-    require(condition=batch.creator == creator.key, message="not your batch")
-    require(condition=token_safe.key == batch.token_safe and money_safe.key == batch.money_safe, message="wrong safes")
-    require(condition=now() >= batch.ends_at and all(order.is_settled for order in batch.orders),
-            message="settle all orders first")
+    require(batch.creator == creator.key, "not your batch")
+    require(token_safe.key == batch.token_safe and money_safe.key == batch.money_safe, "wrong safes")
+    require(now() >= batch.ends_at and all(order.is_settled for order in batch.orders), "settle all orders first")
     # Not empty if somebody sent tokens here, who could else block this.
     if token_safe.amount > 0:
         transfer_tokens(source=token_safe, target=tokens_to, authority=batch, amount=token_safe.amount)

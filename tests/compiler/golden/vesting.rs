@@ -103,7 +103,7 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_distinct(&a_schedule, &a_safe).at("accounts `schedule` and `safe`")?;
     let prefunded_schedule = a_schedule.lamports();
     'body: {
-        // require(condition=starts_at < ends_at, message="the end must be after the start")
+        // require(starts_at < ends_at, "the end must be after the start")
         rt::require(arg_starts_at < arg_ends_at, 6000, "vesting.py:40: the end must be after the start")?;
         // schedule.funder = funder.key
         d_schedule.funder = *a_funder.address();
@@ -155,13 +155,13 @@ fn ix_claim(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     let returned: u64 = 'body: {
-        // require(condition=schedule.receiver == receiver.key, message="not your tokens")
+        // require(schedule.receiver == receiver.key, "not your tokens")
         rt::require(d_schedule.receiver == *a_receiver.address(), 6001, "vesting.py:54: not your tokens")?;
-        // require(condition=safe.owner == address_of(schedule) and safe.mint == schedule.mint, message="wrong safe")
+        // require(safe.owner == address_of(schedule) and safe.mint == schedule.mint, "wrong safe")
         rt::require((rt::token::account_owner(&a_safe).at("vesting.py:55")? == *a_schedule.address()) && (rt::token::account_mint(&a_safe).at("vesting.py:55")? == d_schedule.mint), 6002, "vesting.py:55: wrong safe")?;
         // amount = schedule.released() - schedule.claimed
         let mut l_amount: u64 = m_Schedule_released(program_id, &mut *d_schedule)?.py_sub(d_schedule.claimed).at("vesting.py:56")?;
-        // require(condition=amount > 0, message="nothing to claim yet")
+        // require(amount > 0, "nothing to claim yet")
         rt::require(l_amount > 0u64, 6003, "vesting.py:57: nothing to claim yet")?;
         // schedule.claimed += amount
         d_schedule.claimed = d_schedule.claimed.py_add(l_amount).at("vesting.py:58")?;

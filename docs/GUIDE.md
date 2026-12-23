@@ -81,7 +81,7 @@ def open(owner: Payer, vault: Init[Vault]) -> None:
 
 @instruction
 def add(owner: Signer, vault: Mut[Vault], amount: u64) -> None:
-    require(condition=vault.owner == owner.key, message="not your vault")
+    require(vault.owner == owner.key, "not your vault")
     vault.balance += amount
 ```
 
@@ -102,7 +102,8 @@ show which value is which, and all examples use them:
 transfer_lamports(source=pool, target=owner, amount=amount)
 ```
 
-Python has no names for the arguments of some functions, such as `min(a, b)`.
+`require(test, "message")` is clear without them. Python has no names for the
+arguments of some functions, such as `min(a, b)`.
 
 ## Accounts
 
@@ -166,7 +167,7 @@ class Profile:
 
 @instruction
 def buy(buyer: Signer, profile: Mut[Profile], referrer: Mut[Profile] | None, price: u64) -> None:
-    require(condition=profile.owner == buyer.key, message="not your profile")
+    require(profile.owner == buyer.key, "not your profile")
     profile.points += price
     if referrer is not None:
         referrer.points += price // 10
@@ -221,9 +222,9 @@ class Auction:
 
 @instruction
 def bid(bidder: Signer, auction: Mut[Auction], amount: u64) -> None:
-    require(condition=auction.status == Status.OPEN, message="the auction is closed")
+    require(auction.status == Status.OPEN, "the auction is closed")
     for earlier in auction.bids:
-        require(condition=amount > earlier.amount, message="too low")
+        require(amount > earlier.amount, "too low")
     auction.bids.append(Bid(bidder=bidder.key, amount=amount))
     auction.winner = bidder.key
 ```
@@ -437,9 +438,9 @@ def found(owner: Payer, club: Init[Club]) -> None:
 @instruction
 def reward(owner: Signer, club: Mut[Club], member: Address, points: u64) -> u64:
     club.check(owner.key)
-    require(condition=member not in club.banned, message="this member is banned")
+    require(member not in club.banned, "this member is banned")
     club.points[member] = club.points.get(member, 0) + points
-    require(condition=club.total <= Club.LIMIT, message="too many points")
+    require(club.total <= Club.LIMIT, "too many points")
     return club.total
 
 
@@ -625,8 +626,8 @@ from suncoil import Signer, Transaction, instruction, program_id, require
 @instruction
 def play(player: Signer, transaction: Transaction) -> None:
     current = transaction.instructions[transaction.current_index]
-    require(condition=current.program == program_id(), message="call this directly, not from another program")
-    require(condition=len(transaction.instructions) == 1, message="nothing else in this transaction")
+    require(current.program == program_id(), "call this directly, not from another program")
+    require(len(transaction.instructions) == 1, "nothing else in this transaction")
 ```
 
 - `transaction.instructions[i]`, also `[-1]`; `len(...)` and `for` work too.
@@ -671,7 +672,7 @@ from suncoil import instruction, require, u64
 
 @instruction
 def order(count: u64) -> None:
-    require(condition=count > 0, message="order something")
+    require(count > 0, "order something")
     if count > 100:
         raise ValueError("we do not have that many")
 ```
@@ -723,7 +724,7 @@ def test_only_the_owner(chain: LocalChain) -> None:
     bank.add(owner=alice, amount=7)
     assert bank.Vault.get(owner=alice).balance == 7
 
-    with pytest.raises(expected_exception=TransactionFailed, match="not your vault"):
+    with pytest.raises(TransactionFailed, match="not your vault"):
         bank.add(owner=mallory, vault=bank.Vault.address(owner=alice), amount=1)
 ```
 

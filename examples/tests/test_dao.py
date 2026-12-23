@@ -80,40 +80,40 @@ def test_the_members_send_sol(club: Club) -> None:
     club.vote(person=alice, proposal=proposal, is_yes=True)
     club.vote(person=bob, proposal=proposal, is_yes=True)
     club.vote(person=carol, proposal=proposal, is_yes=False)
-    with pytest.raises(expected_exception=TransactionFailed, match="too early"):
+    with pytest.raises(TransactionFailed, match="too early"):
         club.execute(proposal=proposal, accounts=payment.accounts)
     club.chain.advance(seconds=3 * DAY, slots=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="the vote is over"):
+    with pytest.raises(TransactionFailed, match="the vote is over"):
         club.vote(person=club.member(1000), proposal=proposal, is_yes=False)
-    with pytest.raises(expected_exception=TransactionFailed, match="too early"):  # the delay
+    with pytest.raises(TransactionFailed, match="too early"):  # the delay
         club.execute(proposal=proposal, accounts=payment.accounts)
     club.chain.advance(seconds=DAY, slots=1)
     other = AccountMeta(address=Keypair().address, writable=True)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong account"):
+    with pytest.raises(TransactionFailed, match="wrong account"):
         club.execute(proposal=proposal, accounts=[payment.accounts[0], other])
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong program"):
+    with pytest.raises(TransactionFailed, match="wrong program"):
         club.execute(proposal=proposal, accounts=payment.accounts, program=club.program.address)
     club.execute(proposal=proposal, accounts=payment.accounts)
     assert club.chain.balance(receiver) == sol(5)
     club.chain.airdrop(address=club.treasury, lamports=sol(5))
     club.chain.advance(slots=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="done already"):
+    with pytest.raises(TransactionFailed, match="done already"):
         club.execute(proposal=proposal, accounts=payment.accounts)
 
 
 def test_tokens_vote_only_once(club: Club) -> None:
     alice, bob = club.member(80), club.member(10)
     proposal = club.propose(person=alice, call=transfer(source=club.treasury, target=alice.address, lamports=sol(5)))
-    with pytest.raises(expected_exception=TransactionFailed, match="not your membership"):
+    with pytest.raises(TransactionFailed, match="not your membership"):
         club.vote(person=bob, proposal=proposal, is_yes=True, member=club.membership(alice))
     club.vote(person=alice, proposal=proposal, is_yes=True)
     club.chain.advance(slots=1)
     with pytest.raises(TransactionFailed):  # the ballot exists
         club.vote(person=alice, proposal=proposal, is_yes=True)
-    with pytest.raises(expected_exception=TransactionFailed, match="your tokens vote until then"):
+    with pytest.raises(TransactionFailed, match="your tokens vote until then"):
         club.leave(person=alice, amount=80)
     club.chain.advance(seconds=4 * DAY, slots=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="not accepted"):  # 80 of the needed 100
+    with pytest.raises(TransactionFailed, match="not accepted"):  # 80 of the needed 100
         club.execute(proposal=proposal,
                      accounts=transfer(source=club.treasury, target=alice.address, lamports=sol(5)).accounts)
     with pytest.raises(TransactionFailed):
@@ -125,7 +125,7 @@ def test_tokens_vote_only_once(club: Club) -> None:
 def test_members_of_another_dao(club: Club) -> None:
     """Anybody can create a DAO with the same token, but not vote here."""
     mallory = club.member(5)
-    with pytest.raises(expected_exception=TransactionFailed, match="not enough tokens"):
+    with pytest.raises(TransactionFailed, match="not enough tokens"):
         club.propose(person=mallory, call=transfer(source=club.treasury, target=mallory.address, lamports=sol(5)))
     alice = club.member(80)
     proposal = club.propose(person=alice, call=transfer(source=club.treasury, target=alice.address, lamports=sol(5)))
@@ -137,9 +137,9 @@ def test_members_of_another_dao(club: Club) -> None:
     club.program.join(owner=mallory, dao=fake, safe=safe, source=token_address(owner=mallory, mint=club.mint),
                       amount=500)
     outsider = club.program.Member.address(dao=fake, owner=mallory)
-    with pytest.raises(expected_exception=TransactionFailed, match="proposal of another DAO"):
+    with pytest.raises(TransactionFailed, match="proposal of another DAO"):
         club.vote(person=mallory, proposal=proposal, is_yes=True, member=outsider)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong safe"):
+    with pytest.raises(TransactionFailed, match="wrong safe"):
         club.program.join(owner=alice, dao=club.dao, safe=safe, source=token_address(owner=alice, mint=club.mint),
                           amount=0)
 
@@ -158,9 +158,9 @@ def test_a_decision_of_another_dao(club: Club) -> None:
     proposal = theirs.propose(person=mallory, call=payment)
     theirs.vote(person=mallory, proposal=proposal, is_yes=True)
     chain.advance(seconds=2 * DAY, slots=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="proposal of another DAO"):
+    with pytest.raises(TransactionFailed, match="proposal of another DAO"):
         club.execute(proposal=proposal, accounts=payment.accounts)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong number of accounts"):
+    with pytest.raises(TransactionFailed, match="wrong number of accounts"):
         theirs.execute(proposal=proposal, accounts=payment.accounts[:1])
     with pytest.raises(TransactionFailed):  # the treasury of the club does not sign for them
         theirs.execute(proposal=proposal, accounts=payment.accounts)
@@ -174,10 +174,10 @@ def test_wrong_rules(club: Club) -> None:
         club.program.create_dao(creator=club.creator, mint=club.mint, safe=token_address(owner=dao, mint=club.mint),
                                 id=2, voting_time=voting_time, delay=delay, quorum=quorum, needed_to_propose=0)
 
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong rules"):
+    with pytest.raises(TransactionFailed, match="wrong rules"):
         create(voting_time=0)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong rules"):
+    with pytest.raises(TransactionFailed, match="wrong rules"):
         create(delay=-1)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong rules"):
+    with pytest.raises(TransactionFailed, match="wrong rules"):
         create(quorum=0)
     create()

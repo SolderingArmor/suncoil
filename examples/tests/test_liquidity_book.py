@@ -178,14 +178,14 @@ def test_wrong_bins(book: Book) -> None:
     person = book.person()
     book.add(person=person, bin_id=0, x=1000, y=1000)
     book.add(person=person, bin_id=-1, x=0, y=1000)
-    with pytest.raises(expected_exception=TransactionFailed, match="not enough in these bins"):
+    with pytest.raises(TransactionFailed, match="not enough in these bins"):
         book.swap(person=person, is_x_in=True, amount=1500, arrays=[-1])  # tries to skip the active bin
-    with pytest.raises(expected_exception=TransactionFailed, match="not enough in these bins"):
+    with pytest.raises(TransactionFailed, match="not enough in these bins"):
         book.swap(person=person, is_x_in=True, amount=1500, arrays=[0, 0])
     assert book.swap(person=person, is_x_in=True, amount=1500, arrays=[0, 0, -1, -1]) > 1400
-    with pytest.raises(expected_exception=TransactionFailed, match="above the price are only x"):
+    with pytest.raises(TransactionFailed, match="above the price are only x"):
         book.add(person=person, bin_id=5, x=0, y=1000)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong bins"):
+    with pytest.raises(TransactionFailed, match="wrong bins"):
         book.program.add(**{**book.accounts(person=person, bin_id=0), "array": book.array(1)}, bin_id=0, most_x=1,
                          most_y=1)
 
@@ -193,7 +193,7 @@ def test_wrong_bins(book: Book) -> None:
 def test_only_own_shares(book: Book) -> None:
     alice, mallory = book.person(), book.person()
     shares = book.add(person=alice, bin_id=0, x=1000, y=1000)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your position"):
+    with pytest.raises(TransactionFailed, match="not your position"):
         book.program.remove(**{**book.accounts(person=mallory, bin_id=0),
                                "position": book.position(person=alice, index=0)}, bin_id=0, shares=shares)
     with pytest.raises(TransactionFailed):
@@ -207,13 +207,13 @@ def test_settings_of_a_pool(book: Book) -> None:
                                  vault_x=token_address(owner=pool, mint=mint_x),
                                  vault_y=token_address(owner=pool, mint=mint_y), step=step, fee=fee, active=active)
 
-    with pytest.raises(expected_exception=TransactionFailed, match="pass the mint with the smaller address first"):
+    with pytest.raises(TransactionFailed, match="pass the mint with the smaller address first"):
         create(mint_x=book.y, mint_y=book.x)
     wrong_settings: list[dict[str, int]] = [
         {"step": 0}, {"step": 101}, {"fee": 1000}, {"active": 4001}, {"active": -4001},
     ]
     for wrong in wrong_settings:
-        with pytest.raises(expected_exception=TransactionFailed, match="wrong settings"):
+        with pytest.raises(TransactionFailed, match="wrong settings"):
             create(mint_x=book.x, mint_y=book.y, **wrong)
     create(mint_x=book.x, mint_y=book.y, step=100, fee=999, active=4000)
     create(mint_x=book.x, mint_y=book.y, step=1, fee=999, active=-4000)
@@ -223,29 +223,29 @@ def test_prices_that_are_too_far_away(book: Book) -> None:
     person = book.person()
     for farthest, too_far, x, y in ((4000, 4001, 1000, 0), (-4000, -4001, 0, 1000)):
         book.program.create_bins(payer=book.bank, pool=book.address, index=farthest // BINS)
-        with pytest.raises(expected_exception=TransactionFailed, match="this price is too far away"):
+        with pytest.raises(TransactionFailed, match="this price is too far away"):
             book.add(person=person, bin_id=too_far, x=x, y=y)
         book.add(person=person, bin_id=farthest, x=x, y=y)
 
 
 def test_wrong_amounts(book: Book) -> None:
     person = book.person()
-    with pytest.raises(expected_exception=TransactionFailed, match="below the price are only y"):
+    with pytest.raises(TransactionFailed, match="below the price are only y"):
         book.add(person=person, bin_id=-1, x=1000, y=1000)
-    with pytest.raises(expected_exception=TransactionFailed, match="too little"):
+    with pytest.raises(TransactionFailed, match="too little"):
         book.add(person=person, bin_id=0, x=0, y=0)
     book.add(person=person, bin_id=0, x=1000, y=1000)
-    with pytest.raises(expected_exception=TransactionFailed, match="too little"):
+    with pytest.raises(TransactionFailed, match="too little"):
         book.add(person=person, bin_id=0, x=1000, y=0)  # the bin has both tokens
-    with pytest.raises(expected_exception=TransactionFailed, match="nothing to remove"):
+    with pytest.raises(TransactionFailed, match="nothing to remove"):
         book.remove(person=person, bin_id=0, shares=0)
 
 
 def test_a_swap_gives_enough_or_nothing(book: Book) -> None:
     person = book.person()
     book.add(person=person, bin_id=0, x=10**6, y=10**6)
-    with pytest.raises(expected_exception=TransactionFailed, match="the price has changed"):
+    with pytest.raises(TransactionFailed, match="the price has changed"):
         book.swap(person=person, is_x_in=True, amount=1000, at_least=998)
     assert book.swap(person=person, is_x_in=True, amount=1000, at_least=997) == 997
-    with pytest.raises(expected_exception=TransactionFailed, match="the price has changed"):
+    with pytest.raises(TransactionFailed, match="the price has changed"):
         book.swap(person=person, is_x_in=True, amount=1)  # the fee takes all of it

@@ -92,12 +92,12 @@ def test_a_late_stake_earns_nothing_of_the_past(farm: Farm) -> None:
 def test_thieves(farm: Farm) -> None:
     alice, mallory = farm.person(), farm.person()
     farm.stake(person=alice, amount=100)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your stake"):
+    with pytest.raises(TransactionFailed, match="not your stake"):
         farm.unstake(person=mallory, amount=100, position=farm.position(alice))
     farm.stake(person=mallory, amount=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="overflow"):
+    with pytest.raises(TransactionFailed, match="overflow"):
         farm.unstake(person=mallory, amount=2)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong account for stakes"):
+    with pytest.raises(TransactionFailed, match="wrong account for stakes"):
         farm.program.stake(owner=mallory, pool=farm.pool, staked_in=token_address(owner=mallory, mint=farm.coin),
                            source=token_address(owner=mallory, mint=farm.coin), amount=100)
 
@@ -138,7 +138,7 @@ def test_only_the_admin_changes_the_rate(farm: Farm) -> None:
     farm.fund(WEEK * 10)
     mallory = farm.person()
     source = farm.chain.mint_tokens(mint=farm.reward, owner=mallory, authority=farm.admin, amount=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="only the admin"):
+    with pytest.raises(TransactionFailed, match="only the admin"):
         farm.program.fund(admin=mallory, pool=farm.pool, rewards_in=token_address(owner=farm.pool, mint=farm.reward),
                           source=source, amount=1)
 
@@ -146,6 +146,6 @@ def test_only_the_admin_changes_the_rate(farm: Farm) -> None:
 def test_stakes_and_rewards_are_different_tokens(farm: Farm) -> None:
     pool: Address = farm.program.Pool.address(admin=farm.admin, stake_mint=farm.coin, reward_mint=farm.coin)
     tokens = token_address(owner=pool, mint=farm.coin)
-    with pytest.raises(expected_exception=TransactionFailed, match="two different tokens are needed"):
+    with pytest.raises(TransactionFailed, match="two different tokens are needed"):
         farm.program.create(admin=farm.admin, stake_mint=farm.coin, reward_mint=farm.coin, staked_in=tokens,
                             rewards_in=tokens)

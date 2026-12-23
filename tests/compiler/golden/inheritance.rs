@@ -151,7 +151,7 @@ fn ix_write_will(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     rt::check_distinct(&a_owner, &a_will).at("accounts `owner` and `will`")?;
     let prefunded_will = a_will.lamports();
     'body: {
-        // require(condition=days >= 30, message="at least 30 days, so holidays are not a problem")
+        // require(days >= 30, "at least 30 days, so holidays are not a problem")
         rt::require(arg_days >= 30u16, 6005, "inheritance.py:81: at least 30 days, so holidays are not a problem")?;
         // check_heirs(heirs)
         f_check_heirs(program_id, arg_heirs)?;
@@ -367,9 +367,9 @@ fn ix_open_will(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     let d_will = rt::load::<types::Will>(&a_will, program_id, &types::Will::DISCRIMINATOR).at("account `will`")?;
     d_will.with_seeds(|seeds| rt::check_pda(&a_will, program_id, seeds, d_will.bump)).at("account `will`")?;
     'body: {
-        // require(condition=not will.is_open, message="it is open already")
+        // require(not will.is_open, "it is open already")
         rt::require(!d_will.is_open, 6006, "inheritance.py:132: it is open already")?;
-        // require(condition=now() > will.seen_at + will.silence, message="the owner still has time to show up")
+        // require(now() > will.seen_at + will.silence, "the owner still has time to show up")
         rt::require(rt::now().at("inheritance.py:133")? > d_will.seen_at.py_add(d_will.silence).at("inheritance.py:133")?, 6007, "inheritance.py:133: the owner still has time to show up")?;
         // will.is_open = True
         d_will.is_open = true;
@@ -400,9 +400,9 @@ fn ix_inherit(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     rt::check_writable(&a_heir).at("account `heir`")?;
     rt::check_distinct(&a_will, &a_heir).at("accounts `will` and `heir`")?;
     let returned: u64 = 'body: {
-        // require(condition=will.is_open, message="open the will first")
+        // require(will.is_open, "open the will first")
         rt::require(d_will.is_open, 6008, "inheritance.py:142: open the will first")?;
-        // require(condition=heir.key not in will.paid, message="paid already")
+        // require(heir.key not in will.paid, "paid already")
         rt::require(!d_will.paid.as_slice().contains(&(*a_heir.address())), 6009, "inheritance.py:143: paid already")?;
         // part = mul_div(a=will.sol, b=will.share_of(heir.key), divisor=ALL)
         let mut l_part: u64 = rt::mul_div(d_will.sol, { let value_0 = *a_heir.address(); m_Will_share_of(program_id, &mut *d_will, value_0)? }, 10000u64).at("inheritance.py:144")?;
@@ -454,18 +454,18 @@ fn ix_inherit_tokens(program_id: &Address, accounts: &mut [AccountView], data: &
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_will, &a_token).at("accounts `will` and `token`")?;
     let returned: u64 = 'body: {
-        // require(condition=will.is_open, message="open the will first")
+        // require(will.is_open, "open the will first")
         rt::require(d_will.is_open, 6008, "inheritance.py:157: open the will first")?;
-        // require(condition=token.will == address_of(will) and token.safe == safe.key, message="not a safe of this will")
+        // require(token.will == address_of(will) and token.safe == safe.key, "not a safe of this will")
         rt::require((d_token.will == *a_will.address()) && (d_token.safe == *a_safe.address()), 6010, "inheritance.py:158: not a safe of this will")?;
-        // require(condition=target.owner == heir, message="not the tokens of this heir")
+        // require(target.owner == heir, "not the tokens of this heir")
         rt::require(rt::token::account_owner(&a_target).at("inheritance.py:159")? == arg_heir, 6011, "inheritance.py:159: not the tokens of this heir")?;
         // if not token.paid:
         if !((d_token.paid.as_slice().len() as u64) > 0u64) {
             // token.amount = safe.amount
             d_token.amount = rt::token::account_amount(&a_safe).at("inheritance.py:161")?;
         }
-        // require(condition=heir not in token.paid, message="paid already")
+        // require(heir not in token.paid, "paid already")
         rt::require(!d_token.paid.as_slice().contains(&arg_heir), 6009, "inheritance.py:162: paid already")?;
         // part = mul_div(a=token.amount, b=will.share_of(heir), divisor=ALL)
         let mut l_part: u64 = rt::mul_div(d_token.amount, m_Will_share_of(program_id, &mut *d_will, arg_heir)?, 10000u64).at("inheritance.py:163")?;
@@ -519,9 +519,9 @@ fn ix_tear_up(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
 // ---- def check_owner(self, owner: Address) -> None: ----
 
 fn m_Will_check_owner(program_id: &Address, d_self: &mut types::Will, arg_owner: Address) -> ProgramResult {
-    // require(condition=self.owner == owner, message="not your will")
+    // require(self.owner == owner, "not your will")
     rt::require(d_self.owner == arg_owner, 6002, "inheritance.py:42: not your will")?;
-    // require(condition=not self.is_open, message="the heirs have it already")
+    // require(not self.is_open, "the heirs have it already")
     rt::require(!d_self.is_open, 6003, "inheritance.py:43: the heirs have it already")?;
     // self.seen_at = now()
     d_self.seen_at = rt::now().at("inheritance.py:44")?;
@@ -556,7 +556,7 @@ fn m_Will_free_sol(program_id: &Address, mut a_self: AccountView, d_self: &mut t
 // ---- def check_heirs(heirs: Annotated[list[Heir], Max(MAX_HEIRS)]) -> None: ----
 
 fn f_check_heirs(program_id: &Address, arg_heirs: rt::List<types::Heir, 10>) -> ProgramResult {
-    // require(condition=sum(u64(heir.share) for heir in heirs) == ALL, message="all shares together must be 10000")
+    // require(sum(u64(heir.share) for heir in heirs) == ALL, "all shares together must be 10000")
     rt::require(({
         let mut l_1_sum: u64 = 0u64;
         let mut position = 0usize;
@@ -567,7 +567,7 @@ fn f_check_heirs(program_id: &Address, arg_heirs: rt::List<types::Heir, 10>) -> 
         }
         l_1_sum
     }) == 10000u64, 6000, "inheritance.py:72: all shares together must be 10000")?;
-    // require(condition=len({heir.person for heir in heirs}) == len(heirs), message="a person is there twice")
+    // require(len({heir.person for heir in heirs}) == len(heirs), "a person is there twice")
     rt::require((({
         let mut l_2_dict: rt::Set<Address, 10> = <rt::Set<Address, 10> as rt::Value>::ZERO;
         let mut position = 0usize;

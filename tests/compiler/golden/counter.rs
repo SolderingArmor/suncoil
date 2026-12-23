@@ -96,7 +96,7 @@ fn ix_increment(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     rt::check_writable(&a_counter).at("account `counter`")?;
     let d_counter = rt::load::<types::Counter>(&a_counter, program_id, &types::Counter::DISCRIMINATOR).at("account `counter`")?;
     'body: {
-        // require(condition=counter.authority == authority.key, message="only the authority can increment")
+        // require(counter.authority == authority.key, "only the authority can increment")
         rt::require(d_counter.authority == *a_authority.address(), 6000, "counter.py:20: only the authority can increment")?;
         // counter.count += amount
         d_counter.count = d_counter.count.py_add(arg_amount).at("counter.py:21")?;

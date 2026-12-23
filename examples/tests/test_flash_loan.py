@@ -65,7 +65,7 @@ def test_attacks(chain: LocalChain, loans: Program, pool: Address, alice: Keypai
     ]
     before = chain.balance(pool)
     for reason, instructions in attacks:
-        with pytest.raises(expected_exception=TransactionFailed, match=reason):
+        with pytest.raises(TransactionFailed, match=reason):
             chain.send(*instructions)
     assert chain.balance(pool) == before
 
@@ -77,7 +77,7 @@ def test_withdraw(chain: LocalChain, loans: Program) -> None:
     chain.transfer(source=owner, target=pool, lamports=sol(50))
     pool_before, owner_before = chain.balance(pool), chain.balance(owner)
 
-    with pytest.raises(expected_exception=TransactionFailed, match="not your pool"):
+    with pytest.raises(TransactionFailed, match="not your pool"):
         loans.withdraw(owner=chain.wallet(), pool=pool, amount=1)
     assert chain.balance(pool) == pool_before
 
@@ -97,6 +97,6 @@ def test_no_withdrawal_during_a_loan(chain: LocalChain, loans: Program) -> None:
     borrow = loans.borrow.instruction(borrower=owner, pool=pool, amount=LOAN)
     withdraw = loans.withdraw.instruction(owner=owner, pool=pool, amount=1)
     repay = loans.repay.instruction(borrower=owner, pool=pool)
-    with pytest.raises(expected_exception=TransactionFailed, match="not during a loan"):
+    with pytest.raises(TransactionFailed, match="not during a loan"):
         chain.send(borrow, withdraw, repay)
     assert chain.balance(pool) == pool_before

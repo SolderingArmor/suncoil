@@ -50,7 +50,7 @@ def town(chain: LocalChain) -> Town:
     land = program.Land.address(name="here")
     program.measure(payer=mayor, land=land, x=9, y=4)
     for x, y in ((10, 0), (0, 5)):
-        with pytest.raises(expected_exception=TransactionFailed, match="outside"):
+        with pytest.raises(TransactionFailed, match="outside"):
             program.measure(payer=mayor, land=land, x=x, y=y)
     return Town(chain=chain, program=program, mayor=mayor, land=land, plot=program.Plot.address(land=land, x=9, y=4))
 
@@ -59,11 +59,11 @@ def test_always_for_sale(town: Town) -> None:
     alice, bob = town.chain.wallet(), town.chain.wallet()
     assert town.buy(buyer=alice, new_price=sol(10), deposit=sol(5)) == 0  # pays for a year
     town.chain.advance(seconds=YEAR // 5)
-    with pytest.raises(expected_exception=TransactionFailed, match="the price is higher"):
+    with pytest.raises(TransactionFailed, match="the price is higher"):
         town.buy(buyer=bob, new_price=1, deposit=1, max_price=sol(9))
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong seller"):
+    with pytest.raises(TransactionFailed, match="wrong seller"):
         town.buy(buyer=bob, new_price=1, deposit=1, seller=bob.address)
-    with pytest.raises(expected_exception=TransactionFailed, match="yours already"):
+    with pytest.raises(TransactionFailed, match="yours already"):
         town.buy(buyer=alice, new_price=1, deposit=1)
     before = town.chain.balance(alice)
     assert town.buy(buyer=bob, new_price=sol(20), deposit=sol(1)) == sol(10)
@@ -79,7 +79,7 @@ def test_without_tax_the_land_is_free(town: Town) -> None:
     town.call("collect")
     assert town.state.owner == alice.address and town.state.text == "my shop"
     town.chain.advance(seconds=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="not any more"):
+    with pytest.raises(TransactionFailed, match="not any more"):
         town.call(name="change", owner=alice, price=sol(10), more_deposit=sol(1), text="")
     before = town.chain.balance(alice)
     assert town.buy(buyer=bob, new_price=sol(1), deposit=sol(1), seller=alice.address) == 0
@@ -89,21 +89,21 @@ def test_without_tax_the_land_is_free(town: Town) -> None:
 def test_refused(town: Town) -> None:
     alice, mallory = town.chain.wallet(), town.chain.wallet()
     for price, deposit in ((0, 5), (5, 0)):
-        with pytest.raises(expected_exception=TransactionFailed, match="a price, and a deposit"):
+        with pytest.raises(TransactionFailed, match="a price, and a deposit"):
             town.buy(buyer=alice, new_price=price, deposit=deposit)
     town.buy(buyer=alice, new_price=sol(10), deposit=sol(1))
-    with pytest.raises(expected_exception=TransactionFailed, match="not yours"):
+    with pytest.raises(TransactionFailed, match="not yours"):
         town.call(name="leave", owner=mallory)
-    with pytest.raises(expected_exception=TransactionFailed, match="not yours"):
+    with pytest.raises(TransactionFailed, match="not yours"):
         town.call(name="change", owner=mallory, price=1, more_deposit=1, text="")
     town.chain.advance(seconds=YEAR // 10)
     town.program.found(mayor=mallory, name="empty", width=1, height=1, tax=1000)
-    with pytest.raises(expected_exception=TransactionFailed, match="another land"):
+    with pytest.raises(TransactionFailed, match="another land"):
         town.program.collect(land=town.program.Land.address(name="empty"), plot=town.plot)
     town.call("collect")
-    with pytest.raises(expected_exception=TransactionFailed, match="not the mayor"):
+    with pytest.raises(TransactionFailed, match="not the mayor"):
         town.program.spend(mayor=mallory, land=town.land, target=mallory.address, amount=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="not so much"):
+    with pytest.raises(TransactionFailed, match="not so much"):
         town.program.spend(mayor=town.mayor, land=town.land, target=mallory.address, amount=town.treasury + 1)
     before = town.chain.balance(mallory)
     town.program.spend(mayor=town.mayor, land=town.land, target=mallory.address, amount=(amount := town.treasury))
@@ -125,7 +125,7 @@ def test_random_owners(town: Town) -> None:
         tax = min(due, deposit)
         is_free = owner is None or due >= deposit
         if action in ("change", "leave") and is_free:
-            with pytest.raises(expected_exception=TransactionFailed, match="not any more"):
+            with pytest.raises(TransactionFailed, match="not any more"):
                 town.call(name="leave", owner=person)
             continue
         treasury, deposit, taxed_at = treasury + tax, deposit - tax, town.chain.time
@@ -163,22 +163,22 @@ def test_a_plot_belongs_to_its_land(town: Town) -> None:
     town.program.found(mayor=mallory, name="cheap", width=10, height=5, tax=1)
     other = Town(chain=town.chain, program=town.program, mayor=mallory, land=town.program.Land.address(name="cheap"),
                  plot=town.plot)
-    with pytest.raises(expected_exception=TransactionFailed, match="another land"):
+    with pytest.raises(TransactionFailed, match="another land"):
         other.buy(buyer=mallory, new_price=sol(1), deposit=sol(1))
-    with pytest.raises(expected_exception=TransactionFailed, match="another land"):
+    with pytest.raises(TransactionFailed, match="another land"):
         other.call(name="change", owner=alice, price=1, more_deposit=0, text="")
-    with pytest.raises(expected_exception=TransactionFailed, match="another land"):
+    with pytest.raises(TransactionFailed, match="another land"):
         other.call(name="leave", owner=alice)
-    with pytest.raises(expected_exception=TransactionFailed, match="a price is missing"):
+    with pytest.raises(TransactionFailed, match="a price is missing"):
         town.call(name="change", owner=alice, price=0, more_deposit=0, text="")
 
 
 def test_wrong_lands(town: Town) -> None:
     good = {"width": 1, "height": 1, "tax": 1}
     for name in ("width", "height"):
-        with pytest.raises(expected_exception=TransactionFailed, match="no land"):
+        with pytest.raises(TransactionFailed, match="no land"):
             town.program.found(mayor=town.mayor, name="new", **{**good, name: 0})
     for tax in (0, 1001):
-        with pytest.raises(expected_exception=TransactionFailed, match="a tax from 1 % to 1000 %"):
+        with pytest.raises(TransactionFailed, match="a tax from 1 % to 1000 %"):
             town.program.found(mayor=town.mayor, name="new", **{**good, "tax": tax})
     town.program.found(mayor=town.mayor, name="new", **good)

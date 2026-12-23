@@ -48,22 +48,22 @@ def auction(chain: LocalChain) -> Auction:
 def test_auction(auction: Auction) -> None:
     chain = auction.chain
     alice, bob = chain.wallet(), chain.wallet()
-    with pytest.raises(expected_exception=TransactionFailed, match="bid more"):
+    with pytest.raises(TransactionFailed, match="bid more"):
         auction.place(bidder=alice, amount=sol(1) - 1)
     auction.place(bidder=alice, amount=sol(1))
-    with pytest.raises(expected_exception=TransactionFailed, match="bid more"):
+    with pytest.raises(TransactionFailed, match="bid more"):
         auction.place(bidder=bob, amount=sol(1))
     auction.place(bidder=bob, amount=sol(2))
     auction.place(bidder=alice, amount=sol(3))  # pays only 2 more
     assert chain.balance(alice) > sol(100) - sol(3) - sol(1) // 100
-    with pytest.raises(expected_exception=TransactionFailed, match="you have the highest bid"):
+    with pytest.raises(TransactionFailed, match="you have the highest bid"):
         auction.take_back(alice)
     auction.take_back(bob)
     assert chain.balance(bob) > sol(100) - sol(1) // 100
-    with pytest.raises(expected_exception=TransactionFailed, match="still running"):
+    with pytest.raises(TransactionFailed, match="still running"):
         auction.finish(alice)
     chain.advance(seconds=HOUR + 1)
-    with pytest.raises(expected_exception=TransactionFailed, match="the auction is over"):
+    with pytest.raises(TransactionFailed, match="the auction is over"):
         auction.place(bidder=bob, amount=sol(4))
     before = chain.balance(auction.seller)
     auction.finish(alice)
@@ -81,7 +81,7 @@ def test_late_bids_give_more_time(auction: Auction) -> None:
     auction.chain.advance(seconds=200)
     auction.place(bidder=bob, amount=sol(2))
     auction.chain.advance(seconds=299)
-    with pytest.raises(expected_exception=TransactionFailed, match="still running"):
+    with pytest.raises(TransactionFailed, match="still running"):
         auction.finish(bob)
     auction.chain.advance(seconds=1)
     auction.finish(bob)
@@ -92,17 +92,16 @@ def test_attacks(auction: Auction) -> None:
     alice, mallory = chain.wallet(), chain.wallet()
     auction.place(bidder=mallory, amount=sol(1))
     auction.place(bidder=alice, amount=sol(2))
-    with pytest.raises(expected_exception=TransactionFailed, match="not your bid"):
+    with pytest.raises(TransactionFailed, match="not your bid"):
         auction.take_back(bidder=mallory, bid=auction.bid_of(alice))
     chain.advance(seconds=HOUR)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong winner"):
+    with pytest.raises(TransactionFailed, match="wrong winner"):
         auction.finish(mallory)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong bid"):  # pays the seller with a lower bid
+    with pytest.raises(TransactionFailed, match="wrong bid"):  # pays the seller with a lower bid
         auction.finish(winner=alice, bid=auction.bid_of(mallory))
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong seller"):
+    with pytest.raises(TransactionFailed, match="wrong seller"):
         auction.finish(winner=alice, seller=mallory.address)
-    with pytest.raises(expected_exception=TransactionFailed,
-                       match="wrong safe"):  # an empty one, to keep the NFT locked
+    with pytest.raises(TransactionFailed, match="wrong safe"):  # an empty one, to keep the NFT locked
         auction.finish(winner=alice, safe=chain.create_token_account(payer=mallory, owner=mallory, mint=auction.mint))
     with pytest.raises(TransactionFailed):  # the NFT to somebody else
         auction.finish(winner=alice, target=token_address(owner=mallory, mint=auction.mint))
@@ -113,17 +112,17 @@ def test_attacks(auction: Auction) -> None:
 def test_stop(auction: Auction) -> None:
     alice, target = auction.chain.wallet(), token_address(owner=auction.seller, mint=auction.mint)
     accounts = {"auction": auction.address, "mint": auction.mint, "safe": auction.safe, "target": target}
-    with pytest.raises(expected_exception=TransactionFailed, match="not your auction"):
+    with pytest.raises(TransactionFailed, match="not your auction"):
         auction.program.stop(seller=alice, **accounts)
     auction.program.stop(seller=auction.seller, **accounts)
     assert auction.chain.token_balance(mint=auction.mint, owner=auction.seller) == 1
-    with pytest.raises(expected_exception=TransactionFailed, match="the auction is over"):
+    with pytest.raises(TransactionFailed, match="the auction is over"):
         auction.place(bidder=alice, amount=sol(5))
 
 
 def test_stop_with_a_bid(auction: Auction) -> None:
     auction.place(bidder=auction.chain.wallet(), amount=sol(1))
-    with pytest.raises(expected_exception=TransactionFailed, match="there is a bid already"):
+    with pytest.raises(TransactionFailed, match="there is a bid already"):
         auction.program.stop(seller=auction.seller, auction=auction.address, mint=auction.mint, safe=auction.safe,
                              target=token_address(owner=auction.seller, mint=auction.mint))
 
@@ -138,6 +137,6 @@ def test_an_auction_needs_a_price_and_time(auction: Auction) -> None:
                               safe=token_address(owner=address, mint=auction.mint), duration=duration)
 
     for lowest, duration in ((0, HOUR), (1, 0), (1, -1)):
-        with pytest.raises(expected_exception=TransactionFailed, match="an auction needs a lowest price and time"):
+        with pytest.raises(TransactionFailed, match="an auction needs a lowest price and time"):
             start(lowest=lowest, duration=duration)
     start(lowest=1, duration=1)

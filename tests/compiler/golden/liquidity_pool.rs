@@ -116,10 +116,10 @@ fn ix_create_pool(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     rt::check_distinct(&a_pool, &a_vault_b).at("accounts `pool` and `vault_b`")?;
     let prefunded_pool = a_pool.lamports();
     'body: {
-        // require(condition=mint_a.key < mint_b.key,
+        // require(mint_a.key < mint_b.key, "pass the mint with the smaller address first") # so each pair has one pool
         rt::require(*a_mint_a.address() < *a_mint_b.address(), 6002, "liquidity_pool.py:35: pass the mint with the smaller address first")?;
-        // require(condition=fee < 1000, message="the fee is too high")
-        rt::require(arg_fee < 1000u16, 6003, "liquidity_pool.py:37: the fee is too high")?;
+        // require(fee < 1000, "the fee is too high")
+        rt::require(arg_fee < 1000u16, 6003, "liquidity_pool.py:36: the fee is too high")?;
         // pool.mint_a = mint_a.key
         d_pool.mint_a = *a_mint_a.address();
         // pool.mint_b = mint_b.key
@@ -134,11 +134,11 @@ fn ix_create_pool(program_id: &Address, accounts: &mut [AccountView], data: &[u8
         d_pool.share_mint = *a_share_mint.address();
         // create_mint(payer=payer, mint=share_mint, authority=address_of(pool), decimals=6)
         let authority = *a_pool.address();
-        rt::token::create_mint(&a_payer, &a_share_mint, authority, 6u8, None, &p_token_program, &[]).at("liquidity_pool.py:44")?;
+        rt::token::create_mint(&a_payer, &a_share_mint, authority, 6u8, None, &p_token_program, &[]).at("liquidity_pool.py:43")?;
         // create_token_account(payer=payer, account=vault_a, owner=pool, mint=mint_a)
-        rt::token::create_account(&a_payer, &a_vault_a, &a_pool, &a_mint_a, &p_system_program, &p_token_program, &p_token_2022_program).at("liquidity_pool.py:45")?;
+        rt::token::create_account(&a_payer, &a_vault_a, &a_pool, &a_mint_a, &p_system_program, &p_token_program, &p_token_2022_program).at("liquidity_pool.py:44")?;
         // create_token_account(payer=payer, account=vault_b, owner=pool, mint=mint_b)
-        rt::token::create_account(&a_payer, &a_vault_b, &a_pool, &a_mint_b, &p_system_program, &p_token_program, &p_token_2022_program).at("liquidity_pool.py:46")?;
+        rt::token::create_account(&a_payer, &a_vault_b, &a_pool, &a_mint_b, &p_system_program, &p_token_program, &p_token_2022_program).at("liquidity_pool.py:45")?;
     }
     // pool: created at the PDA of `Pool.seeds()`
     d_pool.bump = d_pool.with_seeds(|seeds| rt::create_pda(&a_payer, &a_pool, prefunded_pool, 8 + types::Pool::SIZE, program_id, seeds)).at("account `pool`")?;
@@ -199,31 +199,31 @@ fn ix_add(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
         // if pool.shares == 0:
         if d_pool.shares == 0u64 {
             // total = u64(isqrt(u128(most_a) * u128(most_b)))
-            let mut l_total: u64 = rt::convert::<_, u64>(rt::convert::<_, u128>(arg_most_a).at("liquidity_pool.py:61")?.py_mul(rt::convert::<_, u128>(arg_most_b).at("liquidity_pool.py:61")?).at("liquidity_pool.py:61")?.isqrt()).at("liquidity_pool.py:61")?;
-            // require(condition=total > LOCKED, message="add more")
-            rt::require(l_total > 1000u64, 6004, "liquidity_pool.py:62: add more")?;
+            let mut l_total: u64 = rt::convert::<_, u64>(rt::convert::<_, u128>(arg_most_a).at("liquidity_pool.py:60")?.py_mul(rt::convert::<_, u128>(arg_most_b).at("liquidity_pool.py:60")?).at("liquidity_pool.py:60")?.isqrt()).at("liquidity_pool.py:60")?;
+            // require(total > LOCKED, "add more")
+            rt::require(l_total > 1000u64, 6004, "liquidity_pool.py:61: add more")?;
             // shares = total - LOCKED
-            l_shares = l_total.py_sub(1000u64).at("liquidity_pool.py:63")?;
+            l_shares = l_total.py_sub(1000u64).at("liquidity_pool.py:62")?;
             // pool.shares = total
             d_pool.shares = l_total;
         } else {
             // shares = min(mul_div(a=most_a, b=pool.shares, divisor=vault_a.amount),
-            l_shares = rt::mul_div(arg_most_a, d_pool.shares, rt::divisor(rt::token::account_amount(&a_vault_a).at("liquidity_pool.py:66")?)).at("liquidity_pool.py:66")?.min(rt::mul_div(arg_most_b, d_pool.shares, rt::divisor(rt::token::account_amount(&a_vault_b).at("liquidity_pool.py:67")?)).at("liquidity_pool.py:67")?);
+            l_shares = rt::mul_div(arg_most_a, d_pool.shares, rt::divisor(rt::token::account_amount(&a_vault_a).at("liquidity_pool.py:65")?)).at("liquidity_pool.py:65")?.min(rt::mul_div(arg_most_b, d_pool.shares, rt::divisor(rt::token::account_amount(&a_vault_b).at("liquidity_pool.py:66")?)).at("liquidity_pool.py:66")?);
             // amount_a = mul_div_up(a=shares, b=vault_a.amount, divisor=pool.shares)
-            l_amount_a = rt::mul_div_up(l_shares, rt::token::account_amount(&a_vault_a).at("liquidity_pool.py:68")?, rt::divisor(d_pool.shares)).at("liquidity_pool.py:68")?;
+            l_amount_a = rt::mul_div_up(l_shares, rt::token::account_amount(&a_vault_a).at("liquidity_pool.py:67")?, rt::divisor(d_pool.shares)).at("liquidity_pool.py:67")?;
             // amount_b = mul_div_up(a=shares, b=vault_b.amount, divisor=pool.shares)
-            l_amount_b = rt::mul_div_up(l_shares, rt::token::account_amount(&a_vault_b).at("liquidity_pool.py:69")?, rt::divisor(d_pool.shares)).at("liquidity_pool.py:69")?;
+            l_amount_b = rt::mul_div_up(l_shares, rt::token::account_amount(&a_vault_b).at("liquidity_pool.py:68")?, rt::divisor(d_pool.shares)).at("liquidity_pool.py:68")?;
             // pool.shares += shares
-            d_pool.shares = d_pool.shares.py_add(l_shares).at("liquidity_pool.py:70")?;
+            d_pool.shares = d_pool.shares.py_add(l_shares).at("liquidity_pool.py:69")?;
         }
-        // require(condition=shares > 0 and shares >= at_least, message="too few shares")
-        rt::require((l_shares > 0u64) && (l_shares >= arg_at_least), 6005, "liquidity_pool.py:71: too few shares")?;
+        // require(shares > 0 and shares >= at_least, "too few shares")
+        rt::require((l_shares > 0u64) && (l_shares >= arg_at_least), 6005, "liquidity_pool.py:70: too few shares")?;
         // transfer_tokens(source=user_a, target=vault_a, authority=user, amount=amount_a)
-        rt::token::transfer(&a_user_a, &a_vault_a, &a_user, l_amount_a, &[]).at("liquidity_pool.py:72")?;
+        rt::token::transfer(&a_user_a, &a_vault_a, &a_user, l_amount_a, &[]).at("liquidity_pool.py:71")?;
         // transfer_tokens(source=user_b, target=vault_b, authority=user, amount=amount_b)
-        rt::token::transfer(&a_user_b, &a_vault_b, &a_user, l_amount_b, &[]).at("liquidity_pool.py:73")?;
+        rt::token::transfer(&a_user_b, &a_vault_b, &a_user, l_amount_b, &[]).at("liquidity_pool.py:72")?;
         // mint_tokens(mint=share_mint, target=user_shares, authority=pool, amount=shares)
-        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::mint(&a_share_mint, &a_user_shares, &a_pool, l_shares, signers))).at("liquidity_pool.py:74")?;
+        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::mint(&a_share_mint, &a_user_shares, &a_pool, l_shares, signers))).at("liquidity_pool.py:73")?;
         // return shares
         break 'body l_shares;
     };
@@ -277,19 +277,19 @@ fn ix_remove(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         // check_accounts(pool=pool, vault_a=vault_a.key, vault_b=vault_b.key, share_mint=share_mint.key)
         { let value_1 = *a_vault_a.address(); let value_2 = *a_vault_b.address(); let value_3 = *a_share_mint.address(); f_check_accounts(program_id, a_pool, &mut *d_pool, value_1, value_2, value_3)? };
         // amount_a = mul_div(a=shares, b=vault_a.amount, divisor=pool.shares)
-        let mut l_amount_a: u64 = rt::mul_div(arg_shares, rt::token::account_amount(&a_vault_a).at("liquidity_pool.py:86")?, rt::divisor(d_pool.shares)).at("liquidity_pool.py:86")?;
+        let mut l_amount_a: u64 = rt::mul_div(arg_shares, rt::token::account_amount(&a_vault_a).at("liquidity_pool.py:85")?, rt::divisor(d_pool.shares)).at("liquidity_pool.py:85")?;
         // amount_b = mul_div(a=shares, b=vault_b.amount, divisor=pool.shares)
-        let mut l_amount_b: u64 = rt::mul_div(arg_shares, rt::token::account_amount(&a_vault_b).at("liquidity_pool.py:87")?, rt::divisor(d_pool.shares)).at("liquidity_pool.py:87")?;
-        // require(condition=amount_a >= least_a and amount_b >= least_b, message="the pool has changed")
-        rt::require((l_amount_a >= arg_least_a) && (l_amount_b >= arg_least_b), 6006, "liquidity_pool.py:88: the pool has changed")?;
+        let mut l_amount_b: u64 = rt::mul_div(arg_shares, rt::token::account_amount(&a_vault_b).at("liquidity_pool.py:86")?, rt::divisor(d_pool.shares)).at("liquidity_pool.py:86")?;
+        // require(amount_a >= least_a and amount_b >= least_b, "the pool has changed")
+        rt::require((l_amount_a >= arg_least_a) && (l_amount_b >= arg_least_b), 6006, "liquidity_pool.py:87: the pool has changed")?;
         // pool.shares -= shares
-        d_pool.shares = d_pool.shares.py_sub(arg_shares).at("liquidity_pool.py:89")?;
+        d_pool.shares = d_pool.shares.py_sub(arg_shares).at("liquidity_pool.py:88")?;
         // burn_tokens(source=user_shares, mint=share_mint, authority=user, amount=shares)
-        rt::token::burn(&a_user_shares, &a_share_mint, &a_user, arg_shares, &[]).at("liquidity_pool.py:90")?;
+        rt::token::burn(&a_user_shares, &a_share_mint, &a_user, arg_shares, &[]).at("liquidity_pool.py:89")?;
         // transfer_tokens(source=vault_a, target=user_a, authority=pool, amount=amount_a)
-        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer(&a_vault_a, &a_user_a, &a_pool, l_amount_a, signers))).at("liquidity_pool.py:91")?;
+        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer(&a_vault_a, &a_user_a, &a_pool, l_amount_a, signers))).at("liquidity_pool.py:90")?;
         // transfer_tokens(source=vault_b, target=user_b, authority=pool, amount=amount_b)
-        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer(&a_vault_b, &a_user_b, &a_pool, l_amount_b, signers))).at("liquidity_pool.py:92")?;
+        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer(&a_vault_b, &a_user_b, &a_pool, l_amount_b, signers))).at("liquidity_pool.py:91")?;
     }
     rt::store(&mut a_pool, &types::Pool::DISCRIMINATOR, d_pool)?;
     Ok(())
@@ -331,22 +331,22 @@ fn ix_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     let returned: u64 = 'body: {
         // if vault_in.key == pool.vault_a:
         if *a_vault_in.address() == d_pool.vault_a {
-            // require(condition=vault_out.key == pool.vault_b, message="wrong vaults")
-            rt::require(*a_vault_out.address() == d_pool.vault_b, 6000, "liquidity_pool.py:102: wrong vaults")?;
+            // require(vault_out.key == pool.vault_b, "wrong vaults")
+            rt::require(*a_vault_out.address() == d_pool.vault_b, 6000, "liquidity_pool.py:101: wrong vaults")?;
         } else {
-            // require(condition=vault_in.key == pool.vault_b and vault_out.key == pool.vault_a, message="wrong vaults")
-            rt::require((*a_vault_in.address() == d_pool.vault_b) && (*a_vault_out.address() == d_pool.vault_a), 6000, "liquidity_pool.py:104: wrong vaults")?;
+            // require(vault_in.key == pool.vault_b and vault_out.key == pool.vault_a, "wrong vaults")
+            rt::require((*a_vault_in.address() == d_pool.vault_b) && (*a_vault_out.address() == d_pool.vault_a), 6000, "liquidity_pool.py:103: wrong vaults")?;
         }
         // after_fee = u128(amount) * u128(10_000 - pool.fee)
-        let mut l_after_fee: u128 = rt::convert::<_, u128>(arg_amount).at("liquidity_pool.py:105")?.py_mul(rt::convert::<_, u128>(10000u16.py_sub(d_pool.fee).at("liquidity_pool.py:105")?).at("liquidity_pool.py:105")?).at("liquidity_pool.py:105")?;
+        let mut l_after_fee: u128 = rt::convert::<_, u128>(arg_amount).at("liquidity_pool.py:104")?.py_mul(rt::convert::<_, u128>(10000u16.py_sub(d_pool.fee).at("liquidity_pool.py:104")?).at("liquidity_pool.py:104")?).at("liquidity_pool.py:104")?;
         // received = u64(mul_div(a=u128(vault_out.amount), b=after_fee, divisor=u128(vault_in.amount) * 10_000 + after_fee))
-        let mut l_received: u64 = rt::convert::<_, u64>(rt::mul_div(rt::convert::<_, u128>(rt::token::account_amount(&a_vault_out).at("liquidity_pool.py:106")?).at("liquidity_pool.py:106")?, l_after_fee, rt::divisor(rt::convert::<_, u128>(rt::token::account_amount(&a_vault_in).at("liquidity_pool.py:106")?).at("liquidity_pool.py:106")?.py_mul(10000u128).at("liquidity_pool.py:106")?.py_add(l_after_fee).at("liquidity_pool.py:106")?)).at("liquidity_pool.py:106")?).at("liquidity_pool.py:106")?;
-        // require(condition=received > 0 and received >= at_least, message="the price has changed")
-        rt::require((l_received > 0u64) && (l_received >= arg_at_least), 6007, "liquidity_pool.py:107: the price has changed")?;
+        let mut l_received: u64 = rt::convert::<_, u64>(rt::mul_div(rt::convert::<_, u128>(rt::token::account_amount(&a_vault_out).at("liquidity_pool.py:105")?).at("liquidity_pool.py:105")?, l_after_fee, rt::divisor(rt::convert::<_, u128>(rt::token::account_amount(&a_vault_in).at("liquidity_pool.py:105")?).at("liquidity_pool.py:105")?.py_mul(10000u128).at("liquidity_pool.py:105")?.py_add(l_after_fee).at("liquidity_pool.py:105")?)).at("liquidity_pool.py:105")?).at("liquidity_pool.py:105")?;
+        // require(received > 0 and received >= at_least, "the price has changed")
+        rt::require((l_received > 0u64) && (l_received >= arg_at_least), 6007, "liquidity_pool.py:106: the price has changed")?;
         // transfer_tokens(source=source, target=vault_in, authority=user, amount=amount)
-        rt::token::transfer(&a_source, &a_vault_in, &a_user, arg_amount, &[]).at("liquidity_pool.py:108")?;
+        rt::token::transfer(&a_source, &a_vault_in, &a_user, arg_amount, &[]).at("liquidity_pool.py:107")?;
         // transfer_tokens(source=vault_out, target=target, authority=pool, amount=received)
-        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer(&a_vault_out, &a_target, &a_pool, l_received, signers))).at("liquidity_pool.py:109")?;
+        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer(&a_vault_out, &a_target, &a_pool, l_received, signers))).at("liquidity_pool.py:108")?;
         // return received
         break 'body l_received;
     };
@@ -357,9 +357,9 @@ fn ix_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
 // ---- def check_accounts(pool: Pool, vault_a: Address, vault_b: Address, share_mint: Address) -> None: ----
 
 fn f_check_accounts(program_id: &Address, mut a_pool: AccountView, d_pool: &mut types::Pool, arg_vault_a: Address, arg_vault_b: Address, arg_share_mint: Address) -> ProgramResult {
-    // require(condition=vault_a == pool.vault_a and vault_b == pool.vault_b, message="wrong vaults")
-    rt::require((arg_vault_a == d_pool.vault_a) && (arg_vault_b == d_pool.vault_b), 6000, "liquidity_pool.py:114: wrong vaults")?;
-    // require(condition=share_mint == pool.share_mint, message="wrong shares")
-    rt::require(arg_share_mint == d_pool.share_mint, 6001, "liquidity_pool.py:115: wrong shares")?;
+    // require(vault_a == pool.vault_a and vault_b == pool.vault_b, "wrong vaults")
+    rt::require((arg_vault_a == d_pool.vault_a) && (arg_vault_b == d_pool.vault_b), 6000, "liquidity_pool.py:113: wrong vaults")?;
+    // require(share_mint == pool.share_mint, "wrong shares")
+    rt::require(arg_share_mint == d_pool.share_mint, 6001, "liquidity_pool.py:114: wrong shares")?;
     Ok(())
 }

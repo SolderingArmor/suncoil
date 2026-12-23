@@ -229,15 +229,15 @@ def test_attacks(chain: LocalChain) -> None:
     accounts = {**pool.accounts(person=alice, lower=-100, upper=100), "owner": mallory,
                 "user_a": token_address(owner=mallory, mint=pool.a),
                 "user_b": token_address(owner=mallory, mint=pool.b)}
-    with pytest.raises(expected_exception=TransactionFailed, match="not your position"):
+    with pytest.raises(TransactionFailed, match="not your position"):
         pool.program.remove(**accounts, liquidity=1, least_a=0, least_b=0)
     # A position that is opened after a swap gets nothing of its fees.
     paid = pool.add(person=mallory, lower=-100, upper=100, liquidity=10**10)
     got = pool.remove(person=mallory, lower=-100, upper=100, liquidity=10**10)
     assert got[0] <= paid[0] and got[1] <= paid[1]
-    with pytest.raises(expected_exception=TransactionFailed, match="not enough"):
+    with pytest.raises(TransactionFailed, match="not enough"):
         pool.remove(person=alice, lower=-100, upper=100, liquidity=10**10 + 1)
-    with pytest.raises(expected_exception=TransactionFailed, match="the price has changed"):
+    with pytest.raises(TransactionFailed, match="the price has changed"):
         pool.swap(person=mallory, is_b_in=True, amount=1000, at_least=1000)
     assert pool.remove(person=alice, lower=-100, upper=100, liquidity=0)[1] in (2999, 3000)  # 0.3 % of the swap
     assert pool.remove(person=alice, lower=-100, upper=100, liquidity=0) == (0, 0)
@@ -247,10 +247,10 @@ def test_limits_when_the_price_moves(chain: LocalChain) -> None:
     pool = Pool(chain)
     alice = pool.person()
     accounts = pool.accounts(person=alice, lower=-100, upper=100)
-    with pytest.raises(expected_exception=TransactionFailed, match="the price has changed"):
+    with pytest.raises(TransactionFailed, match="the price has changed"):
         pool.program.add(**accounts, lower=-100, upper=100, liquidity=10**9, most_a=1, most_b=2**63)
     pool.add(person=alice, lower=-100, upper=100, liquidity=10**9)
-    with pytest.raises(expected_exception=TransactionFailed, match="the price has changed"):
+    with pytest.raises(TransactionFailed, match="the price has changed"):
         pool.program.remove(**accounts, liquidity=10**9, least_a=0, least_b=10**9)
 
 
@@ -263,11 +263,11 @@ def test_settings_of_a_pool(chain: LocalChain) -> None:
                                  vault_a=token_address(owner=address, mint=mint_a),
                                  vault_b=token_address(owner=address, mint=mint_b), fee=fee, first_tick=first_tick)
 
-    with pytest.raises(expected_exception=TransactionFailed, match="pass the mint with the smaller address first"):
+    with pytest.raises(TransactionFailed, match="pass the mint with the smaller address first"):
         create(mint_a=pool.b, mint_b=pool.a)
     wrong_settings: list[dict[str, int]] = [{"fee": 100_000}, {"first_tick": 200_000}, {"first_tick": -200_000}]
     for wrong in wrong_settings:
-        with pytest.raises(expected_exception=TransactionFailed, match="wrong settings"):
+        with pytest.raises(TransactionFailed, match="wrong settings"):
             create(mint_a=pool.a, mint_b=pool.b, **wrong)
     create(mint_a=pool.a, mint_b=pool.b, fee=99_999, first_tick=199_999)
     create(mint_a=pool.a, mint_b=pool.b, fee=99_998, first_tick=-199_999)
@@ -277,8 +277,8 @@ def test_wrong_positions(chain: LocalChain) -> None:
     pool = Pool(chain)
     alice = pool.person()
     for lower, upper in ((100, 100), (100, -100), (-200_001, 100), (-100, 200_001)):
-        with pytest.raises(expected_exception=TransactionFailed, match="wrong range"):
+        with pytest.raises(TransactionFailed, match="wrong range"):
             pool.add(person=alice, lower=lower, upper=upper, liquidity=1000)
-    with pytest.raises(expected_exception=TransactionFailed, match="nothing to add"):
+    with pytest.raises(TransactionFailed, match="nothing to add"):
         pool.add(person=alice, lower=-100, upper=100, liquidity=0)
     pool.add(person=alice, lower=-200_000, upper=200_000, liquidity=1)

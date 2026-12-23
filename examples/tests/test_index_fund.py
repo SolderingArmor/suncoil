@@ -81,11 +81,11 @@ def test_buy_and_sell(fund: Fund) -> None:
 def test_no_token_is_left_out(fund: Fund) -> None:
     ann = fund.person()
     gold, silver, iron = fund.mints
-    with pytest.raises(expected_exception=TransactionFailed, match="two accounts for each token"):
+    with pytest.raises(TransactionFailed, match="two accounts for each token"):
         fund.buy(person=ann, shares=SHARE, accounts=fund.pairs(person=ann, is_buy=True, mints=[gold, silver]))
     with pytest.raises(TransactionFailed):  # the cheap one twice, instead of the gold
         fund.buy(person=ann, shares=SHARE, accounts=fund.pairs(person=ann, is_buy=True, mints=[silver, iron, iron]))
-    with pytest.raises(expected_exception=TransactionFailed, match="in the basket, or there twice"):
+    with pytest.raises(TransactionFailed, match="in the basket, or there twice"):
         fund.buy(person=ann, shares=SHARE)
         fund.sell(person=ann, shares=SHARE, accounts=fund.pairs(person=ann, is_buy=False, mints=[gold, gold]))
 
@@ -94,12 +94,12 @@ def test_wrong_accounts(fund: Fund) -> None:
     ann, mallory = fund.person(), fund.person()
     own = fund.pairs(person=ann, is_buy=True)
     own[1] = token_address(owner=mallory, mint=fund.mints[0])  # "the safe"
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong safe"):
+    with pytest.raises(TransactionFailed, match="wrong safe"):
         fund.buy(person=ann, shares=SHARE, accounts=own)
     fund.buy(person=ann, shares=SHARE)
     fake = fund.chain.create_mint(mallory)
     fund.chain.mint_tokens(mint=fake, owner=mallory, authority=mallory, amount=10**9)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong share"):
+    with pytest.raises(TransactionFailed, match="wrong share"):
         fund.program.sell(user=mallory, fund=fund.address, share=fake,
                           shares_from=token_address(owner=mallory, mint=fake),
                           shares=SHARE, accounts=fund.pairs(person=mallory, is_buy=False))
@@ -117,12 +117,12 @@ def test_leaving_a_token_behind(fund: Fund) -> None:
 
 
 def test_the_basket_is_fixed(chain: LocalChain, fund: Fund) -> None:
-    with pytest.raises(expected_exception=TransactionFailed, match="never changes after opening"):
+    with pytest.raises(TransactionFailed, match="never changes after opening"):
         fund.add(mint=chain.create_mint(fund.manager), amount=5)
     new = Fund(chain=chain, program=fund.program, is_open=False)
-    with pytest.raises(expected_exception=TransactionFailed, match="not open yet"):
+    with pytest.raises(TransactionFailed, match="not open yet"):
         new.buy(person=new.person(), shares=SHARE)
-    with pytest.raises(expected_exception=TransactionFailed, match="only the manager"):
+    with pytest.raises(TransactionFailed, match="only the manager"):
         new.add(mint=chain.create_mint(new.manager), amount=5, manager=chain.wallet())
     with pytest.raises(TransactionFailed):
         new.add(mint=new.mints[0], amount=5)
@@ -138,10 +138,10 @@ def test_a_basket_needs_two_tokens(chain: LocalChain, fund: Fund) -> None:
         fund.program.add_token(manager=manager, fund=address, mint=mint, safe=safe, amount=amount)
 
     gold, silver = fund.mints[:2]
-    with pytest.raises(expected_exception=TransactionFailed, match=r"how much of it\?"):
+    with pytest.raises(TransactionFailed, match=r"how much of it\?"):
         add(mint=gold, amount=0)
     add(mint=gold, amount=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="a basket needs two tokens"):
+    with pytest.raises(TransactionFailed, match="a basket needs two tokens"):
         fund.program.open_fund(manager=manager, fund=address)
     add(mint=silver, amount=1)
     chain.advance(slots=1)
@@ -151,12 +151,12 @@ def test_a_basket_needs_two_tokens(chain: LocalChain, fund: Fund) -> None:
 
 def test_no_shares_and_half_a_pair(fund: Fund) -> None:
     ann = fund.person()
-    with pytest.raises(expected_exception=TransactionFailed, match="buy something"):
+    with pytest.raises(TransactionFailed, match="buy something"):
         fund.buy(person=ann, shares=0)
     fund.buy(person=ann, shares=SHARE)
-    with pytest.raises(expected_exception=TransactionFailed, match="pass two accounts for each token"):
+    with pytest.raises(TransactionFailed, match="pass two accounts for each token"):
         fund.sell(person=ann, shares=0)
-    with pytest.raises(expected_exception=TransactionFailed, match="pass two accounts for each token"):
+    with pytest.raises(TransactionFailed, match="pass two accounts for each token"):
         fund.sell(person=ann, shares=SHARE, accounts=fund.pairs(person=ann, is_buy=False)[:-1])
 
 

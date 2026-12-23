@@ -139,7 +139,7 @@ def test_broken_toolchain_is_noticed(monkeypatch: pytest.MonkeyPatch) -> None:
     # A program that adds wrongly stands in for a toolchain that compiles wrongly.
     monkeypatch.setattr(target=doctor, name="CANARY",
                         value=doctor.CANARY.replace("box.total += i", "box.total += i + 1"))
-    with pytest.raises(expected_exception=BuildError, match="do not work .wrong result"):
+    with pytest.raises(BuildError, match="do not work .wrong result"):
         doctor.run_canary(doctor.TOOLS_VERSION)
 
 

@@ -47,8 +47,8 @@ class Bought:
 
 @instruction
 def open_shop(owner: Payer, shop: Init[Shop], price: u64, reward: u16) -> None:
-    require(condition=reward <= 5_000, message="at most half of the price")
-    require(condition=price > 0, message="give a price")
+    require(reward <= 5_000, "at most half of the price")
+    require(price > 0, "give a price")
     shop.owner = owner.key
     shop.price = price
     shop.reward = reward
@@ -60,21 +60,20 @@ def buy(
     at_most: u64,
 ) -> u64:
     """Returns the reward of the referrer."""
-    require(condition=count > 0, message="buy something")
+    require(count > 0, "buy something")
     cost = shop.price * count
-    require(condition=cost <= at_most, message="the price has changed")
+    require(cost <= at_most, "the price has changed")
     customer.shop = address_of(shop)
     customer.owner = buyer.key
     given = address_of(referrer) if referrer is not None else None
     if customer.is_new:
         customer.referrer = given
-    require(condition=customer.referrer == given, message="pass the referrer of the first purchase")
+    require(customer.referrer == given, "pass the referrer of the first purchase")
 
     reward: u64 = 0
     if referrer is not None:
         # Two customers cannot refer each other: one of them came first.
-        require(condition=referrer.shop == address_of(shop) and not referrer.is_new,
-                message="not a customer of this shop")
+        require(referrer.shop == address_of(shop) and not referrer.is_new, "not a customer of this shop")
         reward = mul_div(a=cost, b=u64(shop.reward), divisor=10_000)
         referrer.earned += reward
     shop.owed += reward
@@ -87,9 +86,9 @@ def buy(
 
 @instruction
 def take_reward(owner: Mut[Signer], shop: Mut[Shop], customer: Mut[Customer]) -> u64:
-    require(condition=customer.owner == owner.key and customer.shop == address_of(shop), message="not your account")
+    require(customer.owner == owner.key and customer.shop == address_of(shop), "not your account")
     amount, customer.earned = customer.earned, 0
-    require(condition=amount > 0, message="no reward yet")
+    require(amount > 0, "no reward yet")
     shop.owed -= amount
     transfer_lamports(source=shop, target=owner, amount=amount)
     return amount
@@ -97,7 +96,7 @@ def take_reward(owner: Mut[Signer], shop: Mut[Shop], customer: Mut[Customer]) ->
 
 @instruction
 def collect(owner: Mut[Signer], shop: Mut[Shop]) -> u64:
-    require(condition=shop.owner == owner.key, message="not your shop")
+    require(shop.owner == owner.key, "not your shop")
     amount, shop.income = shop.income, 0
     transfer_lamports(source=shop, target=owner, amount=amount)
     return amount

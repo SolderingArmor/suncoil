@@ -136,7 +136,7 @@ fn ix_challenge(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     rt::check_distinct(&a_first, &a_fight).at("accounts `first` and `fight`")?;
     let prefunded_fight = a_fight.lamports();
     'body: {
-        // require(condition=len(code) > 0, message="a program is missing")
+        // require(len(code) > 0, "a program is missing")
         rt::require((arg_code.as_slice().len() as u64) > 0u64, 6001, "robots.py:163: a program is missing")?;
         // fight.first = first.key
         d_fight.first = *a_first.address();
@@ -178,11 +178,11 @@ fn ix_join(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_system_program(&p_system_program).at("account `system_program`")?;
     rt::check_distinct(&a_second, &a_fight).at("accounts `second` and `fight`")?;
     'body: {
-        // require(condition=fight.second is None, message="there are two players already")
+        // require(fight.second is None, "there are two players already")
         rt::require(d_fight.second.is_none(), 6002, "robots.py:173: there are two players already")?;
-        // require(condition=fight.bet == bet, message="another bet")
+        // require(fight.bet == bet, "another bet")
         rt::require(d_fight.bet == arg_bet, 6003, "robots.py:174: another bet")?;
-        // require(condition=len(code) > 0, message="a program is missing")
+        // require(len(code) > 0, "a program is missing")
         rt::require((arg_code.as_slice().len() as u64) > 0u64, 6001, "robots.py:175: a program is missing")?;
         // fight.second = second.key
         d_fight.second = Some(*a_second.address());
@@ -218,7 +218,7 @@ fn ix_run(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     rt::check_distinct(&a_fight, &a_first).at("accounts `fight` and `first`")?;
     rt::check_distinct(&a_fight, &a_second).at("accounts `fight` and `second`")?;
     let returned: bool = 'body: {
-        // require(condition=first.key == fight.first and second.key == fight.second, message="wrong players")
+        // require(first.key == fight.first and second.key == fight.second, "wrong players")
         rt::require((*a_first.address() == d_fight.first) && (Some(*a_second.address()) == d_fight.second), 6004, "robots.py:186: wrong players")?;
         // is_over = False
         let mut l_is_over: bool = false;
@@ -317,9 +317,9 @@ fn ix_cancel(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     d_fight.with_seeds(|seeds| rt::check_pda(&a_fight, program_id, seeds, d_fight.bump)).at("account `fight`")?;
     rt::check_distinct(&a_first, &a_fight).at("accounts `first` and `fight`")?;
     'body: {
-        // require(condition=fight.first == first.key, message="not your fight")
+        // require(fight.first == first.key, "not your fight")
         rt::require(d_fight.first == *a_first.address(), 6005, "robots.py:215: not your fight")?;
-        // require(condition=fight.second is None, message="the fight has begun")
+        // require(fight.second is None, "the fight has begun")
         rt::require(d_fight.second.is_none(), 6006, "robots.py:216: the fight has begun")?;
         // close_account(account=fight, target=first)
         rt::close(&mut a_fight, &mut a_first).at("robots.py:217")?;

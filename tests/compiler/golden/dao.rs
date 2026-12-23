@@ -195,7 +195,7 @@ fn ix_create_dao(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     rt::check_distinct(&a_dao, &a_safe).at("accounts `dao` and `safe`")?;
     let prefunded_dao = a_dao.lamports();
     'body: {
-        // require(condition=voting_time > 0 and delay >= 0 and quorum > 0, message="wrong rules")
+        // require(voting_time > 0 and delay >= 0 and quorum > 0, "wrong rules")
         rt::require((arg_voting_time > 0i64) && (arg_delay >= 0i64) && (arg_quorum > 0u64), 6000, "dao.py:75: wrong rules")?;
         // dao.creator = creator.key
         d_dao.creator = *a_creator.address();
@@ -263,7 +263,7 @@ fn ix_join(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_distinct(&a_dao, &a_member).at("accounts `dao` and `member`")?;
     let prefunded_member = a_member.lamports();
     'body: {
-        // require(condition=safe.key == dao.safe, message="wrong safe")
+        // require(safe.key == dao.safe, "wrong safe")
         rt::require(*a_safe.address() == d_dao.safe, 6001, "dao.py:92: wrong safe")?;
         // member.dao = address_of(dao)
         d_member.dao = *a_dao.address();
@@ -316,11 +316,11 @@ fn ix_leave(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_dao, &a_member).at("accounts `dao` and `member`")?;
     'body: {
-        // require(condition=member.dao == address_of(dao) and member.owner == owner.key, message="not your membership")
+        // require(member.dao == address_of(dao) and member.owner == owner.key, "not your membership")
         rt::require((d_member.dao == *a_dao.address()) && (d_member.owner == *a_owner.address()), 6002, "dao.py:103: not your membership")?;
-        // require(condition=safe.key == dao.safe, message="wrong safe")
+        // require(safe.key == dao.safe, "wrong safe")
         rt::require(*a_safe.address() == d_dao.safe, 6001, "dao.py:104: wrong safe")?;
-        // require(condition=now() >= member.locked_until, message="your tokens vote until then")
+        // require(now() >= member.locked_until, "your tokens vote until then")
         rt::require(rt::now().at("dao.py:105")? >= d_member.locked_until, 6003, "dao.py:105: your tokens vote until then")?;
         // member.tokens -= amount
         d_member.tokens = d_member.tokens.py_sub(arg_amount).at("dao.py:106")?;
@@ -369,9 +369,9 @@ fn ix_propose(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     rt::check_distinct(&a_member, &a_proposal).at("accounts `member` and `proposal`")?;
     let prefunded_proposal = a_proposal.lamports();
     'body: {
-        // require(condition=member.dao == address_of(dao) and member.owner == owner.key, message="not your membership")
+        // require(member.dao == address_of(dao) and member.owner == owner.key, "not your membership")
         rt::require((d_member.dao == *a_dao.address()) && (d_member.owner == *a_owner.address()), 6002, "dao.py:115: not your membership")?;
-        // require(condition=member.tokens >= dao.needed_to_propose, message="not enough tokens")
+        // require(member.tokens >= dao.needed_to_propose, "not enough tokens")
         rt::require(d_member.tokens >= d_dao.needed_to_propose, 6004, "dao.py:116: not enough tokens")?;
         // proposal.dao = address_of(dao)
         d_proposal.dao = *a_dao.address();
@@ -433,11 +433,11 @@ fn ix_vote(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_distinct(&a_proposal, &a_ballot).at("accounts `proposal` and `ballot`")?;
     let prefunded_ballot = a_ballot.lamports();
     'body: {
-        // require(condition=member.owner == owner.key, message="not your membership")
+        // require(member.owner == owner.key, "not your membership")
         rt::require(d_member.owner == *a_owner.address(), 6002, "dao.py:129: not your membership")?;
-        // require(condition=proposal.dao == member.dao, message="proposal of another DAO")
+        // require(proposal.dao == member.dao, "proposal of another DAO")
         rt::require(d_proposal.dao == d_member.dao, 6005, "dao.py:130: proposal of another DAO")?;
-        // require(condition=now() < proposal.ends_at, message="the vote is over")
+        // require(now() < proposal.ends_at, "the vote is over")
         rt::require(rt::now().at("dao.py:131")? < d_proposal.ends_at, 6006, "dao.py:131: the vote is over")?;
         // ballot.proposal = address_of(proposal)
         d_ballot.proposal = *a_proposal.address();
@@ -485,24 +485,24 @@ fn ix_execute(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     rt::check_executable(&a_program).at("account `program`")?;
     rt::check_distinct(&a_dao, &a_proposal).at("accounts `dao` and `proposal`")?;
     'body: {
-        // require(condition=proposal.dao == address_of(dao), message="proposal of another DAO")
+        // require(proposal.dao == address_of(dao), "proposal of another DAO")
         rt::require(d_proposal.dao == *a_dao.address(), 6005, "dao.py:146: proposal of another DAO")?;
-        // require(condition=not proposal.is_done, message="done already")
+        // require(not proposal.is_done, "done already")
         rt::require(!d_proposal.is_done, 6007, "dao.py:147: done already")?;
-        // require(condition=now() >= proposal.ends_at + dao.delay, message="too early")
+        // require(now() >= proposal.ends_at + dao.delay, "too early")
         rt::require(rt::now().at("dao.py:148")? >= d_proposal.ends_at.py_add(d_dao.delay).at("dao.py:148")?, 6008, "dao.py:148: too early")?;
-        // require(condition=proposal.yes > proposal.no and proposal.yes >= dao.quorum, message="not accepted")
+        // require(proposal.yes > proposal.no and proposal.yes >= dao.quorum, "not accepted")
         rt::require((d_proposal.yes > d_proposal.no) && (d_proposal.yes >= d_dao.quorum), 6009, "dao.py:149: not accepted")?;
-        // require(condition=program.key == proposal.program, message="wrong program")
+        // require(program.key == proposal.program, "wrong program")
         rt::require(*a_program.address() == d_proposal.program, 6010, "dao.py:150: wrong program")?;
-        // require(condition=len(accounts) == len(proposal.accounts), message="wrong number of accounts")
+        // require(len(accounts) == len(proposal.accounts), "wrong number of accounts")
         rt::require((rest.len() as u64) == (d_proposal.accounts.as_slice().len() as u64), 6011, "dao.py:151: wrong number of accounts")?;
         // for i in range(len(accounts)):
         for mut l_i in 0u64..(rest.len() as u64) {
             // given = accounts[i]
             let mut a_given = *rt::item(rest, l_i).at("dao.py:153")?;
             rt::check_distinct(&a_given, &a_proposal).at("dao.py:153")?;
-            // require(condition=given.key == proposal.accounts[i], message="wrong account")
+            // require(given.key == proposal.accounts[i], "wrong account")
             rt::require(*a_given.address() == *rt::item(d_proposal.accounts.as_slice(), l_i).at("dao.py:154")?, 6012, "dao.py:154: wrong account")?;
         }
         // proposal.is_done = True

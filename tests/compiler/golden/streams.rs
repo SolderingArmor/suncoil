@@ -117,9 +117,9 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_distinct(&a_stream, &a_safe).at("accounts `stream` and `safe`")?;
     let prefunded_stream = a_stream.lamports();
     'body: {
-        // require(condition=rate > 0 and seconds > 0, message="nothing would flow")
+        // require(rate > 0 and seconds > 0, "nothing would flow")
         rt::require((arg_rate > 0u64) && (arg_seconds > 0u64), 6000, "streams.py:38: nothing would flow")?;
-        // require(condition=starts_at >= now(), message="a stream cannot start in the past")
+        // require(starts_at >= now(), "a stream cannot start in the past")
         rt::require(arg_starts_at >= rt::now().at("streams.py:39")?, 6001, "streams.py:39: a stream cannot start in the past")?;
         // create_token_account(payer=sender, account=safe, owner=stream, mint=mint)
         rt::token::create_account(&a_sender, &a_safe, &a_stream, &a_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("streams.py:40")?;
@@ -177,11 +177,11 @@ fn ix_extend(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     'body: {
-        // require(condition=stream.sender == sender.key, message="not your stream")
+        // require(stream.sender == sender.key, "not your stream")
         rt::require(d_stream.sender == *a_sender.address(), 6002, "streams.py:54: not your stream")?;
-        // require(condition=safe.key == stream.safe, message="wrong safe")
+        // require(safe.key == stream.safe, "wrong safe")
         rt::require(*a_safe.address() == d_stream.safe, 6003, "streams.py:55: wrong safe")?;
-        // require(condition=now() < stream.ends_at, message="this stream has ended")
+        // require(now() < stream.ends_at, "this stream has ended")
         rt::require(rt::now().at("streams.py:56")? < d_stream.ends_at, 6004, "streams.py:56: this stream has ended")?;
         // stream.ends_at += i64(seconds)
         d_stream.ends_at = d_stream.ends_at.py_add(rt::convert::<_, i64>(arg_seconds).at("streams.py:57")?).at("streams.py:57")?;
@@ -220,9 +220,9 @@ fn ix_take(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     let returned: u64 = 'body: {
-        // require(condition=stream.receiver == receiver.key, message="not your stream")
+        // require(stream.receiver == receiver.key, "not your stream")
         rt::require(d_stream.receiver == *a_receiver.address(), 6002, "streams.py:64: not your stream")?;
-        // require(condition=safe.key == stream.safe, message="wrong safe")
+        // require(safe.key == stream.safe, "wrong safe")
         rt::require(*a_safe.address() == d_stream.safe, 6003, "streams.py:65: wrong safe")?;
         // amount = stream.flowed() - stream.taken
         let mut l_amount: u64 = m_Stream_flowed(program_id, &mut *d_stream)?.py_sub(d_stream.taken).at("streams.py:66")?;
@@ -265,11 +265,11 @@ fn ix_stop(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     let returned: u64 = 'body: {
-        // require(condition=stream.sender == sender.key, message="not your stream")
+        // require(stream.sender == sender.key, "not your stream")
         rt::require(d_stream.sender == *a_sender.address(), 6002, "streams.py:76: not your stream")?;
-        // require(condition=safe.key == stream.safe, message="wrong safe")
+        // require(safe.key == stream.safe, "wrong safe")
         rt::require(*a_safe.address() == d_stream.safe, 6003, "streams.py:77: wrong safe")?;
-        // require(condition=now() < stream.ends_at, message="this stream has ended")
+        // require(now() < stream.ends_at, "this stream has ended")
         rt::require(rt::now().at("streams.py:78")? < d_stream.ends_at, 6004, "streams.py:78: this stream has ended")?;
         // ends_at = max(now(), stream.starts_at)
         let mut l_ends_at: i64 = rt::now().at("streams.py:79")?.max(d_stream.starts_at);
@@ -313,16 +313,16 @@ fn ix_close(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_sender, &a_stream).at("accounts `sender` and `stream`")?;
     'body: {
-        // require(condition=stream.sender == sender.key, message="not your stream")
+        // require(stream.sender == sender.key, "not your stream")
         rt::require(d_stream.sender == *a_sender.address(), 6002, "streams.py:89: not your stream")?;
-        // require(condition=safe.key == stream.safe, message="wrong safe")
+        // require(safe.key == stream.safe, "wrong safe")
         rt::require(*a_safe.address() == d_stream.safe, 6003, "streams.py:90: wrong safe")?;
-        // require(condition=now() >= stream.ends_at and stream.taken == stream.flowed(),
+        // require(now() >= stream.ends_at and stream.taken == stream.flowed(), "the receiver has not taken everything")
         rt::require((rt::now().at("streams.py:91")? >= d_stream.ends_at) && (({ let left = d_stream.taken; left }) == m_Stream_flowed(program_id, &mut *d_stream)?), 6005, "streams.py:91: the receiver has not taken everything")?;
         // close_token_account(account=safe, target=sender, authority=stream)
-        d_stream.with_seeds(|seeds| rt::with_pda_signer(seeds, d_stream.bump, |signers| rt::token::close(&a_safe, &a_sender, &a_stream, signers))).at("streams.py:93")?;
+        d_stream.with_seeds(|seeds| rt::with_pda_signer(seeds, d_stream.bump, |signers| rt::token::close(&a_safe, &a_sender, &a_stream, signers))).at("streams.py:92")?;
         // close_account(account=stream, target=sender)
-        rt::close(&mut a_stream, &mut a_sender).at("streams.py:94")?;
+        rt::close(&mut a_stream, &mut a_sender).at("streams.py:93")?;
     }
     if a_stream.data_len() != 0 { // not closed
         rt::store(&mut a_stream, &types::Stream::DISCRIMINATOR, d_stream)?;

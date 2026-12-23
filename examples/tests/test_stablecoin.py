@@ -115,14 +115,14 @@ def bank(chain: LocalChain) -> Bank:
 
 def test_mint_and_repay(bank: Bank) -> None:
     alice = bank.person(gold=300)  # worth 600
-    with pytest.raises(expected_exception=TransactionFailed, match="lock more tokens"):
+    with pytest.raises(TransactionFailed, match="lock more tokens"):
         bank.mint(person=alice, amount=400 * COIN + 1)
-    with pytest.raises(expected_exception=TransactionFailed, match="the debt would be too small"):
+    with pytest.raises(TransactionFailed, match="the debt would be too small"):
         bank.mint(person=alice, amount=99 * COIN)
     bank.mint(person=alice, amount=400 * COIN)
-    with pytest.raises(expected_exception=TransactionFailed, match="the debt needs these tokens"):
+    with pytest.raises(TransactionFailed, match="the debt needs these tokens"):
         bank.unlock(person=alice, amount=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="the rest would be too small"):
+    with pytest.raises(TransactionFailed, match="the rest would be too small"):
         bank.repay(payer=alice, vault=alice, at_most=350 * COIN)
     assert bank.repay(payer=alice, vault=alice, at_most=200 * COIN) == 200 * COIN
     bank.unlock(person=alice, amount=150 * COIN)
@@ -137,10 +137,10 @@ def test_liquidation(bank: Bank) -> None:
     bank.mint(person=alice, amount=400 * COIN)
     bank.mint(person=bob, amount=1000 * COIN)
     bank.set_price(1.74)  # 522 for 400: 130.5 %
-    with pytest.raises(expected_exception=TransactionFailed, match="this vault is safe"):
+    with pytest.raises(TransactionFailed, match="this vault is safe"):
         bank.liquidate(person=bob, vault=alice, at_most=COIN)
     bank.set_price(1.6)  # 480 for 400: 120 %
-    with pytest.raises(expected_exception=TransactionFailed, match="the price has changed"):
+    with pytest.raises(TransactionFailed, match="the price has changed"):
         bank.liquidate(person=bob, vault=alice, at_most=160 * COIN, at_least=111 * COIN)
     assert bank.liquidate(person=bob, vault=alice, at_most=160 * COIN, at_least=110 * COIN) == 110 * COIN
     assert bank.liquidate(person=bob, vault=alice, at_most=10**15) == 165 * COIN
@@ -164,10 +164,10 @@ def test_a_crash_and_the_fees_that_pay_for_it(chain: LocalChain) -> None:
     assert bank.liquidate(person=bob, vault=carol, at_most=454_545_455) == 1000 * COIN
     assert bank.state(carol).parts == 0
     missing = 600 * COIN - 454_545_455
-    with pytest.raises(expected_exception=TransactionFailed, match="there are no fees yet"):
+    with pytest.raises(TransactionFailed, match="there are no fees yet"):
         bank.collect_fees()
     bank.chain.advance(seconds=YEAR, slots=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="there are no fees yet"):  # 95, and 145 are missing
+    with pytest.raises(TransactionFailed, match="there are no fees yet"):  # 95, and 145 are missing
         bank.collect_fees()
     bank.chain.advance(seconds=YEAR, slots=1)
     fees = bank.collect_fees()
@@ -183,18 +183,18 @@ def test_a_crash_and_the_fees_that_pay_for_it(chain: LocalChain) -> None:
 def test_attacks(bank: Bank) -> None:
     alice, mallory = bank.person(gold=300), bank.person(gold=300)
     bank.mint(person=alice, amount=100 * COIN)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your vault"):
+    with pytest.raises(TransactionFailed, match="not your vault"):
         bank.unlock(person=mallory, amount=1, vault=bank.vault(alice))
-    with pytest.raises(expected_exception=TransactionFailed, match="not your vault"):
+    with pytest.raises(TransactionFailed, match="not your vault"):
         bank.mint(person=mallory, amount=100 * COIN, vault=bank.vault(alice))
     # Their own feed says that gold is worth a million.
     bank.oracle.create_feed(admin=mallory, name="gold", max_age=YEAR, needed=1)
     feed = bank.oracle.Feed.address(admin=mallory, name="gold")
     bank.oracle.add_reporter(admin=mallory, feed=feed, reporter=mallory)
     bank.oracle.report(reporter=mallory, feed=feed, price=10**6 * ONE)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong price feed"):
+    with pytest.raises(TransactionFailed, match="wrong price feed"):
         bank.mint(person=mallory, amount=10**6 * COIN, feed=feed)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong price feed"):
+    with pytest.raises(TransactionFailed, match="wrong price feed"):
         bank.unlock(person=alice, amount=300 * COIN, feed=feed)
     # Their own bank, whose coin is worth nothing.
     program, coin = bank.program, Keypair()
@@ -202,13 +202,13 @@ def test_attacks(bank: Bank) -> None:
     program.create_bank(admin=mallory, locked_mint=bank.gold, coin=coin,
                         safe=token_address(owner=theirs, mint=bank.gold), feed=feed,
                         fee=0)
-    with pytest.raises(expected_exception=TransactionFailed, match="vault of another bank"):
+    with pytest.raises(TransactionFailed, match="vault of another bank"):
         program.repay(payer=mallory, bank=theirs, vault=bank.vault(alice), coin=coin.address,
                       source=token_address(owner=mallory, mint=bank.coin), at_most=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong coin"):
+    with pytest.raises(TransactionFailed, match="wrong coin"):
         program.repay(payer=mallory, bank=bank.bank, vault=bank.vault(alice), coin=coin.address,
                       source=token_address(owner=mallory, mint=bank.coin), at_most=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="not the admin's account"):
+    with pytest.raises(TransactionFailed, match="not the admin's account"):
         program.collect_fees(bank=bank.bank, coin=bank.coin, target=token_address(owner=mallory, mint=bank.coin))
 
 
@@ -261,7 +261,7 @@ def test_a_vault_belongs_to_its_bank(bank: Bank) -> None:
     safe = token_address(owner=own, mint=bank.gold)
     bank.program.create_bank(admin=mallory, locked_mint=bank.gold, coin=coin, safe=safe, feed=bank.feed, fee=0)
     source = bank.chain.create_token_account(payer=mallory, owner=mallory, mint=coin.address)
-    with pytest.raises(expected_exception=TransactionFailed, match="vault of another bank"):
+    with pytest.raises(TransactionFailed, match="vault of another bank"):
         bank.program.liquidate(
             liquidator=mallory, bank=own, vault=bank.vault(alice), coin=coin.address, safe=safe, source=source,
             target=token_address(owner=mallory, mint=bank.gold), feed=bank.feed, at_most=1, at_least=0)
@@ -275,6 +275,6 @@ def test_the_highest_fee(bank: Bank) -> None:
         bank.program.create_bank(admin=admin, locked_mint=bank.gold, coin=Keypair(), feed=bank.feed, fee=fee,
                                  safe=token_address(owner=address, mint=bank.gold))
 
-    with pytest.raises(expected_exception=TransactionFailed, match="that would be more than 0.0001 % in a second"):
+    with pytest.raises(TransactionFailed, match="that would be more than 0.0001 % in a second"):
         create(fee=1000)
     create(fee=999)

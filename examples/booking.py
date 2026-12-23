@@ -66,12 +66,10 @@ def days_before(year: i64) -> i64:
 def day_of(date: Date) -> i64:
     """``1970-01-02`` is 1."""
     parts = date.split("-")
-    require(condition=len(date) == 10 and [len(part) for part in parts] == [4, 2, 2],
-            message="write dates like 2027-07-31")
-    require(condition=all(part.isdigit() for part in parts), message="write dates like 2027-07-31")
+    require(len(date) == 10 and [len(part) for part in parts] == [4, 2, 2], "write dates like 2027-07-31")
+    require(all(part.isdigit() for part in parts), "write dates like 2027-07-31")
     year, month, day = i64(parts[0]), i64(parts[1]), i64(parts[2])
-    require(condition=year >= 1970 and 1 <= month <= 12 and 1 <= day <= days_in(year=year, month=month),
-            message="there is no such day")
+    require(year >= 1970 and 1 <= month <= 12 and 1 <= day <= days_in(year=year, month=month), "there is no such day")
     return days_before(year) + sum(days_in(year=year, month=earlier) for earlier in range(1, month)) + day - 1
 
 
@@ -97,7 +95,7 @@ def offer(owner: Payer, flat: Init[Flat], name: Annotated[str, Max(32)], price: 
 
 @instruction
 def change_price(owner: Signer, flat: Mut[Flat], price: u64, weekend_price: u64) -> None:
-    require(condition=flat.owner == owner.key, message="not your flat")
+    require(flat.owner == owner.key, "not your flat")
     flat.price, flat.weekend_price = price, weekend_price
 
 
@@ -105,13 +103,11 @@ def change_price(owner: Signer, flat: Mut[Flat], price: u64, weekend_price: u64)
 def book(guest: Mut[Signer], flat: Mut[Flat], arrival: Date, nights: u8, at_most: u64) -> Date:
     """Returns the day of leaving."""
     first = day_of(arrival)
-    require(condition=now() < first * DAY + CHECK_IN and first <= now() // DAY + 365,
-            message="in the past, or too far away")
-    require(condition=1 <= nights <= 28, message="one night to four weeks")
+    require(now() < first * DAY + CHECK_IN and first <= now() // DAY + 365, "in the past, or too far away")
+    require(1 <= nights <= 28, "one night to four weeks")
     new = Booking(guest=guest.key, first=first, nights=i64(nights), paid=flat.price_of(first=first, nights=i64(nights)))
-    require(condition=new.paid <= at_most, message="the price has changed")
-    require(condition=all(new.last <= other.first or other.last <= new.first for other in flat.bookings),
-            message="not free")
+    require(new.paid <= at_most, "the price has changed")
+    require(all(new.last <= other.first or other.last <= new.first for other in flat.bookings), "not free")
     flat.bookings.append(new)
     flat.bookings.sort(key=lambda booking: booking.first)
     transfer_lamports(source=guest, target=flat, amount=new.paid)
@@ -130,9 +126,9 @@ def take(flat: Mut[Flat], first: i64) -> Booking:
 def cancel(guest: Mut[Signer], flat: Mut[Flat], owner: Mut[AnyAccount], arrival: Date) -> u64:
     """Returns what the guest gets back."""
     booking = take(flat=flat, first=day_of(arrival))
-    require(condition=booking.guest == guest.key and flat.owner == owner.key, message="not your booking")
+    require(booking.guest == guest.key and flat.owner == owner.key, "not your booking")
     today = now() // DAY
-    require(condition=now() < booking.first * DAY + CHECK_IN, message="too late")
+    require(now() < booking.first * DAY + CHECK_IN, "too late")
     back = booking.paid if booking.first - today >= FREE_UNTIL else booking.paid // 2
     transfer_lamports(source=flat, target=guest, amount=back)
     transfer_lamports(source=flat, target=owner, amount=booking.paid - back)
@@ -143,15 +139,15 @@ def cancel(guest: Mut[Signer], flat: Mut[Flat], owner: Mut[AnyAccount], arrival:
 def refuse(owner: Signer, flat: Mut[Flat], guest: Mut[AnyAccount], arrival: Date) -> None:
     """The owner cancels; the guest gets everything back."""
     booking = take(flat=flat, first=day_of(arrival))
-    require(condition=flat.owner == owner.key and booking.guest == guest.key, message="not your flat, or another guest")
-    require(condition=now() < booking.first * DAY + CHECK_IN, message="too late")
+    require(flat.owner == owner.key and booking.guest == guest.key, "not your flat, or another guest")
+    require(now() < booking.first * DAY + CHECK_IN, "too late")
     transfer_lamports(source=flat, target=guest, amount=booking.paid)
 
 
 @instruction
 def collect(owner: Mut[Signer], flat: Mut[Flat]) -> u64:
     """Pays the owner for all guests who have arrived."""
-    require(condition=flat.owner == owner.key, message="not your flat")
+    require(flat.owner == owner.key, "not your flat")
     total: u64 = 0
     for booking in flat.bookings:
         if booking.first * DAY + CHECK_IN <= now():

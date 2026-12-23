@@ -74,15 +74,15 @@ def test_the_right_answer_is_paid(chain: LocalChain, game: Game) -> None:
     chain.create_token_account(payer=bob, owner=bob, mint=game.coin)
     game.pairs(name="buy_pairs", person=alice, amount=1000)
     chain.transfer_tokens(mint=game.no, source=alice, target=bob, amount=1000)  # Bob thinks it will not rain
-    with pytest.raises(expected_exception=TransactionFailed, match="there is no answer yet"):
+    with pytest.raises(TransactionFailed, match="there is no answer yet"):
         game.redeem(person=alice, token=game.yes, amount=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="too early"):
+    with pytest.raises(TransactionFailed, match="too early"):
         game.program.decide(judge=game.judge, market=game.market, answer=Answer.NO)
     chain.advance(seconds=DAY)
-    with pytest.raises(expected_exception=TransactionFailed, match="only the judge"):
+    with pytest.raises(TransactionFailed, match="only the judge"):
         game.program.decide(judge=bob, market=game.market, answer=Answer.NO)
     game.program.decide(judge=game.judge, market=game.market, answer=Answer.NO)
-    with pytest.raises(expected_exception=TransactionFailed, match="decided already"):
+    with pytest.raises(TransactionFailed, match="decided already"):
         game.program.decide(judge=game.judge, market=game.market, answer=Answer.YES)
     assert game.redeem(person=alice, token=game.yes, amount=1000) == 0
     assert game.redeem(person=bob, token=game.no, amount=1000) == 1000
@@ -97,7 +97,7 @@ def test_pairs_can_always_be_sold(chain: LocalChain, game: Game) -> None:
     game.pairs(name="buy_pairs", person=alice, amount=1000)
     game.pairs(name="sell_pairs", person=alice, amount=400)
     chain.advance(seconds=DAY)
-    with pytest.raises(expected_exception=TransactionFailed, match="the market is closed"):
+    with pytest.raises(TransactionFailed, match="the market is closed"):
         game.pairs(name="buy_pairs", person=alice, amount=1)
     game.program.decide(judge=game.judge, market=game.market, answer=Answer.YES)
     game.pairs(name="sell_pairs", person=alice, amount=100)
@@ -110,7 +110,7 @@ def test_a_lost_judge(chain: LocalChain, game: Game) -> None:
     chain.mint_tokens(mint=game.coin, owner=alice, authority=game.judge, amount=101)
     game.pairs(name="buy_pairs", person=alice, amount=101)
     chain.advance(seconds=8 * DAY - 1)
-    with pytest.raises(expected_exception=TransactionFailed, match="the judge still has time"):
+    with pytest.raises(TransactionFailed, match="the judge still has time"):
         game.program.give_up(market=game.market)
     chain.advance(seconds=1)
     game.program.give_up(market=game.market)
@@ -127,7 +127,7 @@ def test_tokens_of_another_market(chain: LocalChain, game: Game) -> None:
     other.pairs(name="buy_pairs", person=mallory, amount=100)
     chain.advance(seconds=DAY)
     game.program.decide(judge=game.judge, market=game.market, answer=Answer.YES)
-    with pytest.raises(expected_exception=TransactionFailed, match="tokens of another market"):
+    with pytest.raises(TransactionFailed, match="tokens of another market"):
         game.redeem(person=mallory, token=other.yes, amount=100)
 
 
@@ -136,16 +136,16 @@ def test_the_end_is_in_the_future(chain: LocalChain, game: Game) -> None:
     yes, no = (Address.derive(game.program.address, name, market) for name in ("yes", "no"))
     accounts = {"judge": game.judge, "coin": game.coin, "safe": token_address(owner=market, mint=game.coin),
                 "yes": yes, "no": no}
-    with pytest.raises(expected_exception=TransactionFailed, match="the end must be in the future"):
+    with pytest.raises(TransactionFailed, match="the end must be in the future"):
         game.program.open_market(id=2, question="Is it now?", ends_at=chain.time, **accounts)
     game.program.open_market(id=2, question="Is it now?", ends_at=chain.time + 1, **accounts)
 
 
 def test_one_real_answer(chain: LocalChain, game: Game) -> None:
     chain.advance(seconds=8 * DAY)
-    with pytest.raises(expected_exception=TransactionFailed, match="this is not an answer"):
+    with pytest.raises(TransactionFailed, match="this is not an answer"):
         game.program.decide(judge=game.judge, market=game.market, answer=Answer.OPEN)
     game.program.decide(judge=game.judge, market=game.market, answer=Answer.YES)
-    with pytest.raises(expected_exception=TransactionFailed, match="decided already"):  # the losers want a half
+    with pytest.raises(TransactionFailed, match="decided already"):  # the losers want a half
         game.program.give_up(market=game.market)
     assert game.program.Market.at(game.market).answer.name == "YES"

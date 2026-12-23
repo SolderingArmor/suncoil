@@ -58,7 +58,7 @@ def test_first_solution_wins(game: Game) -> None:
     ann = game.chain.wallet()
     before = game.chain.balance(ann)
     game.hide(solver=ann, grid=game.solution)
-    with pytest.raises(expected_exception=TransactionFailed, match="wait for the next block"):
+    with pytest.raises(TransactionFailed, match="wait for the next block"):
         game.show(solver=ann, grid=game.solution)
     game.chain.advance(slots=1)
     assert game.show(solver=ann, grid=game.solution) < 200_000
@@ -73,17 +73,17 @@ def test_a_copied_solution_is_too_late(game: Game) -> None:
     game.hide(solver=ann, grid=game.solution)
     game.hide(solver=mallory, grid=game.solution, name=ann)  # copies the hash
     game.chain.advance(slots=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="this is not what you hid"):
+    with pytest.raises(TransactionFailed, match="this is not what you hid"):
         game.show(solver=mallory, grid=game.solution)
     game.hide(solver=mallory, grid=game.solution)  # has seen the transaction of ann
-    with pytest.raises(expected_exception=TransactionFailed, match="wait for the next block"):
+    with pytest.raises(TransactionFailed, match="wait for the next block"):
         game.show(solver=mallory, grid=game.solution)
     game.show(solver=ann, grid=game.solution)
     game.chain.advance(slots=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="somebody was faster"):
+    with pytest.raises(TransactionFailed, match="somebody was faster"):
         game.show(solver=mallory, grid=game.solution)
     claim = game.program.Claim.address(puzzle=game.puzzle, solver=mallory)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your claim"):
+    with pytest.raises(TransactionFailed, match="not your claim"):
         game.program.give_up(solver=ann, claim=claim)
     game.program.give_up(solver=mallory, claim=claim)
 
@@ -98,21 +98,21 @@ def test_wrong_solutions(game: Game) -> None:
                                     puzzle_of(solution=game.solution, seed=2))):
         game.hide(solver=ann, grid=wrong, salt=bytes([number]) * 32)
         game.chain.advance(slots=1)
-        with pytest.raises(expected_exception=TransactionFailed, match="not a solution"):
+        with pytest.raises(TransactionFailed, match="not a solution"):
             game.show(solver=ann, grid=wrong, salt=bytes([number]) * 32)
 
 
 def test_wrong_puzzles(game: Game) -> None:
     for wrong in ([[1, 1] + [0] * 7] + [[0] * 9 for _ in range(8)], [[1] + [0] * 8] * 2 + [[0] * 9 for _ in range(7)],
                   [[10] + [0] * 8] + [[0] * 9 for _ in range(8)]):
-        with pytest.raises(expected_exception=TransactionFailed, match="a digit is there twice, or is none"):
+        with pytest.raises(TransactionFailed, match="a digit is there twice, or is none"):
             game.create(grid=wrong, id=2)
 
 
 def test_closing(game: Game) -> None:
-    with pytest.raises(expected_exception=TransactionFailed, match="still open"):
+    with pytest.raises(TransactionFailed, match="still open"):
         game.program.close(author=game.author.address, puzzle=game.puzzle)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong author"):
+    with pytest.raises(TransactionFailed, match="wrong author"):
         game.program.close(author=game.chain.wallet().address, puzzle=game.puzzle)
     game.chain.advance(seconds=1000)
     before = game.chain.balance(game.author)
@@ -132,7 +132,7 @@ def test_random_grids(game: Game, seed: int) -> None:
         wrong[row][column] = rng.choice([digit for digit in range(256) if digit != wrong[row][column]])
         game.hide(solver=ann, grid=wrong, salt=bytes([number]) * 32)
         game.chain.advance(slots=1)
-        with pytest.raises(expected_exception=TransactionFailed, match="not a solution"):
+        with pytest.raises(TransactionFailed, match="not a solution"):
             game.show(solver=ann, grid=wrong, salt=bytes([number]) * 32)
     game.hide(solver=ann, grid=game.solution)
     game.chain.advance(slots=1)
@@ -141,7 +141,7 @@ def test_random_grids(game: Game, seed: int) -> None:
 
 def test_a_puzzle_ends_in_the_future(game: Game) -> None:
     grid = puzzle_of(solution=game.solution, seed=2)
-    with pytest.raises(expected_exception=TransactionFailed, match="already over"):
+    with pytest.raises(TransactionFailed, match="already over"):
         game.program.create(author=game.author, id=2, prize=1, ends_at=NOW, grid=grid)
     game.program.create(author=game.author, id=2, prize=1, ends_at=NOW + 1, grid=grid)
 
@@ -152,5 +152,5 @@ def test_nobody_hides_a_solution_too_late(game: Game) -> None:
     game.hide(solver=ann, grid=game.solution)
     game.chain.advance(slots=1)
     game.show(solver=ann, grid=game.solution)
-    with pytest.raises(expected_exception=TransactionFailed, match="somebody was faster"):
+    with pytest.raises(TransactionFailed, match="somebody was faster"):
         game.hide(solver=bob, grid=game.solution)

@@ -129,14 +129,14 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_distinct(&a_plan, &a_safe).at("accounts `plan` and `safe`")?;
     let prefunded_plan = a_plan.lamports();
     'body: {
-        // require(condition=amount > 0 and purchases > 0 and highest_price > 0,
+        // require(amount > 0 and purchases > 0 and highest_price > 0, "amount, purchases and price must be more than 0")
         rt::require((arg_amount > 0u64) && (arg_purchases > 0u64) && (arg_highest_price > 0u64), 6000, "dca.py:43: amount, purchases and price must be more than 0")?;
-        // require(condition=period >= 60, message="at least a minute between two purchases")
-        rt::require(arg_period >= 60i64, 6001, "dca.py:45: at least a minute between two purchases")?;
-        // require(condition=bought_to.owner == owner.key, message="not your token account")
-        rt::require(rt::token::account_owner(&a_bought_to).at("dca.py:46")? == *a_owner.address(), 6002, "dca.py:46: not your token account")?;
+        // require(period >= 60, "at least a minute between two purchases")
+        rt::require(arg_period >= 60i64, 6001, "dca.py:44: at least a minute between two purchases")?;
+        // require(bought_to.owner == owner.key, "not your token account")
+        rt::require(rt::token::account_owner(&a_bought_to).at("dca.py:45")? == *a_owner.address(), 6002, "dca.py:45: not your token account")?;
         // create_token_account(payer=owner, account=safe, owner=plan, mint=money)
-        rt::token::create_account(&a_owner, &a_safe, &a_plan, &a_money, &p_system_program, &p_token_program, &p_token_2022_program).at("dca.py:47")?;
+        rt::token::create_account(&a_owner, &a_safe, &a_plan, &a_money, &p_system_program, &p_token_program, &p_token_2022_program).at("dca.py:46")?;
         // plan.owner = owner.key
         d_plan.owner = *a_owner.address();
         // plan.number = number
@@ -154,15 +154,15 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         // plan.period = period
         d_plan.period = arg_period;
         // plan.next_at = now()
-        d_plan.next_at = rt::now().at("dca.py:56")?;
+        d_plan.next_at = rt::now().at("dca.py:55")?;
         // plan.fee = fee
         d_plan.fee = arg_fee;
         // transfer_tokens(source=source, target=safe, authority=owner, amount=amount * purchases)
-        let amount = arg_amount.py_mul(arg_purchases).at("dca.py:58")?;
-        rt::token::transfer(&a_source, &a_safe, &a_owner, amount, &[]).at("dca.py:58")?;
+        let amount = arg_amount.py_mul(arg_purchases).at("dca.py:57")?;
+        rt::token::transfer(&a_source, &a_safe, &a_owner, amount, &[]).at("dca.py:57")?;
         // transfer_lamports(source=owner, target=plan, amount=fee * purchases)
-        let amount = arg_fee.py_mul(arg_purchases).at("dca.py:59")?;
-        rt::transfer(&a_owner, &a_plan, amount, &[]).at("dca.py:59")?;
+        let amount = arg_fee.py_mul(arg_purchases).at("dca.py:58")?;
+        rt::transfer(&a_owner, &a_plan, amount, &[]).at("dca.py:58")?;
     }
     // plan: created at the PDA of `Plan.seeds()`
     d_plan.bump = d_plan.with_seeds(|seeds| rt::create_pda(&a_owner, &a_plan, prefunded_plan, 8 + types::Plan::SIZE, program_id, seeds)).at("account `plan`")?;
@@ -211,30 +211,30 @@ fn ix_buy(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     rt::check_distinct(&a_keeper, &a_plan).at("accounts `keeper` and `plan`")?;
     rt::check_distinct(&a_plan, &a_pool).at("accounts `plan` and `pool`")?;
     let returned: u64 = 'body: {
-        // require(condition=pool.key == plan.pool, message="wrong pool")
-        rt::require(*a_pool.address() == d_plan.pool, 6003, "dca.py:68: wrong pool")?;
-        // require(condition=safe.key == plan.safe and bought_to.key == plan.bought_to, message="wrong token accounts")
-        rt::require((*a_safe.address() == d_plan.safe) && (*a_bought_to.address() == d_plan.bought_to), 6004, "dca.py:69: wrong token accounts")?;
-        // require(condition=now() >= plan.next_at, message="not due yet")
-        rt::require(rt::now().at("dca.py:70")? >= d_plan.next_at, 6005, "dca.py:70: not due yet")?;
+        // require(pool.key == plan.pool, "wrong pool")
+        rt::require(*a_pool.address() == d_plan.pool, 6003, "dca.py:67: wrong pool")?;
+        // require(safe.key == plan.safe and bought_to.key == plan.bought_to, "wrong token accounts")
+        rt::require((*a_safe.address() == d_plan.safe) && (*a_bought_to.address() == d_plan.bought_to), 6004, "dca.py:68: wrong token accounts")?;
+        // require(now() >= plan.next_at, "not due yet")
+        rt::require(rt::now().at("dca.py:69")? >= d_plan.next_at, 6005, "dca.py:69: not due yet")?;
         // plan.next_at = now() + plan.period
-        d_plan.next_at = rt::now().at("dca.py:72")?.py_add(d_plan.period).at("dca.py:72")?;
+        d_plan.next_at = rt::now().at("dca.py:71")?.py_add(d_plan.period).at("dca.py:71")?;
         // amount = min(plan.amount, safe.amount)
-        let mut l_amount: u64 = d_plan.amount.min(rt::token::account_amount(&a_safe).at("dca.py:73")?);
-        // require(condition=amount > 0, message="nothing is left")
-        rt::require(l_amount > 0u64, 6006, "dca.py:74: nothing is left")?;
+        let mut l_amount: u64 = d_plan.amount.min(rt::token::account_amount(&a_safe).at("dca.py:72")?);
+        // require(amount > 0, "nothing is left")
+        rt::require(l_amount > 0u64, 6006, "dca.py:73: nothing is left")?;
         // at_least = mul_div_up(a=amount, b=ONE, divisor=plan.highest_price)
-        let mut l_at_least: u64 = rt::mul_div_up(l_amount, 1000000000u64, rt::divisor(d_plan.highest_price)).at("dca.py:75")?;
+        let mut l_at_least: u64 = rt::mul_div_up(l_amount, 1000000000u64, rt::divisor(d_plan.highest_price)).at("dca.py:74")?;
         // invoke(
         let data = rt::Buffer::<24>::new().value(*b"\xf8\xc6\x9e\x91\xe1u\x87\xc8").value(l_amount).value(l_at_least);
-        rt::store(&mut a_plan, &types::Plan::DISCRIMINATOR, d_plan).at("dca.py:76")?;
-        d_plan.with_seeds(|seeds| rt::with_pda_signer(seeds, d_plan.bump, |signers| rt::invoke(&a_exchange, [rt::Pass::new(&a_plan, true, true), rt::Pass::new(&a_pool, false, false), rt::Pass::new(&a_vault_in, true, false), rt::Pass::new(&a_vault_out, true, false), rt::Pass::new(&a_safe, true, false), rt::Pass::new(&a_bought_to, true, false), rt::Pass::new(&a_token_program, false, false), rt::Pass::new(&a_token_2022_program, false, false)], data.as_slice(), signers))).at("dca.py:76")?;
-        rt::reload(&a_plan, program_id, &types::Plan::DISCRIMINATOR, d_plan).at("dca.py:76")?;
+        rt::store(&mut a_plan, &types::Plan::DISCRIMINATOR, d_plan).at("dca.py:75")?;
+        d_plan.with_seeds(|seeds| rt::with_pda_signer(seeds, d_plan.bump, |signers| rt::invoke(&a_exchange, [rt::Pass::new(&a_plan, true, true), rt::Pass::new(&a_pool, false, false), rt::Pass::new(&a_vault_in, true, false), rt::Pass::new(&a_vault_out, true, false), rt::Pass::new(&a_safe, true, false), rt::Pass::new(&a_bought_to, true, false), rt::Pass::new(&a_token_program, false, false), rt::Pass::new(&a_token_2022_program, false, false)], data.as_slice(), signers))).at("dca.py:75")?;
+        rt::reload(&a_plan, program_id, &types::Plan::DISCRIMINATOR, d_plan).at("dca.py:75")?;
         // transfer_lamports(source=plan, target=keeper, amount=plan.fee)
         let amount = d_plan.fee;
-        rt::withdraw(&mut a_plan, &mut a_keeper, amount).at("dca.py:81")?;
+        rt::withdraw(&mut a_plan, &mut a_keeper, amount).at("dca.py:80")?;
         // return returned_value(program=exchange, type=u64)
-        break 'body rt::returned_value::<u64, 8>(a_exchange.address()).at("dca.py:82")?;
+        break 'body rt::returned_value::<u64, 8>(a_exchange.address()).at("dca.py:81")?;
     };
     rt::store(&mut a_plan, &types::Plan::DISCRIMINATOR, d_plan)?;
     rt::return_value(rt::Buffer::<8>::new().value(returned).as_slice());
@@ -259,10 +259,10 @@ fn ix_change_price(program_id: &Address, accounts: &mut [AccountView], data: &[u
     let d_plan = rt::load::<types::Plan>(&a_plan, program_id, &types::Plan::DISCRIMINATOR).at("account `plan`")?;
     d_plan.with_seeds(|seeds| rt::check_pda(&a_plan, program_id, seeds, d_plan.bump)).at("account `plan`")?;
     'body: {
-        // require(condition=plan.owner == owner.key, message="not your plan")
-        rt::require(d_plan.owner == *a_owner.address(), 6007, "dca.py:87: not your plan")?;
-        // require(condition=highest_price > 0, message="the price must be more than 0")
-        rt::require(arg_highest_price > 0u64, 6008, "dca.py:88: the price must be more than 0")?;
+        // require(plan.owner == owner.key, "not your plan")
+        rt::require(d_plan.owner == *a_owner.address(), 6007, "dca.py:86: not your plan")?;
+        // require(highest_price > 0, "the price must be more than 0")
+        rt::require(arg_highest_price > 0u64, 6008, "dca.py:87: the price must be more than 0")?;
         // plan.highest_price = highest_price
         d_plan.highest_price = arg_highest_price;
     }
@@ -299,15 +299,15 @@ fn ix_cancel(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_owner, &a_plan).at("accounts `owner` and `plan`")?;
     'body: {
-        // require(condition=plan.owner == owner.key and safe.key == plan.safe, message="not your plan")
-        rt::require((d_plan.owner == *a_owner.address()) && (*a_safe.address() == d_plan.safe), 6007, "dca.py:95: not your plan")?;
+        // require(plan.owner == owner.key and safe.key == plan.safe, "not your plan")
+        rt::require((d_plan.owner == *a_owner.address()) && (*a_safe.address() == d_plan.safe), 6007, "dca.py:94: not your plan")?;
         // transfer_tokens(source=safe, target=target, authority=plan, amount=safe.amount)
-        let amount = rt::token::account_amount(&a_safe).at("dca.py:96")?;
-        d_plan.with_seeds(|seeds| rt::with_pda_signer(seeds, d_plan.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_plan, amount, signers))).at("dca.py:96")?;
+        let amount = rt::token::account_amount(&a_safe).at("dca.py:95")?;
+        d_plan.with_seeds(|seeds| rt::with_pda_signer(seeds, d_plan.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_plan, amount, signers))).at("dca.py:95")?;
         // close_token_account(account=safe, target=owner, authority=plan)
-        d_plan.with_seeds(|seeds| rt::with_pda_signer(seeds, d_plan.bump, |signers| rt::token::close(&a_safe, &a_owner, &a_plan, signers))).at("dca.py:97")?;
+        d_plan.with_seeds(|seeds| rt::with_pda_signer(seeds, d_plan.bump, |signers| rt::token::close(&a_safe, &a_owner, &a_plan, signers))).at("dca.py:96")?;
         // close_account(account=plan, target=owner)
-        rt::close(&mut a_plan, &mut a_owner).at("dca.py:98")?;
+        rt::close(&mut a_plan, &mut a_owner).at("dca.py:97")?;
     }
     if a_plan.data_len() != 0 { // not closed
         rt::store(&mut a_plan, &types::Plan::DISCRIMINATOR, d_plan)?;

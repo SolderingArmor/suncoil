@@ -78,7 +78,7 @@ def test_program_calls_itself(program: Program, alice: Keypair) -> None:
     assert program.State.at(state).value == 42 + 1 + 10 + 1
     receipt = program.sign_as_state(state=state, me=program)
     assert receipt.printed == [f"signed by {state}"]
-    with pytest.raises(expected_exception=TypeError, match="needs the account `authority`"):
+    with pytest.raises(TypeError, match="needs the account `authority`"):
         program.needs_signature()
 
 

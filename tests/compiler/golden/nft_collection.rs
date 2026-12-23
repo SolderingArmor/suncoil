@@ -195,9 +195,9 @@ fn ix_mint(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_distinct(&a_collection, &a_nft).at("accounts `collection` and `nft`")?;
     rt::check_distinct(&a_collection, &a_tokens).at("accounts `collection` and `tokens`")?;
     let returned: u32 = 'body: {
-        // require(condition=collection.creator == creator.key, message="wrong creator")
+        // require(collection.creator == creator.key, "wrong creator")
         rt::require(d_collection.creator == *a_creator.address(), 6000, "nft_collection.py:63: wrong creator")?;
-        // require(condition=collection.minted < collection.limit, message="sold out")
+        // require(collection.minted < collection.limit, "sold out")
         rt::require(d_collection.minted < d_collection.limit, 6001, "nft_collection.py:64: sold out")?;
         // collection.minted += 1
         d_collection.minted = d_collection.minted.py_add(1u32).at("nft_collection.py:65")?;
@@ -262,9 +262,9 @@ fn ix_stake(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::check_distinct(&a_collection, &a_stake).at("accounts `collection` and `stake`")?;
     let prefunded_stake = a_stake.lamports();
     'body: {
-        // require(condition=nft.freeze_authority == address_of(collection), message="not from this collection")
+        // require(nft.freeze_authority == address_of(collection), "not from this collection")
         rt::require(rt::token::mint_freeze_authority(&a_nft).at("nft_collection.py:80")? == Some(*a_collection.address()), 6002, "nft_collection.py:80: not from this collection")?;
-        // require(condition=tokens.owner == owner.key and tokens.mint == nft.key and tokens.amount == 1,
+        // require(tokens.owner == owner.key and tokens.mint == nft.key and tokens.amount == 1, "not your NFT")
         rt::require((rt::token::account_owner(&a_tokens).at("nft_collection.py:81")? == *a_owner.address()) && (rt::token::account_mint(&a_tokens).at("nft_collection.py:81")? == *a_nft.address()) && (rt::token::account_amount(&a_tokens).at("nft_collection.py:81")? == 1u64), 6003, "nft_collection.py:81: not your NFT")?;
         // stake.collection = address_of(collection)
         d_stake.collection = *a_collection.address();
@@ -273,9 +273,9 @@ fn ix_stake(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
         // stake.owner = owner.key
         d_stake.owner = *a_owner.address();
         // stake.since = now()
-        d_stake.since = rt::now().at("nft_collection.py:86")?;
+        d_stake.since = rt::now().at("nft_collection.py:85")?;
         // freeze_tokens(account=tokens, mint=nft, authority=collection)
-        d_collection.with_seeds(|seeds| rt::with_pda_signer(seeds, d_collection.bump, |signers| rt::token::freeze(&a_tokens, &a_nft, &a_collection, signers))).at("nft_collection.py:87")?;
+        d_collection.with_seeds(|seeds| rt::with_pda_signer(seeds, d_collection.bump, |signers| rt::token::freeze(&a_tokens, &a_nft, &a_collection, signers))).at("nft_collection.py:86")?;
     }
     // stake: created at the PDA of `Stake.seeds()`
     d_stake.bump = d_stake.with_seeds(|seeds| rt::create_pda(&a_owner, &a_stake, prefunded_stake, 8 + types::Stake::SIZE, program_id, seeds)).at("account `stake`")?;
@@ -327,22 +327,22 @@ fn ix_unstake(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     rt::check_distinct(&a_collection, &a_rewards).at("accounts `collection` and `rewards`")?;
     rt::check_distinct(&a_stake, &a_rewards).at("accounts `stake` and `rewards`")?;
     let returned: u64 = 'body: {
-        // require(condition=stake.owner == owner.key and stake.collection == address_of(collection), message="not your stake")
-        rt::require((d_stake.owner == *a_owner.address()) && (d_stake.collection == *a_collection.address()), 6004, "nft_collection.py:96: not your stake")?;
-        // require(condition=stake.nft == nft.key and tokens.mint == nft.key and tokens.owner == owner.key,
-        rt::require((d_stake.nft == *a_nft.address()) && (rt::token::account_mint(&a_tokens).at("nft_collection.py:97")? == *a_nft.address()) && (rt::token::account_owner(&a_tokens).at("nft_collection.py:97")? == *a_owner.address()), 6005, "nft_collection.py:97: another NFT")?;
-        // require(condition=reward_mint.key == collection.reward_mint, message="wrong reward")
-        rt::require(*a_reward_mint.address() == d_collection.reward_mint, 6006, "nft_collection.py:99: wrong reward")?;
+        // require(stake.owner == owner.key and stake.collection == address_of(collection), "not your stake")
+        rt::require((d_stake.owner == *a_owner.address()) && (d_stake.collection == *a_collection.address()), 6004, "nft_collection.py:95: not your stake")?;
+        // require(stake.nft == nft.key and tokens.mint == nft.key and tokens.owner == owner.key, "another NFT")
+        rt::require((d_stake.nft == *a_nft.address()) && (rt::token::account_mint(&a_tokens).at("nft_collection.py:96")? == *a_nft.address()) && (rt::token::account_owner(&a_tokens).at("nft_collection.py:96")? == *a_owner.address()), 6005, "nft_collection.py:96: another NFT")?;
+        // require(reward_mint.key == collection.reward_mint, "wrong reward")
+        rt::require(*a_reward_mint.address() == d_collection.reward_mint, 6006, "nft_collection.py:97: wrong reward")?;
         // reward = u64(now() - stake.since) // 86_400 * collection.per_day
-        let mut l_reward: u64 = rt::convert::<_, u64>(rt::now().at("nft_collection.py:100")?.py_sub(d_stake.since).at("nft_collection.py:100")?).at("nft_collection.py:100")?.py_floordiv(86400u64).at("nft_collection.py:100")?.py_mul(d_collection.per_day).at("nft_collection.py:100")?;
+        let mut l_reward: u64 = rt::convert::<_, u64>(rt::now().at("nft_collection.py:98")?.py_sub(d_stake.since).at("nft_collection.py:98")?).at("nft_collection.py:98")?.py_floordiv(86400u64).at("nft_collection.py:98")?.py_mul(d_collection.per_day).at("nft_collection.py:98")?;
         // thaw_tokens(account=tokens, mint=nft, authority=collection)
-        d_collection.with_seeds(|seeds| rt::with_pda_signer(seeds, d_collection.bump, |signers| rt::token::thaw(&a_tokens, &a_nft, &a_collection, signers))).at("nft_collection.py:101")?;
+        d_collection.with_seeds(|seeds| rt::with_pda_signer(seeds, d_collection.bump, |signers| rt::token::thaw(&a_tokens, &a_nft, &a_collection, signers))).at("nft_collection.py:99")?;
         // create_token_account(payer=owner, account=rewards, owner=owner, mint=reward_mint)
-        rt::token::create_account(&a_owner, &a_rewards, &a_owner, &a_reward_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("nft_collection.py:102")?;
+        rt::token::create_account(&a_owner, &a_rewards, &a_owner, &a_reward_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("nft_collection.py:100")?;
         // mint_tokens(mint=reward_mint, target=rewards, authority=collection, amount=reward)
-        d_collection.with_seeds(|seeds| rt::with_pda_signer(seeds, d_collection.bump, |signers| rt::token::mint(&a_reward_mint, &a_rewards, &a_collection, l_reward, signers))).at("nft_collection.py:103")?;
+        d_collection.with_seeds(|seeds| rt::with_pda_signer(seeds, d_collection.bump, |signers| rt::token::mint(&a_reward_mint, &a_rewards, &a_collection, l_reward, signers))).at("nft_collection.py:101")?;
         // close_account(account=stake, target=owner)
-        rt::close(&mut a_stake, &mut a_owner).at("nft_collection.py:104")?;
+        rt::close(&mut a_stake, &mut a_owner).at("nft_collection.py:102")?;
         // return reward
         break 'body l_reward;
     };

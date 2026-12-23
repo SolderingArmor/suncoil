@@ -53,10 +53,10 @@ def new_table(chain: LocalChain, program: Program, number: int) -> Table:
 
 def test_the_host_wins(table: Table) -> None:
     table.play(0, 3, 1, 4)
-    with pytest.raises(expected_exception=TransactionFailed, match="the game is not over"):
+    with pytest.raises(TransactionFailed, match="the game is not over"):
         table.pay_out()
     table.play(2)
-    with pytest.raises(expected_exception=TransactionFailed, match="not running"):
+    with pytest.raises(TransactionFailed, match="not running"):
         table.play(5)
     assert table.pay_out() == (2 * STAKE, 0)
     with pytest.raises(TransactionFailed):  # the account is closed
@@ -81,29 +81,29 @@ def test_random_games(chain: LocalChain, table: Table) -> None:
 
 def test_no_cheating(chain: LocalChain, table: Table) -> None:
     program, game = table.program, table.game
-    with pytest.raises(expected_exception=TransactionFailed, match="not your turn"):
+    with pytest.raises(TransactionFailed, match="not your turn"):
         program.play(player=table.guest, game=game, position=0)
-    with pytest.raises(expected_exception=TransactionFailed, match="9 fields"):
+    with pytest.raises(TransactionFailed, match="9 fields"):
         table.play(9)
     table.play(4)
-    with pytest.raises(expected_exception=TransactionFailed, match="taken"):
+    with pytest.raises(TransactionFailed, match="taken"):
         table.play(4)
-    with pytest.raises(expected_exception=TransactionFailed, match="somebody is playing"):
+    with pytest.raises(TransactionFailed, match="somebody is playing"):
         program.join(guest=chain.wallet(), game=game)
-    with pytest.raises(expected_exception=TransactionFailed, match="the game has begun"):
+    with pytest.raises(TransactionFailed, match="the game has begun"):
         program.cancel(host=table.host, game=game)
     table.play(0, 5, 1, 3)
     mallory = chain.wallet()
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong players"):
+    with pytest.raises(TransactionFailed, match="wrong players"):
         program.pay_out(game=game, host=mallory.address, guest=table.guest.address)
 
 
 def test_who_does_not_move_loses(table: Table) -> None:
     table.play(0)
-    with pytest.raises(expected_exception=TransactionFailed, match="there is still time"):
+    with pytest.raises(TransactionFailed, match="there is still time"):
         table.program.call_time(game=table.game)
     table.chain.advance(seconds=3601)
-    with pytest.raises(expected_exception=TransactionFailed, match="too late"):
+    with pytest.raises(TransactionFailed, match="too late"):
         table.play(1)
     table.program.call_time(game=table.game)
     assert table.pay_out() == (2 * STAKE, 0)
@@ -113,9 +113,9 @@ def test_nobody_joins(chain: LocalChain, table: Table) -> None:
     host = chain.wallet()
     table.program.open_game(host=host, id=1, stake=STAKE)
     game = table.program.Game.address(host=host, id=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="somebody else"):
+    with pytest.raises(TransactionFailed, match="somebody else"):
         table.program.join(guest=host, game=game)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your game"):
+    with pytest.raises(TransactionFailed, match="not your game"):
         table.program.cancel(host=table.guest, game=game)
     table.program.cancel(host=host, game=game)
     assert chain.balance(game) == 0
@@ -124,10 +124,10 @@ def test_nobody_joins(chain: LocalChain, table: Table) -> None:
 def test_time_counts_only_during_a_game(chain: LocalChain, table: Table) -> None:
     host = chain.wallet()
     table.program.open_game(host=host, id=1, stake=STAKE)
-    with pytest.raises(expected_exception=TransactionFailed, match="this game is not running"):  # nobody has joined
+    with pytest.raises(TransactionFailed, match="this game is not running"):  # nobody has joined
         table.program.call_time(game=table.program.Game.address(host=host, id=1))
     table.play(0, 3, 1, 4, 2)
     chain.advance(seconds=3601)
-    with pytest.raises(expected_exception=TransactionFailed, match="this game is not running"):  # the winner would lose
+    with pytest.raises(TransactionFailed, match="this game is not running"):  # the winner would lose
         table.program.call_time(game=table.game)
     assert table.pay_out() == (2 * STAKE, 0)

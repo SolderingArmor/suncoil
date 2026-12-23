@@ -109,7 +109,7 @@ def test_gains_and_losses(exchange: Exchange, size: int, price: int, expected: i
     alice = exchange.person(1000)
     exchange.open(person=alice, size=size, margin=1000)
     exchange.set_price(price)
-    with pytest.raises(expected_exception=TransactionFailed, match="the price has changed"):
+    with pytest.raises(TransactionFailed, match="the price has changed"):
         exchange.close(person=alice, at_least=expected + 1)
     assert exchange.close(alice) == exchange.coins(alice) == expected
     state = exchange.state
@@ -118,23 +118,23 @@ def test_gains_and_losses(exchange: Exchange, size: int, price: int, expected: i
 
 def test_limits(exchange: Exchange) -> None:
     alice, whale, mallory = exchange.person(1000), exchange.person(10**6), exchange.person(0)
-    with pytest.raises(expected_exception=TransactionFailed, match="more margin"):
+    with pytest.raises(TransactionFailed, match="more margin"):
         exchange.open(person=alice, size=101, margin=1000)
-    with pytest.raises(expected_exception=TransactionFailed, match="the price has changed"):
+    with pytest.raises(TransactionFailed, match="the price has changed"):
         exchange.open(person=alice, size=10, margin=1000, worst_price=99)
-    with pytest.raises(expected_exception=TransactionFailed, match="the price has changed"):
+    with pytest.raises(TransactionFailed, match="the price has changed"):
         exchange.open(person=alice, size=-10, margin=1000, worst_price=101)
-    with pytest.raises(expected_exception=TransactionFailed, match="cannot be empty"):
+    with pytest.raises(TransactionFailed, match="cannot be empty"):
         exchange.open(person=alice, size=0, margin=1000)
     with pytest.raises(TransactionFailed):  # the smallest number has no positive one
         exchange.open(person=alice, size=-(2**63), margin=1000)
-    with pytest.raises(expected_exception=TransactionFailed, match="the pool is too small"):
+    with pytest.raises(TransactionFailed, match="the pool is too small"):
         exchange.open(person=whale, size=1001, margin=10**6)
     exchange.open(person=whale, size=900, margin=10**6)
-    with pytest.raises(expected_exception=TransactionFailed, match="the pool is too small"):
+    with pytest.raises(TransactionFailed, match="the pool is too small"):
         exchange.take(admin=exchange.admin, amount=10_001)
     exchange.take(admin=exchange.admin, amount=10_000)
-    with pytest.raises(expected_exception=TransactionFailed, match="only the admin"):
+    with pytest.raises(TransactionFailed, match="only the admin"):
         exchange.take(admin=mallory, amount=1)
 
 
@@ -142,12 +142,12 @@ def test_forged_accounts(exchange: Exchange) -> None:
     alice, mallory = exchange.person(1000), exchange.person(1000)
     exchange.oracle.create_feed(admin=mallory, name="SOL", max_age=10**9, needed=1)
     feed = exchange.oracle.Feed.address(admin=mallory, name="SOL")
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong price feed"):
+    with pytest.raises(TransactionFailed, match="wrong price feed"):
         exchange.open(person=mallory, size=10, margin=1000, feed=feed)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong safe"):
+    with pytest.raises(TransactionFailed, match="wrong safe"):
         exchange.open(person=mallory, size=10, margin=1000, safe=token_address(owner=alice, mint=exchange.coin))
     exchange.open(person=alice, size=10, margin=1000)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your position"):
+    with pytest.raises(TransactionFailed, match="not your position"):
         exchange.program.close_position(trader=mallory, position=exchange.position(alice), at_least=0,
                                         target=token_address(owner=mallory, mint=exchange.coin), **exchange.accounts())
 
@@ -156,7 +156,7 @@ def test_liquidation(exchange: Exchange) -> None:
     alice, bob = exchange.person(1000), exchange.person(0)
     exchange.open(person=alice, size=100, margin=1000)
     exchange.set_price(92)  # 200 are left, 2 % would be 184
-    with pytest.raises(expected_exception=TransactionFailed, match="enough margin"):
+    with pytest.raises(TransactionFailed, match="enough margin"):
         exchange.liquidate(person=bob, trader=alice)
     exchange.set_price(91.5)  # 150 are left
     # Giving the wallet to another program does not help Alice.
@@ -213,7 +213,7 @@ def test_random_trades_keep_every_coin(chain: LocalChain) -> None:
 
 def test_only_the_admin_fills_the_pool(exchange: Exchange) -> None:
     mallory = exchange.person(100)
-    with pytest.raises(expected_exception=TransactionFailed, match="only the admin"):
+    with pytest.raises(TransactionFailed, match="only the admin"):
         exchange.program.add_to_pool(admin=mallory, market=exchange.market, safe=exchange.state.safe,
                                      source=token_address(owner=mallory, mint=exchange.coin), amount=1)
 
@@ -222,6 +222,6 @@ def test_the_highest_rate(exchange: Exchange) -> None:
     admin, highest_rate = exchange.chain.wallet(), ONE // 86_400
     market: Address = exchange.program.Market.address(admin=admin, coin=exchange.coin, feed=exchange.feed)
     accounts = {"coin": exchange.coin, "feed": exchange.feed, "safe": token_address(owner=market, mint=exchange.coin)}
-    with pytest.raises(expected_exception=TransactionFailed, match="at most the whole value in a day"):
+    with pytest.raises(TransactionFailed, match="at most the whole value in a day"):
         exchange.program.create_market(admin=admin, rate=highest_rate + 1, **accounts)
     exchange.program.create_market(admin=admin, rate=highest_rate, **accounts)

@@ -56,8 +56,8 @@ class Name:
         return ("name", self.registry, self.text)
 
     def check_owner(self, owner: Signer) -> None:
-        require(condition=self.owner == owner.key, message="not your name")
-        require(condition=now() < self.ends_at, message="this name has ended")
+        require(self.owner == owner.key, "not your name")
+        require(now() < self.ends_at, "this name has ended")
 
 
 @event
@@ -75,7 +75,7 @@ def create_registry(admin: Payer, registry: Init[Registry], price: u64) -> None:
 
 @instruction
 def set_price(admin: Signer, registry: Mut[Registry], price: u64) -> None:
-    require(condition=registry.admin == admin.key, message="only the admin")
+    require(registry.admin == admin.key, "only the admin")
     registry.price = price
 
 
@@ -85,12 +85,12 @@ def register(
 ) -> None:
     """Takes a name that is free, or whose owner did not renew it. ``at_most``
     protects the buyer if the price changes just now."""
-    require(condition=text != "" and all(letter in LETTERS for letter in text.encode()), message="use a-z, 0-9 and -")
-    require(condition=not text.startswith("-") and not text.endswith("-"), message="a name cannot start or end with -")
-    require(condition=name.ends_at == 0 or now() >= name.ends_at + GRACE, message="this name is taken")
-    require(condition=1 <= years <= 10, message="between 1 and 10 years")
+    require(text != "" and all(letter in LETTERS for letter in text.encode()), "use a-z, 0-9 and -")
+    require(not text.startswith("-") and not text.endswith("-"), "a name cannot start or end with -")
+    require(name.ends_at == 0 or now() >= name.ends_at + GRACE, "this name is taken")
+    require(1 <= years <= 10, "between 1 and 10 years")
     price = registry.price_of(name=text, years=years)
-    require(condition=price <= at_most, message="the price has changed")
+    require(price <= at_most, "the price has changed")
 
     name.registry = address_of(registry)
     name.text = text
@@ -106,12 +106,12 @@ def register(
 @instruction
 def renew(payer: Mut[Signer], registry: Mut[Registry], name: Mut[Name], years: u64, at_most: u64) -> None:
     """Anybody may pay for it. The new years start when the old ones end."""
-    require(condition=name.registry == address_of(registry), message="name of another registry")
-    require(condition=now() < name.ends_at + GRACE, message="too late, register it again")
+    require(name.registry == address_of(registry), "name of another registry")
+    require(now() < name.ends_at + GRACE, "too late, register it again")
     ends_at = name.ends_at + YEAR * i64(years)
-    require(condition=years > 0 and ends_at <= now() + 10 * YEAR, message="at most 10 years ahead")
+    require(years > 0 and ends_at <= now() + 10 * YEAR, "at most 10 years ahead")
     price = registry.price_of(name=name.text, years=years)
-    require(condition=price <= at_most, message="the price has changed")
+    require(price <= at_most, "the price has changed")
     name.ends_at = ends_at
     transfer_lamports(source=payer, target=registry, amount=price)
 
@@ -126,7 +126,7 @@ def set_target(owner: Signer, name: Mut[Name], target: Address | None) -> None:
 def set_record(owner: Signer, name: Mut[Name], key: Annotated[str, Max(16)], value: Annotated[str, Max(64)]) -> None:
     """Adds or replaces a record. An empty value removes it."""
     name.check_owner(owner)
-    require(condition=key != "", message="a record needs a key")
+    require(key != "", "a record needs a key")
     name.records = [record for record in name.records if record.key != key]
     if value != "":
         name.records.append(Record(key=key, value=value))
@@ -143,11 +143,11 @@ def give(owner: Signer, name: Mut[Name], new_owner: Address) -> None:
 @instruction
 def resolve(name: Name) -> Address:
     """Where to send money. Other programs can call this."""
-    require(condition=now() < name.ends_at, message="this name has ended")
+    require(now() < name.ends_at, "this name has ended")
     return name.owner if name.target is None else name.target
 
 
 @instruction
 def collect(admin: Mut[Signer], registry: Mut[Registry], amount: u64) -> None:
-    require(condition=registry.admin == admin.key, message="only the admin")
+    require(registry.admin == admin.key, "only the admin")
     transfer_lamports(source=registry, target=admin, amount=amount)

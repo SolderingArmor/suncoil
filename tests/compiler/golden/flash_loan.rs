@@ -121,9 +121,9 @@ fn ix_borrow(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     'body: {
         // last = transaction.instructions[-1]
         let mut l_last: u64 = rt::transaction::from_end(&a_transaction, 1u64).at("flash_loan.py:28")?;
-        // require(condition=last.calls(repay, pool=address_of(pool)), message="the last instruction must repay this pool")
+        // require(last.calls(repay, pool=address_of(pool)), "the last instruction must repay this pool")
         rt::require(rt::transaction::calls(&a_transaction, l_last, program_id, b"\xeagCR\xd0\xea\xdb\xa6", &[(1, *a_pool.address())]).at("flash_loan.py:29")?, 6000, "flash_loan.py:29: the last instruction must repay this pool")?;
-        // require(condition=pool.owed == 0, message="repay the first loan first")
+        // require(pool.owed == 0, "repay the first loan first")
         rt::require(d_pool.owed == 0u64, 6001, "flash_loan.py:31: repay the first loan first")?;
         // pool.owed = amount + amount // 1000 + 1 # a fee of 0.1 %
         d_pool.owed = arg_amount.py_add(arg_amount.py_floordiv(1000u64).at("flash_loan.py:32")?).at("flash_loan.py:32")?.py_add(1u64).at("flash_loan.py:32")?;
@@ -185,9 +185,9 @@ fn ix_withdraw(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
     d_pool.with_seeds(|seeds| rt::check_pda(&a_pool, program_id, seeds, d_pool.bump)).at("account `pool`")?;
     rt::check_distinct(&a_owner, &a_pool).at("accounts `owner` and `pool`")?;
     'body: {
-        // require(condition=pool.owner == owner.key, message="not your pool")
+        // require(pool.owner == owner.key, "not your pool")
         rt::require(d_pool.owner == *a_owner.address(), 6002, "flash_loan.py:45: not your pool")?;
-        // require(condition=pool.owed == 0, message="not during a loan")
+        // require(pool.owed == 0, "not during a loan")
         rt::require(d_pool.owed == 0u64, 6003, "flash_loan.py:46: not during a loan")?;
         // transfer_lamports(source=pool, target=owner, amount=amount)
         rt::withdraw(&mut a_pool, &mut a_owner, arg_amount).at("flash_loan.py:47")?;

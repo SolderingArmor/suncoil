@@ -81,14 +81,14 @@ def test_send_without_sol(phone: Phone) -> None:
 
 def test_forged_and_old_messages(phone: Phone) -> None:
     friend = Keypair().address
-    with pytest.raises(expected_exception=TransactionFailed, match="did not sign"):
+    with pytest.raises(TransactionFailed, match="did not sign"):
         phone.send(target=friend, amount=sol(9), signed_amount=sol(1))
     with pytest.raises(TransactionFailed):  # Solana rejects the signature of somebody else
         phone.send(target=friend, amount=sol(1), owner=Keypair())
-    with pytest.raises(expected_exception=TransactionFailed, match="too old"):
+    with pytest.raises(TransactionFailed, match="too old"):
         phone.send(target=friend, amount=sol(1), valid_until=NOW - 1)
     phone.send(target=friend, amount=sol(1))
-    with pytest.raises(expected_exception=TransactionFailed, match="did not sign"):  # the same message again
+    with pytest.raises(TransactionFailed, match="did not sign"):  # the same message again
         phone.send(target=friend, amount=sol(1), number=0)
     with pytest.raises(TransactionFailed):  # no check before it
         phone.program.send(sender=phone.sender, wallet=phone.wallet, target=friend, amount=1, fee=0, valid_until=NOW)
@@ -104,24 +104,24 @@ def test_an_app_has_a_limit(phone: Phone) -> None:
         phone.program.send_as_app(app=signer, wallet=phone.wallet, target=shop, amount=amount)
         phone.chain.advance(slots=1)
 
-    with pytest.raises(expected_exception=TransactionFailed, match="not the app"):
+    with pytest.raises(TransactionFailed, match="not the app"):
         pay(signer=phone.sender, amount=1)
     pay(signer=app, amount=sol(2))
-    with pytest.raises(expected_exception=TransactionFailed, match="more than the app may send"):
+    with pytest.raises(TransactionFailed, match="more than the app may send"):
         pay(signer=app, amount=sol(1) + 1)
     phone.chain.advance(seconds=DAY + 1)
-    with pytest.raises(expected_exception=TransactionFailed, match="is over"):
+    with pytest.raises(TransactionFailed, match="is over"):
         pay(signer=app, amount=sol(1))
 
 
 def test_a_lost_key(phone: Phone) -> None:
     program, new = phone.program, Keypair()
-    with pytest.raises(expected_exception=TransactionFailed, match="no recovery"):
+    with pytest.raises(TransactionFailed, match="no recovery"):
         program.finish_recovery(wallet=phone.wallet)
-    with pytest.raises(expected_exception=TransactionFailed, match="not the guardian"):
+    with pytest.raises(TransactionFailed, match="not the guardian"):
         program.start_recovery(guardian=phone.sender, wallet=phone.wallet, next_owner=phone.sender.address)
     program.start_recovery(guardian=phone.guardian, wallet=phone.wallet, next_owner=new.address)
-    with pytest.raises(expected_exception=TransactionFailed, match="too early"):
+    with pytest.raises(TransactionFailed, match="too early"):
         program.finish_recovery(wallet=phone.wallet)
     phone.chain.advance(seconds=3 * DAY, slots=1)
     program.finish_recovery(wallet=phone.wallet)
@@ -134,5 +134,5 @@ def test_the_owner_stops_a_bad_guardian(phone: Phone) -> None:
     phone.program.start_recovery(guardian=phone.guardian, wallet=phone.wallet, next_owner=phone.guardian.address)
     phone.stop_recovery()
     phone.chain.advance(seconds=3 * DAY, slots=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="no recovery"):
+    with pytest.raises(TransactionFailed, match="no recovery"):
         phone.program.finish_recovery(wallet=phone.wallet)

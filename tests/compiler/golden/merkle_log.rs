@@ -164,7 +164,7 @@ fn ix_check(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     let d_log = rt::load::<types::Log>(&a_log, program_id, &types::Log::DISCRIMINATOR).at("account `log`")?;
     d_log.with_seeds(|seeds| rt::check_pda(&a_log, program_id, seeds, d_log.bump)).at("account `log`")?;
     'body: {
-        // require(condition=number < log.count, message="there is no such entry")
+        // require(number < log.count, "there is no such entry")
         rt::require(arg_number < d_log.count, 6001, "merkle_log.py:89: there is no such entry")?;
         // node, place = entry_of(document=document, author=author, time=time), number
         let mut l_node: [u8; 32] = f_entry_of(program_id, arg_document, arg_author, arg_time)?;
@@ -180,7 +180,7 @@ fn ix_check(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
             // place //= 2
             l_place = l_place.py_floordiv(2u64).at("merkle_log.py:93")?;
         }
-        // require(condition=node in log.roots, message="this is not in the log")
+        // require(node in log.roots, "this is not in the log")
         rt::require(d_log.roots.as_slice().contains(&l_node), 6002, "merkle_log.py:94: this is not in the log")?;
     }
     Ok(())
@@ -189,7 +189,7 @@ fn ix_check(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
 // ---- def add(self, entry: Hash) -> None: ----
 
 fn m_Log_add(program_id: &Address, d_self: &mut types::Log, arg_entry: [u8; 32]) -> ProgramResult {
-    // require(condition=self.count < 1 << DEPTH, message="this log is full")
+    // require(self.count < 1 << DEPTH, "this log is full")
     rt::require(d_self.count < 16777216u64, 6000, "merkle_log.py:36: this log is full")?;
     // node, place = entry, self.count
     let mut l_node: [u8; 32] = arg_entry;

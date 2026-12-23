@@ -77,10 +77,10 @@ def test_tips(forum: Forum) -> None:
     forum.tip(reader=bob, topic=topic, author=ann.address, number=1)
     assert forum.chain.balance(ann) == before + 10_000
     assert [forum.read(topic=topic, number=number).tips for number in range(3)] == [0, 10_000, 0]
-    with pytest.raises(expected_exception=TransactionFailed, match="somebody else wrote this"):
+    with pytest.raises(TransactionFailed, match="somebody else wrote this"):
         forum.tip(reader=bob, topic=topic, author=bob.address, number=1)
     for number in (3, 2**64 - 1, 2**64 // POST_SIZE + 1):
-        with pytest.raises(expected_exception=TransactionFailed, match="there is no such post"):
+        with pytest.raises(TransactionFailed, match="there is no such post"):
             forum.tip(reader=bob, topic=topic, author=ann.address, number=number)
 
 
@@ -88,30 +88,30 @@ def test_moderators(forum: Forum) -> None:
     ann, bob, mallory = forum.chain.wallet(), forum.chain.wallet(), forum.chain.wallet()
     program, topic = forum.program, forum.open(mallory)
     forum.write(author=mallory, topic=topic, text="Buy my seeds!")
-    with pytest.raises(expected_exception=TransactionFailed, match="only moderators"):
+    with pytest.raises(TransactionFailed, match="only moderators"):
         forum.hide(moderator=ann, topic=topic, number=0)
-    with pytest.raises(expected_exception=TransactionFailed, match="only the owner"):
+    with pytest.raises(TransactionFailed, match="only the owner"):
         program.set_moderator(owner=ann, forum=forum.address, person=ann.address, is_moderator=True)
     program.set_moderator(owner=forum.owner, forum=forum.address, person=ann.address, is_moderator=True)
     forum.hide(moderator=ann, topic=topic, number=0)
-    with pytest.raises(expected_exception=TransactionFailed, match="this post is hidden"):
+    with pytest.raises(TransactionFailed, match="this post is hidden"):
         forum.tip(reader=bob, topic=topic, author=mallory.address, number=0)
     forum.hide(moderator=ann, topic=topic, number=0, is_hidden=False)
     forum.tip(reader=bob, topic=topic, author=mallory.address, number=0)
 
     program.ban(moderator=ann, forum=forum.address, person=mallory.address, is_banned=True)
-    with pytest.raises(expected_exception=TransactionFailed, match="you are banned"):
+    with pytest.raises(TransactionFailed, match="you are banned"):
         forum.write(author=mallory, topic=topic, text="Hello")
-    with pytest.raises(expected_exception=TransactionFailed, match="you are banned"):
+    with pytest.raises(TransactionFailed, match="you are banned"):
         forum.open(mallory)
     for person in (ann.address, forum.owner.address):
-        with pytest.raises(expected_exception=TransactionFailed, match="moderators cannot be banned"):
+        with pytest.raises(TransactionFailed, match="moderators cannot be banned"):
             program.ban(moderator=ann, forum=forum.address, person=person, is_banned=True)
     program.ban(moderator=ann, forum=forum.address, person=mallory.address, is_banned=False)
     forum.write(author=mallory, topic=topic, text="Sorry")
 
     program.close_topic(moderator=ann, forum=forum.address, topic=topic, is_closed=True)
-    with pytest.raises(expected_exception=TransactionFailed, match="this topic is closed"):
+    with pytest.raises(TransactionFailed, match="this topic is closed"):
         forum.write(author=bob, topic=topic, text="Hello")
 
 
@@ -122,12 +122,12 @@ def test_accounts_of_others(forum: Forum) -> None:
     mine, theirs = forum.open(ann), other.open(ann)
     forum.write(author=ann, topic=mine, text="Hello")
     other.write(author=ann, topic=theirs, text="Hello")
-    with pytest.raises(expected_exception=TransactionFailed, match="only moderators"):
+    with pytest.raises(TransactionFailed, match="only moderators"):
         forum.program.hide(moderator=other.owner, forum=other.address, topic=mine, posts=forum.posts(mine), number=0,
                            is_hidden=True)
-    with pytest.raises(expected_exception=TransactionFailed, match="a topic of another forum"):
+    with pytest.raises(TransactionFailed, match="a topic of another forum"):
         other.write(author=ann, topic=mine, text="Hello")
-    with pytest.raises(expected_exception=TransactionFailed, match="the posts of another topic"):
+    with pytest.raises(TransactionFailed, match="the posts of another topic"):
         forum.write(author=ann, topic=mine, text="Hello", posts=forum.posts(theirs))
     with pytest.raises(TransactionFailed):  # the forum itself as "posts"
         forum.write(author=ann, topic=mine, text="Hello", posts=forum.address)
@@ -153,12 +153,12 @@ def test_wrong_texts(forum: Forum) -> None:
     ann = forum.chain.wallet()
     topic = forum.open(ann)
     for text in ("", "  \n "):
-        with pytest.raises(expected_exception=TransactionFailed, match="write something"):
+        with pytest.raises(TransactionFailed, match="write something"):
             forum.write(author=ann, topic=topic, text=text)
     with pytest.raises((TransactionFailed, ValueError)):
         forum.write(author=ann, topic=topic, text="x" * 281)
     forum.write(author=ann, topic=topic, text="x" * 280)
-    with pytest.raises(expected_exception=TransactionFailed, match="a topic needs a title"):
+    with pytest.raises(TransactionFailed, match="a topic needs a title"):
         forum.open(author=ann, title="")
 
 
@@ -194,7 +194,7 @@ def test_a_long_topic(forum: Forum) -> None:
 
 @pytest.mark.parametrize(argnames="name", argvalues=["", "  "])
 def test_a_forum_needs_a_name(forum: Forum, name: str) -> None:
-    with pytest.raises(expected_exception=TransactionFailed, match="a forum needs a name"):
+    with pytest.raises(TransactionFailed, match="a forum needs a name"):
         forum.program.create_forum(owner=forum.owner, name=name)
 
 
@@ -212,5 +212,5 @@ def test_a_full_topic(forum: Forum) -> None:
     forum.chain.set_account(address=forum.posts(topic), account=replace(posts_account, data=bytes(size),
                                                                         lamports=forum.chain.minimum_balance(size)))
     assert forum.write(author=ann, topic=topic, text="the last one") == count
-    with pytest.raises(expected_exception=TransactionFailed, match="this topic is full"):
+    with pytest.raises(TransactionFailed, match="this topic is full"):
         forum.write(author=ann, topic=topic, text="one more")

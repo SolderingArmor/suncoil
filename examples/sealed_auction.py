@@ -51,8 +51,8 @@ def create(
     amount: u64, lowest_price: u64, bids_until: i64, shown_until: i64,
 ) -> None:
     """Sells ``amount`` tokens at once; for an NFT that is 1."""
-    require(condition=amount > 0 and lowest_price > 0, message="an amount and a price are needed")
-    require(condition=now() < bids_until < shown_until, message="first bids, then the time to show them")
+    require(amount > 0 and lowest_price > 0, "an amount and a price are needed")
+    require(now() < bids_until < shown_until, "first bids, then the time to show them")
     create_token_account(payer=seller, account=safe, owner=auction, mint=mint)
     auction.seller = seller.key
     auction.number = number
@@ -68,7 +68,7 @@ def create(
 def place_bid(bidder: Payer, auction: Mut[Auction], bid: Init[Bid], hash: Hash, deposit: u64) -> None:
     """``hash`` is ``sha256(auction, bidder, amount, salt)`` with 32 random
     bytes as the salt. With the bidder in it, nobody can copy a bid."""
-    require(condition=now() < auction.bids_until, message="too late for a bid")
+    require(now() < auction.bids_until, "too late for a bid")
     bid.auction = address_of(auction)
     bid.bidder = bidder.key
     bid.hash = hash
@@ -80,11 +80,11 @@ def place_bid(bidder: Payer, auction: Mut[Auction], bid: Init[Bid], hash: Hash, 
 @instruction
 def show_bid(auction: Mut[Auction], bid: Mut[Bid], amount: u64, salt: Hash) -> None:
     """Anybody who knows the salt can send this."""
-    require(condition=bid.auction == address_of(auction), message="bid in another auction")
-    require(condition=auction.bids_until <= now() < auction.shown_until, message="not the time to show bids")
-    require(condition=not bid.is_shown, message="shown already")
-    require(condition=sha256(bid.auction, bid.bidder, amount, salt) == bid.hash, message="this is not what was bid")
-    require(condition=amount <= bid.deposit, message="the deposit does not cover this bid")
+    require(bid.auction == address_of(auction), "bid in another auction")
+    require(auction.bids_until <= now() < auction.shown_until, "not the time to show bids")
+    require(not bid.is_shown, "shown already")
+    require(sha256(bid.auction, bid.bidder, amount, salt) == bid.hash, "this is not what was bid")
+    require(amount <= bid.deposit, "the deposit does not cover this bid")
     bid.is_shown = True
     if amount > auction.highest and amount >= auction.price:
         # The lowest price counts like a bid of the seller.
@@ -100,11 +100,10 @@ def settle(
     bidder: Mut[AnyAccount], auction: Mut[Auction], bid: Mut[Bid], safe: Mut[TokenAccount], target: Mut[TokenAccount],
 ) -> None:
     """The winner gets the tokens, and what they paid too much."""
-    require(condition=bid.auction == address_of(auction) and safe.key == auction.safe,
-            message="accounts of another auction")
-    require(condition=now() >= auction.shown_until, message="bids can still be shown")
-    require(condition=auction.winner == bid.bidder and bidder.key == bid.bidder, message="not the winner")
-    require(condition=target.owner == bid.bidder, message="the tokens belong to the winner")
+    require(bid.auction == address_of(auction) and safe.key == auction.safe, "accounts of another auction")
+    require(now() >= auction.shown_until, "bids can still be shown")
+    require(auction.winner == bid.bidder and bidder.key == bid.bidder, "not the winner")
+    require(target.owner == bid.bidder, "the tokens belong to the winner")
     auction.open_bids -= 1
     transfer_tokens(source=safe, target=target, authority=auction, amount=safe.amount)
     # Not to the seller directly: a payment to somebody else can fail.
@@ -115,9 +114,9 @@ def settle(
 @instruction
 def refund(bidder: Mut[AnyAccount], auction: Mut[Auction], bid: Mut[Bid]) -> None:
     """The deposit goes back to everybody who did not win."""
-    require(condition=bid.auction == address_of(auction) and bidder.key == bid.bidder, message="not this bidder")
-    require(condition=now() >= auction.shown_until, message="bids can still be shown")
-    require(condition=auction.winner != bid.bidder, message="this bid has won")
+    require(bid.auction == address_of(auction) and bidder.key == bid.bidder, "not this bidder")
+    require(now() >= auction.shown_until, "bids can still be shown")
+    require(auction.winner != bid.bidder, "this bid has won")
     if not bid.is_shown:
         transfer_lamports(source=bid, target=auction, amount=bid.deposit * PENALTY // 100)
     auction.open_bids -= 1
@@ -127,9 +126,9 @@ def refund(bidder: Mut[AnyAccount], auction: Mut[Auction], bid: Mut[Bid]) -> Non
 @instruction
 def close(seller: Mut[Signer], auction: Mut[Auction], safe: Mut[TokenAccount], target: Mut[TokenAccount]) -> None:
     """The seller gets the money, or the tokens if nobody bid enough."""
-    require(condition=auction.seller == seller.key and safe.key == auction.safe, message="not your auction")
-    require(condition=now() >= auction.shown_until, message="bids can still be shown")
-    require(condition=auction.open_bids == 0, message="send `settle` and `refund` for all bids first")
+    require(auction.seller == seller.key and safe.key == auction.safe, "not your auction")
+    require(now() >= auction.shown_until, "bids can still be shown")
+    require(auction.open_bids == 0, "send `settle` and `refund` for all bids first")
     if safe.amount > 0:
         transfer_tokens(source=safe, target=target, authority=auction, amount=safe.amount)
     close_token_account(account=safe, target=seller, authority=auction)

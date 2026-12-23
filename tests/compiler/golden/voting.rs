@@ -135,7 +135,7 @@ fn ix_create_poll(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     rt::check_distinct(&a_author, &a_poll).at("accounts `author` and `poll`")?;
     let prefunded_poll = a_poll.lamports();
     'body: {
-        // require(condition=ends_at > now(), message="the end is in the past")
+        // require(ends_at > now(), "the end is in the past")
         rt::require(arg_ends_at > rt::now().at("voting.py:63")?, 6002, "voting.py:63: the end is in the past")?;
         // poll.author = author.key
         d_poll.author = *a_author.address();
@@ -171,9 +171,9 @@ fn ix_add_option(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     let d_poll = rt::load::<types::Poll>(&a_poll, program_id, &types::Poll::DISCRIMINATOR).at("account `poll`")?;
     d_poll.with_seeds(|seeds| rt::check_pda(&a_poll, program_id, seeds, d_poll.bump)).at("account `poll`")?;
     'body: {
-        // require(condition=poll.author == author.key and poll.id == id, message="not your poll")
+        // require(poll.author == author.key and poll.id == id, "not your poll")
         rt::require((d_poll.author == *a_author.address()) && (d_poll.id == arg_id), 6003, "voting.py:72: not your poll")?;
-        // require(condition=poll.status == Status.DRAFT, message="the poll is already open")
+        // require(poll.status == Status.DRAFT, "the poll is already open")
         rt::require(d_poll.status == types::Status::DRAFT, 6004, "voting.py:73: the poll is already open")?;
         // poll.options.append(Option(name=name, votes=0))
         let value = types::Option_ { name: arg_name, votes: 0u64 };
@@ -201,9 +201,9 @@ fn ix_open_poll(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     let d_poll = rt::load::<types::Poll>(&a_poll, program_id, &types::Poll::DISCRIMINATOR).at("account `poll`")?;
     d_poll.with_seeds(|seeds| rt::check_pda(&a_poll, program_id, seeds, d_poll.bump)).at("account `poll`")?;
     'body: {
-        // require(condition=poll.author == author.key and poll.id == id, message="not your poll")
+        // require(poll.author == author.key and poll.id == id, "not your poll")
         rt::require((d_poll.author == *a_author.address()) && (d_poll.id == arg_id), 6003, "voting.py:79: not your poll")?;
-        // require(condition=len(poll.options) >= 2, message="a poll needs at least two options")
+        // require(len(poll.options) >= 2, "a poll needs at least two options")
         rt::require((d_poll.options.as_slice().len() as u64) >= 2u64, 6005, "voting.py:80: a poll needs at least two options")?;
         // poll.status = Status.OPEN
         d_poll.status = types::Status::OPEN;
@@ -264,9 +264,9 @@ fn ix_vote(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
 // ---- def require_open(self) -> None: ----
 
 fn m_Poll_require_open(program_id: &Address, d_self: &mut types::Poll) -> ProgramResult {
-    // require(condition=self.status == Status.OPEN, message="the poll is not open")
+    // require(self.status == Status.OPEN, "the poll is not open")
     rt::require(d_self.status == types::Status::OPEN, 6000, "voting.py:38: the poll is not open")?;
-    // require(condition=now() < self.ends_at, message="the poll has ended")
+    // require(now() < self.ends_at, "the poll has ended")
     rt::require(rt::now().at("voting.py:39")? < d_self.ends_at, 6001, "voting.py:39: the poll has ended")?;
     Ok(())
 }

@@ -79,10 +79,10 @@ def desk(chain: LocalChain) -> Desk:
 def test_exercise(desk: Desk, kind: str, holder: tuple[int, int], writer: tuple[int, int]) -> None:
     option = desk.write(kind)
     desk.buy(option=option, buyer=desk.alice)
-    with pytest.raises(expected_exception=TransactionFailed, match="the holder can still use this option"):
+    with pytest.raises(TransactionFailed, match="the holder can still use this option"):
         desk.finish(option)
     desk.exercise(option=option, holder=desk.alice)
-    with pytest.raises(expected_exception=TransactionFailed, match="exercised already"):
+    with pytest.raises(TransactionFailed, match="exercised already"):
         desk.exercise(option=option, holder=desk.alice)
     desk.finish(option)
     assert (desk.has(desk.alice), desk.has(desk.writer)) == (holder, writer)
@@ -94,7 +94,7 @@ def test_expired(desk: Desk, kind: str) -> None:
     option = desk.write(kind)
     desk.buy(option=option, buyer=desk.alice)
     desk.chain.advance(seconds=DAY, slots=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="this option has expired"):
+    with pytest.raises(TransactionFailed, match="this option has expired"):
         desk.exercise(option=option, holder=desk.alice)
     desk.finish(option)
     assert (desk.has(desk.alice), desk.has(desk.writer)) == ((100, 980), (100, 1020))
@@ -102,45 +102,45 @@ def test_expired(desk: Desk, kind: str) -> None:
 
 def test_not_sold(desk: Desk) -> None:
     option = desk.write("CALL")
-    with pytest.raises(expected_exception=TransactionFailed, match="not your option"):
+    with pytest.raises(TransactionFailed, match="not your option"):
         desk.finish(option=option, writer=desk.mallory)
     desk.finish(option)
     assert desk.has(desk.writer) == (100, 1000)
     late = desk.write(kind="PUT", number=2)
     desk.chain.advance(seconds=DAY, slots=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="this option has expired"):
+    with pytest.raises(TransactionFailed, match="this option has expired"):
         desk.buy(option=late, buyer=desk.alice)
 
 
 def test_give(desk: Desk) -> None:
     option = desk.write("CALL")
     desk.buy(option=option, buyer=desk.alice)
-    with pytest.raises(expected_exception=TransactionFailed, match="sold already"):
+    with pytest.raises(TransactionFailed, match="sold already"):
         desk.buy(option=option, buyer=desk.mallory)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your option"):
+    with pytest.raises(TransactionFailed, match="not your option"):
         desk.program.give(holder=desk.mallory, option=option, new_holder=desk.mallory.address)
     desk.program.give(holder=desk.alice, option=option, new_holder=desk.mallory.address)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your option"):
+    with pytest.raises(TransactionFailed, match="not your option"):
         desk.exercise(option=option, holder=desk.alice)
     desk.exercise(option=option, holder=desk.mallory)
 
 
 def test_attacks(desk: Desk) -> None:
     option = desk.write("CALL")
-    with pytest.raises(expected_exception=TransactionFailed, match="the premium belongs to the writer"):
+    with pytest.raises(TransactionFailed, match="the premium belongs to the writer"):
         desk.buy(option=option, buyer=desk.mallory, target=desk.mallory)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your option"):  # nobody has it yet
+    with pytest.raises(TransactionFailed, match="not your option"):  # nobody has it yet
         desk.exercise(option=option, holder=desk.mallory)
     desk.buy(option=option, buyer=desk.alice)
     # Pays into an account of their own instead of the safe.
     desk.program.give(holder=desk.alice, option=option, new_holder=desk.mallory.address)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong safes"):
+    with pytest.raises(TransactionFailed, match="wrong safes"):
         desk.exercise(option=option, holder=desk.mallory,
                       money_safe=token_address(owner=desk.mallory, mint=desk.dollar))
     # Takes the tokens of a larger option for the price of their own.
     larger, own = desk.write(kind="CALL", number=2, size=50), desk.write(kind="CALL", writer=desk.mallory, strike=1)
     desk.buy(option=own, buyer=desk.alice, target=desk.mallory)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong safes"):
+    with pytest.raises(TransactionFailed, match="wrong safes"):
         desk.exercise(option=own, holder=desk.alice, token_safe=token_address(owner=larger, mint=desk.gold))
 
 
@@ -153,7 +153,7 @@ def test_wrong_numbers(desk: Desk, change: dict[str, int]) -> None:
 
 def test_gold_for_gold(desk: Desk) -> None:
     option: Address = desk.program.Option.address(writer=desk.writer, number=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="two different tokens are needed"):
+    with pytest.raises(TransactionFailed, match="two different tokens are needed"):
         desk.program.write_option(
             writer=desk.writer, token_mint=desk.gold, money_mint=desk.gold, number=1, kind="CALL", size=10, strike=500,
             premium=20, expires_at=NOW + DAY, source=token_address(owner=desk.writer, mint=desk.gold),

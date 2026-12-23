@@ -59,7 +59,7 @@ class Vault:
 
 
 def price_of(oracle: Program, feed: AnyAccount, bank: Bank) -> u128:
-    require(condition=feed.key == bank.feed, message="wrong price feed")
+    require(feed.key == bank.feed, "wrong price feed")
     invoke(program=oracle, accounts=[readonly(feed)], data=discriminator("global:price"))
     return u128(returned_value(program=oracle, type=u64))
 
@@ -72,7 +72,7 @@ def is_covered(debt: u64, locked: u64, price: u128, percent: u128) -> bool:
 def create_bank(
     admin: Payer, bank: Init[Bank], locked_mint: Mint, coin: Mut[Signer], safe: Mut[AnyAccount], feed: Address, fee: u64,
 ) -> None:
-    require(condition=u128(fee) < ONE // 1_000_000, message="that would be more than 0.0001 % in a second")
+    require(u128(fee) < ONE // 1_000_000, "that would be more than 0.0001 % in a second")
     create_mint(payer=admin, mint=coin, authority=address_of(bank), decimals=6)
     create_token_account(payer=admin, account=safe, owner=bank, mint=locked_mint)
     bank.admin = admin.key
@@ -89,7 +89,7 @@ def create_bank(
 def lock(
     owner: Payer, bank: Bank, vault: InitIfNeeded[Vault], safe: Mut[TokenAccount], source: Mut[TokenAccount], amount: u64,
 ) -> None:
-    require(condition=safe.key == bank.safe, message="wrong safe")
+    require(safe.key == bank.safe, "wrong safe")
     vault.bank = address_of(bank)
     vault.owner = owner.key
     vault.locked += amount
@@ -101,14 +101,14 @@ def unlock(
     owner: Signer, bank: Mut[Bank], vault: Mut[Vault], safe: Mut[TokenAccount], target: Mut[TokenAccount],
     feed: AnyAccount, oracle: Annotated[Program, At(ORACLE)], amount: u64,
 ) -> None:
-    require(condition=vault.bank == address_of(bank) and vault.owner == owner.key, message="not your vault")
-    require(condition=safe.key == bank.safe, message="wrong safe")
+    require(vault.bank == address_of(bank) and vault.owner == owner.key, "not your vault")
+    require(safe.key == bank.safe, "wrong safe")
     bank.add_fees()
     vault.locked -= amount
     if vault.parts > 0:
         price = price_of(oracle=oracle, feed=feed, bank=bank)
-        require(condition=is_covered(debt=bank.debt_of(vault.parts), locked=vault.locked, price=price,
-                                     percent=MINT_LIMIT), message="the debt needs these tokens")
+        require(is_covered(debt=bank.debt_of(vault.parts), locked=vault.locked, price=price,
+                           percent=MINT_LIMIT), "the debt needs these tokens")
     transfer_tokens(source=safe, target=target, authority=bank, amount=amount)
 
 
@@ -117,16 +117,16 @@ def mint(
     owner: Signer, bank: Mut[Bank], vault: Mut[Vault], coin: Mut[Mint], target: Mut[TokenAccount], feed: AnyAccount,
     oracle: Annotated[Program, At(ORACLE)], amount: u64,
 ) -> None:
-    require(condition=vault.bank == address_of(bank) and vault.owner == owner.key, message="not your vault")
-    require(condition=coin.key == bank.coin, message="wrong coin")
+    require(vault.bank == address_of(bank) and vault.owner == owner.key, "not your vault")
+    require(coin.key == bank.coin, "wrong coin")
     bank.add_fees()
     parts = mul_div_up(a=u128(amount), b=START, divisor=bank.index)
     bank.parts += parts
     vault.parts += parts
     debt = bank.debt_of(vault.parts)
-    require(condition=debt >= SMALLEST_DEBT, message="the debt would be too small")
-    require(condition=is_covered(debt=debt, locked=vault.locked, price=price_of(oracle=oracle, feed=feed, bank=bank),
-                                 percent=MINT_LIMIT), message="lock more tokens")
+    require(debt >= SMALLEST_DEBT, "the debt would be too small")
+    require(is_covered(debt=debt, locked=vault.locked, price=price_of(oracle=oracle, feed=feed, bank=bank),
+                       percent=MINT_LIMIT), "lock more tokens")
     mint_tokens(mint=coin, target=target, authority=bank, amount=amount)
 
 
@@ -135,14 +135,13 @@ def repay(
     payer: Signer, bank: Mut[Bank], vault: Mut[Vault], coin: Mut[Mint], source: Mut[TokenAccount], at_most: u64,
 ) -> u64:
     """Burns ``at_most`` coins, or as many as are owed. Anybody may pay."""
-    require(condition=vault.bank == address_of(bank), message="vault of another bank")
-    require(condition=coin.key == bank.coin, message="wrong coin")
+    require(vault.bank == address_of(bank), "vault of another bank")
+    require(coin.key == bank.coin, "wrong coin")
     bank.add_fees()
     amount, parts = to_pay(debt=bank.debt_of(vault.parts), at_most=at_most, parts=vault.parts)
     vault.parts -= parts
     bank.parts -= parts
-    require(condition=vault.parts == 0 or bank.debt_of(vault.parts) >= SMALLEST_DEBT,
-            message="the rest would be too small, repay all")
+    require(vault.parts == 0 or bank.debt_of(vault.parts) >= SMALLEST_DEBT, "the rest would be too small, repay all")
     burn_tokens(source=source, mint=coin, authority=payer, amount=amount)
     return amount
 
@@ -161,18 +160,17 @@ def liquidate(
 ) -> u64:
     """Burns coins for a vault that is not safe any more, and takes tokens of
     the same value plus the bonus. Returns how many tokens."""
-    require(condition=vault.bank == address_of(bank), message="vault of another bank")
-    require(condition=coin.key == bank.coin and safe.key == bank.safe, message="wrong coin or safe")
+    require(vault.bank == address_of(bank), "vault of another bank")
+    require(coin.key == bank.coin and safe.key == bank.safe, "wrong coin or safe")
     bank.add_fees()
     price = price_of(oracle=oracle, feed=feed, bank=bank)
     debt = bank.debt_of(vault.parts)
-    require(condition=not is_covered(debt=debt, locked=vault.locked, price=price, percent=SAFE_LIMIT),
-            message="this vault is safe")
+    require(not is_covered(debt=debt, locked=vault.locked, price=price, percent=SAFE_LIMIT), "this vault is safe")
 
     amount, parts = to_pay(debt=debt, at_most=at_most, parts=vault.parts)
     worth = mul_div(a=u128(amount) * (100 + BONUS), b=ONE, divisor=price * 100)
     seized = u64(min(worth, u128(vault.locked)))
-    require(condition=seized >= at_least, message="the price has changed")
+    require(seized >= at_least, "the price has changed")
     vault.locked -= seized
     vault.parts -= parts
     bank.parts -= parts
@@ -190,11 +188,10 @@ def liquidate(
 def collect_fees(bank: Mut[Bank], coin: Mut[Mint], target: Mut[TokenAccount]) -> u64:
     """Mints the fees for the admin: what all vaults owe, but no coin exists
     for yet. Without this, there would not be enough coins to repay all."""
-    require(condition=coin.key == bank.coin and target.owner == bank.admin,
-            message="wrong coin or not the admin's account")
+    require(coin.key == bank.coin and target.owner == bank.admin, "wrong coin or not the admin's account")
     bank.add_fees()
     owed = u64(mul_div(a=bank.parts, b=bank.index, divisor=START))
-    require(condition=owed > coin.supply, message="there are no fees yet")
+    require(owed > coin.supply, "there are no fees yet")
     fees = owed - coin.supply
     mint_tokens(mint=coin, target=target, authority=bank, amount=fees)
     return fees

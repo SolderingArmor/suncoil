@@ -148,7 +148,7 @@ fn ix_create_forum(program_id: &Address, accounts: &mut [AccountView], data: &[u
     rt::check_distinct(&a_owner, &a_forum).at("accounts `owner` and `forum`")?;
     let prefunded_forum = a_forum.lamports();
     'body: {
-        // require(condition=name.strip() != "", message="a forum needs a name")
+        // require(name.strip() != "", "a forum needs a name")
         rt::require(rt::strip::<32, true, true>(arg_name.as_str()).at("forum.py:61")? != rt::Text::<32>::of(""), 6002, "forum.py:61: a forum needs a name")?;
         // forum.owner = owner.key
         d_forum.owner = *a_owner.address();
@@ -180,7 +180,7 @@ fn ix_set_moderator(program_id: &Address, accounts: &mut [AccountView], data: &[
     let d_forum = rt::load::<types::Forum>(&a_forum, program_id, &types::Forum::DISCRIMINATOR).at("account `forum`")?;
     d_forum.with_seeds(|seeds| rt::check_pda(&a_forum, program_id, seeds, d_forum.bump)).at("account `forum`")?;
     'body: {
-        // require(condition=forum.owner == owner.key, message="only the owner")
+        // require(forum.owner == owner.key, "only the owner")
         rt::require(d_forum.owner == *a_owner.address(), 6003, "forum.py:68: only the owner")?;
         // if is_moderator:
         if arg_is_moderator {
@@ -214,9 +214,9 @@ fn ix_ban(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     let d_forum = rt::load::<types::Forum>(&a_forum, program_id, &types::Forum::DISCRIMINATOR).at("account `forum`")?;
     d_forum.with_seeds(|seeds| rt::check_pda(&a_forum, program_id, seeds, d_forum.bump)).at("account `forum`")?;
     'body: {
-        // require(condition=forum.is_moderator(moderator.key), message="only moderators")
+        // require(forum.is_moderator(moderator.key), "only moderators")
         rt::require({ let value_0 = *a_moderator.address(); m_Forum_is_moderator(program_id, &mut *d_forum, value_0)? }, 6004, "forum.py:77: only moderators")?;
-        // require(condition=not forum.is_moderator(person), message="moderators cannot be banned")
+        // require(not forum.is_moderator(person), "moderators cannot be banned")
         rt::require(!m_Forum_is_moderator(program_id, &mut *d_forum, arg_person)?, 6005, "forum.py:78: moderators cannot be banned")?;
         // if is_banned:
         if arg_is_banned {
@@ -264,9 +264,9 @@ fn ix_open_topic(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     rt::check_distinct(&a_topic, &a_posts).at("accounts `topic` and `posts`")?;
     let prefunded_topic = a_topic.lamports();
     let returned: u64 = 'body: {
-        // require(condition=author.key not in forum.banned, message="you are banned")
+        // require(author.key not in forum.banned, "you are banned")
         rt::require(!d_forum.banned.has(&(*a_author.address())), 6006, "forum.py:90: you are banned")?;
-        // require(condition=title.strip() != "", message="a topic needs a title")
+        // require(title.strip() != "", "a topic needs a title")
         rt::require(rt::strip::<80, true, true>(arg_title.as_str()).at("forum.py:91")? != rt::Text::<80>::of(""), 6007, "forum.py:91: a topic needs a title")?;
         // topic.forum = address_of(forum)
         d_topic.forum = *a_forum.address();
@@ -325,15 +325,15 @@ fn ix_write_post(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     rt::check_distinct(&a_forum, &a_posts).at("accounts `forum` and `posts`")?;
     rt::check_distinct(&a_topic, &a_posts).at("accounts `topic` and `posts`")?;
     let returned: u64 = 'body: {
-        // require(condition=topic.forum == address_of(forum), message="a topic of another forum")
+        // require(topic.forum == address_of(forum), "a topic of another forum")
         rt::require(d_topic.forum == *a_forum.address(), 6008, "forum.py:106: a topic of another forum")?;
-        // require(condition=author.key not in forum.banned, message="you are banned")
+        // require(author.key not in forum.banned, "you are banned")
         rt::require(!d_forum.banned.has(&(*a_author.address())), 6006, "forum.py:107: you are banned")?;
-        // require(condition=not topic.is_closed, message="this topic is closed")
+        // require(not topic.is_closed, "this topic is closed")
         rt::require(!d_topic.is_closed, 6009, "forum.py:108: this topic is closed")?;
-        // require(condition=topic.count < MAX_POSTS, message="this topic is full")
+        // require(topic.count < MAX_POSTS, "this topic is full")
         rt::require(d_topic.count < 30000u64, 6010, "forum.py:109: this topic is full")?;
-        // require(condition=text.strip() != "", message="write something")
+        // require(text.strip() != "", "write something")
         rt::require(rt::strip::<280, true, true>(arg_text.as_str()).at("forum.py:110")? != rt::Text::<280>::of(""), 6011, "forum.py:110: write something")?;
         // number = topic.count
         let mut l_number: u64 = d_topic.count;
@@ -390,9 +390,9 @@ fn ix_tip(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
         let mut l_place: u64 = m_Topic_place_of(program_id, &mut *d_topic, a_posts, arg_number)?;
         // post = read(account=posts, offset=place, type=Post)
         let mut l_post: types::Post = rt::read::<types::Post>(&a_posts, l_place).at("forum.py:126")?;
-        // require(condition=post.author == author.key, message="somebody else wrote this")
+        // require(post.author == author.key, "somebody else wrote this")
         rt::require(l_post.author == *a_author.address(), 6012, "forum.py:127: somebody else wrote this")?;
-        // require(condition=not post.is_hidden, message="this post is hidden")
+        // require(not post.is_hidden, "this post is hidden")
         rt::require(!l_post.is_hidden, 6013, "forum.py:128: this post is hidden")?;
         // post.tips += amount
         l_post.tips = l_post.tips.py_add(arg_amount).at("forum.py:129")?;
@@ -429,7 +429,7 @@ fn ix_hide(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_distinct(&a_forum, &a_posts).at("accounts `forum` and `posts`")?;
     rt::check_distinct(&a_topic, &a_posts).at("accounts `topic` and `posts`")?;
     'body: {
-        // require(condition=topic.forum == address_of(forum) and forum.is_moderator(moderator.key), message="only moderators")
+        // require(topic.forum == address_of(forum) and forum.is_moderator(moderator.key), "only moderators")
         rt::require((d_topic.forum == *a_forum.address()) && ({ let value_0 = *a_moderator.address(); m_Forum_is_moderator(program_id, &mut *d_forum, value_0)? }), 6004, "forum.py:137: only moderators")?;
         // place = topic.place_of(posts=posts, number=number)
         let mut l_place: u64 = m_Topic_place_of(program_id, &mut *d_topic, a_posts, arg_number)?;
@@ -465,7 +465,7 @@ fn ix_close_topic(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     d_topic.with_seeds(|seeds| rt::check_pda(&a_topic, program_id, seeds, d_topic.bump)).at("account `topic`")?;
     rt::check_distinct(&a_forum, &a_topic).at("accounts `forum` and `topic`")?;
     'body: {
-        // require(condition=topic.forum == address_of(forum) and forum.is_moderator(moderator.key), message="only moderators")
+        // require(topic.forum == address_of(forum) and forum.is_moderator(moderator.key), "only moderators")
         rt::require((d_topic.forum == *a_forum.address()) && ({ let value_0 = *a_moderator.address(); m_Forum_is_moderator(program_id, &mut *d_forum, value_0)? }), 6004, "forum.py:146: only moderators")?;
         // topic.is_closed = is_closed
         d_topic.is_closed = arg_is_closed;
@@ -484,9 +484,9 @@ fn m_Forum_is_moderator(program_id: &Address, d_self: &mut types::Forum, arg_per
 // ---- def place_of(self, posts: AnyAccount, number: u64) -> u64: ----
 
 fn m_Topic_place_of(program_id: &Address, d_self: &mut types::Topic, mut a_posts: AccountView, arg_number: u64) -> Result<u64, rt::ProgramError> {
-    // require(condition=posts.key == self.posts, message="the posts of another topic")
+    // require(posts.key == self.posts, "the posts of another topic")
     rt::require(*a_posts.address() == d_self.posts, 6000, "forum.py:54: the posts of another topic")?;
-    // require(condition=number < self.count, message="there is no such post")
+    // require(number < self.count, "there is no such post")
     rt::require(arg_number < d_self.count, 6001, "forum.py:55: there is no such post")?;
     // return number * POST_SIZE
     return Ok(arg_number.py_mul(333u64).at("forum.py:56")?);

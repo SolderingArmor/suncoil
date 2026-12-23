@@ -114,7 +114,7 @@ def test_first_shares_cannot_be_made_expensive(pool: Pool) -> None:
     """The classic attack: own the only share, then send tokens to the pool so
     that the next person's deposit is worth less than one share."""
     mallory, alice = pool.person(), pool.person()
-    with pytest.raises(expected_exception=TransactionFailed, match="add more"):
+    with pytest.raises(TransactionFailed, match="add more"):
         pool.add(person=mallory, a=1, b=1)
     pool.add(person=mallory, a=1001, b=1001)
     pool.chain.mint_tokens(mint=pool.a, owner=pool.address, authority=pool.bank, amount=10**9)
@@ -132,11 +132,11 @@ def test_first_shares_cannot_be_made_expensive(pool: Pool) -> None:
 def test_limits(pool: Pool) -> None:
     person = pool.person()
     shares = pool.add(person=person, a=10**6, b=10**6)
-    with pytest.raises(expected_exception=TransactionFailed, match="too few shares"):
+    with pytest.raises(TransactionFailed, match="too few shares"):
         pool.add(person=person, a=10**6, b=10**6, at_least=shares * 2)
-    with pytest.raises(expected_exception=TransactionFailed, match="the pool has changed"):
+    with pytest.raises(TransactionFailed, match="the pool has changed"):
         pool.remove(person=person, shares=1000, least_a=1001)
-    with pytest.raises(expected_exception=TransactionFailed, match="the price has changed"):
+    with pytest.raises(TransactionFailed, match="the price has changed"):
         pool.swap(person=person, is_a_in=True, amount=1000, at_least=1000)
     with pytest.raises(TransactionFailed):
         pool.remove(person=person, shares=shares + 1)
@@ -145,14 +145,14 @@ def test_limits(pool: Pool) -> None:
 def test_wrong_accounts(pool: Pool) -> None:
     person = pool.person()
     pool.add(person=person, a=10**6, b=10**6)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong vaults"):
+    with pytest.raises(TransactionFailed, match="wrong vaults"):
         pool.swap(person=person, is_a_in=True, amount=1000, vault_out=pool.vault_a)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong vaults"):
+    with pytest.raises(TransactionFailed, match="wrong vaults"):
         pool.swap(person=person, is_a_in=True, amount=1000, vault_in=token_address(owner=person, mint=pool.a))
     decoy = Pool(pool.chain)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong vaults"):
+    with pytest.raises(TransactionFailed, match="wrong vaults"):
         pool.swap(person=person, is_a_in=True, amount=1000, vault_in=decoy.vault_a)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong shares"):
+    with pytest.raises(TransactionFailed, match="wrong shares"):
         pool.program.remove(**{**pool.accounts(person), "share_mint": decoy.shares}, shares=1, least_a=0, least_b=0)
 
 
@@ -163,8 +163,8 @@ def test_settings_of_a_pool(pool: Pool) -> None:
                                  vault_a=token_address(owner=address, mint=mint_a),
                                  vault_b=token_address(owner=address, mint=mint_b), fee=fee)
 
-    with pytest.raises(expected_exception=TransactionFailed, match="pass the mint with the smaller address first"):
+    with pytest.raises(TransactionFailed, match="pass the mint with the smaller address first"):
         create(mint_a=pool.b, mint_b=pool.a, fee=30)
-    with pytest.raises(expected_exception=TransactionFailed, match="the fee is too high"):
+    with pytest.raises(TransactionFailed, match="the fee is too high"):
         create(mint_a=pool.a, mint_b=pool.b, fee=1000)
     create(mint_a=pool.a, mint_b=pool.b, fee=999)

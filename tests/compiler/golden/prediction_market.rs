@@ -132,7 +132,7 @@ fn ix_open_market(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     rt::check_distinct(&a_market, &a_no).at("accounts `market` and `no`")?;
     let prefunded_market = a_market.lamports();
     'body: {
-        // require(condition=ends_at > now(), message="the end must be in the future")
+        // require(ends_at > now(), "the end must be in the future")
         rt::require(arg_ends_at > rt::now().at("prediction_market.py:44")?, 6000, "prediction_market.py:44: the end must be in the future")?;
         // market.judge = judge.key
         d_market.judge = *a_judge.address();
@@ -220,20 +220,20 @@ fn ix_buy_pairs(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     rt::check_distinct(&a_market, &a_my_yes).at("accounts `market` and `my_yes`")?;
     rt::check_distinct(&a_market, &a_my_no).at("accounts `market` and `my_no`")?;
     'body: {
-        // require(condition=safe.key == market.safe and yes.key == market.yes and no.key == market.no,
+        // require(safe.key == market.safe and yes.key == market.yes and no.key == market.no, "accounts of another market")
         rt::require((*a_safe.address() == d_market.safe) && (*a_yes.address() == d_market.yes) && (*a_no.address() == d_market.no), 6001, "prediction_market.py:65: accounts of another market")?;
-        // require(condition=market.answer == Answer.OPEN and now() < market.ends_at, message="the market is closed")
-        rt::require((d_market.answer == types::Answer::OPEN) && (rt::now().at("prediction_market.py:67")? < d_market.ends_at), 6002, "prediction_market.py:67: the market is closed")?;
+        // require(market.answer == Answer.OPEN and now() < market.ends_at, "the market is closed")
+        rt::require((d_market.answer == types::Answer::OPEN) && (rt::now().at("prediction_market.py:66")? < d_market.ends_at), 6002, "prediction_market.py:66: the market is closed")?;
         // create_token_account(payer=buyer, account=my_yes, owner=buyer, mint=yes)
-        rt::token::create_account(&a_buyer, &a_my_yes, &a_buyer, &a_yes, &p_system_program, &p_token_program, &p_token_2022_program).at("prediction_market.py:68")?;
+        rt::token::create_account(&a_buyer, &a_my_yes, &a_buyer, &a_yes, &p_system_program, &p_token_program, &p_token_2022_program).at("prediction_market.py:67")?;
         // create_token_account(payer=buyer, account=my_no, owner=buyer, mint=no)
-        rt::token::create_account(&a_buyer, &a_my_no, &a_buyer, &a_no, &p_system_program, &p_token_program, &p_token_2022_program).at("prediction_market.py:69")?;
+        rt::token::create_account(&a_buyer, &a_my_no, &a_buyer, &a_no, &p_system_program, &p_token_program, &p_token_2022_program).at("prediction_market.py:68")?;
         // transfer_tokens(source=source, target=safe, authority=buyer, amount=amount)
-        rt::token::transfer(&a_source, &a_safe, &a_buyer, arg_amount, &[]).at("prediction_market.py:70")?;
+        rt::token::transfer(&a_source, &a_safe, &a_buyer, arg_amount, &[]).at("prediction_market.py:69")?;
         // mint_tokens(mint=yes, target=my_yes, authority=market, amount=amount)
-        d_market.with_seeds(|seeds| rt::with_pda_signer(seeds, d_market.bump, |signers| rt::token::mint(&a_yes, &a_my_yes, &a_market, arg_amount, signers))).at("prediction_market.py:71")?;
+        d_market.with_seeds(|seeds| rt::with_pda_signer(seeds, d_market.bump, |signers| rt::token::mint(&a_yes, &a_my_yes, &a_market, arg_amount, signers))).at("prediction_market.py:70")?;
         // mint_tokens(mint=no, target=my_no, authority=market, amount=amount)
-        d_market.with_seeds(|seeds| rt::with_pda_signer(seeds, d_market.bump, |signers| rt::token::mint(&a_no, &a_my_no, &a_market, arg_amount, signers))).at("prediction_market.py:72")?;
+        d_market.with_seeds(|seeds| rt::with_pda_signer(seeds, d_market.bump, |signers| rt::token::mint(&a_no, &a_my_no, &a_market, arg_amount, signers))).at("prediction_market.py:71")?;
     }
     Ok(())
 }
@@ -277,14 +277,14 @@ fn ix_sell_pairs(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     'body: {
-        // require(condition=safe.key == market.safe and yes.key == market.yes and no.key == market.no,
-        rt::require((*a_safe.address() == d_market.safe) && (*a_yes.address() == d_market.yes) && (*a_no.address() == d_market.no), 6001, "prediction_market.py:81: accounts of another market")?;
+        // require(safe.key == market.safe and yes.key == market.yes and no.key == market.no, "accounts of another market")
+        rt::require((*a_safe.address() == d_market.safe) && (*a_yes.address() == d_market.yes) && (*a_no.address() == d_market.no), 6001, "prediction_market.py:80: accounts of another market")?;
         // burn_tokens(source=my_yes, mint=yes, authority=seller, amount=amount)
-        rt::token::burn(&a_my_yes, &a_yes, &a_seller, arg_amount, &[]).at("prediction_market.py:83")?;
+        rt::token::burn(&a_my_yes, &a_yes, &a_seller, arg_amount, &[]).at("prediction_market.py:81")?;
         // burn_tokens(source=my_no, mint=no, authority=seller, amount=amount)
-        rt::token::burn(&a_my_no, &a_no, &a_seller, arg_amount, &[]).at("prediction_market.py:84")?;
+        rt::token::burn(&a_my_no, &a_no, &a_seller, arg_amount, &[]).at("prediction_market.py:82")?;
         // transfer_tokens(source=safe, target=target, authority=market, amount=amount)
-        d_market.with_seeds(|seeds| rt::with_pda_signer(seeds, d_market.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_market, arg_amount, signers))).at("prediction_market.py:85")?;
+        d_market.with_seeds(|seeds| rt::with_pda_signer(seeds, d_market.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_market, arg_amount, signers))).at("prediction_market.py:83")?;
     }
     Ok(())
 }
@@ -307,14 +307,14 @@ fn ix_decide(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     let d_market = rt::load::<types::Market>(&a_market, program_id, &types::Market::DISCRIMINATOR).at("account `market`")?;
     d_market.with_seeds(|seeds| rt::check_pda(&a_market, program_id, seeds, d_market.bump)).at("account `market`")?;
     'body: {
-        // require(condition=market.judge == judge.key, message="only the judge")
-        rt::require(d_market.judge == *a_judge.address(), 6003, "prediction_market.py:90: only the judge")?;
-        // require(condition=now() >= market.ends_at, message="too early")
-        rt::require(rt::now().at("prediction_market.py:91")? >= d_market.ends_at, 6004, "prediction_market.py:91: too early")?;
-        // require(condition=market.answer == Answer.OPEN, message="decided already")
-        rt::require(d_market.answer == types::Answer::OPEN, 6005, "prediction_market.py:92: decided already")?;
-        // require(condition=answer != Answer.OPEN, message="this is not an answer")
-        rt::require(arg_answer != types::Answer::OPEN, 6006, "prediction_market.py:93: this is not an answer")?;
+        // require(market.judge == judge.key, "only the judge")
+        rt::require(d_market.judge == *a_judge.address(), 6003, "prediction_market.py:88: only the judge")?;
+        // require(now() >= market.ends_at, "too early")
+        rt::require(rt::now().at("prediction_market.py:89")? >= d_market.ends_at, 6004, "prediction_market.py:89: too early")?;
+        // require(market.answer == Answer.OPEN, "decided already")
+        rt::require(d_market.answer == types::Answer::OPEN, 6005, "prediction_market.py:90: decided already")?;
+        // require(answer != Answer.OPEN, "this is not an answer")
+        rt::require(arg_answer != types::Answer::OPEN, 6006, "prediction_market.py:91: this is not an answer")?;
         // market.answer = answer
         d_market.answer = arg_answer;
     }
@@ -337,10 +337,10 @@ fn ix_give_up(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     let d_market = rt::load::<types::Market>(&a_market, program_id, &types::Market::DISCRIMINATOR).at("account `market`")?;
     d_market.with_seeds(|seeds| rt::check_pda(&a_market, program_id, seeds, d_market.bump)).at("account `market`")?;
     'body: {
-        // require(condition=market.answer == Answer.OPEN, message="decided already")
-        rt::require(d_market.answer == types::Answer::OPEN, 6005, "prediction_market.py:100: decided already")?;
-        // require(condition=now() >= market.ends_at + PATIENCE, message="the judge still has time")
-        rt::require(rt::now().at("prediction_market.py:101")? >= d_market.ends_at.py_add(604800i64).at("prediction_market.py:101")?, 6007, "prediction_market.py:101: the judge still has time")?;
+        // require(market.answer == Answer.OPEN, "decided already")
+        rt::require(d_market.answer == types::Answer::OPEN, 6005, "prediction_market.py:98: decided already")?;
+        // require(now() >= market.ends_at + PATIENCE, "the judge still has time")
+        rt::require(rt::now().at("prediction_market.py:99")? >= d_market.ends_at.py_add(604800i64).at("prediction_market.py:99")?, 6007, "prediction_market.py:99: the judge still has time")?;
         // market.answer = Answer.UNKNOWN
         d_market.answer = types::Answer::UNKNOWN;
     }
@@ -381,27 +381,27 @@ fn ix_redeem(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     let returned: u64 = 'body: {
-        // require(condition=safe.key == market.safe, message="accounts of another market")
-        rt::require(*a_safe.address() == d_market.safe, 6001, "prediction_market.py:111: accounts of another market")?;
-        // require(condition=token.key == market.yes or token.key == market.no, message="tokens of another market")
-        rt::require((*a_token.address() == d_market.yes) || (*a_token.address() == d_market.no), 6008, "prediction_market.py:112: tokens of another market")?;
-        // require(condition=market.answer != Answer.OPEN, message="there is no answer yet")
-        rt::require(d_market.answer != types::Answer::OPEN, 6009, "prediction_market.py:113: there is no answer yet")?;
+        // require(safe.key == market.safe, "accounts of another market")
+        rt::require(*a_safe.address() == d_market.safe, 6001, "prediction_market.py:109: accounts of another market")?;
+        // require(token.key == market.yes or token.key == market.no, "tokens of another market")
+        rt::require((*a_token.address() == d_market.yes) || (*a_token.address() == d_market.no), 6008, "prediction_market.py:110: tokens of another market")?;
+        // require(market.answer != Answer.OPEN, "there is no answer yet")
+        rt::require(d_market.answer != types::Answer::OPEN, 6009, "prediction_market.py:111: there is no answer yet")?;
         // coins: u64 = 0
         let mut l_coins: u64 = 0u64;
         // if market.answer == Answer.UNKNOWN:
         if d_market.answer == types::Answer::UNKNOWN {
             // coins = amount // 2
-            l_coins = arg_amount.py_floordiv(2u64).at("prediction_market.py:116")?;
+            l_coins = arg_amount.py_floordiv(2u64).at("prediction_market.py:114")?;
             // elif (market.answer == Answer.YES) == (token.key == market.yes):
         } else if (d_market.answer == types::Answer::YES) == (*a_token.address() == d_market.yes) {
             // coins = amount
             l_coins = arg_amount;
         }
         // burn_tokens(source=tokens, mint=token, authority=owner, amount=amount)
-        rt::token::burn(&a_tokens, &a_token, &a_owner, arg_amount, &[]).at("prediction_market.py:119")?;
+        rt::token::burn(&a_tokens, &a_token, &a_owner, arg_amount, &[]).at("prediction_market.py:117")?;
         // transfer_tokens(source=safe, target=target, authority=market, amount=coins)
-        d_market.with_seeds(|seeds| rt::with_pda_signer(seeds, d_market.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_market, l_coins, signers))).at("prediction_market.py:120")?;
+        d_market.with_seeds(|seeds| rt::with_pda_signer(seeds, d_market.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_market, l_coins, signers))).at("prediction_market.py:118")?;
         // return coins
         break 'body l_coins;
     };

@@ -38,9 +38,9 @@ def new_income(split: Split) -> u64:
 
 
 def check_shares(shares: Shares) -> None:
-    require(condition=len(shares) > 0, message="somebody has to get the money")
-    require(condition=all(share > 0 for share in shares.values()), message="a share cannot be zero")
-    require(condition=sum(u64(share) for share in shares.values()) <= 10_000, message="too many shares")
+    require(len(shares) > 0, "somebody has to get the money")
+    require(all(share > 0 for share in shares.values()), "a share cannot be zero")
+    require(sum(u64(share) for share in shares.values()) <= 10_000, "too many shares")
 
 
 @instruction
@@ -53,7 +53,7 @@ def create(manager: Payer, split: Init[Split], id: u64, shares: Shares) -> None:
 
 @instruction
 def change_shares(manager: Signer, split: Mut[Split], shares: Shares) -> None:
-    require(condition=split.manager == manager.key, message="only the manager")
+    require(split.manager == manager.key, "only the manager")
     check_shares(shares)
     split.share_income(new_income(split))
     split.shares = shares
@@ -66,7 +66,7 @@ def take(split: Mut[Split], member: Mut[AnyAccount]) -> u64:
     """Anybody may ask for it; the money goes to the member."""
     split.share_income(new_income(split))
     amount = split.owed.pop(member.key, 0)
-    require(condition=amount > 0, message="nothing to take")
+    require(amount > 0, "nothing to take")
     transfer_lamports(source=split, target=member, amount=amount)
     return amount
 

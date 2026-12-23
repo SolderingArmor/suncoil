@@ -59,7 +59,7 @@ def create(
     rewards_in: Mut[AnyAccount],
 ) -> None:
     """The mints must differ: stakes and rewards must not mix."""
-    require(condition=stake_mint.key != reward_mint.key, message="two different tokens are needed")
+    require(stake_mint.key != reward_mint.key, "two different tokens are needed")
     pool.admin = admin.key
     pool.stake_mint = stake_mint.key
     pool.reward_mint = reward_mint.key
@@ -73,8 +73,8 @@ def create(
 def fund(admin: Signer, pool: Mut[Pool], rewards_in: Mut[TokenAccount], source: Mut[TokenAccount], amount: u64) -> None:
     """Pays ``amount`` out over the next week, with what is left of the last.
     Rewards for seconds in which nobody stakes stay in the pool."""
-    require(condition=pool.admin == admin.key, message="only the admin")
-    require(condition=rewards_in.key == pool.rewards_in, message="wrong account for rewards")
+    require(pool.admin == admin.key, "only the admin")
+    require(rewards_in.key == pool.rewards_in, "wrong account for rewards")
     pool.update()
     left = pool.rate * u128(max(pool.ends_at - now(), 0))
     pool.rate = (left + u128(amount) * SCALE) // u128(WEEK)
@@ -88,7 +88,7 @@ def stake(
     owner: Payer, pool: Mut[Pool], position: InitIfNeeded[Stake], staked_in: Mut[TokenAccount],
     source: Mut[TokenAccount], amount: u64,
 ) -> None:
-    require(condition=staked_in.key == pool.staked_in, message="wrong account for stakes")
+    require(staked_in.key == pool.staked_in, "wrong account for stakes")
     pool.update()
     position.pool = address_of(pool)
     position.owner = owner.key
@@ -104,8 +104,8 @@ def unstake(
     amount: u64,
 ) -> None:
     """Works also if the account for rewards is empty."""
-    require(condition=position.pool == address_of(pool) and position.owner == owner.key, message="not your stake")
-    require(condition=staked_in.key == pool.staked_in, message="wrong account for stakes")
+    require(position.pool == address_of(pool) and position.owner == owner.key, "not your stake")
+    require(staked_in.key == pool.staked_in, "wrong account for stakes")
     pool.update()
     position.update(pool.per_token)
     position.amount -= amount
@@ -117,8 +117,8 @@ def unstake(
 def claim(
     owner: Signer, pool: Mut[Pool], position: Mut[Stake], rewards_in: Mut[TokenAccount], target: Mut[TokenAccount],
 ) -> u64:
-    require(condition=position.pool == address_of(pool) and position.owner == owner.key, message="not your stake")
-    require(condition=rewards_in.key == pool.rewards_in, message="wrong account for rewards")
+    require(position.pool == address_of(pool) and position.owner == owner.key, "not your stake")
+    require(rewards_in.key == pool.rewards_in, "wrong account for rewards")
     pool.update()
     position.update(pool.per_token)
     amount = position.earned

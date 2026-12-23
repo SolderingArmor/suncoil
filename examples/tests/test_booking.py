@@ -62,7 +62,7 @@ def test_a_holiday(flat: Flat) -> None:
     assert flat.program.calendar(flat=flat.address, month="2027-08").returned == "xx" + "." * 29
     assert flat.collect() == 0
     flat.go_to(day=date(year=2027, month=7, day=29), hour=15)
-    with pytest.raises(expected_exception=TransactionFailed, match="too late"):
+    with pytest.raises(TransactionFailed, match="too late"):
         flat.cancel(guest=ann, first=date(year=2027, month=7, day=29))
     assert flat.collect() == 3 * PRICE + 2 * WEEKEND
     assert flat.collect() == 0
@@ -86,16 +86,16 @@ def test_every_kind_of_year(flat: Flat, year: int) -> None:
 def test_wrong_dates(flat: Flat) -> None:
     ann = flat.chain.wallet()
     for wrong in ("2027-7-31", "27-07-31", "2027/07/31", "2027-07-3a", "", "2027-0731-", "-027-07-31", "20 7-07-31"):
-        with pytest.raises(expected_exception=TransactionFailed, match="write dates like"):
+        with pytest.raises(TransactionFailed, match="write dates like"):
             flat.book(guest=ann, first=wrong, nights=1)
     for wrong in ("2027-02-29", "2027-13-01", "2027-00-10", "2027-07-00", "2027-09-31", "1969-12-31"):
-        with pytest.raises(expected_exception=TransactionFailed, match="there is no such day"):
+        with pytest.raises(TransactionFailed, match="there is no such day"):
             flat.book(guest=ann, first=wrong, nights=1)
     for wrong in ("2027-06-29", "2028-07-01"):
-        with pytest.raises(expected_exception=TransactionFailed, match="in the past, or too far away"):
+        with pytest.raises(TransactionFailed, match="in the past, or too far away"):
             flat.book(guest=ann, first=wrong, nights=1)
     for nights in (0, 29):
-        with pytest.raises(expected_exception=TransactionFailed, match="one night to four weeks"):
+        with pytest.raises(TransactionFailed, match="one night to four weeks"):
             flat.book(guest=ann, first="2027-07-31", nights=nights)
 
 
@@ -104,9 +104,9 @@ def test_cancelling(flat: Flat) -> None:
     early, late = date(year=2027, month=7, day=7), date(year=2027, month=7, day=6)
     flat.book(guest=ann, first=early, nights=1)
     flat.book(guest=ann, first=late, nights=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your booking"):
+    with pytest.raises(TransactionFailed, match="not your booking"):
         flat.cancel(guest=mallory, first=early)
-    with pytest.raises(expected_exception=TransactionFailed, match="there is no such booking"):
+    with pytest.raises(TransactionFailed, match="there is no such booking"):
         flat.cancel(guest=ann, first=date(year=2027, month=7, day=8))
     before = flat.chain.balance(flat.owner)
     assert flat.cancel(guest=ann, first=early) == PRICE
@@ -118,18 +118,18 @@ def test_cancelling(flat: Flat) -> None:
 def test_rights_and_prices(flat: Flat) -> None:
     ann, mallory, program = flat.chain.wallet(), flat.chain.wallet(), flat.program
     program.change_price(owner=flat.owner, flat=flat.address, price=2 * PRICE, weekend_price=WEEKEND)
-    with pytest.raises(expected_exception=TransactionFailed, match="the price has changed"):
+    with pytest.raises(TransactionFailed, match="the price has changed"):
         flat.book(guest=ann, first="2027-07-01", nights=1, at_most=PRICE)
     flat.book(guest=ann, first="2027-07-01", nights=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your flat"):
+    with pytest.raises(TransactionFailed, match="not your flat"):
         program.change_price(owner=mallory, flat=flat.address, price=1, weekend_price=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your flat"):
+    with pytest.raises(TransactionFailed, match="not your flat"):
         program.collect(owner=mallory, flat=flat.address)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your flat"):
+    with pytest.raises(TransactionFailed, match="not your flat"):
         program.refuse(owner=mallory, flat=flat.address, guest=ann.address, arrival="2027-07-01")
-    with pytest.raises(expected_exception=TransactionFailed, match="another guest"):  # sends the money to a friend
+    with pytest.raises(TransactionFailed, match="another guest"):  # sends the money to a friend
         program.refuse(owner=flat.owner, flat=flat.address, guest=mallory.address, arrival="2027-07-01")
-    with pytest.raises(expected_exception=TransactionFailed, match="not your booking"):
+    with pytest.raises(TransactionFailed, match="not your booking"):
         program.cancel(guest=ann, flat=flat.address, owner=mallory.address, arrival="2027-07-01")
 
 
@@ -150,7 +150,7 @@ def test_random_guests(flat: Flat, seed: int) -> None:
                 assert flat.book(guest=guest, first=first, nights=nights) == str(first + timedelta(nights))
                 nights_of[first] = guest, nights, price_of(first=first, nights=nights)
             else:
-                with pytest.raises(expected_exception=TransactionFailed, match="not free"):
+                with pytest.raises(TransactionFailed, match="not free"):
                     flat.book(guest=guest, first=first, nights=nights)
         elif action < 0.75 and nights_of:
             first = rng.choice(list(nights_of))
@@ -159,7 +159,7 @@ def test_random_guests(flat: Flat, seed: int) -> None:
                 assert flat.cancel(guest=guest, first=first) == (paid if (first - day).days >= 7 else paid // 2)
                 del nights_of[first]
             else:
-                with pytest.raises(expected_exception=TransactionFailed, match="too late"):
+                with pytest.raises(TransactionFailed, match="too late"):
                     flat.cancel(guest=guest, first=first)
         elif action < 0.9:
             day += timedelta(rng.randint(a=1, b=5))
@@ -179,5 +179,5 @@ def test_the_owner_cannot_refuse_guests_who_have_arrived(flat: Flat) -> None:
     flat.chain.set_time(check_in - 1)
     flat.program.refuse.simulate(**refusal)
     flat.chain.set_time(check_in)
-    with pytest.raises(expected_exception=TransactionFailed, match="too late"):
+    with pytest.raises(TransactionFailed, match="too late"):
         flat.program.refuse(**refusal)

@@ -55,7 +55,7 @@ def test_mining(mine: Mine) -> None:
     ann, bob = mine.miner(), mine.miner()
     assert mine.submit(miner=ann, number=mine.find(ann)) == 50_000_000
     assert mine.chain.token_balance(mint=mine.coin.address, owner=ann) == 50_000_000
-    with pytest.raises(expected_exception=TransactionFailed, match="the hash is too large"):
+    with pytest.raises(TransactionFailed, match="the hash is too large"):
         mine.submit(miner=bob, number=mine.find(miner=bob, is_good=False))
 
 
@@ -69,7 +69,7 @@ def test_nothing_can_be_reused(mine: Mine) -> None:
     state = mine.program.Mine.at(mine.address)
     stolen = keccak256(state.last_hash + bytes(mallory.address) + number.to_bytes(length=8, byteorder="little"))
     if int.from_bytes(bytes=stolen[:16], byteorder="big") >= state.target:
-        with pytest.raises(expected_exception=TransactionFailed, match="the hash is too large"):
+        with pytest.raises(TransactionFailed, match="the hash is too large"):
             mine.submit(miner=mallory, number=number)
     mine.submit(miner=ann, number=number)
     assert mine.program.Mine.at(mine.address).last_hash != state.last_hash
@@ -103,9 +103,9 @@ def test_nobody_else_can_mint(mine: Mine) -> None:
     assert mint.mint_authority == mine.address and mint.supply == 0
     mallory = mine.miner()
     other = Mine(chain=mine.chain, program=mine.program)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong coin"):
+    with pytest.raises(TransactionFailed, match="wrong coin"):
         mine.program.submit(miner=mallory, mine=other.address, coin=mine.coin.address, number=0,
                             coins_to=token_address(owner=mallory, mint=mine.coin.address))
     for zero_bits in (0, 1, 65):
-        with pytest.raises(expected_exception=TransactionFailed, match="too easy, or too hard"):
+        with pytest.raises(TransactionFailed, match="too easy, or too hard"):
             Mine(chain=mine.chain, program=mine.program, zero_bits=zero_bits)

@@ -35,24 +35,24 @@ def test_vote_once(chain: LocalChain, voting: Program, poll: Address) -> None:
     receipt = voting.vote(voter=voter, poll=poll, ballot=voting.Vote.address(poll=poll, voter=voter), option=1)
     assert receipt.events == [{"event": "Voted", "poll": poll, "voter": voter.address, "option": 1}]
     assert [option.votes for option in voting.Poll.at(poll).options] == [0, 1]
-    with pytest.raises(expected_exception=TransactionFailed, match="ballot"):
+    with pytest.raises(TransactionFailed, match="ballot"):
         voting.vote(voter=voter, poll=poll, ballot=voting.Vote.address(poll=poll, voter=voter), option=0)
 
 
 def test_poll_ends(chain: LocalChain, voting: Program, poll: Address) -> None:
     chain.advance(seconds=60)
     voter = chain.wallet()
-    with pytest.raises(expected_exception=TransactionFailed, match="the poll has ended"):
+    with pytest.raises(TransactionFailed, match="the poll has ended"):
         voting.vote(voter=voter, poll=poll, ballot=voting.Vote.address(poll=poll, voter=voter), option=1)
 
 
 def test_no_changes_after_opening(voting: Program, author: Keypair, poll: Address) -> None:
-    with pytest.raises(expected_exception=TransactionFailed, match="already open"):
+    with pytest.raises(TransactionFailed, match="already open"):
         voting.add_option(author=author, id=1, name="water")
 
 
 def test_the_end_is_in_the_future(voting: Program, author: Keypair) -> None:
-    with pytest.raises(expected_exception=TransactionFailed, match="the end is in the past"):
+    with pytest.raises(TransactionFailed, match="the end is in the past"):
         voting.create_poll(author=author, id=2, question="Now?", ends_at=START)
     voting.create_poll(author=author, id=2, question="Now?", ends_at=START + 1)
 
@@ -63,10 +63,10 @@ def test_a_draft_is_not_a_poll(chain: LocalChain, voting: Program, author: Keypa
     voter = chain.wallet()
     ballot: Address = voting.Vote.address(poll=draft, voter=voter)
     for option in ("yes", "no"):
-        with pytest.raises(expected_exception=TransactionFailed, match="at least two options"):
+        with pytest.raises(TransactionFailed, match="at least two options"):
             voting.open_poll(author=author, id=2)
         voting.add_option(author=author, id=2, name=option)
-    with pytest.raises(expected_exception=TransactionFailed, match="the poll is not open"):
+    with pytest.raises(TransactionFailed, match="the poll is not open"):
         voting.vote(voter=voter, poll=draft, ballot=ballot, option=0)
     voting.open_poll(author=author, id=2)
     voting.vote(voter=voter, poll=draft, ballot=ballot, option=0)

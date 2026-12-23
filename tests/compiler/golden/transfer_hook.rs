@@ -81,7 +81,7 @@ fn ix_create_account_list(program_id: &Address, accounts: &mut [AccountView], da
     // system_program: added by the compiler
     rt::check_system_program(&p_system_program).at("account `system_program`")?;
     'body: {
-        // require(condition=mint.mint_authority == authority.key, message="only the authority of the token")
+        // require(mint.mint_authority == authority.key, "only the authority of the token")
         rt::require(rt::token::mint_mint_authority(&a_mint).at("transfer_hook.py:33")? == Some(*a_authority.address()), 6000, "transfer_hook.py:33: only the authority of the token")?;
         // create_account(payer=authority, account=account_list, size=LIST_SIZE, seeds=("extra-account-metas", mint.key))
         let seed_1 = *a_mint.address();
@@ -119,7 +119,7 @@ fn ix_allow(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::check_distinct(&a_authority, &a_allowed).at("accounts `authority` and `allowed`")?;
     let prefunded_allowed = a_allowed.lamports();
     'body: {
-        // require(condition=mint.mint_authority == authority.key, message="only the authority of the token")
+        // require(mint.mint_authority == authority.key, "only the authority of the token")
         rt::require(rt::token::mint_mint_authority(&a_mint).at("transfer_hook.py:49")? == Some(*a_authority.address()), 6000, "transfer_hook.py:49: only the authority of the token")?;
         // allowed.mint = mint.key
         d_allowed.mint = *a_mint.address();
@@ -153,10 +153,10 @@ fn ix_forbid(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     d_allowed.with_seeds(|seeds| rt::check_pda(&a_allowed, program_id, seeds, d_allowed.bump)).at("account `allowed`")?;
     rt::check_distinct(&a_authority, &a_allowed).at("accounts `authority` and `allowed`")?;
     'body: {
-        // require(condition=mint.mint_authority == authority.key and allowed.mint == mint.key,
+        // require(mint.mint_authority == authority.key and allowed.mint == mint.key, "only the authority of the token")
         rt::require((rt::token::mint_mint_authority(&a_mint).at("transfer_hook.py:57")? == Some(*a_authority.address())) && (d_allowed.mint == *a_mint.address()), 6000, "transfer_hook.py:57: only the authority of the token")?;
         // close_account(account=allowed, target=authority)
-        rt::close(&mut a_allowed, &mut a_authority).at("transfer_hook.py:59")?;
+        rt::close(&mut a_allowed, &mut a_authority).at("transfer_hook.py:58")?;
     }
     if a_allowed.data_len() != 0 { // not closed
         rt::store(&mut a_allowed, &types::Allowed::DISCRIMINATOR, d_allowed)?;
@@ -187,8 +187,8 @@ fn ix_execute(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     let d_allowed = rt::load::<types::Allowed>(&a_allowed, program_id, &types::Allowed::DISCRIMINATOR).at("account `allowed`")?;
     d_allowed.with_seeds(|seeds| rt::check_pda(&a_allowed, program_id, seeds, d_allowed.bump)).at("account `allowed`")?;
     'body: {
-        // require(condition=allowed.mint == mint.key and allowed.person == target.owner,
-        rt::require((d_allowed.mint == *a_mint.address()) && (d_allowed.person == rt::token::account_owner(&a_target).at("transfer_hook.py:69")?), 6001, "transfer_hook.py:69: this person may not have the token")?;
+        // require(allowed.mint == mint.key and allowed.person == target.owner, "this person may not have the token")
+        rt::require((d_allowed.mint == *a_mint.address()) && (d_allowed.person == rt::token::account_owner(&a_target).at("transfer_hook.py:68")?), 6001, "transfer_hook.py:68: this person may not have the token")?;
     }
     Ok(())
 }

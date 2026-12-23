@@ -78,7 +78,7 @@ def is_in_list(word: Word, root: Hash, proof: Annotated[list[Hash], Max(16)]) ->
 
 
 def pay(game: Mut[Game], host: Mut[AnyAccount], player: Mut[AnyAccount], has_player_won: bool) -> None:
-    require(condition=host.key == game.host and player.key == game.player, message="wrong players")
+    require(host.key == game.host and player.key == game.player, "wrong players")
     if has_player_won:
         transfer_lamports(source=game, target=player, amount=2 * game.stake)
     else:
@@ -99,8 +99,8 @@ def create(host: Payer, game: Init[Game], id: u64, stake: u64, hash: Hash, words
 @instruction
 def join(player: Mut[Signer], game: Mut[Game], stake: u64, words: Hash) -> None:
     """``words`` is the list that the player knows."""
-    require(condition=game.player is None, message="there is a player already")
-    require(condition=game.stake == stake and game.words == words, message="another game")
+    require(game.player is None, "there is a player already")
+    require(game.stake == stake and game.words == words, "another game")
     game.player = player.key
     game.moved_at = now()
     transfer_lamports(source=player, target=game, amount=stake)
@@ -108,18 +108,18 @@ def join(player: Mut[Signer], game: Mut[Game], stake: u64, words: Hash) -> None:
 
 @instruction
 def guess(player: Signer, game: Mut[Game], word: Word) -> None:
-    require(condition=game.player == player.key, message="not your game")
-    require(condition=not game.waits_for_host, message="wait for the host")
-    require(condition=is_word(word), message="five small letters")
+    require(game.player == player.key, "not your game")
+    require(not game.waits_for_host, "wait for the host")
+    require(is_word(word), "five small letters")
     game.guesses.append(Guess(word=word, marks=""))
     game.moved_at = now()
 
 
 @instruction
 def answer(host: Signer, game: Mut[Game], marks: Word) -> None:
-    require(condition=game.host == host.key, message="not your game")
-    require(condition=len(game.guesses) > 0 and not game.guesses[-1].marks, message="there is no guess")
-    require(condition=len(marks) == LENGTH and all(mark in "GY-" for mark in marks), message="five of G, Y and -")
+    require(game.host == host.key, "not your game")
+    require(len(game.guesses) > 0 and not game.guesses[-1].marks, "there is no guess")
+    require(len(marks) == LENGTH and all(mark in "GY-" for mark in marks), "five of G, Y and -")
     game.guesses[-1].marks = marks
     game.moved_at = now()
     print(f"{len(game.guesses)}. {game.guesses[-1].word} {marks}")
@@ -131,8 +131,8 @@ def show(
     proof: Annotated[list[Hash], Max(16)],
 ) -> bool:
     """Returns True if the player has won."""
-    require(condition=game.is_over, message="the player can still guess")
-    require(condition=sha256(word, salt) == game.hash, message="this is not the hidden word")
+    require(game.is_over, "the player can still guess")
+    require(sha256(word, salt) == game.hash, "this is not the hidden word")
     is_honest = is_in_list(word=word, root=game.words, proof=proof) and all(
         guess.marks == marks_of(guess=guess.word, word=word) for guess in game.guesses
     )
@@ -145,12 +145,12 @@ def show(
 @instruction
 def claim(game: Mut[Game], host: Mut[AnyAccount], player: Mut[AnyAccount]) -> None:
     """Somebody did not answer in time, and loses. Anybody may call it."""
-    require(condition=now() >= game.moved_at + TIME_TO_ANSWER, message="there is still time")
+    require(now() >= game.moved_at + TIME_TO_ANSWER, "there is still time")
     pay(game=game, host=host, player=player, has_player_won=game.waits_for_host)
     close_account(account=game, target=host)
 
 
 @instruction
 def cancel(host: Mut[Signer], game: Mut[Game]) -> None:
-    require(condition=game.host == host.key and game.player is None, message="not your game, or it has begun")
+    require(game.host == host.key and game.player is None, "not your game, or it has begun")
     close_account(account=game, target=host)

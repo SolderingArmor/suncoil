@@ -60,8 +60,8 @@ def mint(
     buyer: Payer, collection: Mut[Collection], creator: Mut[Wallet], nft: Mut[Signer], tokens: Mut[AnyAccount],
 ) -> u32:
     """``nft`` is a new keypair. Returns the number of the NFT."""
-    require(condition=collection.creator == creator.key, message="wrong creator")
-    require(condition=collection.minted < collection.limit, message="sold out")
+    require(collection.creator == creator.key, "wrong creator")
+    require(collection.minted < collection.limit, "sold out")
     collection.minted += 1
     number = collection.minted
     transfer_lamports(source=buyer, target=creator, amount=collection.price)
@@ -77,9 +77,8 @@ def mint(
 
 @instruction
 def stake(owner: Payer, collection: Collection, stake: Init[Stake], nft: Mint, tokens: Mut[TokenAccount]) -> None:
-    require(condition=nft.freeze_authority == address_of(collection), message="not from this collection")
-    require(condition=tokens.owner == owner.key and tokens.mint == nft.key and tokens.amount == 1,
-            message="not your NFT")
+    require(nft.freeze_authority == address_of(collection), "not from this collection")
+    require(tokens.owner == owner.key and tokens.mint == nft.key and tokens.amount == 1, "not your NFT")
     stake.collection = address_of(collection)
     stake.nft = nft.key
     stake.owner = owner.key
@@ -93,10 +92,9 @@ def unstake(
     reward_mint: Mut[Mint], rewards: Mut[AnyAccount],
 ) -> u64:
     """Returns the reward. Full days count."""
-    require(condition=stake.owner == owner.key and stake.collection == address_of(collection), message="not your stake")
-    require(condition=stake.nft == nft.key and tokens.mint == nft.key and tokens.owner == owner.key,
-            message="another NFT")
-    require(condition=reward_mint.key == collection.reward_mint, message="wrong reward")
+    require(stake.owner == owner.key and stake.collection == address_of(collection), "not your stake")
+    require(stake.nft == nft.key and tokens.mint == nft.key and tokens.owner == owner.key, "another NFT")
+    require(reward_mint.key == collection.reward_mint, "wrong reward")
     reward = u64(now() - stake.since) // 86_400 * collection.per_day
     thaw_tokens(account=tokens, mint=nft, authority=collection)
     create_token_account(payer=owner, account=rewards, owner=owner, mint=reward_mint)

@@ -30,7 +30,7 @@ def open_vault(owner: Payer, vault: Init[Vault], id: u64) -> None:
 
 @instruction
 def deposit(owner: Signer, vault: Mut[Vault], amount: u64) -> None:
-    require(condition=vault.owner == owner.key, message="not your vault")
+    require(vault.owner == owner.key, "not your vault")
     vault.balance += amount
 
 

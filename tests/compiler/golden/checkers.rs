@@ -175,11 +175,11 @@ fn ix_join(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_system_program(&p_system_program).at("account `system_program`")?;
     rt::check_distinct(&a_guest, &a_game).at("accounts `guest` and `game`")?;
     'body: {
-        // require(condition=game.guest is None, message="there is a guest already")
+        // require(game.guest is None, "there is a guest already")
         rt::require(d_game.guest.is_none(), 6010, "checkers.py:157: there is a guest already")?;
-        // require(condition=game.host != guest.key, message="play with somebody else")
+        // require(game.host != guest.key, "play with somebody else")
         rt::require(d_game.host != *a_guest.address(), 6011, "checkers.py:158: play with somebody else")?;
-        // require(condition=game.stake == stake, message="another stake")
+        // require(game.stake == stake, "another stake")
         rt::require(d_game.stake == arg_stake, 6012, "checkers.py:159: another stake")?;
         // game.guest = guest.key
         d_game.guest = Some(*a_guest.address());
@@ -216,11 +216,11 @@ fn ix_move(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_distinct(&a_game, &a_host).at("accounts `game` and `host`")?;
     rt::check_distinct(&a_game, &a_guest).at("accounts `game` and `guest`")?;
     let returned: bool = 'body: {
-        // require(condition=game.player() == player.key, message="not your turn")
+        // require(game.player() == player.key, "not your turn")
         rt::require(m_Game_player(program_id, &mut *d_game)? == *a_player.address(), 6013, "checkers.py:179: not your turn")?;
-        // require(condition=host.key == game.host and guest.key == game.guest, message="wrong players")
+        // require(host.key == game.host and guest.key == game.guest, "wrong players")
         rt::require((*a_host.address() == d_game.host) && (Some(*a_guest.address()) == d_game.guest), 6008, "checkers.py:180: wrong players")?;
-        // require(condition=now() < game.moved_at + TIME_TO_MOVE, message="too late")
+        // require(now() < game.moved_at + TIME_TO_MOVE, "too late")
         rt::require(rt::now().at("checkers.py:181")? < d_game.moved_at.py_add(86400i64).at("checkers.py:181")?, 6014, "checkers.py:181: too late")?;
         // side = game.turn
         let mut l_side: types::Side = d_game.turn;
@@ -306,7 +306,7 @@ fn ix_give_up(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     rt::check_distinct(&a_game, &a_host).at("accounts `game` and `host`")?;
     rt::check_distinct(&a_game, &a_guest).at("accounts `game` and `guest`")?;
     'body: {
-        // require(condition=player.key in (host.key, guest.key), message="not your game")
+        // require(player.key in (host.key, guest.key), "not your game")
         rt::require((*a_player.address() == *a_host.address()) || (*a_player.address() == *a_guest.address()), 6015, "checkers.py:207: not your game")?;
         // pay_winner(game=game, winner=Side.BLACK if player.key == host.key else Side.WHITE, host=host, guest=guest)
         { let value_1 = if *a_player.address() == *a_host.address() { types::Side::BLACK } else { types::Side::WHITE }; f_pay_winner(program_id, a_game, &mut *d_game, value_1, a_host, a_guest)? };
@@ -340,9 +340,9 @@ fn ix_claim(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::check_distinct(&a_game, &a_host).at("accounts `game` and `host`")?;
     rt::check_distinct(&a_game, &a_guest).at("accounts `game` and `guest`")?;
     'body: {
-        // require(condition=game.guest is not None, message="there is no guest yet")
+        // require(game.guest is not None, "there is no guest yet")
         rt::require(!d_game.guest.is_none(), 6009, "checkers.py:215: there is no guest yet")?;
-        // require(condition=now() >= game.moved_at + TIME_TO_MOVE, message="there is still time")
+        // require(now() >= game.moved_at + TIME_TO_MOVE, "there is still time")
         rt::require(rt::now().at("checkers.py:216")? >= d_game.moved_at.py_add(86400i64).at("checkers.py:216")?, 6016, "checkers.py:216: there is still time")?;
         // pay_winner(game=game, winner=game.turn.other, host=host, guest=guest)
         { let value_1 = { let value_0 = d_game.turn; m_Side_other(program_id, value_0)? }; f_pay_winner(program_id, a_game, &mut *d_game, value_1, a_host, a_guest)? };
@@ -374,9 +374,9 @@ fn ix_cancel(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     d_game.with_seeds(|seeds| rt::check_pda(&a_game, program_id, seeds, d_game.bump)).at("account `game`")?;
     rt::check_distinct(&a_host, &a_game).at("accounts `host` and `game`")?;
     'body: {
-        // require(condition=game.host == host.key, message="not your game")
+        // require(game.host == host.key, "not your game")
         rt::require(d_game.host == *a_host.address(), 6015, "checkers.py:223: not your game")?;
-        // require(condition=game.guest is None, message="the game has begun")
+        // require(game.guest is None, "the game has begun")
         rt::require(d_game.guest.is_none(), 6017, "checkers.py:224: the game has begun")?;
         // close_account(account=game, target=host)
         rt::close(&mut a_game, &mut a_host).at("checkers.py:225")?;
@@ -533,7 +533,7 @@ fn f_pieces_of(program_id: &Address, arg_board: rt::Text<64>, arg_side: types::S
 fn f_follow(program_id: &Address, arg_board: rt::Text<64>, arg_path: rt::List<u8, 12>, arg_side: types::Side) -> Result<types::Tuple_2, rt::ProgramError> {
     // def follow(board: Board, path: Annotated[list[u8], Max(12)], side: Side) -> tuple[Board, bool]:
     let mut l_board: rt::Text<64> = arg_board;
-    // require(condition=len(path) >= 2 and all(cell < 64 for cell in path), message="a move needs a start and an end")
+    // require(len(path) >= 2 and all(cell < 64 for cell in path), "a move needs a start and an end")
     rt::require(((arg_path.as_slice().len() as u64) >= 2u64) && ({
         let mut l_1_all: bool = true;
         let mut position = 0usize;
@@ -551,7 +551,7 @@ fn f_follow(program_id: &Address, arg_board: rt::Text<64>, arg_path: rt::List<u8
     let mut l_start: u64 = rt::convert::<_, u64>(*rt::item(arg_path.as_slice(), 0u64).at("checkers.py:117")?).at("checkers.py:117")?;
     // piece = board[start]
     let mut l_piece: rt::Text<4> = rt::character_at(l_board.as_str(), rt::bound(l_start)).at("checkers.py:118")?;
-    // require(condition=side.owns(piece), message="not your piece")
+    // require(side.owns(piece), "not your piece")
     rt::require(m_Side_owns(program_id, arg_side, l_piece)?, 6001, "checkers.py:119: not your piece")?;
     // must_capture = any(can_capture(board=board, start=cell, side=side) for cell in pieces_of(board=board, side=side))
     let mut l_must_capture: bool = {
@@ -596,22 +596,22 @@ fn f_follow(program_id: &Address, arg_board: rt::Text<64>, arg_path: rt::List<u8
         let mut l_up: i64 = l_new_row.py_sub(l_row).at("checkers.py:125")?;
         // up, right = new_row - row, new_column - column
         let mut l_right: i64 = l_new_column.py_sub(l_column).at("checkers.py:125")?;
-        // require(condition=board[u64(after)] == ".", message="there is a piece already")
+        // require(board[u64(after)] == ".", "there is a piece already")
         rt::require(rt::character_at(l_board.as_str(), rt::bound(rt::convert::<_, u64>(l_after).at("checkers.py:126")?)).at("checkers.py:126")? == rt::Text::<4>::of("."), 6002, "checkers.py:126: there is a piece already")?;
         // if not must_capture:
         if !l_must_capture {
-            // require(condition=(up, right) in directions(piece), message="not a move of this piece")
+            // require((up, right) in directions(piece), "not a move of this piece")
             rt::require({ let item = types::Tuple_1 { item_0: l_up, item_1: l_right }; f_directions(program_id, l_piece)?.as_slice().contains(&item) }, 6003, "checkers.py:128: not a move of this piece")?;
-            // require(condition=len(path) == 2, message="only one step")
+            // require(len(path) == 2, "only one step")
             rt::require((arg_path.as_slice().len() as u64) == 2u64, 6004, "checkers.py:129: only one step")?;
         } else {
-            // require(condition=abs(up) == 2 and abs(right) == 2, message="you have to capture")
+            // require(abs(up) == 2 and abs(right) == 2, "you have to capture")
             rt::require((rt::abs(l_up).at("checkers.py:131")? == 2i64) && (rt::abs(l_right).at("checkers.py:131")? == 2i64), 6005, "checkers.py:131: you have to capture")?;
-            // require(condition=(up // 2, right // 2) in directions(piece), message="not a move of this piece")
+            // require((up // 2, right // 2) in directions(piece), "not a move of this piece")
             rt::require({ let item = types::Tuple_1 { item_0: l_up.py_floordiv(2i64).at("checkers.py:132")?, item_1: l_right.py_floordiv(2i64).at("checkers.py:132")? }; f_directions(program_id, l_piece)?.as_slice().contains(&item) }, 6003, "checkers.py:132: not a move of this piece")?;
             // between = u64((row + new_row) // 2 * SIZE + (column + new_column) // 2)
             let mut l_between: u64 = rt::convert::<_, u64>(l_row.py_add(l_new_row).at("checkers.py:133")?.py_floordiv(2i64).at("checkers.py:133")?.py_mul(8i64).at("checkers.py:133")?.py_add(l_column.py_add(l_new_column).at("checkers.py:133")?.py_floordiv(2i64).at("checkers.py:133")?).at("checkers.py:133")?).at("checkers.py:133")?;
-            // require(condition=side.other.owns(board[between]), message="there is nothing to capture")
+            // require(side.other.owns(board[between]), "there is nothing to capture")
             rt::require({ let value_0 = m_Side_other(program_id, arg_side)?; let value_1 = rt::character_at(l_board.as_str(), rt::bound(l_between)).at("checkers.py:134")?; m_Side_owns(program_id, value_0, value_1)? }, 6006, "checkers.py:134: there is nothing to capture")?;
             // board = put(board=board, cell=between, piece=".")
             l_board = { let value_2 = rt::Text::<4>::of("."); f_put(program_id, l_board, l_between, value_2)? };
@@ -627,7 +627,7 @@ fn f_follow(program_id: &Address, arg_board: rt::Text<64>, arg_path: rt::List<u8
         l_board = { let value_2 = rt::upper::<4>(l_piece.as_str()).at("checkers.py:140")?; f_put(program_id, l_board, l_end, value_2)? };
         // elif must_capture:
     } else if l_must_capture {
-        // require(condition=not can_capture(board=board, start=end, side=side), message="go on, there is more to capture")
+        // require(not can_capture(board=board, start=end, side=side), "go on, there is more to capture")
         rt::require(!f_can_capture(program_id, l_board, l_end, arg_side)?, 6007, "checkers.py:142: go on, there is more to capture")?;
     }
     // return board, must_capture
@@ -637,7 +637,7 @@ fn f_follow(program_id: &Address, arg_board: rt::Text<64>, arg_path: rt::List<u8
 // ---- def pay_winner(game: Mut[Game], winner: Side, host: Mut[AnyAccount], guest: Mut[AnyAccount]) -> None: ----
 
 fn f_pay_winner(program_id: &Address, mut a_game: AccountView, d_game: &mut types::Game, arg_winner: types::Side, mut a_host: AccountView, mut a_guest: AccountView) -> ProgramResult {
-    // require(condition=host.key == game.host and guest.key == game.guest, message="wrong players")
+    // require(host.key == game.host and guest.key == game.guest, "wrong players")
     rt::require((*a_host.address() == d_game.host) && (Some(*a_guest.address()) == d_game.guest), 6008, "checkers.py:166: wrong players")?;
     // if winner == Side.WHITE:
     if arg_winner == types::Side::WHITE {

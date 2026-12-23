@@ -257,5 +257,5 @@ def test_unsupported_idl() -> None:
     idl = idl_of(ROOT / "examples/vault.py")
     idl["types"].append({"name": "Shape", "type": {"kind": "enum", "variants": [
         {"name": "Circle", "fields": [{"name": "radius", "type": "u64"}]}]}})
-    with pytest.raises(expected_exception=UnsupportedIdl, match="variants with values, as in `Shape`"):
+    with pytest.raises(UnsupportedIdl, match="variants with values, as in `Shape`"):
         generate_typescript(idl)

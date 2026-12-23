@@ -59,9 +59,9 @@ def test_mint(cats: Cats) -> None:
         assert f"Cat #{number}".encode() in account.data
         assert f"https://example.com/cats/{number}.json".encode() in account.data
         assert chain.token_balance(mint=nft, owner=alice) == 1
-    with pytest.raises(expected_exception=TransactionFailed, match="sold out"):
+    with pytest.raises(TransactionFailed, match="sold out"):
         cats.mint(alice)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong creator"):
+    with pytest.raises(TransactionFailed, match="wrong creator"):
         cats.program.mint(buyer=alice, collection=cats.address, creator=alice.address, nft=Keypair(),
                           tokens=cats.tokens(owner=alice, nft=nfts[0]))
 
@@ -75,7 +75,7 @@ def test_stake(cats: Cats) -> None:
     with pytest.raises(TransactionFailed):
         cats.stake(owner=alice, nft=nft)
     chain.advance(seconds=3 * DAY + 100)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your stake"):
+    with pytest.raises(TransactionFailed, match="not your stake"):
         cats.unstake(owner=bob, nft=nft, holder=alice)
     assert cats.unstake(owner=alice, nft=nft) == 30
     assert chain.token_balance(mint=cats.reward, owner=alice) == 30
@@ -90,7 +90,7 @@ def test_stake_of_another_collection(cats: Cats) -> None:
     mallory = cats.chain.wallet()
     fake = cats.chain.create_mint(authority=mallory, decimals=0)
     tokens = cats.chain.mint_tokens(mint=fake, owner=mallory, authority=mallory, amount=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="not from this collection"):
+    with pytest.raises(TransactionFailed, match="not from this collection"):
         cats.program.stake(owner=mallory, collection=cats.address, nft=fake, tokens=tokens)
 
 
@@ -102,7 +102,7 @@ def test_rewards_of_another_mint(cats: Cats) -> None:
     other_mint, reward_account = Keypair().address, chain.account(cats.reward)
     assert reward_account is not None
     chain.set_account(address=other_mint, account=reward_account)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong reward"):
+    with pytest.raises(TransactionFailed, match="wrong reward"):
         cats.program.unstake(
             owner=alice, collection=cats.address, stake=cats.program.Stake.address(nft=nft), nft=nft,
             tokens=cats.tokens(owner=alice, nft=nft), reward_mint=other_mint,

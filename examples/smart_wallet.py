@@ -33,8 +33,8 @@ class SmartWallet:
         return ("wallet", self.first_owner)
 
     def use_message(self, is_signed: bool, valid_until: i64) -> None:
-        require(condition=is_signed, message="the owner did not sign this")
-        require(condition=now() <= valid_until, message="this message is too old")
+        require(is_signed, "the owner did not sign this")
+        require(now() <= valid_until, "this message is too old")
         self.messages += 1
 
 
@@ -76,16 +76,16 @@ def allow_app(
 
 @instruction
 def send_as_app(app: Signer, wallet: Mut[SmartWallet], target: Mut[Wallet], amount: u64) -> None:
-    require(condition=wallet.app == app.key, message="not the app of this wallet")
-    require(condition=now() <= wallet.app_until, message="the time of this app is over")
-    require(condition=amount <= wallet.app_limit, message="more than the app may send")
+    require(wallet.app == app.key, "not the app of this wallet")
+    require(now() <= wallet.app_until, "the time of this app is over")
+    require(amount <= wallet.app_limit, "more than the app may send")
     wallet.app_limit -= amount
     transfer_lamports(source=wallet, target=target, amount=amount)
 
 
 @instruction
 def start_recovery(guardian: Signer, wallet: Mut[SmartWallet], next_owner: Address) -> None:
-    require(condition=wallet.guardian == guardian.key, message="not the guardian")
+    require(wallet.guardian == guardian.key, "not the guardian")
     wallet.next_owner = next_owner
     wallet.next_owner_from = now() + RECOVERY_TIME
 
@@ -103,7 +103,7 @@ def stop_recovery(sender: Signer, wallet: Mut[SmartWallet], transaction: Transac
 def finish_recovery(wallet: Mut[SmartWallet]) -> None:
     if wallet.next_owner is None:
         raise ValueError("no recovery has started")
-    require(condition=now() >= wallet.next_owner_from, message="too early")
+    require(now() >= wallet.next_owner_from, "too early")
     wallet.owner = wallet.next_owner
     wallet.next_owner = None
     wallet.app = None

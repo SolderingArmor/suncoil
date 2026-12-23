@@ -108,9 +108,9 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_distinct(&a_host, &a_election).at("accounts `host` and `election`")?;
     let prefunded_election = a_election.lamports();
     'body: {
-        // require(condition=ends_at > now(), message="this is in the past")
+        // require(ends_at > now(), "this is in the past")
         rt::require(arg_ends_at > rt::now().at("ranked_vote.py:52")?, 6000, "ranked_vote.py:52: this is in the past")?;
-        // require(condition=len(candidates) >= 2 and all(name.strip() != "" for name in candidates),
+        // require(len(candidates) >= 2 and all(name.strip() != "" for name in candidates), "name two candidates")
         rt::require(((arg_candidates.as_slice().len() as u64) >= 2u64) && ({
             let mut l_1_all: bool = true;
             let mut position = 0usize;
@@ -124,17 +124,17 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
             }
             l_1_all
         }), 6001, "ranked_vote.py:53: name two candidates")?;
-        // require(condition=len(set(candidates)) == len(candidates), message="two candidates have the same name")
+        // require(len(set(candidates)) == len(candidates), "two candidates have the same name")
         rt::require((({
             let mut l_3_dict: rt::Set<rt::Text<20>, 6> = <rt::Set<rt::Text<20>, 6> as rt::Value>::ZERO;
             let mut position = 0usize;
             while let Some(item) = arg_candidates.as_slice().get(position) {
                 let mut l_2_item = *item;
                 position += 1;
-                l_3_dict.add(l_2_item).at("ranked_vote.py:55")?;
+                l_3_dict.add(l_2_item).at("ranked_vote.py:54")?;
             }
             l_3_dict
-        }).as_slice().len() as u64) == (arg_candidates.as_slice().len() as u64), 6002, "ranked_vote.py:55: two candidates have the same name")?;
+        }).as_slice().len() as u64) == (arg_candidates.as_slice().len() as u64), 6002, "ranked_vote.py:54: two candidates have the same name")?;
         // election.host = host.key
         d_election.host = *a_host.address();
         // election.question = question
@@ -168,13 +168,13 @@ fn ix_allow(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     let d_election = rt::load::<types::Election>(&a_election, program_id, &types::Election::DISCRIMINATOR).at("account `election`")?;
     d_election.with_seeds(|seeds| rt::check_pda(&a_election, program_id, seeds, d_election.bump)).at("account `election`")?;
     let returned: u64 = 'body: {
-        // require(condition=election.host == host.key, message="only the host")
-        rt::require(d_election.host == *a_host.address(), 6003, "ranked_vote.py:64: only the host")?;
-        // require(condition=now() < election.ends_at, message="the election is over")
-        rt::require(rt::now().at("ranked_vote.py:65")? < d_election.ends_at, 6004, "ranked_vote.py:65: the election is over")?;
+        // require(election.host == host.key, "only the host")
+        rt::require(d_election.host == *a_host.address(), 6003, "ranked_vote.py:63: only the host")?;
+        // require(now() < election.ends_at, "the election is over")
+        rt::require(rt::now().at("ranked_vote.py:64")? < d_election.ends_at, 6004, "ranked_vote.py:64: the election is over")?;
         // election.voters |= voters
         let value_0 = arg_voters;
-        d_election.voters.update(&value_0).at("ranked_vote.py:66")?;
+        d_election.voters.update(&value_0).at("ranked_vote.py:65")?;
         // return len(election.voters)
         break 'body d_election.voters.as_slice().len() as u64;
     };
@@ -201,22 +201,22 @@ fn ix_vote(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     let d_election = rt::load::<types::Election>(&a_election, program_id, &types::Election::DISCRIMINATOR).at("account `election`")?;
     d_election.with_seeds(|seeds| rt::check_pda(&a_election, program_id, seeds, d_election.bump)).at("account `election`")?;
     'body: {
-        // require(condition=voter.key in election.voters, message="you cannot vote here")
-        rt::require(d_election.voters.has(&(*a_voter.address())), 6005, "ranked_vote.py:74: you cannot vote here")?;
-        // require(condition=now() < election.ends_at, message="the election is over")
-        rt::require(rt::now().at("ranked_vote.py:75")? < d_election.ends_at, 6004, "ranked_vote.py:75: the election is over")?;
-        // require(condition=len(ranking) > 0 and len(set(ranking)) == len(ranking), message="name each candidate once")
+        // require(voter.key in election.voters, "you cannot vote here")
+        rt::require(d_election.voters.has(&(*a_voter.address())), 6005, "ranked_vote.py:73: you cannot vote here")?;
+        // require(now() < election.ends_at, "the election is over")
+        rt::require(rt::now().at("ranked_vote.py:74")? < d_election.ends_at, 6004, "ranked_vote.py:74: the election is over")?;
+        // require(len(ranking) > 0 and len(set(ranking)) == len(ranking), "name each candidate once")
         rt::require(((arg_ranking.as_slice().len() as u64) > 0u64) && ((({
             let mut l_2_dict: rt::Set<u8, 6> = <rt::Set<u8, 6> as rt::Value>::ZERO;
             let mut position = 0usize;
             while let Some(item) = arg_ranking.as_slice().get(position) {
                 let mut l_1_item = *item;
                 position += 1;
-                l_2_dict.add(l_1_item).at("ranked_vote.py:76")?;
+                l_2_dict.add(l_1_item).at("ranked_vote.py:75")?;
             }
             l_2_dict
-        }).as_slice().len() as u64) == (arg_ranking.as_slice().len() as u64)), 6006, "ranked_vote.py:76: name each candidate once")?;
-        // require(condition=u64(max(ranking)) < len(election.candidates), message="no such candidate")
+        }).as_slice().len() as u64) == (arg_ranking.as_slice().len() as u64)), 6006, "ranked_vote.py:75: name each candidate once")?;
+        // require(u64(max(ranking)) < len(election.candidates), "no such candidate")
         rt::require(rt::convert::<_, u64>({
             let mut l_3_best: Option<u8> = None;
             let mut position = 0usize;
@@ -225,17 +225,17 @@ fn ix_vote(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
                 position += 1;
                 if true {
                     let mut l_4_value: u8 = l_5_item;
-                    if l_3_best.is_none() || (l_4_value > rt::some(l_3_best).at("ranked_vote.py:77")?) {
+                    if l_3_best.is_none() || (l_4_value > rt::some(l_3_best).at("ranked_vote.py:76")?) {
                         l_3_best = Some(l_4_value);
                     }
                 }
             }
-            rt::not_empty(l_3_best).at("ranked_vote.py:77")?
-        }).at("ranked_vote.py:77")? < (d_election.candidates.as_slice().len() as u64), 6007, "ranked_vote.py:77: no such candidate")?;
+            rt::not_empty(l_3_best).at("ranked_vote.py:76")?
+        }).at("ranked_vote.py:76")? < (d_election.candidates.as_slice().len() as u64), 6007, "ranked_vote.py:76: no such candidate")?;
         // election.ballots[voter.key] = ranking
         let l_1 = *a_voter.address();
         let value = arg_ranking;
-        d_election.ballots.put(l_1, value).at("ranked_vote.py:78")?;
+        d_election.ballots.put(l_1, value).at("ranked_vote.py:77")?;
     }
     rt::store(&mut a_election, &types::Election::DISCRIMINATOR, d_election)?;
     Ok(())
@@ -255,10 +255,10 @@ fn ix_result(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     let d_election = rt::load::<types::Election>(&a_election, program_id, &types::Election::DISCRIMINATOR).at("account `election`")?;
     d_election.with_seeds(|seeds| rt::check_pda(&a_election, program_id, seeds, d_election.bump)).at("account `election`")?;
     let returned: types::Result_ = 'body: {
-        // require(condition=now() >= election.ends_at, message="the election is still running")
-        rt::require(rt::now().at("ranked_vote.py:84")? >= d_election.ends_at, 6008, "ranked_vote.py:84: the election is still running")?;
-        // require(condition=len(election.ballots) > 0, message="nobody has voted")
-        rt::require((d_election.ballots.as_slice().len() as u64) > 0u64, 6009, "ranked_vote.py:85: nobody has voted")?;
+        // require(now() >= election.ends_at, "the election is still running")
+        rt::require(rt::now().at("ranked_vote.py:83")? >= d_election.ends_at, 6008, "ranked_vote.py:83: the election is still running")?;
+        // require(len(election.ballots) > 0, "nobody has voted")
+        rt::require((d_election.ballots.as_slice().len() as u64) > 0u64, 6009, "ranked_vote.py:84: nobody has voted")?;
         // out: Annotated[set[u8], Max(6)] = set()
         let mut l_out: rt::Set<u8, 6> = <rt::Set<u8, 6> as rt::Value>::ZERO;
         // rounds: u8 = 1
@@ -275,7 +275,7 @@ fn ix_result(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
                     while let Some(item) = l_tally.as_slice().get(position) {
                         let mut l_1_item = item.key;
                         position += 1;
-                        l_3_list.append(l_1_item).at("ranked_vote.py:90")?;
+                        l_3_list.append(l_1_item).at("ranked_vote.py:89")?;
                     }
                     l_3_list
                 };
@@ -287,29 +287,29 @@ fn ix_result(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
                     let mut l_6_index = position as u64;
                     position += 1;
                     if true {
-                        let mut l_4_best_new: u16 = *l_tally.at(&l_7_item).at("ranked_vote.py:90")?;
-                        if l_4_best.is_none() || (l_4_best_new > rt::some(l_4_best).at("ranked_vote.py:90")?) {
+                        let mut l_4_best_new: u16 = *l_tally.at(&l_7_item).at("ranked_vote.py:89")?;
+                        if l_4_best.is_none() || (l_4_best_new > rt::some(l_4_best).at("ranked_vote.py:89")?) {
                             l_4_best = Some(l_4_best_new);
                             l_5_place = Some(l_6_index);
                         }
                     }
                 }
-                *rt::item(l_2_items.as_slice(), rt::not_empty(l_5_place).at("ranked_vote.py:90")?).at("ranked_vote.py:90")?
+                *rt::item(l_2_items.as_slice(), rt::not_empty(l_5_place).at("ranked_vote.py:89")?).at("ranked_vote.py:89")?
             };
             // if tally[best] * 2 > sum(tally.values()) or len(tally) == 1:
-            if ((*l_tally.at(&l_best).at("ranked_vote.py:91")?).py_mul(2u16).at("ranked_vote.py:91")? > ({
+            if ((*l_tally.at(&l_best).at("ranked_vote.py:90")?).py_mul(2u16).at("ranked_vote.py:90")? > ({
                 let mut l_8_sum: u16 = 0u16;
                 let mut position = 0usize;
                 while let Some(item) = l_tally.as_slice().get(position) {
                     let mut l_10_key = item.key;
                     let mut l_9_item = item.value;
                     position += 1;
-                    l_8_sum = l_8_sum.py_add(l_9_item).at("ranked_vote.py:91")?;
+                    l_8_sum = l_8_sum.py_add(l_9_item).at("ranked_vote.py:90")?;
                 }
                 l_8_sum
             })) || ((l_tally.as_slice().len() as u64) == 1u64) {
                 // return Result(winner=election.candidates[best], votes=tally[best], rounds=rounds)
-                break 'body types::Result_ { winner: *rt::item(d_election.candidates.as_slice(), l_best).at("ranked_vote.py:92")?, votes: *l_tally.at(&l_best).at("ranked_vote.py:92")?, rounds: l_rounds };
+                break 'body types::Result_ { winner: *rt::item(d_election.candidates.as_slice(), l_best).at("ranked_vote.py:91")?, votes: *l_tally.at(&l_best).at("ranked_vote.py:91")?, rounds: l_rounds };
             }
             // out.add(min(list(tally)[::-1], key=lambda number: tally[number]))
             let value_0 = {
@@ -319,7 +319,7 @@ fn ix_result(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
                     while let Some(item) = l_tally.as_slice().get(position) {
                         let mut l_12_item = item.key;
                         position += 1;
-                        l_13_list.append(l_12_item).at("ranked_vote.py:93")?;
+                        l_13_list.append(l_12_item).at("ranked_vote.py:92")?;
                     }
                     l_13_list
                 }; let start = None; let stop = None; rt::slice_by::<u8, 6>(items.as_slice(), start, stop, -1) };
@@ -331,18 +331,18 @@ fn ix_result(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
                     let mut l_16_index = position as u64;
                     position += 1;
                     if true {
-                        let mut l_14_best_new: u16 = *l_tally.at(&l_17_item).at("ranked_vote.py:93")?;
-                        if l_14_best.is_none() || (l_14_best_new < rt::some(l_14_best).at("ranked_vote.py:93")?) {
+                        let mut l_14_best_new: u16 = *l_tally.at(&l_17_item).at("ranked_vote.py:92")?;
+                        if l_14_best.is_none() || (l_14_best_new < rt::some(l_14_best).at("ranked_vote.py:92")?) {
                             l_14_best = Some(l_14_best_new);
                             l_15_place = Some(l_16_index);
                         }
                     }
                 }
-                *rt::item(l_11_items.as_slice(), rt::not_empty(l_15_place).at("ranked_vote.py:93")?).at("ranked_vote.py:93")?
+                *rt::item(l_11_items.as_slice(), rt::not_empty(l_15_place).at("ranked_vote.py:92")?).at("ranked_vote.py:92")?
             };
-            l_out.add(value_0).at("ranked_vote.py:93")?;
+            l_out.add(value_0).at("ranked_vote.py:92")?;
             // rounds += 1
-            l_rounds = l_rounds.py_add(1u8).at("ranked_vote.py:94")?;
+            l_rounds = l_rounds.py_add(1u8).at("ranked_vote.py:93")?;
         }
     };
     rt::return_value(rt::Buffer::<27>::new().value(returned).as_slice());

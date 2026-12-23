@@ -178,9 +178,9 @@ fn ix_create_pool(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     rt::check_distinct(&a_pool, &a_vault_y).at("accounts `pool` and `vault_y`")?;
     let prefunded_pool = a_pool.lamports();
     'body: {
-        // require(condition=mint_x.key < mint_y.key, message="pass the mint with the smaller address first")
+        // require(mint_x.key < mint_y.key, "pass the mint with the smaller address first")
         rt::require(*a_mint_x.address() < *a_mint_y.address(), 6000, "liquidity_book.py:84: pass the mint with the smaller address first")?;
-        // require(condition=0 < step <= 100 and fee < 1000 and abs(active) <= FARTHEST, message="wrong settings")
+        // require(0 < step <= 100 and fee < 1000 and abs(active) <= FARTHEST, "wrong settings")
         rt::require(((0u16 < arg_step) && (arg_step <= 100u16)) && (arg_fee < 1000u16) && (rt::abs(arg_active).at("liquidity_book.py:85")? <= 4000i32), 6001, "liquidity_book.py:85: wrong settings")?;
         // pool.mint_x = mint_x.key
         d_pool.mint_x = *a_mint_x.address();
@@ -302,15 +302,15 @@ fn ix_add(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     rt::check_distinct(&a_array, &a_position).at("accounts `array` and `position`")?;
     let prefunded_position = a_position.lamports();
     let returned: u128 = 'body: {
-        // require(condition=array.pool == address_of(pool) and bin_id // BINS_SIGNED == array.index, message="wrong bins")
+        // require(array.pool == address_of(pool) and bin_id // BINS_SIGNED == array.index, "wrong bins")
         rt::require((d_array.pool == *a_pool.address()) && (arg_bin_id.py_floordiv(64i32).at("liquidity_book.py:110")? == d_array.index), 6002, "liquidity_book.py:110: wrong bins")?;
-        // require(condition=vault_x.key == pool.vault_x and vault_y.key == pool.vault_y, message="wrong vaults")
+        // require(vault_x.key == pool.vault_x and vault_y.key == pool.vault_y, "wrong vaults")
         rt::require((*a_vault_x.address() == d_pool.vault_x) && (*a_vault_y.address() == d_pool.vault_y), 6003, "liquidity_book.py:111: wrong vaults")?;
-        // require(condition=abs(bin_id) <= FARTHEST, message="this price is too far away")
+        // require(abs(bin_id) <= FARTHEST, "this price is too far away")
         rt::require(rt::abs(arg_bin_id).at("liquidity_book.py:112")? <= 4000i32, 6004, "liquidity_book.py:112: this price is too far away")?;
-        // require(condition=most_x == 0 or bin_id >= pool.active, message="below the price are only y")
+        // require(most_x == 0 or bin_id >= pool.active, "below the price are only y")
         rt::require((arg_most_x == 0u64) || (arg_bin_id >= d_pool.active), 6005, "liquidity_book.py:113: below the price are only y")?;
-        // require(condition=most_y == 0 or bin_id <= pool.active, message="above the price are only x")
+        // require(most_y == 0 or bin_id <= pool.active, "above the price are only x")
         rt::require((arg_most_y == 0u64) || (arg_bin_id <= d_pool.active), 6006, "liquidity_book.py:114: above the price are only x")?;
         // i = u64(bin_id % BINS_SIGNED)
         let mut l_i: u64 = rt::convert::<_, u64>(arg_bin_id.py_mod(64i32).at("liquidity_book.py:116")?).at("liquidity_book.py:116")?;
@@ -344,7 +344,7 @@ fn ix_add(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
             // amount_y = u64(mul_div_up(a=shares, b=u128(current.y), divisor=current.shares))
             l_amount_y = rt::convert::<_, u64>(rt::mul_div_up(l_shares, rt::convert::<_, u128>(l_current.y).at("liquidity_book.py:131")?, rt::divisor(l_current.shares)).at("liquidity_book.py:131")?).at("liquidity_book.py:131")?;
         }
-        // require(condition=shares > 0, message="too little")
+        // require(shares > 0, "too little")
         rt::require(l_shares > 0u128, 6007, "liquidity_book.py:132: too little")?;
         // position.owner = owner.key
         d_position.owner = *a_owner.address();
@@ -420,15 +420,15 @@ fn ix_remove(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_distinct(&a_pool, &a_position).at("accounts `pool` and `position`")?;
     rt::check_distinct(&a_array, &a_position).at("accounts `array` and `position`")?;
     'body: {
-        // require(condition=array.pool == address_of(pool) and bin_id // BINS_SIGNED == array.index, message="wrong bins")
+        // require(array.pool == address_of(pool) and bin_id // BINS_SIGNED == array.index, "wrong bins")
         rt::require((d_array.pool == *a_pool.address()) && (arg_bin_id.py_floordiv(64i32).at("liquidity_book.py:149")? == d_array.index), 6002, "liquidity_book.py:149: wrong bins")?;
-        // require(condition=position.owner == owner.key and position.pool == address_of(pool), message="not your position")
+        // require(position.owner == owner.key and position.pool == address_of(pool), "not your position")
         rt::require((d_position.owner == *a_owner.address()) && (d_position.pool == *a_pool.address()), 6008, "liquidity_book.py:150: not your position")?;
-        // require(condition=position.index == array.index, message="position of other bins")
+        // require(position.index == array.index, "position of other bins")
         rt::require(d_position.index == d_array.index, 6009, "liquidity_book.py:151: position of other bins")?;
-        // require(condition=vault_x.key == pool.vault_x and vault_y.key == pool.vault_y, message="wrong vaults")
+        // require(vault_x.key == pool.vault_x and vault_y.key == pool.vault_y, "wrong vaults")
         rt::require((*a_vault_x.address() == d_pool.vault_x) && (*a_vault_y.address() == d_pool.vault_y), 6003, "liquidity_book.py:152: wrong vaults")?;
-        // require(condition=shares > 0, message="nothing to remove")
+        // require(shares > 0, "nothing to remove")
         rt::require(arg_shares > 0u128, 6010, "liquidity_book.py:153: nothing to remove")?;
         // i = u64(bin_id % BINS_SIGNED)
         let mut l_i: u64 = rt::convert::<_, u64>(arg_bin_id.py_mod(64i32).at("liquidity_book.py:155")?).at("liquidity_book.py:155")?;
@@ -492,10 +492,10 @@ fn ix_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
         let mut l_is_x_in: bool = *a_vault_in.address() == d_pool.vault_x;
         // if is_x_in:
         if l_is_x_in {
-            // require(condition=vault_out.key == pool.vault_y, message="wrong vaults")
+            // require(vault_out.key == pool.vault_y, "wrong vaults")
             rt::require(*a_vault_out.address() == d_pool.vault_y, 6003, "liquidity_book.py:174: wrong vaults")?;
         } else {
-            // require(condition=vault_in.key == pool.vault_y and vault_out.key == pool.vault_x, message="wrong vaults")
+            // require(vault_in.key == pool.vault_y and vault_out.key == pool.vault_x, "wrong vaults")
             rt::require((*a_vault_in.address() == d_pool.vault_y) && (*a_vault_out.address() == d_pool.vault_x), 6003, "liquidity_book.py:176: wrong vaults")?;
         }
         // left = amount
@@ -510,7 +510,7 @@ fn ix_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
             rt::check_distinct(&a_array, &a_pool).at("liquidity_book.py:180")?;
             rt::reload(&a_array, program_id, &types::BinArray::DISCRIMINATOR, d_array).at("liquidity_book.py:180")?;
             d_array.with_seeds(|seeds| rt::check_pda(&a_array, program_id, seeds, d_array.bump)).at("liquidity_book.py:180")?;
-            // require(condition=array.pool == address_of(pool), message="bins of another pool")
+            // require(array.pool == address_of(pool), "bins of another pool")
             rt::require(d_array.pool == *a_pool.address(), 6011, "liquidity_book.py:181: bins of another pool")?;
             // while left > 0 and pool.active // BINS_SIGNED == array.index:
             while (l_left > 0u64) && (d_pool.active.py_floordiv(64i32).at("liquidity_book.py:182")? == d_array.index) {
@@ -573,9 +573,9 @@ fn ix_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
             }
             rt::store(&mut a_array, &types::BinArray::DISCRIMINATOR, d_array).at("liquidity_book.py:180")?;
         }
-        // require(condition=left == 0, message="not enough in these bins")
+        // require(left == 0, "not enough in these bins")
         rt::require(l_left == 0u64, 6012, "liquidity_book.py:212: not enough in these bins")?;
-        // require(condition=received > 0 and received >= at_least, message="the price has changed")
+        // require(received > 0 and received >= at_least, "the price has changed")
         rt::require((l_received > 0u64) && (l_received >= arg_at_least), 6013, "liquidity_book.py:213: the price has changed")?;
         // transfer_tokens(source=source, target=vault_in, authority=user, amount=amount)
         rt::token::transfer(&a_source, &a_vault_in, &a_user, arg_amount, &[]).at("liquidity_book.py:214")?;

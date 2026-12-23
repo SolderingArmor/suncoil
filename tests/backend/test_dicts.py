@@ -90,11 +90,11 @@ def test_no_key_twice_and_not_too_many(chain: LocalChain, board: tuple[Program, 
 
 def test_bad_values_in_the_client(board: tuple[Program, Keypair, Keypair]) -> None:
     program, _, account = board
-    with pytest.raises(expected_exception=TypeError, match="roles must be a dict"):
+    with pytest.raises(TypeError, match="roles must be a dict"):
         program.give_roles(board=account, roles=[1])
-    with pytest.raises(expected_exception=TypeError, match="holders must be a set"):
+    with pytest.raises(TypeError, match="holders must be a set"):
         program.ban(board=account, holders=5)
-    with pytest.raises(expected_exception=ValueError, match="does not fit in u8"):
+    with pytest.raises(ValueError, match="does not fit in u8"):
         program.play(board=account, numbers={300}, extra=None)
     assert "holders: set[Address]" in program.ban.usage
     assert "roles: dict[Address, Role]" in program.give_roles.usage

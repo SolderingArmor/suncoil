@@ -177,7 +177,7 @@ fn ix_set_price(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     let d_registry = rt::load::<types::Registry>(&a_registry, program_id, &types::Registry::DISCRIMINATOR).at("account `registry`")?;
     d_registry.with_seeds(|seeds| rt::check_pda(&a_registry, program_id, seeds, d_registry.bump)).at("account `registry`")?;
     'body: {
-        // require(condition=registry.admin == admin.key, message="only the admin")
+        // require(registry.admin == admin.key, "only the admin")
         rt::require(d_registry.admin == *a_admin.address(), 6002, "name_service.py:78: only the admin")?;
         // registry.price = price
         d_registry.price = arg_price;
@@ -220,7 +220,7 @@ fn ix_register(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
     rt::check_distinct(&a_registry, &a_name).at("accounts `registry` and `name`")?;
     let prefunded_name = a_name.lamports();
     'body: {
-        // require(condition=text != "" and all(letter in LETTERS for letter in text.encode()), message="use a-z, 0-9 and -")
+        // require(text != "" and all(letter in LETTERS for letter in text.encode()), "use a-z, 0-9 and -")
         rt::require((arg_text != rt::Text::<32>::of("")) && ({
             let mut l_1_all: bool = true;
             let items = rt::encode::<32>(arg_text.as_slice());
@@ -235,15 +235,15 @@ fn ix_register(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
             }
             l_1_all
         }), 6003, "name_service.py:88: use a-z, 0-9 and -")?;
-        // require(condition=not text.startswith("-") and not text.endswith("-"), message="a name cannot start or end with -")
+        // require(not text.startswith("-") and not text.endswith("-"), "a name cannot start or end with -")
         rt::require(!rt::startswith(arg_text.as_slice(), rt::Text::<1>::of("-").as_slice()) && !rt::endswith(arg_text.as_slice(), rt::Text::<1>::of("-").as_slice()), 6004, "name_service.py:89: a name cannot start or end with -")?;
-        // require(condition=name.ends_at == 0 or now() >= name.ends_at + GRACE, message="this name is taken")
+        // require(name.ends_at == 0 or now() >= name.ends_at + GRACE, "this name is taken")
         rt::require((d_name.ends_at == 0i64) || (rt::now().at("name_service.py:90")? >= d_name.ends_at.py_add(2592000i64).at("name_service.py:90")?), 6005, "name_service.py:90: this name is taken")?;
-        // require(condition=1 <= years <= 10, message="between 1 and 10 years")
+        // require(1 <= years <= 10, "between 1 and 10 years")
         rt::require((1u64 <= arg_years) && (arg_years <= 10u64), 6006, "name_service.py:91: between 1 and 10 years")?;
         // price = registry.price_of(name=text, years=years)
         let mut l_price: u64 = m_Registry_price_of(program_id, &mut *d_registry, arg_text, arg_years)?;
-        // require(condition=price <= at_most, message="the price has changed")
+        // require(price <= at_most, "the price has changed")
         rt::require(l_price <= arg_at_most, 6007, "name_service.py:93: the price has changed")?;
         // name.registry = address_of(registry)
         d_name.registry = *a_registry.address();
@@ -302,17 +302,17 @@ fn ix_renew(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::check_distinct(&a_payer, &a_name).at("accounts `payer` and `name`")?;
     rt::check_distinct(&a_registry, &a_name).at("accounts `registry` and `name`")?;
     'body: {
-        // require(condition=name.registry == address_of(registry), message="name of another registry")
+        // require(name.registry == address_of(registry), "name of another registry")
         rt::require(d_name.registry == *a_registry.address(), 6008, "name_service.py:109: name of another registry")?;
-        // require(condition=now() < name.ends_at + GRACE, message="too late, register it again")
+        // require(now() < name.ends_at + GRACE, "too late, register it again")
         rt::require(rt::now().at("name_service.py:110")? < d_name.ends_at.py_add(2592000i64).at("name_service.py:110")?, 6009, "name_service.py:110: too late, register it again")?;
         // ends_at = name.ends_at + YEAR * i64(years)
         let mut l_ends_at: i64 = d_name.ends_at.py_add(31536000i64.py_mul(rt::convert::<_, i64>(arg_years).at("name_service.py:111")?).at("name_service.py:111")?).at("name_service.py:111")?;
-        // require(condition=years > 0 and ends_at <= now() + 10 * YEAR, message="at most 10 years ahead")
+        // require(years > 0 and ends_at <= now() + 10 * YEAR, "at most 10 years ahead")
         rt::require((arg_years > 0u64) && (l_ends_at <= rt::now().at("name_service.py:112")?.py_add(315360000i64).at("name_service.py:112")?), 6010, "name_service.py:112: at most 10 years ahead")?;
         // price = registry.price_of(name=name.text, years=years)
         let mut l_price: u64 = { let value_0 = d_name.text; m_Registry_price_of(program_id, &mut *d_registry, value_0, arg_years)? };
-        // require(condition=price <= at_most, message="the price has changed")
+        // require(price <= at_most, "the price has changed")
         rt::require(l_price <= arg_at_most, 6007, "name_service.py:114: the price has changed")?;
         // name.ends_at = ends_at
         d_name.ends_at = l_ends_at;
@@ -372,7 +372,7 @@ fn ix_set_record(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     'body: {
         // name.check_owner(owner)
         m_Name_check_owner(program_id, &mut *d_name, a_owner)?;
-        // require(condition=key != "", message="a record needs a key")
+        // require(key != "", "a record needs a key")
         rt::require(arg_key != rt::Text::<16>::of(""), 6011, "name_service.py:129: a record needs a key")?;
         // name.records = [record for record in name.records if record.key != key]
         d_name.records = {
@@ -443,7 +443,7 @@ fn ix_resolve(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     let d_name = rt::load::<types::Name>(&a_name, program_id, &types::Name::DISCRIMINATOR).at("account `name`")?;
     d_name.with_seeds(|seeds| rt::check_pda(&a_name, program_id, seeds, d_name.bump)).at("account `name`")?;
     let returned: Address = 'body: {
-        // require(condition=now() < name.ends_at, message="this name has ended")
+        // require(now() < name.ends_at, "this name has ended")
         rt::require(rt::now().at("name_service.py:146")? < d_name.ends_at, 6001, "name_service.py:146: this name has ended")?;
         // return name.owner if name.target is None else name.target
         break 'body if d_name.target.is_none() { d_name.owner } else { rt::some(d_name.target).at("name_service.py:147")? };
@@ -472,7 +472,7 @@ fn ix_collect(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     d_registry.with_seeds(|seeds| rt::check_pda(&a_registry, program_id, seeds, d_registry.bump)).at("account `registry`")?;
     rt::check_distinct(&a_admin, &a_registry).at("accounts `admin` and `registry`")?;
     'body: {
-        // require(condition=registry.admin == admin.key, message="only the admin")
+        // require(registry.admin == admin.key, "only the admin")
         rt::require(d_registry.admin == *a_admin.address(), 6002, "name_service.py:152: only the admin")?;
         // transfer_lamports(source=registry, target=admin, amount=amount)
         rt::withdraw(&mut a_registry, &mut a_admin, arg_amount).at("name_service.py:153")?;
@@ -506,9 +506,9 @@ fn m_Registry_price_of(program_id: &Address, d_self: &mut types::Registry, arg_n
 // ---- def check_owner(self, owner: Signer) -> None: ----
 
 fn m_Name_check_owner(program_id: &Address, d_self: &mut types::Name, mut a_owner: AccountView) -> ProgramResult {
-    // require(condition=self.owner == owner.key, message="not your name")
+    // require(self.owner == owner.key, "not your name")
     rt::require(d_self.owner == *a_owner.address(), 6000, "name_service.py:59: not your name")?;
-    // require(condition=now() < self.ends_at, message="this name has ended")
+    // require(now() < self.ends_at, "this name has ended")
     rt::require(rt::now().at("name_service.py:60")? < d_self.ends_at, 6001, "name_service.py:60: this name has ended")?;
     Ok(())
 }

@@ -67,19 +67,19 @@ def test_wrong_ballots(chain: LocalChain, program: Program) -> None:
     election = Election(chain=chain, program=program, voters=2)
     voter = election.voters[0]
     for ranking, message in [([], "name each candidate once"), ([0, 0], "name each candidate once"), ([3], "no such candidate")]:
-        with pytest.raises(expected_exception=TransactionFailed, match=message):
+        with pytest.raises(TransactionFailed, match=message):
             election.vote(voter=voter, ranking=ranking)
-    with pytest.raises(expected_exception=TransactionFailed, match="you cannot vote here"):
+    with pytest.raises(TransactionFailed, match="you cannot vote here"):
         election.vote(voter=chain.wallet(), ranking=[0])
-    with pytest.raises(expected_exception=TransactionFailed, match="only the host"):
+    with pytest.raises(TransactionFailed, match="only the host"):
         election.allow(voters=[chain.wallet()], host=voter)
-    with pytest.raises(expected_exception=TransactionFailed, match="still running"):
+    with pytest.raises(TransactionFailed, match="still running"):
         program.result(election=election.address)
-    with pytest.raises(expected_exception=TransactionFailed, match="nobody has voted"):
+    with pytest.raises(TransactionFailed, match="nobody has voted"):
         election.result()
-    with pytest.raises(expected_exception=TransactionFailed, match="the election is over"):
+    with pytest.raises(TransactionFailed, match="the election is over"):
         election.vote(voter=voter, ranking=[0])
-    with pytest.raises(expected_exception=TransactionFailed, match="the election is over"):
+    with pytest.raises(TransactionFailed, match="the election is over"):
         election.allow([chain.wallet()])
 
 
@@ -87,13 +87,13 @@ def test_wrong_ballots(chain: LocalChain, program: Program) -> None:
     (["Ann"], "name two"), (["Ann", " "], "name two"), (["Ann", "Bob", "Ann"], "the same name"),
 ])
 def test_wrong_candidates(chain: LocalChain, program: Program, candidates: list[str], message: str) -> None:
-    with pytest.raises(expected_exception=TransactionFailed, match=message):
+    with pytest.raises(TransactionFailed, match=message):
         program.create(host=chain.wallet(), question="?", ends_at=NOW + DAY, candidates=candidates)
 
 
 def test_the_end_is_in_the_future(chain: LocalChain, program: Program) -> None:
     host = chain.wallet()
-    with pytest.raises(expected_exception=TransactionFailed, match="this is in the past"):
+    with pytest.raises(TransactionFailed, match="this is in the past"):
         program.create(host=host, question="?", ends_at=NOW, candidates=NAMES)
     program.create(host=host, question="?", ends_at=NOW + 1, candidates=NAMES)
 

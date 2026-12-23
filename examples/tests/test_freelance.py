@@ -92,14 +92,14 @@ def new_job(chain: LocalChain, prices: list[int], fee: int = 10, is_accepted: bo
 def test_good_work(chain: LocalChain) -> None:
     job = new_job(chain=chain, prices=[1000, 2000])
     job.pay_in()
-    with pytest.raises(expected_exception=TransactionFailed, match="not possible now"):
+    with pytest.raises(TransactionFailed, match="not possible now"):
         job.deliver(1)
     job.deliver()
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong accounts"):
+    with pytest.raises(TransactionFailed, match="wrong accounts"):
         job.approve(sender=job.client, target=job.tokens(job.client))
     job.approve(job.client)
     assert job.balances == (9000, 1000, 0)
-    with pytest.raises(expected_exception=TransactionFailed, match="not possible now"):
+    with pytest.raises(TransactionFailed, match="not possible now"):
         job.approve(job.client)
     job.close()
     assert not job.program.Job.exists(client=job.client, id=1)
@@ -107,16 +107,16 @@ def test_good_work(chain: LocalChain) -> None:
 
 def test_the_worker_checks_the_offer(chain: LocalChain) -> None:
     job = new_job(chain=chain, prices=[1000], is_accepted=False)
-    with pytest.raises(expected_exception=TransactionFailed, match="has not accepted"):
+    with pytest.raises(TransactionFailed, match="has not accepted"):
         job.pay_in()
-    with pytest.raises(expected_exception=TransactionFailed, match="has not accepted"):
+    with pytest.raises(TransactionFailed, match="has not accepted"):
         job.deliver()
-    with pytest.raises(expected_exception=TransactionFailed, match="has not accepted"):
+    with pytest.raises(TransactionFailed, match="has not accepted"):
         job.approve(job.client)
     for steps, total in ((1, 1001), (2, 1000)):
-        with pytest.raises(expected_exception=TransactionFailed, match="another offer"):
+        with pytest.raises(TransactionFailed, match="another offer"):
             job.program.accept(worker=job.worker, job=job.address, steps=steps, total=total)
-    with pytest.raises(expected_exception=TransactionFailed, match="not for you"):
+    with pytest.raises(TransactionFailed, match="not for you"):
         job.program.accept(worker=job.judge, job=job.address, steps=1, total=1000)
 
 
@@ -135,7 +135,7 @@ def test_wrong_offers(chain: LocalChain) -> None:
         ("steps with a price and a time", {"plans": [{"title": "logo", "price": 1, "days": 0}]}),
     ]
     for message, changes in wrong:
-        with pytest.raises(expected_exception=TransactionFailed, match=message):
+        with pytest.raises(TransactionFailed, match=message):
             job.program.offer(client=job.client, mint=job.coin, safe=safe, id=2, **{**good, **changes})
     job.program.offer(client=job.client, mint=job.coin, safe=safe, id=2, **good)
 
@@ -145,7 +145,7 @@ def test_a_silent_client(chain: LocalChain) -> None:
     job.pay_in()
     job.deliver()
     chain.advance(seconds=7 * DAY - 10)
-    with pytest.raises(expected_exception=TransactionFailed, match="still has time"):
+    with pytest.raises(TransactionFailed, match="still has time"):
         job.approve(job.worker)
     chain.advance(seconds=10)
     job.approve(job.worker)
@@ -156,10 +156,10 @@ def test_no_work(chain: LocalChain) -> None:
     job = new_job(chain=chain, prices=[1000, 500])
     job.pay_in()
     job.pay_in(1)
-    with pytest.raises(expected_exception=TransactionFailed, match="still has time"):
+    with pytest.raises(TransactionFailed, match="still has time"):
         job.take_back(job.client)
     job.take_back(job.worker)  # gives up
-    with pytest.raises(expected_exception=TransactionFailed, match="a step is still open"):
+    with pytest.raises(TransactionFailed, match="a step is still open"):
         job.close()
     chain.advance(seconds=5 * DAY)
     job.take_back(sender=job.client, number=1)
@@ -171,17 +171,17 @@ def test_no_work(chain: LocalChain) -> None:
 def test_the_judge(chain: LocalChain, percent: int, expected: Balances) -> None:
     job = new_job(chain=chain, prices=[1000])
     job.pay_in()
-    with pytest.raises(expected_exception=TransactionFailed, match="not possible now"):
+    with pytest.raises(TransactionFailed, match="not possible now"):
         job.dispute(job.client)
     job.deliver()
-    with pytest.raises(expected_exception=TransactionFailed, match="not your job"):
+    with pytest.raises(TransactionFailed, match="not your job"):
         job.dispute(job.judge)
     job.dispute(job.client)
-    with pytest.raises(expected_exception=TransactionFailed, match="not possible now"):
+    with pytest.raises(TransactionFailed, match="not possible now"):
         job.approve(job.client)
-    with pytest.raises(expected_exception=TransactionFailed, match="not the judge"):
+    with pytest.raises(TransactionFailed, match="not the judge"):
         job.decide(sender=job.worker, percent=100)
-    with pytest.raises(expected_exception=TransactionFailed, match="at most 100"):
+    with pytest.raises(TransactionFailed, match="at most 100"):
         job.decide(sender=job.judge, percent=101)
     job.decide(sender=job.judge, percent=percent)
     assert job.balances == expected
@@ -193,7 +193,7 @@ def test_a_silent_judge(chain: LocalChain) -> None:
     job.deliver()
     job.dispute(job.worker)
     chain.advance(seconds=30 * DAY)
-    with pytest.raises(expected_exception=TransactionFailed, match="not the judge"):
+    with pytest.raises(TransactionFailed, match="not the judge"):
         job.decide(sender=job.worker, percent=51)
     job.decide(sender=job.worker, percent=50)
     assert job.balances == (10_000 - 1001 + 501, 500, 0)
@@ -214,7 +214,7 @@ def test_random_jobs(chain: LocalChain) -> None:
         arguments = [sender] if sender else []
         arguments += [percent] if name == "decide" else []  # type: ignore[list-item]  # a number next to keypairs
         if status[number] not in needed:
-            with pytest.raises(expected_exception=TransactionFailed, match="not possible now"):
+            with pytest.raises(TransactionFailed, match="not possible now"):
                 getattr(job, name)(*arguments, number)
             continue
         getattr(job, name)(*arguments, number)

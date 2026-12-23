@@ -136,7 +136,7 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_distinct(&a_pool, &a_rewards_in).at("accounts `pool` and `rewards_in`")?;
     let prefunded_pool = a_pool.lamports();
     'body: {
-        // require(condition=stake_mint.key != reward_mint.key, message="two different tokens are needed")
+        // require(stake_mint.key != reward_mint.key, "two different tokens are needed")
         rt::require(*a_stake_mint.address() != *a_reward_mint.address(), 6000, "staking.py:62: two different tokens are needed")?;
         // pool.admin = admin.key
         d_pool.admin = *a_admin.address();
@@ -187,9 +187,9 @@ fn ix_fund(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     'body: {
-        // require(condition=pool.admin == admin.key, message="only the admin")
+        // require(pool.admin == admin.key, "only the admin")
         rt::require(d_pool.admin == *a_admin.address(), 6001, "staking.py:76: only the admin")?;
-        // require(condition=rewards_in.key == pool.rewards_in, message="wrong account for rewards")
+        // require(rewards_in.key == pool.rewards_in, "wrong account for rewards")
         rt::require(*a_rewards_in.address() == d_pool.rewards_in, 6002, "staking.py:77: wrong account for rewards")?;
         // pool.update()
         m_Pool_update(program_id, &mut *d_pool)?;
@@ -250,7 +250,7 @@ fn ix_stake(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::check_distinct(&a_pool, &a_position).at("accounts `pool` and `position`")?;
     let prefunded_position = a_position.lamports();
     'body: {
-        // require(condition=staked_in.key == pool.staked_in, message="wrong account for stakes")
+        // require(staked_in.key == pool.staked_in, "wrong account for stakes")
         rt::require(*a_staked_in.address() == d_pool.staked_in, 6003, "staking.py:91: wrong account for stakes")?;
         // pool.update()
         m_Pool_update(program_id, &mut *d_pool)?;
@@ -311,9 +311,9 @@ fn ix_unstake(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_pool, &a_position).at("accounts `pool` and `position`")?;
     'body: {
-        // require(condition=position.pool == address_of(pool) and position.owner == owner.key, message="not your stake")
+        // require(position.pool == address_of(pool) and position.owner == owner.key, "not your stake")
         rt::require((d_position.pool == *a_pool.address()) && (d_position.owner == *a_owner.address()), 6004, "staking.py:107: not your stake")?;
-        // require(condition=staked_in.key == pool.staked_in, message="wrong account for stakes")
+        // require(staked_in.key == pool.staked_in, "wrong account for stakes")
         rt::require(*a_staked_in.address() == d_pool.staked_in, 6003, "staking.py:108: wrong account for stakes")?;
         // pool.update()
         m_Pool_update(program_id, &mut *d_pool)?;
@@ -363,9 +363,9 @@ fn ix_claim(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_pool, &a_position).at("accounts `pool` and `position`")?;
     let returned: u64 = 'body: {
-        // require(condition=position.pool == address_of(pool) and position.owner == owner.key, message="not your stake")
+        // require(position.pool == address_of(pool) and position.owner == owner.key, "not your stake")
         rt::require((d_position.pool == *a_pool.address()) && (d_position.owner == *a_owner.address()), 6004, "staking.py:120: not your stake")?;
-        // require(condition=rewards_in.key == pool.rewards_in, message="wrong account for rewards")
+        // require(rewards_in.key == pool.rewards_in, "wrong account for rewards")
         rt::require(*a_rewards_in.address() == d_pool.rewards_in, 6002, "staking.py:121: wrong account for rewards")?;
         // pool.update()
         m_Pool_update(program_id, &mut *d_pool)?;

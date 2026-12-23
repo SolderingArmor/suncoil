@@ -82,7 +82,7 @@ def test_many_small_donations_count_more(fund: Fund) -> None:
     # Both got 1000. Weights: (10 * 10)² - 1000 = 9000, and (2 * 22.36)² - 1000 = 1000.
     assert abs(fund.pay("park") - 10_000) <= 1
     assert abs(fund.pay("museum") - 2_000) <= 1
-    with pytest.raises(expected_exception=TransactionFailed, match="paid already"):
+    with pytest.raises(TransactionFailed, match="paid already"):
         fund.pay("park")
     fund.take_rest()
     assert fund.chain.token_account(fund.safe).amount == 0
@@ -102,7 +102,7 @@ def test_splitting_does_not_help(fund: Fund) -> None:
 
 def test_nobody_donates(fund: Fund) -> None:
     fund.chain.set_time(NOW + DAY)
-    with pytest.raises(expected_exception=TransactionFailed, match="pay all projects first"):
+    with pytest.raises(TransactionFailed, match="pay all projects first"):
         fund.take_rest()
     assert (fund.pay("park"), fund.pay("museum")) == (0, 0)
     fund.take_rest()
@@ -111,18 +111,18 @@ def test_nobody_donates(fund: Fund) -> None:
 
 def test_attacks(fund: Fund) -> None:
     mallory = fund.donor()
-    with pytest.raises(expected_exception=TransactionFailed, match="the verifier has to sign"):
+    with pytest.raises(TransactionFailed, match="the verifier has to sign"):
         fund.donate(donor=mallory, name="park", amount=1, verifier=mallory)
-    with pytest.raises(expected_exception=TransactionFailed, match="this round has not ended"):
+    with pytest.raises(TransactionFailed, match="this round has not ended"):
         fund.pay("park")
-    with pytest.raises(expected_exception=TransactionFailed, match="only the sponsor"):
+    with pytest.raises(TransactionFailed, match="only the sponsor"):
         fund.program.add_project(sponsor=mallory, round=fund.round, owner=mallory.address, name="mine")
     fund.chain.set_time(NOW + DAY)
-    with pytest.raises(expected_exception=TransactionFailed, match="this round has ended"):
+    with pytest.raises(TransactionFailed, match="this round has ended"):
         fund.donate(donor=mallory, name="park", amount=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="belongs to the owner"):
+    with pytest.raises(TransactionFailed, match="belongs to the owner"):
         fund.pay(name="park", target=mallory)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your round"):
+    with pytest.raises(TransactionFailed, match="not your round"):
         fund.take_rest(mallory)
     # A round of their own, with a project that got millions.
     safe = token_address(owner=fund.program.Round.address(sponsor=mallory, number=1), mint=fund.mint)
@@ -133,7 +133,7 @@ def test_attacks(fund: Fund) -> None:
     fund.program.add_project(sponsor=mallory, round=theirs, owner=mallory.address, name="mine")
     project = fund.program.Project.address(round=theirs, name="mine")
     for round, safe in [(fund.round, fund.safe), (theirs, fund.safe)]:
-        with pytest.raises(expected_exception=TransactionFailed, match="accounts of another round"):
+        with pytest.raises(TransactionFailed, match="accounts of another round"):
             fund.program.pay(round=round, project=project, safe=safe,
                              target=token_address(owner=mallory, mint=fund.mint))
 
@@ -162,7 +162,7 @@ def test_a_round_ends_in_the_future(fund: Fund) -> None:
     safe = token_address(owner=fund.program.Round.address(sponsor=fund.sponsor, number=2), mint=fund.mint)
     arguments = {"sponsor": fund.sponsor, "mint": fund.mint, "safe": safe, "number": 2, "pool": 0,
                  "source": token_address(owner=fund.sponsor, mint=fund.mint), "verifier": fund.verifier.address}
-    with pytest.raises(expected_exception=TransactionFailed, match="that is in the past"):
+    with pytest.raises(TransactionFailed, match="that is in the past"):
         fund.program.create_round(ends_at=NOW, **arguments)
     fund.program.create_round(ends_at=NOW + 1, **arguments)
 
@@ -171,5 +171,5 @@ def test_no_new_project_after_the_end(fund: Fund) -> None:
     fund.chain.set_time(NOW + DAY - 1)
     fund.add("school")
     fund.chain.set_time(NOW + DAY)
-    with pytest.raises(expected_exception=TransactionFailed, match="this round has ended"):
+    with pytest.raises(TransactionFailed, match="this round has ended"):
         fund.add("late")

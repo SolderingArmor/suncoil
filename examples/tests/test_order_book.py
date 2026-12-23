@@ -124,7 +124,7 @@ def test_like_the_model(exchange: Exchange, seed: int) -> None:
             seat, is_buy = rng.randrange(3), rng.random() < 0.5
             price, lots = rng.randrange(start=90, stop=111), rng.randrange(start=1, stop=200)
             if not model.can_place(seat=seat, is_buy=is_buy, price=price, lots=lots):
-                with pytest.raises(expected_exception=TransactionFailed, match="not enough"):
+                with pytest.raises(TransactionFailed, match="not enough"):
                     exchange.place(trader=exchange.traders[seat], side="BUY" if is_buy else "SELL", price=price,
                                    lots=lots)
                 continue
@@ -159,7 +159,7 @@ def test_a_full_book_drops_the_worst_order(exchange: Exchange) -> None:
         exchange.chain.advance(slots=1)
         exchange.place(trader=alice, side="BUY", price=100 + i % 8, lots=1)
     before = exchange.money()[0][1]
-    with pytest.raises(expected_exception=TransactionFailed, match="full of better orders"):
+    with pytest.raises(TransactionFailed, match="full of better orders"):
         exchange.place(trader=bob, side="BUY", price=100, lots=1)
     exchange.place(trader=bob, side="BUY", price=101, lots=1)
     book = exchange.book("BUY")
@@ -175,19 +175,19 @@ def test_wrong_people(exchange: Exchange) -> None:
     mallory = exchange.chain.wallet()
     order = exchange.place(trader=alice, side="SELL", price=100, lots=1)
     assert order is not None
-    with pytest.raises(expected_exception=TransactionFailed, match="not your order"):
+    with pytest.raises(TransactionFailed, match="not your order"):
         exchange.cancel(trader=bob, side="SELL", order=order)
-    with pytest.raises(expected_exception=TransactionFailed, match="no such order"):
+    with pytest.raises(TransactionFailed, match="no such order"):
         exchange.cancel(trader=alice, side="BUY", order=order)
-    with pytest.raises(expected_exception=TransactionFailed, match="no seat"):
+    with pytest.raises(TransactionFailed, match="no seat"):
         exchange.place(trader=mallory, side="BUY", price=100, lots=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="only the admin"):
+    with pytest.raises(TransactionFailed, match="only the admin"):
         exchange.program.add_seat(admin=mallory, market=exchange.market, trader=mallory.address)
-    with pytest.raises(expected_exception=TransactionFailed, match="not enough"):
+    with pytest.raises(TransactionFailed, match="not enough"):
         exchange.program.withdraw(trader=alice, market=exchange.market,
                                   vault=token_address(owner=exchange.market, mint=exchange.base),
                                   target=token_address(owner=alice, mint=exchange.base), amount=10**6)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong vault"):
+    with pytest.raises(TransactionFailed, match="wrong vault"):
         exchange.program.deposit(trader=alice, market=exchange.market,
                                  vault=token_address(owner=bob, mint=exchange.base),
                                  source=token_address(owner=alice, mint=exchange.base), amount=0)
@@ -199,7 +199,7 @@ def test_a_full_book_drops_the_most_expensive_sell_order(exchange: Exchange) -> 
         exchange.chain.advance(slots=1)
         exchange.place(trader=alice, side="SELL", price=100 + i % 8, lots=1)
     before = exchange.money()[0][0]
-    with pytest.raises(expected_exception=TransactionFailed, match="full of better orders"):
+    with pytest.raises(TransactionFailed, match="full of better orders"):
         exchange.place(trader=bob, side="SELL", price=107, lots=1)
     exchange.place(trader=bob, side="SELL", price=106, lots=1)
     book = exchange.book("SELL")
@@ -215,16 +215,16 @@ def test_wrong_markets(exchange: Exchange) -> None:
                                        quote_vault=token_address(owner=market, mint=quote))
 
     admin = exchange.chain.wallet()
-    with pytest.raises(expected_exception=TransactionFailed, match="two different tokens"):
+    with pytest.raises(TransactionFailed, match="two different tokens"):
         create(quote=exchange.base, lot=LOT)
-    with pytest.raises(expected_exception=TransactionFailed, match="a lot cannot be empty"):
+    with pytest.raises(TransactionFailed, match="a lot cannot be empty"):
         create(quote=exchange.quote, lot=0)
     create(quote=exchange.quote, lot=1)
 
 
 def test_one_seat_for_each_trader(exchange: Exchange) -> None:
     for trader in exchange.traders:
-        with pytest.raises(expected_exception=TransactionFailed, match="has a seat already"):
+        with pytest.raises(TransactionFailed, match="has a seat already"):
             exchange.program.add_seat(admin=exchange.admin, market=exchange.market, trader=trader.address)
 
 
@@ -232,17 +232,17 @@ def test_nobody_spends_more_than_they_have(exchange: Exchange) -> None:
     alice, bob, carol = exchange.traders
     for price, lots in ((0, 1), (1, 0)):
         for side in ("BUY", "SELL"):
-            with pytest.raises(expected_exception=TransactionFailed, match="empty order"):
+            with pytest.raises(TransactionFailed, match="empty order"):
                 exchange.place(trader=alice, side=side, price=price, lots=lots)
 
     # Everybody has 1,000,000 of each token: 10,000 lots, or their price.
     for trader, side, price in ((alice, "BUY", 100), (bob, "SELL", 101)):
-        with pytest.raises(expected_exception=TransactionFailed, match="not enough"):
+        with pytest.raises(TransactionFailed, match="not enough"):
             exchange.place(trader=trader, side=side, price=price, lots=10_001)
         exchange.place(trader=trader, side=side, price=price, lots=10_000)
 
     accounts = {"market": exchange.market, "vault": token_address(owner=exchange.market, mint=exchange.quote),
                 "target": token_address(owner=carol, mint=exchange.quote)}
-    with pytest.raises(expected_exception=TransactionFailed, match="not enough"):  # Alice's money is in the vault too
+    with pytest.raises(TransactionFailed, match="not enough"):  # Alice's money is in the vault too
         exchange.program.withdraw(trader=carol, amount=10**6 + 1, **accounts)
     exchange.program.withdraw(trader=carol, amount=10**6, **accounts)

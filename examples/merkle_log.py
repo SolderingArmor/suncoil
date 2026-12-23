@@ -33,7 +33,7 @@ class Log:
         return ("log", self.creator, self.name)
 
     def add(self, entry: Hash) -> None:
-        require(condition=self.count < 1 << DEPTH, message="this log is full")
+        require(self.count < 1 << DEPTH, "this log is full")
         node, place = entry, self.count
         for level in range(DEPTH):
             if place % 2 == 0:
@@ -86,9 +86,9 @@ def check(
 ) -> None:
     """Fails unless ``author`` has added ``document`` at ``time``. Other
     programs can call this."""
-    require(condition=number < log.count, message="there is no such entry")
+    require(number < log.count, "there is no such entry")
     node, place = entry_of(document=document, author=author, time=time), number
     for other in proof:
         node = sha256(NODE, node, other) if place % 2 == 0 else sha256(NODE, other, node)
         place //= 2
-    require(condition=node in log.roots, message="this is not in the log")
+    require(node in log.roots, "this is not in the log")

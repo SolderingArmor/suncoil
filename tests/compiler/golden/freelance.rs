@@ -191,11 +191,11 @@ fn ix_offer(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::check_distinct(&a_job, &a_safe).at("accounts `job` and `safe`")?;
     let prefunded_job = a_job.lamports();
     'body: {
-        // require(condition=len({client.key, worker, judge}) == 3, message="three different people")
+        // require(len({client.key, worker, judge}) == 3, "three different people")
         rt::require((({ let mut set = <rt::Set<Address, 3> as rt::Value>::ZERO; let key = *a_client.address(); set.add(key).at("freelance.py:76")?; let key = arg_worker; set.add(key).at("freelance.py:76")?; let key = arg_judge; set.add(key).at("freelance.py:76")?; set }).as_slice().len() as u64) == 3u64, 6002, "freelance.py:76: three different people")?;
-        // require(condition=judge_fee <= 20, message="a fee up to 20 %")
+        // require(judge_fee <= 20, "a fee up to 20 %")
         rt::require(arg_judge_fee <= 20u8, 6003, "freelance.py:77: a fee up to 20 %")?;
-        // require(condition=len(plans) > 0 and all(plan.price > 0 and plan.days > 0 for plan in plans),
+        // require(len(plans) > 0 and all(plan.price > 0 and plan.days > 0 for plan in plans), "steps with a price and a time")
         rt::require(((arg_plans.as_slice().len() as u64) > 0u64) && ({
             let mut l_1_all: bool = true;
             let mut position = 0usize;
@@ -231,12 +231,12 @@ fn ix_offer(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
                 let mut l_plan = *item;
                 position += 1;
                 let value = types::Step { title: l_plan.title, price: l_plan.price, days: l_plan.days, status: types::Status::PLANNED, until: 0i64, work: None };
-                l_2_list.append(value).at("freelance.py:87")?;
+                l_2_list.append(value).at("freelance.py:86")?;
             }
             l_2_list
         };
         // create_token_account(payer=client, account=safe, owner=job, mint=mint)
-        rt::token::create_account(&a_client, &a_safe, &a_job, &a_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("freelance.py:88")?;
+        rt::token::create_account(&a_client, &a_safe, &a_job, &a_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("freelance.py:87")?;
     }
     // job: created at the PDA of `Job.seeds()`
     d_job.bump = d_job.with_seeds(|seeds| rt::create_pda(&a_client, &a_job, prefunded_job, 8 + types::Job::SIZE, program_id, seeds)).at("account `job`")?;
@@ -263,19 +263,19 @@ fn ix_accept(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     let d_job = rt::load::<types::Job>(&a_job, program_id, &types::Job::DISCRIMINATOR).at("account `job`")?;
     d_job.with_seeds(|seeds| rt::check_pda(&a_job, program_id, seeds, d_job.bump)).at("account `job`")?;
     'body: {
-        // require(condition=job.worker == worker.key and not job.is_accepted, message="not for you, or accepted already")
-        rt::require((d_job.worker == *a_worker.address()) && !d_job.is_accepted, 6005, "freelance.py:93: not for you, or accepted already")?;
-        // require(condition=(len(job.steps), sum(step.price for step in job.steps)) == (steps, total),
+        // require(job.worker == worker.key and not job.is_accepted, "not for you, or accepted already")
+        rt::require((d_job.worker == *a_worker.address()) && !d_job.is_accepted, 6005, "freelance.py:92: not for you, or accepted already")?;
+        // require((len(job.steps), sum(step.price for step in job.steps)) == (steps, total), "another offer")
         rt::require((types::Tuple_1 { item_0: d_job.steps.as_slice().len() as u64, item_1: {
             let mut l_1_sum: u64 = 0u64;
             let mut position = 0usize;
             while let Some(item) = d_job.steps.as_slice().get(position) {
                 let mut l_step = *item;
                 position += 1;
-                l_1_sum = l_1_sum.py_add(l_step.price).at("freelance.py:94")?;
+                l_1_sum = l_1_sum.py_add(l_step.price).at("freelance.py:93")?;
             }
             l_1_sum
-        } }) == (types::Tuple_1 { item_0: rt::convert::<_, u64>(arg_steps).at("freelance.py:94")?, item_1: arg_total }), 6006, "freelance.py:94: another offer")?;
+        } }) == (types::Tuple_1 { item_0: rt::convert::<_, u64>(arg_steps).at("freelance.py:93")?, item_1: arg_total }), 6006, "freelance.py:93: another offer")?;
         // job.is_accepted = True
         d_job.is_accepted = true;
     }
@@ -311,17 +311,17 @@ fn ix_pay_in(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     'body: {
-        // require(condition=job.client == client.key and job.safe == safe.key, message="not your job")
-        rt::require((d_job.client == *a_client.address()) && (d_job.safe == *a_safe.address()), 6007, "freelance.py:102: not your job")?;
+        // require(job.client == client.key and job.safe == safe.key, "not your job")
+        rt::require((d_job.client == *a_client.address()) && (d_job.safe == *a_safe.address()), 6007, "freelance.py:100: not your job")?;
         // step = job.step(number, Status.PLANNED)
         let mut l_step: types::Step = { let value_1 = rt::List::<types::Status, 1>::of(&[types::Status::PLANNED]); v1m_Job_step(program_id, &mut *d_job, arg_number, value_1)? };
         // transfer_tokens(source=source, target=safe, authority=client, amount=step.price)
         let amount = l_step.price;
-        rt::token::transfer(&a_source, &a_safe, &a_client, amount, &[]).at("freelance.py:104")?;
+        rt::token::transfer(&a_source, &a_safe, &a_client, amount, &[]).at("freelance.py:102")?;
         // job.steps[number].status = Status.PAID_IN
-        rt::item_mut(d_job.steps.as_mut_slice(), arg_number).at("freelance.py:105")?.status = types::Status::PAID_IN;
+        rt::item_mut(d_job.steps.as_mut_slice(), arg_number).at("freelance.py:103")?.status = types::Status::PAID_IN;
         // job.steps[number].until = now() + i64(step.days) * DAY
-        rt::item_mut(d_job.steps.as_mut_slice(), arg_number).at("freelance.py:106")?.until = rt::now().at("freelance.py:106")?.py_add(rt::convert::<_, i64>(l_step.days).at("freelance.py:106")?.py_mul(86400i64).at("freelance.py:106")?).at("freelance.py:106")?;
+        rt::item_mut(d_job.steps.as_mut_slice(), arg_number).at("freelance.py:104")?.until = rt::now().at("freelance.py:104")?.py_add(rt::convert::<_, i64>(l_step.days).at("freelance.py:104")?.py_mul(86400i64).at("freelance.py:104")?).at("freelance.py:104")?;
     }
     rt::store(&mut a_job, &types::Job::DISCRIMINATOR, d_job)?;
     Ok(())
@@ -346,26 +346,26 @@ fn ix_deliver(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     let d_job = rt::load::<types::Job>(&a_job, program_id, &types::Job::DISCRIMINATOR).at("account `job`")?;
     d_job.with_seeds(|seeds| rt::check_pda(&a_job, program_id, seeds, d_job.bump)).at("account `job`")?;
     'body: {
-        // require(condition=job.worker == worker.key, message="not your job")
-        rt::require(d_job.worker == *a_worker.address(), 6007, "freelance.py:113: not your job")?;
+        // require(job.worker == worker.key, "not your job")
+        rt::require(d_job.worker == *a_worker.address(), 6007, "freelance.py:111: not your job")?;
         // job.step(number, Status.PAID_IN, Status.DELIVERED)
         { let value_1 = rt::List::<types::Status, 2>::of(&[types::Status::PAID_IN, types::Status::DELIVERED]); v2m_Job_step(program_id, &mut *d_job, arg_number, value_1)? };
         // step = job.steps[number]
         let mut l_1_home: u8 = arg_number;
         // step = job.steps[number]
-        let mut l_step: types::Step = *rt::item(d_job.steps.as_slice(), l_1_home).at("freelance.py:115")?;
+        let mut l_step: types::Step = *rt::item(d_job.steps.as_slice(), l_1_home).at("freelance.py:113")?;
         // step.work = work
         l_step.work = Some(arg_work);
         // step = job.steps[number]
-        *rt::item_mut(d_job.steps.as_mut_slice(), l_1_home).at("freelance.py:115")? = l_step;
+        *rt::item_mut(d_job.steps.as_mut_slice(), l_1_home).at("freelance.py:113")? = l_step;
         // step.status = Status.DELIVERED
         l_step.status = types::Status::DELIVERED;
         // step = job.steps[number]
-        *rt::item_mut(d_job.steps.as_mut_slice(), l_1_home).at("freelance.py:115")? = l_step;
+        *rt::item_mut(d_job.steps.as_mut_slice(), l_1_home).at("freelance.py:113")? = l_step;
         // step.until = now() + TIME_TO_CHECK
-        l_step.until = rt::now().at("freelance.py:118")?.py_add(604800i64).at("freelance.py:118")?;
+        l_step.until = rt::now().at("freelance.py:116")?.py_add(604800i64).at("freelance.py:116")?;
         // step = job.steps[number]
-        *rt::item_mut(d_job.steps.as_mut_slice(), l_1_home).at("freelance.py:115")? = l_step;
+        *rt::item_mut(d_job.steps.as_mut_slice(), l_1_home).at("freelance.py:113")? = l_step;
     }
     rt::store(&mut a_job, &types::Job::DISCRIMINATOR, d_job)?;
     Ok(())
@@ -399,19 +399,19 @@ fn ix_approve(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     'body: {
-        // require(condition=job.safe == safe.key and worker_tokens.owner == job.worker, message="wrong accounts")
-        rt::require((d_job.safe == *a_safe.address()) && (rt::token::account_owner(&a_worker_tokens).at("freelance.py:126")? == d_job.worker), 6008, "freelance.py:126: wrong accounts")?;
+        // require(job.safe == safe.key and worker_tokens.owner == job.worker, "wrong accounts")
+        rt::require((d_job.safe == *a_safe.address()) && (rt::token::account_owner(&a_worker_tokens).at("freelance.py:124")? == d_job.worker), 6008, "freelance.py:124: wrong accounts")?;
         // step = job.step(number, Status.PAID_IN, Status.DELIVERED)
         let mut l_step: types::Step = { let value_1 = rt::List::<types::Status, 2>::of(&[types::Status::PAID_IN, types::Status::DELIVERED]); v2m_Job_step(program_id, &mut *d_job, arg_number, value_1)? };
         // is_late = step.status == Status.DELIVERED and now() >= step.until
-        let mut l_is_late: bool = (l_step.status == types::Status::DELIVERED) && (rt::now().at("freelance.py:128")? >= l_step.until);
-        // require(condition=sender.key == job.client or is_late, message="the client still has time")
-        rt::require((*a_sender.address() == d_job.client) || l_is_late, 6009, "freelance.py:129: the client still has time")?;
+        let mut l_is_late: bool = (l_step.status == types::Status::DELIVERED) && (rt::now().at("freelance.py:126")? >= l_step.until);
+        // require(sender.key == job.client or is_late, "the client still has time")
+        rt::require((*a_sender.address() == d_job.client) || l_is_late, 6009, "freelance.py:127: the client still has time")?;
         // job.steps[number].status = Status.DONE
-        rt::item_mut(d_job.steps.as_mut_slice(), arg_number).at("freelance.py:130")?.status = types::Status::DONE;
+        rt::item_mut(d_job.steps.as_mut_slice(), arg_number).at("freelance.py:128")?.status = types::Status::DONE;
         // transfer_tokens(source=safe, target=worker_tokens, authority=job, amount=step.price)
         let amount = l_step.price;
-        d_job.with_seeds(|seeds| rt::with_pda_signer(seeds, d_job.bump, |signers| rt::token::transfer(&a_safe, &a_worker_tokens, &a_job, amount, signers))).at("freelance.py:131")?;
+        d_job.with_seeds(|seeds| rt::with_pda_signer(seeds, d_job.bump, |signers| rt::token::transfer(&a_safe, &a_worker_tokens, &a_job, amount, signers))).at("freelance.py:129")?;
     }
     rt::store(&mut a_job, &types::Job::DISCRIMINATOR, d_job)?;
     Ok(())
@@ -445,19 +445,19 @@ fn ix_take_back(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     'body: {
-        // require(condition=job.safe == safe.key and client_tokens.owner == job.client, message="wrong accounts")
-        rt::require((d_job.safe == *a_safe.address()) && (rt::token::account_owner(&a_client_tokens).at("freelance.py:139")? == d_job.client), 6008, "freelance.py:139: wrong accounts")?;
+        // require(job.safe == safe.key and client_tokens.owner == job.client, "wrong accounts")
+        rt::require((d_job.safe == *a_safe.address()) && (rt::token::account_owner(&a_client_tokens).at("freelance.py:137")? == d_job.client), 6008, "freelance.py:137: wrong accounts")?;
         // step = job.step(number, Status.PAID_IN)
         let mut l_step: types::Step = { let value_1 = rt::List::<types::Status, 1>::of(&[types::Status::PAID_IN]); v1m_Job_step(program_id, &mut *d_job, arg_number, value_1)? };
         // is_late = sender.key == job.client and now() >= step.until
-        let mut l_is_late: bool = (*a_sender.address() == d_job.client) && (rt::now().at("freelance.py:141")? >= l_step.until);
-        // require(condition=sender.key == job.worker or is_late, message="the worker still has time")
-        rt::require((*a_sender.address() == d_job.worker) || l_is_late, 6010, "freelance.py:142: the worker still has time")?;
+        let mut l_is_late: bool = (*a_sender.address() == d_job.client) && (rt::now().at("freelance.py:139")? >= l_step.until);
+        // require(sender.key == job.worker or is_late, "the worker still has time")
+        rt::require((*a_sender.address() == d_job.worker) || l_is_late, 6010, "freelance.py:140: the worker still has time")?;
         // job.steps[number].status = Status.DONE
-        rt::item_mut(d_job.steps.as_mut_slice(), arg_number).at("freelance.py:143")?.status = types::Status::DONE;
+        rt::item_mut(d_job.steps.as_mut_slice(), arg_number).at("freelance.py:141")?.status = types::Status::DONE;
         // transfer_tokens(source=safe, target=client_tokens, authority=job, amount=step.price)
         let amount = l_step.price;
-        d_job.with_seeds(|seeds| rt::with_pda_signer(seeds, d_job.bump, |signers| rt::token::transfer(&a_safe, &a_client_tokens, &a_job, amount, signers))).at("freelance.py:144")?;
+        d_job.with_seeds(|seeds| rt::with_pda_signer(seeds, d_job.bump, |signers| rt::token::transfer(&a_safe, &a_client_tokens, &a_job, amount, signers))).at("freelance.py:142")?;
     }
     rt::store(&mut a_job, &types::Job::DISCRIMINATOR, d_job)?;
     Ok(())
@@ -481,14 +481,14 @@ fn ix_dispute(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     let d_job = rt::load::<types::Job>(&a_job, program_id, &types::Job::DISCRIMINATOR).at("account `job`")?;
     d_job.with_seeds(|seeds| rt::check_pda(&a_job, program_id, seeds, d_job.bump)).at("account `job`")?;
     'body: {
-        // require(condition=sender.key in (job.client, job.worker), message="not your job")
-        rt::require((*a_sender.address() == d_job.client) || (*a_sender.address() == d_job.worker), 6007, "freelance.py:150: not your job")?;
+        // require(sender.key in (job.client, job.worker), "not your job")
+        rt::require((*a_sender.address() == d_job.client) || (*a_sender.address() == d_job.worker), 6007, "freelance.py:148: not your job")?;
         // job.step(number, Status.DELIVERED)
         { let value_1 = rt::List::<types::Status, 1>::of(&[types::Status::DELIVERED]); v1m_Job_step(program_id, &mut *d_job, arg_number, value_1)? };
         // job.steps[number].status = Status.DISPUTED
-        rt::item_mut(d_job.steps.as_mut_slice(), arg_number).at("freelance.py:152")?.status = types::Status::DISPUTED;
+        rt::item_mut(d_job.steps.as_mut_slice(), arg_number).at("freelance.py:150")?.status = types::Status::DISPUTED;
         // job.steps[number].until = now() + TIME_TO_DECIDE
-        rt::item_mut(d_job.steps.as_mut_slice(), arg_number).at("freelance.py:153")?.until = rt::now().at("freelance.py:153")?.py_add(2592000i64).at("freelance.py:153")?;
+        rt::item_mut(d_job.steps.as_mut_slice(), arg_number).at("freelance.py:151")?.until = rt::now().at("freelance.py:151")?.py_add(2592000i64).at("freelance.py:151")?;
     }
     rt::store(&mut a_job, &types::Job::DISCRIMINATOR, d_job)?;
     Ok(())
@@ -529,33 +529,33 @@ fn ix_decide(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     'body: {
-        // require(condition=job.safe == safe.key, message="wrong safe")
-        rt::require(d_job.safe == *a_safe.address(), 6011, "freelance.py:163: wrong safe")?;
-        // require(condition=(worker_tokens.owner, client_tokens.owner) == (job.worker, job.client), message="wrong accounts")
-        rt::require((types::Tuple_3 { item_0: rt::token::account_owner(&a_worker_tokens).at("freelance.py:164")?, item_1: rt::token::account_owner(&a_client_tokens).at("freelance.py:164")? }) == (types::Tuple_3 { item_0: d_job.worker, item_1: d_job.client }), 6008, "freelance.py:164: wrong accounts")?;
-        // require(condition=percent <= 100, message="at most 100 %")
-        rt::require(arg_percent <= 100u8, 6012, "freelance.py:165: at most 100 %")?;
+        // require(job.safe == safe.key, "wrong safe")
+        rt::require(d_job.safe == *a_safe.address(), 6011, "freelance.py:161: wrong safe")?;
+        // require((worker_tokens.owner, client_tokens.owner) == (job.worker, job.client), "wrong accounts")
+        rt::require((types::Tuple_3 { item_0: rt::token::account_owner(&a_worker_tokens).at("freelance.py:162")?, item_1: rt::token::account_owner(&a_client_tokens).at("freelance.py:162")? }) == (types::Tuple_3 { item_0: d_job.worker, item_1: d_job.client }), 6008, "freelance.py:162: wrong accounts")?;
+        // require(percent <= 100, "at most 100 %")
+        rt::require(arg_percent <= 100u8, 6012, "freelance.py:163: at most 100 %")?;
         // step = job.step(number, Status.DISPUTED)
         let mut l_step: types::Step = { let value_1 = rt::List::<types::Status, 1>::of(&[types::Status::DISPUTED]); v1m_Job_step(program_id, &mut *d_job, arg_number, value_1)? };
         // is_judge = sender.key == job.judge
         let mut l_is_judge: bool = *a_sender.address() == d_job.judge;
-        // require(condition=is_judge or (now() >= step.until and percent == 50), message="not the judge of this job")
-        rt::require(l_is_judge || ((rt::now().at("freelance.py:168")? >= l_step.until) && (arg_percent == 50u8)), 6013, "freelance.py:168: not the judge of this job")?;
+        // require(is_judge or (now() >= step.until and percent == 50), "not the judge of this job")
+        rt::require(l_is_judge || ((rt::now().at("freelance.py:166")? >= l_step.until) && (arg_percent == 50u8)), 6013, "freelance.py:166: not the judge of this job")?;
         // price = step.price
         let mut l_price: u64 = l_step.price;
         // fee = mul_div(a=price, b=u64(job.judge_fee), divisor=100) if is_judge else 0
-        let mut l_fee: u64 = if l_is_judge { rt::mul_div(l_price, rt::convert::<_, u64>(d_job.judge_fee).at("freelance.py:170")?, 100u64).at("freelance.py:170")? } else { 0u64 };
+        let mut l_fee: u64 = if l_is_judge { rt::mul_div(l_price, rt::convert::<_, u64>(d_job.judge_fee).at("freelance.py:168")?, 100u64).at("freelance.py:168")? } else { 0u64 };
         // for_worker = mul_div(a=price - fee, b=u64(percent), divisor=100)
-        let mut l_for_worker: u64 = rt::mul_div(l_price.py_sub(l_fee).at("freelance.py:171")?, rt::convert::<_, u64>(arg_percent).at("freelance.py:171")?, 100u64).at("freelance.py:171")?;
+        let mut l_for_worker: u64 = rt::mul_div(l_price.py_sub(l_fee).at("freelance.py:169")?, rt::convert::<_, u64>(arg_percent).at("freelance.py:169")?, 100u64).at("freelance.py:169")?;
         // job.steps[number].status = Status.DONE
-        rt::item_mut(d_job.steps.as_mut_slice(), arg_number).at("freelance.py:172")?.status = types::Status::DONE;
+        rt::item_mut(d_job.steps.as_mut_slice(), arg_number).at("freelance.py:170")?.status = types::Status::DONE;
         // transfer_tokens(source=safe, target=judge_tokens, authority=job, amount=fee)
-        d_job.with_seeds(|seeds| rt::with_pda_signer(seeds, d_job.bump, |signers| rt::token::transfer(&a_safe, &a_judge_tokens, &a_job, l_fee, signers))).at("freelance.py:173")?;
+        d_job.with_seeds(|seeds| rt::with_pda_signer(seeds, d_job.bump, |signers| rt::token::transfer(&a_safe, &a_judge_tokens, &a_job, l_fee, signers))).at("freelance.py:171")?;
         // transfer_tokens(source=safe, target=worker_tokens, authority=job, amount=for_worker)
-        d_job.with_seeds(|seeds| rt::with_pda_signer(seeds, d_job.bump, |signers| rt::token::transfer(&a_safe, &a_worker_tokens, &a_job, l_for_worker, signers))).at("freelance.py:174")?;
+        d_job.with_seeds(|seeds| rt::with_pda_signer(seeds, d_job.bump, |signers| rt::token::transfer(&a_safe, &a_worker_tokens, &a_job, l_for_worker, signers))).at("freelance.py:172")?;
         // transfer_tokens(source=safe, target=client_tokens, authority=job, amount=price - fee - for_worker)
-        let amount = l_price.py_sub(l_fee).at("freelance.py:175")?.py_sub(l_for_worker).at("freelance.py:175")?;
-        d_job.with_seeds(|seeds| rt::with_pda_signer(seeds, d_job.bump, |signers| rt::token::transfer(&a_safe, &a_client_tokens, &a_job, amount, signers))).at("freelance.py:175")?;
+        let amount = l_price.py_sub(l_fee).at("freelance.py:173")?.py_sub(l_for_worker).at("freelance.py:173")?;
+        d_job.with_seeds(|seeds| rt::with_pda_signer(seeds, d_job.bump, |signers| rt::token::transfer(&a_safe, &a_client_tokens, &a_job, amount, signers))).at("freelance.py:173")?;
     }
     rt::store(&mut a_job, &types::Job::DISCRIMINATOR, d_job)?;
     Ok(())
@@ -590,9 +590,9 @@ fn ix_close(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_client, &a_job).at("accounts `client` and `job`")?;
     'body: {
-        // require(condition=job.client == client.key and job.safe == safe.key, message="not your job")
-        rt::require((d_job.client == *a_client.address()) && (d_job.safe == *a_safe.address()), 6007, "freelance.py:181: not your job")?;
-        // require(condition=not any(step.status.is_open for step in job.steps), message="a step is still open")
+        // require(job.client == client.key and job.safe == safe.key, "not your job")
+        rt::require((d_job.client == *a_client.address()) && (d_job.safe == *a_safe.address()), 6007, "freelance.py:179: not your job")?;
+        // require(not any(step.status.is_open for step in job.steps), "a step is still open")
         rt::require(!({
             let mut l_1_any: bool = false;
             let mut position = 0usize;
@@ -605,17 +605,17 @@ fn ix_close(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
                 }
             }
             l_1_any
-        }), 6014, "freelance.py:182: a step is still open")?;
+        }), 6014, "freelance.py:180: a step is still open")?;
         // if safe.amount > 0: # somebody sent tokens here
-        if rt::token::account_amount(&a_safe).at("freelance.py:183")? > 0u64 {
+        if rt::token::account_amount(&a_safe).at("freelance.py:181")? > 0u64 {
             // transfer_tokens(source=safe, target=client_tokens, authority=job, amount=safe.amount)
-            let amount = rt::token::account_amount(&a_safe).at("freelance.py:184")?;
-            d_job.with_seeds(|seeds| rt::with_pda_signer(seeds, d_job.bump, |signers| rt::token::transfer(&a_safe, &a_client_tokens, &a_job, amount, signers))).at("freelance.py:184")?;
+            let amount = rt::token::account_amount(&a_safe).at("freelance.py:182")?;
+            d_job.with_seeds(|seeds| rt::with_pda_signer(seeds, d_job.bump, |signers| rt::token::transfer(&a_safe, &a_client_tokens, &a_job, amount, signers))).at("freelance.py:182")?;
         }
         // close_token_account(account=safe, target=client, authority=job)
-        d_job.with_seeds(|seeds| rt::with_pda_signer(seeds, d_job.bump, |signers| rt::token::close(&a_safe, &a_client, &a_job, signers))).at("freelance.py:185")?;
+        d_job.with_seeds(|seeds| rt::with_pda_signer(seeds, d_job.bump, |signers| rt::token::close(&a_safe, &a_client, &a_job, signers))).at("freelance.py:183")?;
         // close_account(account=job, target=client)
-        rt::close(&mut a_job, &mut a_client).at("freelance.py:186")?;
+        rt::close(&mut a_job, &mut a_client).at("freelance.py:184")?;
     }
     if a_job.data_len() != 0 { // not closed
         rt::store(&mut a_job, &types::Job::DISCRIMINATOR, d_job)?;
@@ -626,11 +626,11 @@ fn ix_close(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
 // ---- def step(self, number: u8, *allowed: Status) -> Step: ----
 
 fn v1m_Job_step(program_id: &Address, d_self: &mut types::Job, arg_number: u8, arg_allowed: rt::List<types::Status, 1>) -> Result<types::Step, rt::ProgramError> {
-    // require(condition=self.is_accepted, message="the worker has not accepted the job")
+    // require(self.is_accepted, "the worker has not accepted the job")
     rt::require(d_self.is_accepted, 6000, "freelance.py:65: the worker has not accepted the job")?;
     // step = self.steps[number]
     let mut l_step: types::Step = *rt::item(d_self.steps.as_slice(), arg_number).at("freelance.py:66")?;
-    // require(condition=step.status in allowed, message="not possible now")
+    // require(step.status in allowed, "not possible now")
     rt::require(arg_allowed.as_slice().contains(&l_step.status), 6001, "freelance.py:67: not possible now")?;
     // return step
     return Ok(l_step);
@@ -639,11 +639,11 @@ fn v1m_Job_step(program_id: &Address, d_self: &mut types::Job, arg_number: u8, a
 // ---- def step(self, number: u8, *allowed: Status) -> Step: ----
 
 fn v2m_Job_step(program_id: &Address, d_self: &mut types::Job, arg_number: u8, arg_allowed: rt::List<types::Status, 2>) -> Result<types::Step, rt::ProgramError> {
-    // require(condition=self.is_accepted, message="the worker has not accepted the job")
+    // require(self.is_accepted, "the worker has not accepted the job")
     rt::require(d_self.is_accepted, 6000, "freelance.py:65: the worker has not accepted the job")?;
     // step = self.steps[number]
     let mut l_step: types::Step = *rt::item(d_self.steps.as_slice(), arg_number).at("freelance.py:66")?;
-    // require(condition=step.status in allowed, message="not possible now")
+    // require(step.status in allowed, "not possible now")
     rt::require(arg_allowed.as_slice().contains(&l_step.status), 6001, "freelance.py:67: not possible now")?;
     // return step
     return Ok(l_step);

@@ -47,7 +47,7 @@ class Tournament:
         return len(self.matches) > 0
 
     def place(self, player: Address) -> u8:
-        require(condition=player in self.players, message="not a player")
+        require(player in self.players, "not a player")
         return u8(self.players.index(player))
 
     def finish_match(self, number: u8, winner: u8) -> None:
@@ -71,7 +71,7 @@ class Tournament:
 
 @instruction
 def create(host: Payer, tournament: Init[Tournament], id: u64, referee: Address, price: u64, size: u8) -> None:
-    require(condition=size in (4, 8, 16, 32, 64), message="4, 8, 16, 32 or 64 players")
+    require(size in (4, 8, 16, 32, 64), "4, 8, 16, 32 or 64 players")
     tournament.host = host.key
     tournament.id = id
     tournament.referee = referee
@@ -81,8 +81,8 @@ def create(host: Payer, tournament: Init[Tournament], id: u64, referee: Address,
 
 @instruction
 def enter(player: Mut[Signer], tournament: Mut[Tournament]) -> None:
-    require(condition=len(tournament.players) < tournament.size, message="it is full")
-    require(condition=player.key not in tournament.players, message="you are in already")
+    require(len(tournament.players) < tournament.size, "it is full")
+    require(player.key not in tournament.players, "you are in already")
     tournament.players.append(player.key)
     transfer_lamports(source=player, target=tournament, amount=tournament.price)
     if len(tournament.players) == tournament.size:
@@ -92,7 +92,7 @@ def enter(player: Mut[Signer], tournament: Mut[Tournament]) -> None:
 @instruction
 def leave(player: Mut[Signer], tournament: Mut[Tournament]) -> None:
     """Only before it is full."""
-    require(condition=len(tournament.players) < tournament.size, message="it is full")
+    require(len(tournament.players) < tournament.size, "it is full")
     del tournament.players[tournament.place(player.key)]
     transfer_lamports(source=tournament, target=player, amount=tournament.price)
 
@@ -101,10 +101,10 @@ def leave(player: Mut[Signer], tournament: Mut[Tournament]) -> None:
 def start(tournament: Mut[Tournament], slot_hashes: Annotated[AnyAccount, At(SLOT_HASHES)]) -> None:
     """Shuffles the players. Anybody can send this. After about three minutes
     the hash is not in the list any more, and there is a new draw."""
-    require(condition=len(tournament.players) == tournament.size, message="it is not full")
-    require(condition=not tournament.is_running, message="it runs already")
+    require(len(tournament.players) == tournament.size, "it is not full")
+    require(not tournament.is_running, "it runs already")
     newest = read(account=slot_hashes, offset=8, type=u64)
-    require(condition=newest >= tournament.draw_slot, message="a moment, please")
+    require(newest >= tournament.draw_slot, "a moment, please")
     if newest - tournament.draw_slot > 400:
         tournament.draw_slot = current_slot() + 2
         return
@@ -131,9 +131,9 @@ def report(player: Signer, tournament: Mut[Tournament], number: u8, winner: Addr
     """Returns True if the match is over: both say the same."""
     place, best = tournament.place(player.key), tournament.place(winner)
     match = tournament.matches[number]
-    require(condition=match.winner is None, message="this match is over")
-    require(condition=match.first is not None and match.second is not None, message="the players are not known yet")
-    require(condition=best in (match.first, match.second), message="the winner did not play in this match")
+    require(match.winner is None, "this match is over")
+    require(match.first is not None and match.second is not None, "the players are not known yet")
+    require(best in (match.first, match.second), "the winner did not play in this match")
     if place == match.first:
         match.first_says = best
     elif place == match.second:
@@ -154,16 +154,16 @@ def decide(tournament: Mut[Tournament], sender: Signer, number: u8, winner: Addr
     money never stays here."""
     best = tournament.place(winner)
     match = tournament.matches[number]
-    require(condition=match.winner is None, message="this match is over")
-    require(condition=match.first is not None and match.second is not None, message="the players are not known yet")
-    require(condition=best in (match.first, match.second), message="the winner did not play in this match")
+    require(match.winner is None, "this match is over")
+    require(match.first is not None and match.second is not None, "the players are not known yet")
+    require(best in (match.first, match.second), "the winner did not play in this match")
     both = match.first_says is not None and match.second_says is not None
     is_late = now() >= match.ends_at
     if sender.key == tournament.referee:
-        require(condition=both or is_late, message="the players still have time")
+        require(both or is_late, "the players still have time")
     elif now() < match.ends_at + 7 * PATIENCE or best != match.first:
-        require(condition=is_late and not both, message="only the referee")
-        require(condition=best in (match.first_says, match.second_says), message="nobody has said this")
+        require(is_late and not both, "only the referee")
+        require(best in (match.first_says, match.second_says), "nobody has said this")
     tournament.finish_match(number=number, winner=best)
 
 
@@ -173,15 +173,14 @@ def pay(
     third: Mut[AnyAccount], fourth: Mut[AnyAccount],
 ) -> None:
     """After the final: 50 %, 30 % and two times 10 %."""
-    require(condition=tournament.is_running, message="it has not started")
+    require(tournament.is_running, "it has not started")
     best = tournament.matches[1].winner
     if best is None:
         raise ValueError("the final is not over")
     places = [best, tournament.loser(1), tournament.loser(2), tournament.loser(3)]
     keys = [first.key, second.key, third.key, fourth.key]
-    require(condition=host.key == tournament.host, message="wrong host")
-    require(condition=all(tournament.players[place] == key for place, key in zip(places, keys)),
-            message="wrong winners")
+    require(host.key == tournament.host, "wrong host")
+    require(all(tournament.players[place] == key for place, key in zip(places, keys)), "wrong winners")
     total = tournament.price * len(tournament.players)
     small, middle = mul_div(a=total, b=10, divisor=100), mul_div(a=total, b=30, divisor=100)
     transfer_lamports(source=tournament, target=fourth, amount=small)
@@ -193,6 +192,6 @@ def pay(
 
 @instruction
 def cancel(host: Mut[Signer], tournament: Mut[Tournament]) -> None:
-    require(condition=tournament.host == host.key, message="not your tournament")
-    require(condition=not tournament.players, message="there are players")
+    require(tournament.host == host.key, "not your tournament")
+    require(not tournament.players, "there are players")
     close_account(account=tournament, target=host)

@@ -96,7 +96,7 @@ fn ix_create(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_distinct(&a_mine, &a_coin).at("accounts `mine` and `coin`")?;
     let prefunded_mine = a_mine.lamports();
     'body: {
-        // require(condition=2 <= zero_bits <= 64, message="too easy, or too hard")
+        // require(2 <= zero_bits <= 64, "too easy, or too hard")
         rt::require((2u64 <= arg_zero_bits) && (arg_zero_bits <= 64u64), 6000, "mining.py:57: too easy, or too hard")?;
         // create_mint(payer=creator, mint=coin, authority=address_of(mine), decimals=6)
         let authority = *a_mine.address();
@@ -144,11 +144,11 @@ fn ix_submit(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     let returned: u64 = 'body: {
-        // require(condition=coin.key == mine.coin, message="wrong coin")
+        // require(coin.key == mine.coin, "wrong coin")
         rt::require(*a_coin.address() == d_mine.coin, 6001, "mining.py:69: wrong coin")?;
         // hash = keccak256(mine.last_hash, miner.key, number)
         let mut l_hash: [u8; 32] = rt::keccak256(rt::Buffer::<72>::new().content(d_mine.last_hash).content(*a_miner.address()).content(arg_number).as_slice());
-        // require(condition=u128.from_bytes(bytes=hash[:16], byteorder="big") < mine.target, message="the hash is too large")
+        // require(u128.from_bytes(bytes=hash[:16], byteorder="big") < mine.target, "the hash is too large")
         rt::require(rt::from_bytes::<u128>(rt::slice_exactly::<u8, 16>(l_hash.as_slice(), 0u64).as_slice(), true).at("mining.py:71")? < d_mine.target, 6002, "mining.py:71: the hash is too large")?;
         // reward = mine.reward
         let mut l_reward: u64 = m_Mine_reward(program_id, &mut *d_mine)?;

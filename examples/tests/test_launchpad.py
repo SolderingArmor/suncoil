@@ -79,18 +79,18 @@ def test_price_rises_and_falls(launch: Launch) -> None:
 def test_limits_on_the_price(launch: Launch) -> None:
     alice = launch.chain.wallet(sol(1000))
     price = launch.buy(trader=alice, amount=10**13)
-    with pytest.raises(expected_exception=TransactionFailed, match="the price has changed"):
+    with pytest.raises(TransactionFailed, match="the price has changed"):
         launch.buy(trader=alice, amount=10**13, at_most=price)
-    with pytest.raises(expected_exception=TransactionFailed, match="the price has changed"):
+    with pytest.raises(TransactionFailed, match="the price has changed"):
         launch.sell(trader=alice, amount=10**13, at_least=price)
 
 
 def test_trades_of_nothing(launch: Launch) -> None:
     alice = launch.chain.wallet()
-    with pytest.raises(expected_exception=TransactionFailed, match="nothing to buy"):
+    with pytest.raises(TransactionFailed, match="nothing to buy"):
         launch.buy(trader=alice, amount=0)
     launch.buy(trader=alice, amount=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="nothing to sell"):
+    with pytest.raises(TransactionFailed, match="nothing to sell"):
         launch.sell(trader=alice, amount=0)
 
 
@@ -127,23 +127,23 @@ def test_random_trades_never_lose_money(launch: Launch) -> None:
 
 def test_whole_life(launch: Launch) -> None:
     chain, whale = launch.chain, launch.chain.wallet(sol(1000))
-    with pytest.raises(expected_exception=TransactionFailed, match="not all coins are sold"):
+    with pytest.raises(TransactionFailed, match="not all coins are sold"):
         launch.program.graduate(admin=launch.admin, curve=launch.curve, mint=launch.mint, safe=launch.safe,
                                 coins=launch.coins(launch.admin))
     paid = launch.buy(trader=whale, amount=2**63)  # more than there are: gets the rest
     assert chain.token_balance(mint=launch.mint, owner=whale) == FOR_SALE
     assert sol(85) < paid < sol(90)
     for trade in (launch.buy, launch.sell):
-        with pytest.raises(expected_exception=TransactionFailed, match="all coins are sold"):
+        with pytest.raises(TransactionFailed, match="all coins are sold"):
             trade(whale, 1)
     accounts = {"curve": launch.curve, "mint": launch.mint, "safe": launch.safe}
-    with pytest.raises(expected_exception=TransactionFailed, match="only the admin"):
+    with pytest.raises(TransactionFailed, match="only the admin"):
         launch.program.graduate(admin=whale, coins=launch.coins(whale), **accounts)
     before = chain.balance(launch.admin)
     launch.program.graduate(admin=launch.admin, coins=launch.coins(launch.admin), **accounts)
     assert chain.balance(launch.admin) > before + sol(84)
     assert chain.token_balance(mint=launch.mint, owner=launch.admin) == SUPPLY - FOR_SALE
-    with pytest.raises(expected_exception=TransactionFailed, match="done already"):
+    with pytest.raises(TransactionFailed, match="done already"):
         launch.program.graduate(admin=launch.admin, coins=launch.coins(launch.admin), **accounts)
 
 
@@ -152,11 +152,11 @@ def test_wrong_accounts(launch: Launch) -> None:
     other = new_coin(chain=chain, program=launch.program, admin=launch.admin, fees=launch.fees)
     launch.buy(trader=mallory, amount=10**13)
     other.buy(trader=mallory, amount=10**13)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong account for fees"):
+    with pytest.raises(TransactionFailed, match="wrong account for fees"):
         launch.buy(trader=mallory, amount=1, fees=mallory.address)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong coin"):  # pay with a worthless coin
+    with pytest.raises(TransactionFailed, match="wrong coin"):  # pay with a worthless coin
         launch.sell(trader=mallory, amount=1, mint=other.mint, safe=other.safe, coins=other.coins(mallory))
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong coin"):  # coins would not get into the safe
+    with pytest.raises(TransactionFailed, match="wrong coin"):  # coins would not get into the safe
         launch.sell(trader=mallory, amount=1, safe=launch.coins(mallory))
     with pytest.raises(TransactionFailed):  # sell the coins of somebody else
         victim = chain.wallet(sol(100))

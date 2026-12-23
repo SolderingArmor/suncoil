@@ -185,13 +185,13 @@ fn ix_claim(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
             // place //= 2
             l_place = l_place.py_floordiv(2u32).at("airdrop.py:60")?;
         }
-        // require(condition=current == airdrop.root, message="this is not in the airdrop")
+        // require(current == airdrop.root, "this is not in the airdrop")
         rt::require(l_current == d_airdrop.root, 6000, "airdrop.py:61: this is not in the airdrop")?;
         // claimed.airdrop = address_of(airdrop)
         d_claimed.airdrop = *a_airdrop.address();
         // claimed.receiver = receiver.key
         d_claimed.receiver = *a_receiver.address();
-        // require(condition=safe.owner == address_of(airdrop) and safe.mint == airdrop.mint, message="wrong safe")
+        // require(safe.owner == address_of(airdrop) and safe.mint == airdrop.mint, "wrong safe")
         rt::require((rt::token::account_owner(&a_safe).at("airdrop.py:65")? == *a_airdrop.address()) && (rt::token::account_mint(&a_safe).at("airdrop.py:65")? == d_airdrop.mint), 6001, "airdrop.py:65: wrong safe")?;
         // transfer_tokens(source=safe, target=target, authority=airdrop, amount=amount)
         d_airdrop.with_seeds(|seeds| rt::with_pda_signer(seeds, d_airdrop.bump, |signers| rt::token::transfer(&a_safe, &a_target, &a_airdrop, arg_amount, signers))).at("airdrop.py:66")?;

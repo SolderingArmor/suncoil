@@ -113,25 +113,25 @@ def pieces_of(board: Board, side: Side) -> Annotated[list[u64], Max(12)]:
 
 def follow(board: Board, path: Annotated[list[u8], Max(12)], side: Side) -> tuple[Board, bool]:
     """The board after the move, and if it captured something."""
-    require(condition=len(path) >= 2 and all(cell < 64 for cell in path), message="a move needs a start and an end")
+    require(len(path) >= 2 and all(cell < 64 for cell in path), "a move needs a start and an end")
     start = u64(path[0])
     piece = board[start]
-    require(condition=side.owns(piece), message="not your piece")
+    require(side.owns(piece), "not your piece")
     must_capture = any(can_capture(board=board, start=cell, side=side) for cell in pieces_of(board=board, side=side))
 
     for before, after in zip(path, path[1:]):
         row, column = divmod(i64(before), SIZE)
         new_row, new_column = divmod(i64(after), SIZE)
         up, right = new_row - row, new_column - column
-        require(condition=board[u64(after)] == ".", message="there is a piece already")
+        require(board[u64(after)] == ".", "there is a piece already")
         if not must_capture:
-            require(condition=(up, right) in directions(piece), message="not a move of this piece")
-            require(condition=len(path) == 2, message="only one step")
+            require((up, right) in directions(piece), "not a move of this piece")
+            require(len(path) == 2, "only one step")
         else:
-            require(condition=abs(up) == 2 and abs(right) == 2, message="you have to capture")
-            require(condition=(up // 2, right // 2) in directions(piece), message="not a move of this piece")
+            require(abs(up) == 2 and abs(right) == 2, "you have to capture")
+            require((up // 2, right // 2) in directions(piece), "not a move of this piece")
             between = u64((row + new_row) // 2 * SIZE + (column + new_column) // 2)
-            require(condition=side.other.owns(board[between]), message="there is nothing to capture")
+            require(side.other.owns(board[between]), "there is nothing to capture")
             board = put(board=board, cell=between, piece=".")
         board = put(board=put(board=board, cell=u64(before), piece="."), cell=u64(after), piece=piece)
 
@@ -139,7 +139,7 @@ def follow(board: Board, path: Annotated[list[u8], Max(12)], side: Side) -> tupl
     if piece.islower() and i64(end) // SIZE == side.last_row:
         board = put(board=board, cell=end, piece=piece.upper())  # a new king; its move ends here
     elif must_capture:
-        require(condition=not can_capture(board=board, start=end, side=side), message="go on, there is more to capture")
+        require(not can_capture(board=board, start=end, side=side), "go on, there is more to capture")
     return board, must_capture
 
 
@@ -154,16 +154,16 @@ def create(host: Payer, game: Init[Game], id: u64, stake: u64) -> None:
 
 @instruction
 def join(guest: Mut[Signer], game: Mut[Game], stake: u64) -> None:
-    require(condition=game.guest is None, message="there is a guest already")
-    require(condition=game.host != guest.key, message="play with somebody else")
-    require(condition=game.stake == stake, message="another stake")
+    require(game.guest is None, "there is a guest already")
+    require(game.host != guest.key, "play with somebody else")
+    require(game.stake == stake, "another stake")
     game.guest = guest.key
     game.moved_at = now()
     transfer_lamports(source=guest, target=game, amount=stake)
 
 
 def pay_winner(game: Mut[Game], winner: Side, host: Mut[AnyAccount], guest: Mut[AnyAccount]) -> None:
-    require(condition=host.key == game.host and guest.key == game.guest, message="wrong players")
+    require(host.key == game.host and guest.key == game.guest, "wrong players")
     if winner == Side.WHITE:
         transfer_lamports(source=game, target=host, amount=game.stake * 2)
     else:
@@ -176,9 +176,9 @@ def move(
 ) -> bool:
     """``path`` are the cells where the piece stops, from 0 to 63. Returns
     True if this move ends the game."""
-    require(condition=game.player() == player.key, message="not your turn")
-    require(condition=host.key == game.host and guest.key == game.guest, message="wrong players")
-    require(condition=now() < game.moved_at + TIME_TO_MOVE, message="too late")
+    require(game.player() == player.key, "not your turn")
+    require(host.key == game.host and guest.key == game.guest, "wrong players")
+    require(now() < game.moved_at + TIME_TO_MOVE, "too late")
     side = game.turn
     is_man = game.board[u64(path[0])].islower()
     game.board, has_captured = follow(board=game.board, path=path, side=side)
@@ -204,7 +204,7 @@ def move(
 
 @instruction
 def give_up(player: Signer, game: Mut[Game], host: Mut[AnyAccount], guest: Mut[AnyAccount]) -> None:
-    require(condition=player.key in (host.key, guest.key), message="not your game")
+    require(player.key in (host.key, guest.key), "not your game")
     pay_winner(game=game, winner=Side.BLACK if player.key == host.key else Side.WHITE, host=host, guest=guest)
     close_account(account=game, target=host)
 
@@ -212,14 +212,14 @@ def give_up(player: Signer, game: Mut[Game], host: Mut[AnyAccount], guest: Mut[A
 @instruction
 def claim(game: Mut[Game], host: Mut[AnyAccount], guest: Mut[AnyAccount]) -> None:
     """The other player did not move in time. Anybody may call it."""
-    require(condition=game.guest is not None, message="there is no guest yet")
-    require(condition=now() >= game.moved_at + TIME_TO_MOVE, message="there is still time")
+    require(game.guest is not None, "there is no guest yet")
+    require(now() >= game.moved_at + TIME_TO_MOVE, "there is still time")
     pay_winner(game=game, winner=game.turn.other, host=host, guest=guest)
     close_account(account=game, target=host)
 
 
 @instruction
 def cancel(host: Mut[Signer], game: Mut[Game]) -> None:
-    require(condition=game.host == host.key, message="not your game")
-    require(condition=game.guest is None, message="the game has begun")
+    require(game.host == host.key, "not your game")
+    require(game.guest is None, "the game has begun")
     close_account(account=game, target=host)

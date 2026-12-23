@@ -93,7 +93,7 @@ def program(chain: LocalChain) -> Program:
 def test_a_game(chain: LocalChain, program: Program) -> None:
     game = Game(chain=chain, program=program)
     game.win()
-    with pytest.raises(expected_exception=TransactionFailed, match="not now"):
+    with pytest.raises(TransactionFailed, match="not now"):
         game.shoot(number=1, cell=0)
     before = chain.balance(game.players[0].wallet)
     assert game.show() < 200_000
@@ -105,29 +105,29 @@ def test_lies(chain: LocalChain, program: Program) -> None:
     guest = game.players[1]
     game.shoot(number=0, cell=0)
     for is_hit, proof in ((False, None), (True, guest.proof(1)), (True, guest.proof(0)[::-1])):
-        with pytest.raises(expected_exception=TransactionFailed, match="wrong answer"):
+        with pytest.raises(TransactionFailed, match="wrong answer"):
             game.answer(number=1, cell=0, is_hit=is_hit, proof=proof)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong answer"):
+    with pytest.raises(TransactionFailed, match="wrong answer"):
         game.answer(number=1, cell=63)  # the right answer for another cell
-    with pytest.raises(expected_exception=TransactionFailed, match="the other player answers"):
+    with pytest.raises(TransactionFailed, match="the other player answers"):
         game.answer(number=0, cell=0)
     game.answer(number=1, cell=0)
-    with pytest.raises(expected_exception=TransactionFailed, match="there was no shot"):
+    with pytest.raises(TransactionFailed, match="there was no shot"):
         game.answer(number=1, cell=0)
 
 
 def test_shots(chain: LocalChain, program: Program) -> None:
     game = Game(chain=chain, program=program)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your turn"):
+    with pytest.raises(TransactionFailed, match="not your turn"):
         game.shoot(number=1, cell=0)
-    with pytest.raises(expected_exception=TransactionFailed, match="outside the sea"):
+    with pytest.raises(TransactionFailed, match="outside the sea"):
         game.shoot(number=0, cell=64)
     game.shoot(number=0, cell=63)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your turn"):
+    with pytest.raises(TransactionFailed, match="not your turn"):
         game.shoot(number=0, cell=1)
     game.answer(number=1, cell=63)
     game.round(number=1, cell=63)
-    with pytest.raises(expected_exception=TransactionFailed, match="you shot there before"):
+    with pytest.raises(TransactionFailed, match="you shot there before"):
         game.shoot(number=0, cell=63)
 
 
@@ -135,12 +135,12 @@ def test_a_winner_without_ships(chain: LocalChain, program: Program) -> None:
     """Who hides an empty sea is never hit, but gets nothing."""
     game = Game(chain, program, [], FLEET)
     game.win()
-    with pytest.raises(expected_exception=TransactionFailed, match="this is not what you hid"):
+    with pytest.raises(TransactionFailed, match="this is not what you hid"):
         game.show(ships=FLEET)
-    with pytest.raises(expected_exception=TransactionFailed, match="there is still time"):
+    with pytest.raises(TransactionFailed, match="there is still time"):
         game.claim(1)
     chain.advance(seconds=DAY)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong players"):
+    with pytest.raises(TransactionFailed, match="wrong players"):
         game.claim(0)
     before = chain.balance(game.players[1].wallet)
     game.claim(1)
@@ -151,11 +151,11 @@ def test_wrong_fleets(chain: LocalChain, program: Program) -> None:
     same: list[Ship] = [{"row": 0, "column": 0, "is_vertical": False}] * 4
     game = Game(chain, program, same, FLEET)
     game.win()
-    with pytest.raises(expected_exception=TransactionFailed, match="two ships are in the same place"):
+    with pytest.raises(TransactionFailed, match="two ships are in the same place"):
         game.show()
     for wrong in ({"row": 0, "column": 5, "is_vertical": False}, {"row": 5, "column": 0, "is_vertical": True},
                   {"row": 8, "column": 0, "is_vertical": False}, {"row": 255, "column": 255, "is_vertical": True}):
-        with pytest.raises(expected_exception=TransactionFailed, match="a ship leaves the sea"):
+        with pytest.raises(TransactionFailed, match="a ship leaves the sea"):
             game.show(ships=[wrong, *FLEET[1:]])
 
 
@@ -163,7 +163,7 @@ def test_who_is_late(chain: LocalChain, program: Program) -> None:
     game = Game(chain=chain, program=program)
     game.shoot(number=0, cell=5)
     chain.advance(seconds=DAY)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong players"):
+    with pytest.raises(TransactionFailed, match="wrong players"):
         game.claim(1)
     game.claim(0)  # the guest has not answered
 
@@ -173,15 +173,15 @@ def test_joining(chain: LocalChain, program: Program) -> None:
     host = Player(wallet=ann, ships=FLEET, seed=b"a" * 32)
     program.create(host=ann, id=2, stake=sol(1), sea=host.sea)
     game = program.Game.address(id=2)
-    with pytest.raises(expected_exception=TransactionFailed, match="another stake"):
+    with pytest.raises(TransactionFailed, match="another stake"):
         program.join(guest=bob, game=game, stake=1, sea=b"b" * 32)
-    with pytest.raises(expected_exception=TransactionFailed, match="play with somebody else"):
+    with pytest.raises(TransactionFailed, match="play with somebody else"):
         program.join(guest=bob, game=game, stake=sol(1), sea=host.sea)
-    with pytest.raises(expected_exception=TransactionFailed, match="not now"):
+    with pytest.raises(TransactionFailed, match="not now"):
         program.shoot(player=ann, game=game, cell=1)
-    with pytest.raises(expected_exception=TransactionFailed, match="the game has not begun"):
+    with pytest.raises(TransactionFailed, match="the game has not begun"):
         program.claim(game=game, host=ann.address, winner=ann.address)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your game"):
+    with pytest.raises(TransactionFailed, match="not your game"):
         program.cancel(host=bob, game=game)
     program.cancel(host=ann, game=game)
     assert chain.account(game) is None
@@ -221,5 +221,5 @@ def test_random_games(chain: LocalChain, program: Program, seed: int) -> None:
 
 def test_a_third_player(chain: LocalChain, program: Program) -> None:
     game = Game(chain=chain, program=program)
-    with pytest.raises(expected_exception=TransactionFailed, match="there are two players already"):
+    with pytest.raises(TransactionFailed, match="there are two players already"):
         program.join(guest=chain.wallet(), game=game.address, stake=sol(1), sea=b"c" * 32)

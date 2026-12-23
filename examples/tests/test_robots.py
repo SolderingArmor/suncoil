@@ -162,21 +162,21 @@ def test_random_programs(arena: Arena) -> None:
 
 
 def test_refused(arena: Arena) -> None:
-    with pytest.raises(expected_exception=TransactionFailed, match="a program is missing"):
+    with pytest.raises(TransactionFailed, match="a program is missing"):
         arena.program.challenge(first=arena.first, id=0, bet=1, code=b"")
     arena.program.challenge(first=arena.first, id=0, bet=5, code=GUARD)
-    with pytest.raises(expected_exception=TransactionFailed, match="another bet"):
+    with pytest.raises(TransactionFailed, match="another bet"):
         arena.program.join(second=arena.second, fight=arena.fight, bet=4, code=GUARD)
-    with pytest.raises(expected_exception=TransactionFailed, match="a program is missing"):
+    with pytest.raises(TransactionFailed, match="a program is missing"):
         arena.program.join(second=arena.second, fight=arena.fight, bet=5, code=b"")
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong players"):
+    with pytest.raises(TransactionFailed, match="wrong players"):
         arena.run()
-    with pytest.raises(expected_exception=TransactionFailed, match="not your fight"):
+    with pytest.raises(TransactionFailed, match="not your fight"):
         arena.program.cancel(first=arena.second, fight=arena.fight)
     arena.program.join(second=arena.second, fight=arena.fight, bet=5, code=GUARD)
-    with pytest.raises(expected_exception=TransactionFailed, match="two players already"):
+    with pytest.raises(TransactionFailed, match="two players already"):
         arena.program.join(second=arena.first, fight=arena.fight, bet=5, code=GUARD)
-    with pytest.raises(expected_exception=TransactionFailed, match="has begun"):
+    with pytest.raises(TransactionFailed, match="has begun"):
         arena.program.cancel(first=arena.first, fight=arena.fight)
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong players"):
+    with pytest.raises(TransactionFailed, match="wrong players"):
         arena.run(first=arena.second.address)

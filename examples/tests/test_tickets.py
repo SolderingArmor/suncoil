@@ -50,10 +50,10 @@ def test_buying_seats(concert: Concert) -> None:
     assert concert.buy(buyer=bob, seats="B11") == sol(1)
     assert (concert.seats(ann), concert.seats(bob)) == ("A1, B12, C3", "B11")
     for seats in ("B12", "D1, B11", "D1, D1"):
-        with pytest.raises(expected_exception=TransactionFailed, match="this seat is taken"):
+        with pytest.raises(TransactionFailed, match="this seat is taken"):
             concert.buy(buyer=bob, seats=seats)
     assert concert.seats(bob) == "B11", "all seats of an order, or none"
-    with pytest.raises(expected_exception=TransactionFailed, match="too expensive"):
+    with pytest.raises(TransactionFailed, match="too expensive"):
         concert.buy(buyer=bob, seats="D1, D2", at_most=sol(1.5))
 
 
@@ -71,14 +71,14 @@ def test_members_pay_less(concert: Concert) -> None:
     membership = concert.member(member=ann, discount=25)
     assert concert.buy(buyer=ann, seats="A1, A2", membership=membership) == sol(1.5)
     assert concert.buy(buyer=ann, seats="A3") == sol(1), "without it, the full price"
-    with pytest.raises(expected_exception=TransactionFailed, match="not your membership"):
+    with pytest.raises(TransactionFailed, match="not your membership"):
         concert.buy(buyer=bob, seats="A4", membership=membership)
     # Bob is a member of his own club, with a large discount.
-    with pytest.raises(expected_exception=TransactionFailed, match="not your membership"):
+    with pytest.raises(TransactionFailed, match="not your membership"):
         concert.buy(buyer=bob, seats="A4", membership=concert.member(member=bob, discount=100, host=bob))
-    with pytest.raises(expected_exception=TransactionFailed, match="your membership has ended"):
+    with pytest.raises(TransactionFailed, match="your membership has ended"):
         concert.buy(buyer=bob, seats="A4", membership=concert.member(member=bob, discount=50, days=0))
-    with pytest.raises(expected_exception=TransactionFailed, match="at most 100 %"):
+    with pytest.raises(TransactionFailed, match="at most 100 %"):
         concert.member(member=concert.chain.wallet(), discount=101)
 
 
@@ -88,14 +88,14 @@ def test_at_the_door(concert: Concert) -> None:
     concert.program.give(owner=ann, concert=concert.address, seat="A2", to=bob.address)
     assert (concert.seats(ann), concert.seats(bob)) == ("A1", "A2")
     assert (concert.enter(visitor=ann, seat="A1"), concert.enter(visitor=bob, seat="A2")) == (1, 2)
-    with pytest.raises(expected_exception=TransactionFailed, match="this ticket has been used"):
+    with pytest.raises(TransactionFailed, match="this ticket has been used"):
         concert.enter(visitor=ann, seat="A1")
-    with pytest.raises(expected_exception=TransactionFailed, match="this ticket has been used"):
+    with pytest.raises(TransactionFailed, match="this ticket has been used"):
         concert.program.give(owner=ann, concert=concert.address, seat="A1", to=bob.address)
     for seat in ("A2", "A3"):
-        with pytest.raises(expected_exception=TransactionFailed, match="not the visitor's seat"):
+        with pytest.raises(TransactionFailed, match="not the visitor's seat"):
             concert.enter(visitor=ann, seat=seat)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your seat"):
+    with pytest.raises(TransactionFailed, match="not your seat"):
         concert.program.give(owner=ann, concert=concert.address, seat="A2", to=ann.address)
 
 
@@ -114,12 +114,12 @@ def test_a_full_house(concert: Concert) -> None:
 def test_the_money(concert: Concert) -> None:
     ann = concert.chain.wallet()
     concert.buy(buyer=ann, seats="A1, A2")
-    with pytest.raises(expected_exception=TransactionFailed, match="wait for the concert"):
+    with pytest.raises(TransactionFailed, match="wait for the concert"):
         concert.program.finish(host=concert.host, concert=concert.address)
     concert.chain.advance(seconds=DAY)
-    with pytest.raises(expected_exception=TransactionFailed, match="the concert has begun"):
+    with pytest.raises(TransactionFailed, match="the concert has begun"):
         concert.buy(buyer=ann, seats="A3")
-    with pytest.raises(expected_exception=TransactionFailed, match="not your concert"):
+    with pytest.raises(TransactionFailed, match="not your concert"):
         concert.program.finish(host=ann, concert=concert.address)
     before = concert.chain.balance(concert.host)
     concert.program.finish(host=concert.host, concert=concert.address)
@@ -128,7 +128,7 @@ def test_the_money(concert: Concert) -> None:
 
 @pytest.mark.parametrize(argnames="seat", argvalues=["", "A"])
 def test_short_seat_names_are_explained(concert: Concert, seat: str) -> None:
-    with pytest.raises(expected_exception=TransactionFailed, match="write seats like B12"):
+    with pytest.raises(TransactionFailed, match="write seats like B12"):
         concert.buy(buyer=concert.chain.wallet(), seats=seat)
 
 
@@ -139,9 +139,9 @@ def test_rules_for_a_concert(concert: Concert) -> None:
         program.create_concert(host=host, title="Bach", starts_at=starts_at, price=1, rows=rows, row_length=row_length)
 
     for wrong in ({"rows": 0}, {"rows": 27}, {"row_length": 0}, {"row_length": 100}):
-        with pytest.raises(expected_exception=TransactionFailed, match="at most 26 rows of 99 seats"):
+        with pytest.raises(TransactionFailed, match="at most 26 rows of 99 seats"):
             create(**wrong)
-    with pytest.raises(expected_exception=TransactionFailed, match="a concert in the past"):
+    with pytest.raises(TransactionFailed, match="a concert in the past"):
         create(starts_at=NOW)
     create()
     largest: Address = program.Concert.address(host=host, title="Bach")

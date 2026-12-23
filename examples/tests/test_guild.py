@@ -54,20 +54,20 @@ def guild(chain: LocalChain) -> Guild:
 def test_votes_and_payment(guild: Guild) -> None:
     target = guild.chain.wallet().address
     number = guild.propose(signer=guild.officer, receiver=target, amount=sol(4))
-    with pytest.raises(expected_exception=TransactionFailed, match="not enough votes"):
+    with pytest.raises(TransactionFailed, match="not enough votes"):
         guild.pay(number=number, receiver=target)  # 5 of 16
     assert guild.vote(signer=guild.ann, number=number, receiver=target, amount=sol(4)) == 6
-    with pytest.raises(expected_exception=TransactionFailed, match="you have voted"):
+    with pytest.raises(TransactionFailed, match="you have voted"):
         guild.vote(signer=guild.ann, number=number, receiver=target, amount=sol(4))
-    with pytest.raises(expected_exception=TransactionFailed, match="another payment"):
+    with pytest.raises(TransactionFailed, match="another payment"):
         guild.vote(signer=guild.leader, number=number, receiver=target, amount=sol(1))
     assert guild.vote(signer=guild.leader, number=number, receiver=target, amount=sol(4)) == 16
-    with pytest.raises(expected_exception=TransactionFailed, match="wrong receiver"):
+    with pytest.raises(TransactionFailed, match="wrong receiver"):
         guild.pay(number=number, receiver=guild.ann.address)
     before = guild.chain.balance(target)
     guild.pay(number=number, receiver=target)
     assert guild.chain.balance(target) - before == sol(4)
-    with pytest.raises(expected_exception=TransactionFailed, match="no such payment"):
+    with pytest.raises(TransactionFailed, match="no such payment"):
         guild.pay(number=number, receiver=target)
 
 
@@ -76,7 +76,7 @@ def test_exactly_half_is_not_enough(guild: Guild) -> None:
     guild.set_role(signer=guild.leader, member=guild.bob, role="OFFICER")  # 10, 5 and 5
     target = guild.chain.wallet().address
     number = guild.propose(signer=guild.leader, receiver=target, amount=5)
-    with pytest.raises(expected_exception=TransactionFailed, match="not enough votes"):
+    with pytest.raises(TransactionFailed, match="not enough votes"):
         guild.pay(number=number, receiver=target)
 
 
@@ -87,9 +87,9 @@ def test_removed_members_have_no_vote(guild: Guild) -> None:
     guild.remove(signer=guild.leader, member=guild.officer)
     guild.set_role(signer=guild.leader, member=guild.bob, role="MEMBER")
     assert guild.vote(signer=guild.bob, number=number, receiver=target, amount=sol(1)) == 2
-    with pytest.raises(expected_exception=TransactionFailed, match="not enough votes"):
+    with pytest.raises(TransactionFailed, match="not enough votes"):
         guild.pay(number=number, receiver=target)
-    with pytest.raises(expected_exception=TransactionFailed, match="not a member"):
+    with pytest.raises(TransactionFailed, match="not a member"):
         guild.vote(signer=guild.officer, number=number, receiver=target, amount=sol(1))
 
 
@@ -102,21 +102,21 @@ def test_nobody_rises_alone(guild: Guild) -> None:
         (guild.bob, guild.bob, "MEMBER", "not a member"),
         (guild.leader, guild.bob, "LEADER", "your role is not above"),
     ]:
-        with pytest.raises(expected_exception=TransactionFailed, match=message):
+        with pytest.raises(TransactionFailed, match=message):
             guild.set_role(signer=signer, member=member, role=role)
-    with pytest.raises(expected_exception=TransactionFailed, match="role is as high as yours"):
+    with pytest.raises(TransactionFailed, match="role is as high as yours"):
         guild.remove(signer=guild.ann, member=guild.officer)
-    with pytest.raises(expected_exception=TransactionFailed, match="only officers and leaders"):
+    with pytest.raises(TransactionFailed, match="only officers and leaders"):
         guild.propose(signer=guild.ann, receiver=guild.ann.address, amount=1)
 
 
 def test_there_is_always_one_leader(guild: Guild) -> None:
-    with pytest.raises(expected_exception=TransactionFailed, match="a guild needs a leader"):
+    with pytest.raises(TransactionFailed, match="a guild needs a leader"):
         guild.remove(signer=guild.leader, member=guild.leader)
     program = guild.program
-    with pytest.raises(expected_exception=TransactionFailed, match="not a member"):
+    with pytest.raises(TransactionFailed, match="not a member"):
         program.give_leadership(leader=guild.leader, guild=guild.address, member=guild.bob.address)
-    with pytest.raises(expected_exception=TransactionFailed, match="only the leader"):
+    with pytest.raises(TransactionFailed, match="only the leader"):
         program.give_leadership(leader=guild.officer, guild=guild.address, member=guild.officer.address)
     program.give_leadership(leader=guild.leader, guild=guild.address, member=guild.leader.address)
     program.give_leadership(leader=guild.leader, guild=guild.address, member=guild.ann.address)
@@ -131,7 +131,7 @@ def test_old_proposals_make_room(guild: Guild) -> None:
     with pytest.raises(TransactionFailed):  # there is room for four
         guild.propose(signer=guild.leader, receiver=target, amount=5)
     guild.chain.advance(seconds=7 * DAY)
-    with pytest.raises(expected_exception=TransactionFailed, match="too late"):
+    with pytest.raises(TransactionFailed, match="too late"):
         guild.pay(number=numbers[0], receiver=target)
     assert guild.propose(signer=guild.leader, receiver=target, amount=6) == 4
     assert list(guild.program.Guild.at(guild.address).payments) == [4]
@@ -145,12 +145,12 @@ def test_the_rent_stays(guild: Guild) -> None:
 
 @pytest.mark.parametrize(argnames="name", argvalues=["ab", " Bakers", "Bakers ", ""])
 def test_names(guild: Guild, name: str) -> None:
-    with pytest.raises(expected_exception=TransactionFailed, match="three letters"):
+    with pytest.raises(TransactionFailed, match="three letters"):
         guild.program.found(founder=guild.leader, name=name)
 
 
 def test_voting_for_a_payment_that_does_not_exist(guild: Guild) -> None:
     target = guild.chain.wallet().address
     number = guild.propose(signer=guild.officer, receiver=target, amount=5)
-    with pytest.raises(expected_exception=TransactionFailed, match="no such payment"):
+    with pytest.raises(TransactionFailed, match="no such payment"):
         guild.vote(signer=guild.leader, number=number + 1, receiver=target, amount=5)

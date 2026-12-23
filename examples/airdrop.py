@@ -58,9 +58,9 @@ def claim(
         else:
             current = sha256("node", neighbour, current)
         place //= 2
-    require(condition=current == airdrop.root, message="this is not in the airdrop")
+    require(current == airdrop.root, "this is not in the airdrop")
 
     claimed.airdrop = address_of(airdrop)
     claimed.receiver = receiver.key
-    require(condition=safe.owner == address_of(airdrop) and safe.mint == airdrop.mint, message="wrong safe")
+    require(safe.owner == address_of(airdrop) and safe.mint == airdrop.mint, "wrong safe")
     transfer_tokens(source=safe, target=target, authority=airdrop, amount=amount)

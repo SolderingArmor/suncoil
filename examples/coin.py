@@ -18,7 +18,7 @@ class Shop:
 @instruction
 def open_shop(creator: Payer, shop: Init[Shop], coin: Mut[Signer], price: u64) -> None:
     """``coin`` is a new keypair; the shop becomes its mint authority."""
-    require(condition=price > 0, message="the price must be positive")
+    require(price > 0, "the price must be positive")
     create_mint(payer=creator, mint=coin, authority=address_of(shop), decimals=0)
     shop.coin = coin.key
     shop.price = price
@@ -26,7 +26,7 @@ def open_shop(creator: Payer, shop: Init[Shop], coin: Mut[Signer], price: u64) -
 
 @instruction
 def buy(buyer: Payer, shop: Mut[Shop], coin: Mut[Mint], tokens: Mut[AnyAccount], amount: u64) -> None:
-    require(condition=shop.coin == coin.key, message="wrong coin")
+    require(shop.coin == coin.key, "wrong coin")
     create_token_account(payer=buyer, account=tokens, owner=buyer, mint=coin)
     transfer_lamports(source=buyer, target=shop, amount=amount * shop.price)
     mint_tokens(mint=coin, target=tokens, authority=shop, amount=amount)
@@ -34,6 +34,6 @@ def buy(buyer: Payer, shop: Mut[Shop], coin: Mut[Mint], tokens: Mut[AnyAccount],
 
 @instruction
 def sell(seller: Mut[Signer], shop: Mut[Shop], coin: Mut[Mint], tokens: Mut[TokenAccount], amount: u64) -> None:
-    require(condition=shop.coin == coin.key, message="wrong coin")
+    require(shop.coin == coin.key, "wrong coin")
     burn_tokens(source=tokens, mint=coin, authority=seller, amount=amount)
     transfer_lamports(source=shop, target=seller, amount=amount * shop.price)

@@ -46,7 +46,7 @@ def buy(buyer: Mut[Signer], profile: Mut[Profile], referrer: Mut[Profile] | None
     profile.points += price
     if referrer is None:
         return 0
-    require(condition=referrer.owner != buyer.key, message="nobody refers themselves")
+    require(referrer.owner != buyer.key, "nobody refers themselves")
     referrer.add(price // 20)
     return reward(profile=referrer, points=price // 20)
 
@@ -88,7 +88,7 @@ def look(tokens: TokenAccount | None, wallet: Wallet | None, memo: MemoProgram |
 def drop_note(author: Mut[Signer], note: Mut[Note] | None) -> None:
     if note is None:
         return
-    require(condition=note.author == author.key, message="only the author")
+    require(note.author == author.key, "only the author")
     close_account(account=note, target=author)
 
 

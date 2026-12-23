@@ -96,7 +96,7 @@ def test_signed_voucher(tmp_path: Path, chain: LocalChain) -> None:
     before = chain.balance(shop)
     with pytest.raises(TransactionFailed):  # used
         exec(send, {**values, "user": alice, "voucher": 1})
-    with pytest.raises(expected_exception=TransactionFailed, match="the owner did not sign this"):
+    with pytest.raises(TransactionFailed, match="the owner did not sign this"):
         exec(send, {**values, "user": thief, "voucher": 2, "owner": thief})
     assert chain.balance(shop) == before
 
@@ -106,7 +106,7 @@ def test_guide_cart(tmp_path: Path, chain: LocalChain) -> None:
     path.write_text(data=next(b for name, b in BLOCKS if name == GUIDE.name and "class Cart" in b), encoding="utf-8")
     program, cart = chain.load(path), Keypair()
     program.create(payer=chain.wallet(), cart=cart)
-    with pytest.raises(expected_exception=TransactionFailed, match="the cart is empty"):
+    with pytest.raises(TransactionFailed, match="the cart is empty"):
         program.checkout(cart=cart, size=0)
     program.add(cart=cart, price=30, count=1)
     program.add(cart=cart, price=20, count=2)

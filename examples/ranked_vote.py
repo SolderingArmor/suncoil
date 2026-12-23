@@ -49,10 +49,9 @@ def create(
     host: Payer, election: Init[Election], question: Annotated[str, Max(32)], ends_at: i64,
     candidates: Annotated[list[Name], Max(6)],
 ) -> None:
-    require(condition=ends_at > now(), message="this is in the past")
-    require(condition=len(candidates) >= 2 and all(name.strip() != "" for name in candidates),
-            message="name two candidates")
-    require(condition=len(set(candidates)) == len(candidates), message="two candidates have the same name")
+    require(ends_at > now(), "this is in the past")
+    require(len(candidates) >= 2 and all(name.strip() != "" for name in candidates), "name two candidates")
+    require(len(set(candidates)) == len(candidates), "two candidates have the same name")
     election.host = host.key
     election.question = question
     election.ends_at = ends_at
@@ -61,8 +60,8 @@ def create(
 
 @instruction
 def allow(host: Signer, election: Mut[Election], voters: Annotated[set[Address], Max(20)]) -> u64:
-    require(condition=election.host == host.key, message="only the host")
-    require(condition=now() < election.ends_at, message="the election is over")
+    require(election.host == host.key, "only the host")
+    require(now() < election.ends_at, "the election is over")
     election.voters |= voters
     return len(election.voters)
 
@@ -71,18 +70,18 @@ def allow(host: Signer, election: Mut[Election], voters: Annotated[set[Address],
 def vote(voter: Signer, election: Mut[Election], *, ranking: Ranking) -> None:
     """A voter may change their ballot until the end. Not all candidates have
     to be on it."""
-    require(condition=voter.key in election.voters, message="you cannot vote here")
-    require(condition=now() < election.ends_at, message="the election is over")
-    require(condition=len(ranking) > 0 and len(set(ranking)) == len(ranking), message="name each candidate once")
-    require(condition=u64(max(ranking)) < len(election.candidates), message="no such candidate")
+    require(voter.key in election.voters, "you cannot vote here")
+    require(now() < election.ends_at, "the election is over")
+    require(len(ranking) > 0 and len(set(ranking)) == len(ranking), "name each candidate once")
+    require(u64(max(ranking)) < len(election.candidates), "no such candidate")
     election.ballots[voter.key] = ranking
 
 
 @instruction
 def result(election: Election) -> Result:
     """Of two candidates with the same few votes, the later one drops out."""
-    require(condition=now() >= election.ends_at, message="the election is still running")
-    require(condition=len(election.ballots) > 0, message="nobody has voted")
+    require(now() >= election.ends_at, "the election is still running")
+    require(len(election.ballots) > 0, "nobody has voted")
     out: Annotated[set[u8], Max(6)] = set()
     rounds: u8 = 1
     while True:

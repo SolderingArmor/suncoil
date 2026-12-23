@@ -43,7 +43,7 @@ def start(
     seller: Payer, auction: Init[Auction], mint: Mint, source: Mut[TokenAccount], safe: Mut[AnyAccount], number: u64,
     amount: u64, lowest: u64, duration: i64,
 ) -> None:
-    require(condition=lowest > 0 and duration > 0, message="an auction needs a lowest price and time")
+    require(lowest > 0 and duration > 0, "an auction needs a lowest price and time")
     auction.seller = seller.key
     auction.mint = mint.key
     auction.number = number
@@ -57,8 +57,8 @@ def start(
 @instruction
 def place(bidder: Payer, auction: Mut[Auction], bid: InitIfNeeded[Bid], amount: u64) -> None:
     """``amount`` is the whole bid. An earlier one of the same person counts."""
-    require(condition=now() < auction.ends_at, message="the auction is over")
-    require(condition=amount >= auction.lowest and amount > auction.highest, message="bid more")
+    require(now() < auction.ends_at, "the auction is over")
+    require(amount >= auction.lowest and amount > auction.highest, "bid more")
     bid.auction = address_of(auction)
     bid.bidder = bidder.key
     added = amount - bid.amount
@@ -72,8 +72,8 @@ def place(bidder: Payer, auction: Mut[Auction], bid: InitIfNeeded[Bid], amount: 
 @instruction
 def take_back(bidder: Mut[Signer], auction: Auction, bid: Mut[Bid]) -> None:
     """For everybody but the highest bidder, at any time."""
-    require(condition=bid.bidder == bidder.key and bid.auction == address_of(auction), message="not your bid")
-    require(condition=auction.bidder != bidder.key, message="you have the highest bid")
+    require(bid.bidder == bidder.key and bid.auction == address_of(auction), "not your bid")
+    require(auction.bidder != bidder.key, "you have the highest bid")
     close_account(account=bid, target=bidder)
 
 
@@ -83,11 +83,11 @@ def finish(
     safe: Mut[TokenAccount], target: Mut[AnyAccount],
 ) -> None:
     """Anybody can call this when the time is over."""
-    require(condition=now() >= auction.ends_at, message="the auction is still running")
-    require(condition=auction.seller == seller.key and auction.mint == mint.key, message="wrong seller")
-    require(condition=auction.bidder == winner.key, message="wrong winner")
-    require(condition=bid.auction == address_of(auction) and bid.bidder == winner.key, message="wrong bid")
-    require(condition=auction.safe == safe.key, message="wrong safe")
+    require(now() >= auction.ends_at, "the auction is still running")
+    require(auction.seller == seller.key and auction.mint == mint.key, "wrong seller")
+    require(auction.bidder == winner.key, "wrong winner")
+    require(bid.auction == address_of(auction) and bid.bidder == winner.key, "wrong bid")
+    require(auction.safe == safe.key, "wrong safe")
     create_token_account(payer=payer, account=target, owner=winner, mint=mint)
     transfer_tokens(source=safe, target=target, authority=auction, amount=safe.amount, mint=mint)
     close_token_account(account=safe, target=seller, authority=auction)
@@ -100,9 +100,9 @@ def stop(
     seller: Mut[Signer], auction: Mut[Auction], mint: Mint, safe: Mut[TokenAccount], target: Mut[TokenAccount],
 ) -> None:
     """The seller takes the tokens back. Only without bids."""
-    require(condition=auction.seller == seller.key and auction.mint == mint.key, message="not your auction")
-    require(condition=auction.bidder is None, message="there is a bid already")
-    require(condition=auction.safe == safe.key, message="wrong safe")
+    require(auction.seller == seller.key and auction.mint == mint.key, "not your auction")
+    require(auction.bidder is None, "there is a bid already")
+    require(auction.safe == safe.key, "wrong safe")
     auction.ends_at = 0
     transfer_tokens(source=safe, target=target, authority=auction, amount=safe.amount, mint=mint)
     close_token_account(account=safe, target=seller, authority=auction)

@@ -35,8 +35,8 @@ class Poll:
         return ("poll", self.author, self.id)
 
     def require_open(self) -> None:
-        require(condition=self.status == Status.OPEN, message="the poll is not open")
-        require(condition=now() < self.ends_at, message="the poll has ended")
+        require(self.status == Status.OPEN, "the poll is not open")
+        require(now() < self.ends_at, "the poll has ended")
 
 
 @account
@@ -60,7 +60,7 @@ class Voted:
 
 @instruction
 def create_poll(author: Payer, poll: Init[Poll], id: u64, question: Annotated[str, Max(100)], ends_at: i64) -> None:
-    require(condition=ends_at > now(), message="the end is in the past")
+    require(ends_at > now(), "the end is in the past")
     poll.author = author.key
     poll.id = id
     poll.question = question
@@ -69,15 +69,15 @@ def create_poll(author: Payer, poll: Init[Poll], id: u64, question: Annotated[st
 
 @instruction
 def add_option(author: Signer, poll: Mut[Poll], id: u64, name: Annotated[str, Max(32)]) -> None:
-    require(condition=poll.author == author.key and poll.id == id, message="not your poll")
-    require(condition=poll.status == Status.DRAFT, message="the poll is already open")
+    require(poll.author == author.key and poll.id == id, "not your poll")
+    require(poll.status == Status.DRAFT, "the poll is already open")
     poll.options.append(Option(name=name, votes=0))
 
 
 @instruction
 def open_poll(author: Signer, poll: Mut[Poll], id: u64) -> None:
-    require(condition=poll.author == author.key and poll.id == id, message="not your poll")
-    require(condition=len(poll.options) >= 2, message="a poll needs at least two options")
+    require(poll.author == author.key and poll.id == id, "not your poll")
+    require(len(poll.options) >= 2, "a poll needs at least two options")
     poll.status = Status.OPEN
 
 

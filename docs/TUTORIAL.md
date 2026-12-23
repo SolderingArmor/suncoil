@@ -250,13 +250,13 @@ def create(owner: Payer, piggy: Init[Piggy]) -> None:
 
 @instruction
 def save(owner: Mut[Signer], piggy: Mut[Piggy], amount: u64) -> None:
-    require(condition=piggy.owner == owner.key, message="not your piggy bank")
+    require(piggy.owner == owner.key, "not your piggy bank")
     transfer_lamports(source=owner, target=piggy, amount=amount)
 
 
 @instruction
 def take(owner: Mut[Signer], piggy: Mut[Piggy], amount: u64) -> None:
-    require(condition=piggy.owner == owner.key, message="not your piggy bank")
+    require(piggy.owner == owner.key, "not your piggy bank")
     transfer_lamports(source=piggy, target=owner, amount=amount)
 ```
 
@@ -275,7 +275,7 @@ def test_mallory_fails(chain: LocalChain) -> None:
     program.create(owner=alice)
     program.save(owner=alice, amount=sol(3))
 
-    with pytest.raises(expected_exception=TransactionFailed, match="not your piggy bank"):
+    with pytest.raises(TransactionFailed, match="not your piggy bank"):
         program.take(owner=mallory, piggy=program.Piggy.address(owner=alice), amount=sol(3))
     program.take(owner=alice, amount=sol(3))
 ```
@@ -310,22 +310,22 @@ class Piggy:
 
 @instruction
 def create(owner: Payer, piggy: Init[Piggy], opens_at: i64) -> None:
-    require(condition=opens_at > now(), message="choose a date in the future")
+    require(opens_at > now(), "choose a date in the future")
     piggy.owner = owner.key
     piggy.opens_at = opens_at
 
 
 @instruction
 def save(owner: Mut[Signer], piggy: Mut[Piggy], amount: u64) -> None:
-    require(condition=piggy.owner == owner.key, message="not your piggy bank")
+    require(piggy.owner == owner.key, "not your piggy bank")
     transfer_lamports(source=owner, target=piggy, amount=amount)
 
 
 @instruction
 def smash(owner: Mut[Signer], piggy: Mut[Piggy]) -> None:
     """Pays out everything, and the rent."""
-    require(condition=piggy.owner == owner.key, message="not your piggy bank")
-    require(condition=now() >= piggy.opens_at, message="too early")
+    require(piggy.owner == owner.key, "not your piggy bank")
+    require(now() >= piggy.opens_at, "too early")
     close_account(account=piggy, target=owner)
 ```
 
@@ -348,7 +348,7 @@ def test_wait_for_the_date(chain: LocalChain) -> None:
     program.create(owner=alice, opens_at=NEW_YEAR)
     program.save(owner=alice, amount=sol(3))
 
-    with pytest.raises(expected_exception=TransactionFailed, match="too early"):
+    with pytest.raises(TransactionFailed, match="too early"):
         program.smash(owner=alice)
     chain.advance(seconds=3600)
     program.smash(owner=alice)

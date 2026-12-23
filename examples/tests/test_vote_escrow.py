@@ -78,13 +78,13 @@ def test_longer_locks_get_more(escrow: Escrow) -> None:
     escrow.lock(person=bob, amount=1000, weeks=30)
     escrow.go_to(1)
     escrow.pay_income(4000)
-    with pytest.raises(expected_exception=TransactionFailed, match="send `update` first"):
+    with pytest.raises(TransactionFailed, match="send `update` first"):
         escrow.chain.set_time(START + 2 * WEEK)
         escrow.take(name="claim", person=alice)
     escrow.update()
     assert escrow.take(name="claim", person=alice) == 1000 and escrow.take(name="claim", person=bob) == 3000
     assert escrow.take(name="claim", person=alice) == 0
-    with pytest.raises(expected_exception=TransactionFailed, match="still locked"):
+    with pytest.raises(TransactionFailed, match="still locked"):
         escrow.take(name="unlock", person=alice)
     escrow.go_to(11)
     escrow.take(name="claim", person=alice)
@@ -109,17 +109,17 @@ def test_income_without_locks_waits(escrow: Escrow) -> None:
 def test_refused(escrow: Escrow) -> None:
     alice, mallory = escrow.person(), escrow.person()
     for amount, weeks in ((0, 5), (5, 0), (5, 104)):
-        with pytest.raises(expected_exception=TransactionFailed, match="for 1 to 103 weeks"):
+        with pytest.raises(TransactionFailed, match="for 1 to 103 weeks"):
             escrow.lock(person=alice, amount=amount, weeks=weeks)
     escrow.lock(person=alice, amount=5, weeks=103)
     with pytest.raises(TransactionFailed):  # one lock for each person
         escrow.lock(person=alice, amount=5, weeks=103)
     escrow.go_to(1)
-    with pytest.raises(expected_exception=TransactionFailed, match="not your lock"):
+    with pytest.raises(TransactionFailed, match="not your lock"):
         escrow.take(name="claim", person=mallory, owner=alice)
     escrow.pay_income(10)
     escrow.go_to(104)
-    with pytest.raises(expected_exception=TransactionFailed, match="claim the income first"):
+    with pytest.raises(TransactionFailed, match="claim the income first"):
         escrow.take(name="unlock", person=alice)
     escrow.take(name="claim", person=alice)
     escrow.take(name="unlock", person=alice)

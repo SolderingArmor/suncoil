@@ -174,9 +174,9 @@ fn ix_create_pool(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     rt::check_distinct(&a_pool, &a_vault_b).at("accounts `pool` and `vault_b`")?;
     let prefunded_pool = a_pool.lamports();
     'body: {
-        // require(condition=mint_a.key < mint_b.key, message="pass the mint with the smaller address first")
+        // require(mint_a.key < mint_b.key, "pass the mint with the smaller address first")
         rt::require(*a_mint_a.address() < *a_mint_b.address(), 6000, "concentrated_pool.py:178: pass the mint with the smaller address first")?;
-        // require(condition=fee < 100_000 and abs(first_tick) < FARTHEST, message="wrong settings")
+        // require(fee < 100_000 and abs(first_tick) < FARTHEST, "wrong settings")
         rt::require((arg_fee < 100000u32) && (rt::abs(arg_first_tick).at("concentrated_pool.py:179")? < 200000i32), 6001, "concentrated_pool.py:179: wrong settings")?;
         // pool.mint_a = mint_a.key
         d_pool.mint_a = *a_mint_a.address();
@@ -253,11 +253,11 @@ fn ix_add(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     rt::check_distinct(&a_pool, &a_position).at("accounts `pool` and `position`")?;
     let prefunded_position = a_position.lamports();
     let returned: types::Amounts = 'body: {
-        // require(condition=vault_a.key == pool.vault_a and vault_b.key == pool.vault_b, message="wrong vaults")
+        // require(vault_a.key == pool.vault_a and vault_b.key == pool.vault_b, "wrong vaults")
         rt::require((*a_vault_a.address() == d_pool.vault_a) && (*a_vault_b.address() == d_pool.vault_b), 6002, "concentrated_pool.py:197: wrong vaults")?;
-        // require(condition=-FARTHEST <= lower < upper <= FARTHEST, message="wrong range")
+        // require(-FARTHEST <= lower < upper <= FARTHEST, "wrong range")
         rt::require(((-200000i32) <= arg_lower) && (arg_lower < arg_upper) && (arg_upper <= 200000i32), 6003, "concentrated_pool.py:198: wrong range")?;
-        // require(condition=liquidity > 0, message="nothing to add")
+        // require(liquidity > 0, "nothing to add")
         rt::require(arg_liquidity > 0u64, 6004, "concentrated_pool.py:199: nothing to add")?;
         // position.pool = address_of(pool)
         d_position.pool = *a_pool.address();
@@ -290,7 +290,7 @@ fn ix_add(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
         }
         // paid = amounts(pool=pool, lower=lower, upper=upper, liquidity=liquidity, is_paid_in=True)
         let mut l_paid: types::Amounts = f_amounts(program_id, a_pool, &mut *d_pool, arg_lower, arg_upper, arg_liquidity, true)?;
-        // require(condition=paid.a <= most_a and paid.b <= most_b, message="the price has changed")
+        // require(paid.a <= most_a and paid.b <= most_b, "the price has changed")
         rt::require((l_paid.a <= arg_most_a) && (l_paid.b <= arg_most_b), 6005, "concentrated_pool.py:217: the price has changed")?;
         // transfer_tokens(source=user_a, target=vault_a, authority=owner, amount=paid.a)
         let amount = l_paid.a;
@@ -354,11 +354,11 @@ fn ix_remove(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_pool, &a_position).at("accounts `pool` and `position`")?;
     let returned: types::Amounts = 'body: {
-        // require(condition=position.owner == owner.key and position.pool == address_of(pool), message="not your position")
+        // require(position.owner == owner.key and position.pool == address_of(pool), "not your position")
         rt::require((d_position.owner == *a_owner.address()) && (d_position.pool == *a_pool.address()), 6006, "concentrated_pool.py:230: not your position")?;
-        // require(condition=vault_a.key == pool.vault_a and vault_b.key == pool.vault_b, message="wrong vaults")
+        // require(vault_a.key == pool.vault_a and vault_b.key == pool.vault_b, "wrong vaults")
         rt::require((*a_vault_a.address() == d_pool.vault_a) && (*a_vault_b.address() == d_pool.vault_b), 6002, "concentrated_pool.py:231: wrong vaults")?;
-        // require(condition=0 < position.liquidity and liquidity <= position.liquidity, message="not enough")
+        // require(0 < position.liquidity and liquidity <= position.liquidity, "not enough")
         rt::require((0u64 < d_position.liquidity) && (arg_liquidity <= d_position.liquidity), 6007, "concentrated_pool.py:232: not enough")?;
         // low = pool.use_tick(position.lower)
         let mut l_low: u64 = { let value_0 = d_position.lower; m_Pool_use_tick(program_id, &mut *d_pool, value_0)? };
@@ -387,7 +387,7 @@ fn ix_remove(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
         m_Pool_drop_unused(program_id, &mut *d_pool, l_low)?;
         // paid = amounts(pool=pool, lower=position.lower, upper=position.upper, liquidity=liquidity, is_paid_in=False)
         let mut l_paid: types::Amounts = { let value_1 = d_position.lower; let value_2 = d_position.upper; f_amounts(program_id, a_pool, &mut *d_pool, value_1, value_2, arg_liquidity, false)? };
-        // require(condition=paid.a >= least_a and paid.b >= least_b, message="the price has changed")
+        // require(paid.a >= least_a and paid.b >= least_b, "the price has changed")
         rt::require((l_paid.a >= arg_least_a) && (l_paid.b >= arg_least_b), 6005, "concentrated_pool.py:248: the price has changed")?;
         // paid.a += position.owed_a
         l_paid.a = l_paid.a.py_add(d_position.owed_a).at("concentrated_pool.py:249")?;
@@ -451,10 +451,10 @@ fn ix_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
         let mut l_is_up: bool = *a_vault_in.address() == d_pool.vault_b;
         // if is_up:
         if l_is_up {
-            // require(condition=vault_out.key == pool.vault_a, message="wrong vaults")
+            // require(vault_out.key == pool.vault_a, "wrong vaults")
             rt::require(*a_vault_out.address() == d_pool.vault_a, 6002, "concentrated_pool.py:265: wrong vaults")?;
         } else {
-            // require(condition=vault_in.key == pool.vault_a and vault_out.key == pool.vault_b, message="wrong vaults")
+            // require(vault_in.key == pool.vault_a and vault_out.key == pool.vault_b, "wrong vaults")
             rt::require((*a_vault_in.address() == d_pool.vault_a) && (*a_vault_out.address() == d_pool.vault_b), 6002, "concentrated_pool.py:267: wrong vaults")?;
         }
         // left = amount
@@ -463,7 +463,7 @@ fn ix_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
         let mut l_received: u64 = 0u64;
         // while left > 0:
         while l_left > 0u64 {
-            // require(condition=pool.below < len(pool.ticks) if is_up else pool.below > 0, message="not enough liquidity")
+            // require(pool.below < len(pool.ticks) if is_up else pool.below > 0, "not enough liquidity")
             rt::require(if l_is_up { d_pool.below < (d_pool.ticks.as_slice().len() as u64) } else { d_pool.below > 0u64 }, 6008, "concentrated_pool.py:273: not enough liquidity")?;
             // next_tick = pool.below if is_up else pool.below - 1
             let mut l_next_tick: u64 = if l_is_up { d_pool.below } else { d_pool.below.py_sub(1u64).at("concentrated_pool.py:274")? };
@@ -530,7 +530,7 @@ fn ix_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
                 m_Pool_cross(program_id, &mut *d_pool, l_next_tick, l_is_up)?;
             }
         }
-        // require(condition=received > 0 and received >= at_least, message="the price has changed")
+        // require(received > 0 and received >= at_least, "the price has changed")
         rt::require((l_received > 0u64) && (l_received >= arg_at_least), 6005, "concentrated_pool.py:308: the price has changed")?;
         // transfer_tokens(source=source, target=vault_in, authority=user, amount=amount)
         rt::token::transfer(&a_source, &a_vault_in, &a_user, arg_amount, &[]).at("concentrated_pool.py:309")?;

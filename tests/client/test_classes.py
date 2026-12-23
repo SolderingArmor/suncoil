@@ -53,9 +53,9 @@ def test_derived_addresses() -> None:
                                            program_id=Pubkey(bytes(TOKEN_PROGRAM)))
     assert (bytes(address), bump) == (bytes(expected[0]), expected[1])
     assert not address.is_on_curve and ALICE.address.is_on_curve
-    with pytest.raises(expected_exception=ValueError, match="at most 32 bytes"):
+    with pytest.raises(ValueError, match="at most 32 bytes"):
         Address.derive(TOKEN_PROGRAM, "x" * 33)
-    with pytest.raises(expected_exception=ValueError, match="at most 15 seeds"):
+    with pytest.raises(ValueError, match="at most 15 seeds"):
         Address.derive(TOKEN_PROGRAM, *["x"] * 16)
 
 
@@ -84,7 +84,7 @@ def test_keypair_forms() -> None:
     assert Keypair() != Keypair()
     secret = base58.encode(ALICE.secret)
     assert secret not in repr(ALICE) and secret not in str(ALICE)
-    with pytest.raises(expected_exception=ValueError, match="32 or 64 bytes"):
+    with pytest.raises(ValueError, match="32 or 64 bytes"):
         Keypair(b"short")
     mixed = ALICE.secret[:32] + bytes(BOB.address)
     with pytest.raises(ValueError):
@@ -97,7 +97,7 @@ def test_signature() -> None:
     assert not signature.verify(address=ALICE.address, message=b"hallo")
     assert not signature.verify(address=BOB.address, message=b"hello")
     assert Signature(str(signature)) == signature
-    with pytest.raises(expected_exception=ValueError, match="64 bytes"):
+    with pytest.raises(ValueError, match="64 bytes"):
         Signature(b"x")
 
 
@@ -111,11 +111,11 @@ def test_several_signers(chain: LocalChain) -> None:
     assert transaction.signers == [alice.address, bob.address]
     transaction.sign(alice)
     assert transaction.missing_signers == [bob.address]
-    with pytest.raises(expected_exception=ValueError, match=f"signatures missing: {bob.address}"):
+    with pytest.raises(ValueError, match=f"signatures missing: {bob.address}"):
         bytes(transaction)
-    with pytest.raises(expected_exception=ValueError, match="not a signer"):
+    with pytest.raises(ValueError, match="not a signer"):
         transaction.sign(ALICE)
-    with pytest.raises(expected_exception=ValueError, match="not a valid signature"):
+    with pytest.raises(ValueError, match="not a valid signature"):
         transaction.add_signature(address=bob.address, signature=bob.sign(b"something else"))
     transaction.add_signature(address=bob.address,
                               signature=bob.sign(transaction.message_bytes))  # e.g. by a hardware wallet
@@ -128,7 +128,7 @@ def test_transaction_size(chain: LocalChain) -> None:
     payer = chain.wallet()
     accounts = [AccountMeta(Keypair().address) for _ in range(40)]
     large = Instruction(program=SYSTEM_PROGRAM, accounts=accounts, data=b"")
-    with pytest.raises(expected_exception=ValueError, match="at most 1232"):
+    with pytest.raises(ValueError, match="at most 1232"):
         bytes(Transaction(instructions=[large], fee_payer=payer, blockhash=chain.latest_blockhash()).sign(payer))
     table = LookupTable(address=Keypair().address, addresses=[a.address for a in accounts])
     small = Transaction(instructions=[large], fee_payer=payer, blockhash=chain.latest_blockhash(),
@@ -181,7 +181,7 @@ def test_tokens(chain: LocalChain) -> None:
 def test_units() -> None:
     assert (sol(1), sol(1.5), sol("0.000000001"), sol(0.1)) == (10**9, 1_500_000_000, 1, 100_000_000)
     assert str(to_sol(1_500_000_000)) == "1.5"
-    with pytest.raises(expected_exception=ValueError, match="not a whole number of lamports"):
+    with pytest.raises(ValueError, match="not a whole number of lamports"):
         sol("0.0000000001")
 
 
@@ -226,14 +226,14 @@ def test_codec() -> None:
     ({"defined": "Trade"}, {"side": "Bid"}, ValueError, "missing field orders"),
 ])
 def test_codec_errors(t: Any, value: object, error: type[Exception], text: str) -> None:
-    with pytest.raises(expected_exception=error, match=text):
+    with pytest.raises(error, match=text):
         Codec(TYPES).encode(t=t, value=value, what="x")
 
 
 def test_record() -> None:
     record = Record(balance=5)
     assert (record.balance, record["balance"]) == (5, 5)
-    with pytest.raises(expected_exception=AttributeError, match="no field `owner`; there are: balance"):
+    with pytest.raises(AttributeError, match="no field `owner`; there are: balance"):
         record.owner
 
 
@@ -273,11 +273,11 @@ def test_read_struct(chain: LocalChain, tmp_path: Path) -> None:
     path.write_text(data=NOTES, encoding="utf-8")
     notes, writer = chain.load(path), chain.wallet()
     place = Address.derive(notes.address, "notes")
-    with pytest.raises(expected_exception=LookupError, match="there is no account at"):
+    with pytest.raises(LookupError, match="there is no account at"):
         notes.read_struct(address=place, name="Note")
     notes.save(writer=writer, notes=place, text="hello")
     assert notes.read_struct(address=place, name="Note", offset=8) == {"number": 5, "text": "hello"}
-    with pytest.raises(expected_exception=LookupError, match="has no struct `Nota`.*Note"):
+    with pytest.raises(LookupError, match="has no struct `Nota`.*Note"):
         notes.read_struct(address=place, name="Nota")
 
 

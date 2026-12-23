@@ -175,8 +175,8 @@ def create_pool(
     payer: Payer, pool: Init[Pool], mint_a: Mint, mint_b: Mint, vault_a: Mut[AnyAccount], vault_b: Mut[AnyAccount],
     fee: u32, first_tick: i32,
 ) -> None:
-    require(condition=mint_a.key < mint_b.key, message="pass the mint with the smaller address first")
-    require(condition=fee < 100_000 and abs(first_tick) < FARTHEST, message="wrong settings")
+    require(mint_a.key < mint_b.key, "pass the mint with the smaller address first")
+    require(fee < 100_000 and abs(first_tick) < FARTHEST, "wrong settings")
     pool.mint_a = mint_a.key
     pool.mint_b = mint_b.key
     pool.vault_a = vault_a.key
@@ -194,9 +194,9 @@ def add(
     liquidity: u64, most_a: u64, most_b: u64,
 ) -> Amounts:
     """Returns what the owner paid."""
-    require(condition=vault_a.key == pool.vault_a and vault_b.key == pool.vault_b, message="wrong vaults")
-    require(condition=-FARTHEST <= lower < upper <= FARTHEST, message="wrong range")
-    require(condition=liquidity > 0, message="nothing to add")
+    require(vault_a.key == pool.vault_a and vault_b.key == pool.vault_b, "wrong vaults")
+    require(-FARTHEST <= lower < upper <= FARTHEST, "wrong range")
+    require(liquidity > 0, "nothing to add")
     position.pool = address_of(pool)
     position.owner = owner.key
     position.lower = lower
@@ -214,7 +214,7 @@ def add(
         pool.liquidity += liquidity
 
     paid = amounts(pool=pool, lower=lower, upper=upper, liquidity=liquidity, is_paid_in=True)
-    require(condition=paid.a <= most_a and paid.b <= most_b, message="the price has changed")
+    require(paid.a <= most_a and paid.b <= most_b, "the price has changed")
     transfer_tokens(source=user_a, target=vault_a, authority=owner, amount=paid.a)
     transfer_tokens(source=user_b, target=vault_b, authority=owner, amount=paid.b)
     return paid
@@ -227,9 +227,9 @@ def remove(
 ) -> Amounts:
     """Returns what the owner gets, with all fees. ``liquidity`` can be 0, to
     get only the fees."""
-    require(condition=position.owner == owner.key and position.pool == address_of(pool), message="not your position")
-    require(condition=vault_a.key == pool.vault_a and vault_b.key == pool.vault_b, message="wrong vaults")
-    require(condition=0 < position.liquidity and liquidity <= position.liquidity, message="not enough")
+    require(position.owner == owner.key and position.pool == address_of(pool), "not your position")
+    require(vault_a.key == pool.vault_a and vault_b.key == pool.vault_b, "wrong vaults")
+    require(0 < position.liquidity and liquidity <= position.liquidity, "not enough")
 
     low = pool.use_tick(position.lower)
     high = pool.use_tick(position.upper)
@@ -245,7 +245,7 @@ def remove(
     pool.drop_unused(low)
 
     paid = amounts(pool=pool, lower=position.lower, upper=position.upper, liquidity=liquidity, is_paid_in=False)
-    require(condition=paid.a >= least_a and paid.b >= least_b, message="the price has changed")
+    require(paid.a >= least_a and paid.b >= least_b, "the price has changed")
     paid.a += position.owed_a
     paid.b += position.owed_b
     position.owed_a = 0
@@ -262,15 +262,15 @@ def swap(
 ) -> u64:
     is_up = vault_in.key == pool.vault_b  # b comes in, so a gets more expensive
     if is_up:
-        require(condition=vault_out.key == pool.vault_a, message="wrong vaults")
+        require(vault_out.key == pool.vault_a, "wrong vaults")
     else:
-        require(condition=vault_in.key == pool.vault_a and vault_out.key == pool.vault_b, message="wrong vaults")
+        require(vault_in.key == pool.vault_a and vault_out.key == pool.vault_b, "wrong vaults")
 
     left = amount
     received: u64 = 0
     while left > 0:
         # Up to the next tick, the liquidity stays the same.
-        require(condition=pool.below < len(pool.ticks) if is_up else pool.below > 0, message="not enough liquidity")
+        require(pool.below < len(pool.ticks) if is_up else pool.below > 0, "not enough liquidity")
         next_tick = pool.below if is_up else pool.below - 1
         end = root_price_of(pool.ticks[next_tick].index)
         start = pool.root_price
@@ -305,7 +305,7 @@ def swap(
         if reached == end:
             pool.cross(position=next_tick, is_up=is_up)
 
-    require(condition=received > 0 and received >= at_least, message="the price has changed")
+    require(received > 0 and received >= at_least, "the price has changed")
     transfer_tokens(source=source, target=vault_in, authority=user, amount=amount)
     transfer_tokens(source=vault_out, target=target, authority=pool, amount=received)
     return received

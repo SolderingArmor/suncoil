@@ -80,9 +80,9 @@ def create_pool(
     safe_a: Mut[AnyAccount], safe_b: Mut[AnyAccount], safe_c: Mut[AnyAccount], id: u64, strength: u64, fee: u16,
 ) -> None:
     """``share`` is a new keypair."""
-    require(condition=1 <= strength <= 10_000 and fee <= 100, message="a strength up to 10,000, and a fee up to 1 %")
-    require(condition=len({mint_a.key, mint_b.key, mint_c.key}) == 3, message="three different coins")
-    require(condition=mint_a.decimals == mint_b.decimals == mint_c.decimals, message="coins with the same decimals")
+    require(1 <= strength <= 10_000 and fee <= 100, "a strength up to 10,000, and a fee up to 1 %")
+    require(len({mint_a.key, mint_b.key, mint_c.key}) == 3, "three different coins")
+    require(mint_a.decimals == mint_b.decimals == mint_c.decimals, "coins with the same decimals")
     pool.id = id
     pool.creator = creator.key
     pool.mints = [mint_a.key, mint_b.key, mint_c.key]
@@ -103,12 +103,12 @@ def add(
 ) -> u64:
     """``accounts`` are three accounts of the user, then the three safes.
     Returns the new shares."""
-    require(condition=share.key == pool.share and len(accounts) == 6, message="wrong accounts")
-    require(condition=pool.shares > 0 or min(amounts) > 0, message="begin with all three coins")
+    require(share.key == pool.share and len(accounts) == 6, "wrong accounts")
+    require(pool.shares > 0 or min(amounts) > 0, "begin with all three coins")
     before = pool.value(pool.amounts)
     ideal: Amounts = [old + new for old, new in zip(pool.amounts, amounts)]
     after = pool.value(ideal)
-    require(condition=after > before, message="add something")
+    require(after > before, "add something")
 
     shares: u64 = 0
     if pool.shares == 0:
@@ -120,15 +120,15 @@ def add(
             fair = u64(mul_div(a=u128(old), b=after, divisor=before))
             kept[i] -= mul_div_up(a=abs_diff(a=fair, b=ideal[i]), b=u64(pool.fee) * 3, divisor=10_000 * 8)
         worth = pool.value(kept)
-        require(condition=worth > before, message="too few shares")
+        require(worth > before, "too few shares")
         shares = u64(mul_div(a=u128(pool.shares), b=worth - before, divisor=before))
-    require(condition=shares > 0 and shares >= at_least, message="too few shares")
+    require(shares > 0 and shares >= at_least, "too few shares")
 
     pool.amounts = ideal
     pool.shares += shares
     for i, amount in enumerate(amounts):
         source, safe = accounts[i], accounts[i + 3]
-        require(condition=safe.key == pool.safes[i], message="wrong safe")
+        require(safe.key == pool.safes[i], "wrong safe")
         transfer_tokens(source=source, target=safe, authority=user, amount=amount)
     mint_tokens(mint=share, target=shares_to, authority=pool, amount=shares)
     return shares
@@ -141,13 +141,13 @@ def remove(
 ) -> None:
     """Gives shares back for a part of all three coins. ``accounts`` are three
     accounts of the user, then the three safes."""
-    require(condition=share.key == pool.share and len(accounts) == 6, message="wrong accounts")
+    require(share.key == pool.share and len(accounts) == 6, "wrong accounts")
     burn_tokens(source=shares_from, mint=share, authority=user, amount=shares)
     for i, least in enumerate(at_least):
         amount = mul_div(a=pool.amounts[i], b=shares, divisor=pool.shares)
-        require(condition=amount >= least, message="the pool has changed")
+        require(amount >= least, "the pool has changed")
         target, safe = accounts[i], accounts[i + 3]
-        require(condition=safe.key == pool.safes[i], message="wrong safe")
+        require(safe.key == pool.safes[i], "wrong safe")
         pool.amounts[i] -= amount
         transfer_tokens(source=safe, target=target, authority=pool, amount=amount)
     pool.shares -= shares
@@ -159,14 +159,14 @@ def swap(
     safe_out: Mut[TokenAccount], target: Mut[TokenAccount], amount: u64, at_least: u64,
 ) -> u64:
     """Returns what comes out."""
-    require(condition=safe_in.key in pool.safes and safe_out.key in pool.safes, message="wrong safes")
+    require(safe_in.key in pool.safes and safe_out.key in pool.safes, "wrong safes")
     coin_in, coin_out = pool.safes.index(safe_in.key), pool.safes.index(safe_out.key)
-    require(condition=coin_in != coin_out and amount > 0, message="swap two different coins")
+    require(coin_in != coin_out and amount > 0, "swap two different coins")
     amounts = deepcopy(pool.amounts)
     amounts[coin_in] += amount
     received = pool.amounts[coin_out] - pool.amount_for(coin=coin_out, amounts=amounts)
     received -= mul_div_up(a=received, b=u64(pool.fee), divisor=10_000)
-    require(condition=received > 0 and received >= at_least, message="the price has changed")
+    require(received > 0 and received >= at_least, "the price has changed")
     pool.amounts[coin_in] += amount
     pool.amounts[coin_out] -= received
     transfer_tokens(source=source, target=safe_in, authority=user, amount=amount)
