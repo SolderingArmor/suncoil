@@ -6,7 +6,7 @@ from __future__ import annotations
 import ast
 import difflib
 import hashlib
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, TypeVar
 
@@ -268,7 +268,13 @@ _BUILTINS = (
     "ord", "chr", "dict", "set",
 )
 """Functions of Python that programs can call, besides those in loops."""
-_BUILTIN_PARAMS = {"pow": ["base", "exp"], "str": ["value"], "bool": ["value"]}
+_BUILTIN_PARAMS = {"pow": ["base", "exp"], "str": ["object"], "bool": ["value"]}
+_NAMED_PARAMS: dict[str, list[str]] = {
+    "require": ["condition", "message"], "emit": ["event"], "Address": ["value"], "discriminator": ["name"],
+    "address_of": ["account"], "readonly": ["account"], "raw": ["value"], **{name: ["account"] for name in ACCOUNT_INFO},
+    **{name: ["value"] for name in INT_TYPES}, **{name: ["a", "b"] for name in WRAPPING},
+}
+"""Functions of ``suncoil`` whose arguments are read by position here. Callers can also name them."""
 _CONTENT_METHODS: dict[str, list[str]] = {
     "startswith": ["prefix"], "endswith": ["suffix"], "encode": [], "decode": [], "hex": [],
 }
@@ -1643,6 +1649,7 @@ class BodyChecker:
                             hint="did you mean to assign it to a variable?")
             return None
         name = self.fe.resolve(call.func)
+        call = self.without_names(call, name, _NAMED_PARAMS)
         local = self.closures.lambda_of(call.func)
         if local is not None:
             typed = self.closures.call_lambda(local, call)
@@ -1851,6 +1858,20 @@ class BodyChecker:
             self.diag.error("SC0409", f"`{what}` {problem}", call, hint=f"usage: {what}({usage})")
             return None
         return given if self.check_argument_order(given, names) else None
+
+    def without_names(self, call: ast.Call, name: str | None, known: Mapping[str, list[str]]) -> ast.Call:
+        """``require(message="no", condition=test)`` as ``require(test, "no")``. A call with wrong names
+        stays as it is, for the error of the function."""
+        params = known.get(name or "", [])
+        given: dict[str | None, ast.expr] = dict(zip(params, call.args))
+        names = [keyword.arg for keyword in call.keywords]
+        is_complete = sorted([*given, *names], key=str) == sorted(params) and len(given) == len(call.args)
+        if not names or not is_complete:
+            return call
+        values = {str(param): value for param, value in given.items()}
+        values |= {str(keyword.arg): keyword.value for keyword in call.keywords}
+        self.check_argument_order(values, params)
+        return placed(ast.Call(call.func, [values[param] for param in params], []), call)
 
     def check_argument_order(self, given: dict[str, ast.expr], names: Sequence[str]) -> bool:
         """Values are computed in the order of the parameters, and Python
@@ -2832,6 +2853,8 @@ class BodyChecker:
         """(account, writable, signer): the rights its type gives, or none
         with ``readonly(account)``."""
         inner = node
+        if isinstance(node, ast.Call):
+            node = self.without_names(node, self.fe.resolve(node.func), _NAMED_PARAMS)
         read_only = isinstance(node, ast.Call) and self.fe.resolve(node.func) == "readonly" and len(node.args) == 1
         if read_only and isinstance(node, ast.Call):
             inner = node.args[0]
@@ -2854,6 +2877,8 @@ class BodyChecker:
         """Values written one after another, for ``invoke`` and ``write``."""
         data: list[tuple[ir.Expr, bool]] = []
         for node in nodes:
+            if isinstance(node, ast.Call):
+                node = self.without_names(node, self.fe.resolve(node.func), _NAMED_PARAMS)
             is_raw = isinstance(node, ast.Call) and self.fe.resolve(node.func) == "raw" and len(node.args) == 1
             inner = node.args[0] if is_raw and isinstance(node, ast.Call) else node
             value = self.typed_value(inner, "an integer here")
@@ -3985,6 +4010,7 @@ class BodyChecker:
 
     def call(self, node: ast.Call) -> Typed | None:
         name = self.fe.resolve(node.func)
+        node = self.without_names(node, name, _NAMED_PARAMS)
         local = self.closures.lambda_of(node.func)
         if local is not None:
             return self.closures.call_lambda(local, node)
@@ -4017,6 +4043,7 @@ class BodyChecker:
                 return self.expr(items_of) if items_of is not None else None
             if builtin in ("dict", "set"):
                 return self.dicts.converted(node, None)
+            node = self.without_names(node, builtin, _BUILTIN_PARAMS)
             if builtin in ("pow", "str", "bool") and self.bind(node, builtin, _BUILTIN_PARAMS[builtin]) is None:
                 return None
             if builtin == "pow":

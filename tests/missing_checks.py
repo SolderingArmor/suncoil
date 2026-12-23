@@ -6,7 +6,8 @@ use. Each program is built once, with a switch for each check in the file::
 
     uv run python tests/missing_checks.py escrow vault
 
-Without names it takes all examples. This needs some minutes, so it is not a
+With ``--no-attack`` it only runs the normal tests, which is faster and finds
+more. Without names it takes all examples. This needs some minutes, so it is not a
 part of the test suite."""
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ pub fn is_off(number: u32) -> bool {
 }
 '''
 WORKERS = 8
+NO_ATTACK = "--no-attack"
 ATTACK = ("--attack", "--attack-known", str(ROOT / "examples" / "tests" / "attacks.txt"))
 
 
@@ -98,7 +100,7 @@ def passes(name: str, *options: str) -> bool:
         return pytest.main(["-q", "-x", "-p", "no:cacheprovider", *options, test]) == 0
 
 
-def unnoticed(checks: Checks) -> Iterator[str]:
+def unnoticed(checks: Checks, with_attacks: bool) -> Iterator[str]:
     """The checks that no test needs."""
     original = LocalChain._deploy_source
     code = checks.code
@@ -115,17 +117,19 @@ def unnoticed(checks: Checks) -> Iterator[str]:
     LocalChain._deploy_source = deploy  # type: ignore[method-assign]  # for these runs only
     try:
         assert passes(checks.name), f"{checks.name}: the tests fail with all checks"
+        # Otherwise each check would seem to be noticed.
+        assert not with_attacks or passes(checks.name, *ATTACK), f"{checks.name}: an attack that is not in the list"
         for number, message in enumerate(checks.messages):
             code = checks.without(number)
-            if passes(checks.name) and passes(checks.name, *ATTACK):
+            if passes(checks.name) and (not with_attacks or passes(checks.name, *ATTACK)):
                 yield message
     finally:
         LocalChain._deploy_source = original  # type: ignore[method-assign]
 
 
-def run_apart(name: str) -> str:
+def run_apart(name: str, options: list[str]) -> str:
     """One example in a process of its own."""
-    done = subprocess.run([sys.executable, __file__, "--here", name], capture_output=True, text=True, cwd=ROOT)
+    done = subprocess.run([sys.executable, __file__, "--here", name, *options], capture_output=True, text=True, cwd=ROOT)
     return done.stdout + (done.stderr[-2000:] if done.returncode else "")
 
 
@@ -133,14 +137,15 @@ def main() -> None:
     names = sys.argv[1:]
     if names[:1] == ["--here"]:
         checks = prepare(names[1])
-        found = list(unnoticed(checks))
+        found = list(unnoticed(checks, with_attacks=NO_ATTACK not in names))
         print(f"{names[1]}: {len(checks.messages)} checks, {len(found)} unnoticed")
         for message in found:
             print(f"  examples/{message}")
         return
-    names = names or sorted(path.stem for path in (ROOT / "examples").glob("*.py"))
+    options = [name for name in names if name == NO_ATTACK]
+    names = [name for name in names if name != NO_ATTACK] or sorted(path.stem for path in (ROOT / "examples").glob("*.py"))
     with ThreadPoolExecutor(WORKERS) as workers:
-        for output in workers.map(run_apart, names):
+        for output in workers.map(lambda name: run_apart(name, options), names):
             print(output, end="", flush=True)
 
 

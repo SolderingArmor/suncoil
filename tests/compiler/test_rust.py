@@ -162,6 +162,56 @@ for path in sys.argv[1:]:
 """
 
 
+NAMED_CALLS = [
+    ("require(x > 0, 'no')", "require(message='no', condition=x > 0)"),
+    ("emit(Done(x))", "emit(event=Done(n=x))"),
+    ("pool.n = wrapping_add(x, 2)", "pool.n = wrapping_add(x, b=2)"),
+    ("pool.n = pow(x, 2)", "pool.n = pow(base=x, exp=2)"),
+    ("pool.n = pow(x, 2)", "pool.n = pow(exp=2, base=x)"),
+    ("pool.n = u64(pool.small)", "pool.n = u64(value=pool.small)"),
+    ("pool.owner = address_of(other)", "pool.owner = address_of(account=other)"),
+    ("pool.n = lamports_of(other)", "pool.n = lamports_of(account=other)"),
+    ("pool.owner = Address('11111111111111111111111111111111')",
+     "pool.owner = Address(value='11111111111111111111111111111111')"),
+    ("print(discriminator('x'))", "print(discriminator(name='x'))"),
+    ("print(str(x))", "print(str(object=x))"),
+    ("invoke(program, [readonly(other)], (raw(x),))",
+     "invoke(program=program, accounts=[readonly(account=other)], data=(raw(value=x),))"),
+]
+"""Calls that mean the same, without and with the names of their arguments."""
+
+
+def generated_code(statement: str) -> str:
+    """The Rust code of a small program with this statement, without its comments."""
+    source = f"""
+from suncoil import (
+    Address, AnyAccount, Mut, Program, account, address_of, discriminator, emit, event, instruction, invoke, lamports_of,
+    raw, readonly, require, u8, u64, wrapping_add,
+)
+
+@account
+class Pool:
+    owner: Address
+    n: u64
+    small: u8
+
+@event
+class Done:
+    n: u64
+
+@instruction
+def run(pool: Mut[Pool], other: AnyAccount, program: Program, x: u64) -> None:
+    {statement}
+"""
+    code = generate(compile_source(source)).files["src/lib.rs"]
+    return "\n".join(line for line in code.splitlines() if not line.strip().startswith("//"))
+
+
+@pytest.mark.parametrize(("plain", "named"), NAMED_CALLS)
+def test_arguments_can_have_names(plain: str, named: str) -> None:
+    assert generated_code(named) == generated_code(plain)
+
+
 def test_builds_can_be_repeated() -> None:
     """The same source gives the same program in each process, so that people
     can check what is on the chain. Python shuffles sets in each process."""

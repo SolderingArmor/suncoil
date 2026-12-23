@@ -95,6 +95,15 @@ def add(owner: Signer, vault: Mut[Vault], amount: u64) -> None:
 **Who may do what is your decision.** Suncoil checks that `owner` signed and
 that `vault` is a real `Vault`. Only your `require` connects the two.
 
+Arguments can have names, in programs and in tests. With two or more, names
+show which value is which, and all examples use them:
+
+```python
+transfer_lamports(source=pool, target=owner, amount=amount)
+```
+
+Python has no names for the arguments of some functions, such as `min(a, b)`.
+
 ## Accounts
 
 The type of a parameter says what is checked before your code runs.
