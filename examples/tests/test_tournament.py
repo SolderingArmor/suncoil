@@ -202,3 +202,21 @@ def test_disputes(chain: LocalChain, program: Program) -> None:
     cup.decide(first, 6, first)
     with pytest.raises(TransactionFailed, match="the final is not over"):
         cup.pay([first.address] * 4)
+
+
+def test_wrong_decisions(chain: LocalChain, program: Program) -> None:
+    cup = Cup(chain, program, 4)
+    with pytest.raises(TransactionFailed, match="not your tournament"):
+        program.cancel(host=chain.wallet(), tournament=cup.address)
+    cup.begin()
+    first, second = cup.pair(3)
+    third, _ = cup.pair(2)
+    with pytest.raises(TransactionFailed, match="the players are not known yet"):
+        cup.decide(cup.referee, 1, first)
+    with pytest.raises(TransactionFailed, match="did not play in this match"):
+        cup.decide(cup.referee, 3, third)
+    cup.report(first, 3, first)
+    cup.report(second, 3, second)
+    cup.decide(cup.referee, 3, first)
+    with pytest.raises(TransactionFailed, match="this match is over"):
+        cup.decide(cup.referee, 3, second)

@@ -252,3 +252,18 @@ def test_random_use_loses_no_money(chain: LocalChain) -> None:
         bank.unlock(person, bank.program.Loan.at(bank.loan(person)).collateral)
     assert bank.state.shares == bank.state.debt == 0
     assert bank.state.cash < 1000  # what rounding left
+
+
+def test_a_loan_belongs_to_its_pool(bank: Bank) -> None:
+    alice, mallory = bank.person(gold=100), bank.person(dollars=1000)
+    bank.lend(mallory, 1000)
+    bank.lock(alice, 100)
+    bank.borrow(alice, 10)
+    pool = bank.program.Pool.address(admin=mallory, loan_mint=bank.dollar, collateral_mint=bank.gold)
+    bank.program.create_pool(admin=mallory, loan_mint=bank.dollar, collateral_mint=bank.gold, pot=token_address(pool, bank.dollar),
+                             locked=token_address(pool, bank.gold), feed=bank.feed, rate=0)
+    with pytest.raises(TransactionFailed, match="loan of another pool"):
+        bank.program.liquidate(
+            liquidator=mallory, pool=pool, loan=bank.loan(alice), pot=token_address(pool, bank.dollar),
+            locked=token_address(pool, bank.gold), source=token_address(mallory, bank.dollar),
+            target=token_address(alice, bank.gold), feed=bank.feed, at_most=5, at_least=0)

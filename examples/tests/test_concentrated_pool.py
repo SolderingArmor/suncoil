@@ -233,3 +233,14 @@ def test_attacks(chain: LocalChain) -> None:
         pool.swap(mallory, True, 1000, at_least=1000)
     assert pool.remove(alice, -100, 100, 0)[1] in (2999, 3000)  # 0.3 % of the swap
     assert pool.remove(alice, -100, 100, 0) == (0, 0)
+
+
+def test_limits_when_the_price_moves(chain: LocalChain) -> None:
+    pool = Pool(chain)
+    alice = pool.person()
+    accounts = pool.accounts(alice, -100, 100)
+    with pytest.raises(TransactionFailed, match="the price has changed"):
+        pool.program.add(**accounts, lower=-100, upper=100, liquidity=10**9, most_a=1, most_b=2**63)
+    pool.add(alice, -100, 100, 10**9)
+    with pytest.raises(TransactionFailed, match="the price has changed"):
+        pool.program.remove(**accounts, liquidity=10**9, least_a=0, least_b=10**9)

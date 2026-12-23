@@ -165,3 +165,17 @@ def test_random_shares(family: Family) -> None:
         total, order = sol(10) + extra, rng.sample(range(count), count)
         found = [some.inherit(some.heirs[i]) for i in order]
         assert found[:-1] == [total * shares[i] // 10_000 for i in order[:-1]] and sum(found) == total
+
+
+def test_tokens_only_once(family: Family) -> None:
+    family.write()
+    coin = family.add_coin(1000)
+    family.chain.advance(seconds=101 * DAY)
+    family.open()
+    first, second, _ = family.heirs
+    assert family.inherit_tokens(coin, first) == 500
+    with pytest.raises(TransactionFailed, match="paid already"):
+        family.inherit_tokens(coin, first)
+    assert family.inherit_tokens(coin, second) == 333
+    with pytest.raises(TransactionFailed, match="paid already"):
+        family.inherit_tokens(coin, first)

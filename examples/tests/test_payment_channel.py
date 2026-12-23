@@ -132,3 +132,10 @@ def test_random_payments(chain: LocalChain, line: Line) -> None:
                 line.collect(total)
         assert chain.balance(line.receiver) == start + collected
         assert chain.balance(line.address) - chain.minimum_balance(len(chain.account(line.address).data)) == deposit - collected  # type: ignore[union-attr]  # it exists
+
+
+def test_stopping_twice_does_not_move_the_end(line: Line) -> None:
+    line.program.stop(payer=line.payer, channel=line.address)
+    line.chain.advance(seconds=1, slots=1)
+    with pytest.raises(TransactionFailed, match="stopped already"):
+        line.program.stop(payer=line.payer, channel=line.address)

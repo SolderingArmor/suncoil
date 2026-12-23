@@ -205,3 +205,10 @@ def test_random_trades_keep_every_coin(chain: LocalChain) -> None:
     for number in margins:
         exchange.close(people[number])
     assert exchange.coins(exchange.admin) + sum(map(exchange.coins, people)) + exchange.state.pool == 140_000
+
+
+def test_only_the_admin_fills_the_pool(exchange: Exchange) -> None:
+    mallory = exchange.person(100)
+    with pytest.raises(TransactionFailed, match="only the admin"):
+        exchange.program.add_to_pool(admin=mallory, market=exchange.market, safe=exchange.state.safe,
+                                     source=token_address(mallory, exchange.coin), amount=1)

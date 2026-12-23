@@ -137,3 +137,10 @@ def test_a_registry_of_mallory(names: Names) -> None:
     assert names.resolve(anna) == alice.address
     with pytest.raises(TransactionFailed, match="name of another registry"):
         names.program.renew(payer=mallory, registry=theirs, name=anna, years=1, at_most=0)
+
+
+def test_a_limit_for_the_price(names: Names) -> None:
+    alice = names.chain.wallet()
+    anna = names.register(alice, "anna-maria")
+    with pytest.raises(TransactionFailed, match="the price has changed"):
+        names.program.renew(payer=alice, registry=names.registry, name=anna, years=1, at_most=sol(1) - 1)

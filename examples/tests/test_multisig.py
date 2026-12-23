@@ -55,3 +55,30 @@ def test_group_rules(chain: LocalChain, multisig: Program) -> None:
         multisig.create_group(creator=alice, id=1, owners=[alice, bob, alice], threshold=2)
     with pytest.raises(TransactionFailed, match="threshold"):
         multisig.create_group(creator=alice, id=1, owners=[alice, bob], threshold=3)
+
+
+def test_a_proposal_of_another_group(chain: LocalChain, multisig: Program) -> None:
+    """Mallory approves alone in a group of their own, about money of others."""
+    alice, mallory = chain.wallet(), chain.wallet()
+    multisig.create_group(creator=alice, id=1, owners=[alice], threshold=1)
+    multisig.create_group(creator=mallory, id=1, owners=[mallory], threshold=1)
+    group, own = (multisig.Group.address(creator=person, id=1) for person in (alice, mallory))
+    wallet = Address.derive(multisig.address, "wallet", group)
+    chain.airdrop(wallet, sol(5))
+    payment = transfer(wallet, mallory, sol(5))
+    proposal = multisig.Proposal.address(group=own, number=0)
+    multisig.propose(owner=mallory, group=own, proposal=proposal, program=payment.program,
+                     accounts=[meta.address for meta in payment.accounts], data=payment.data)
+    accounts = [replace(meta, signer=False) for meta in payment.accounts]
+
+    def execute(group: Address, program: Address, accounts: list[AccountMeta]) -> None:
+        multisig.execute(group=group, wallet=Address.derive(multisig.address, "wallet", group), proposal=proposal,
+                         proposer=mallory.address, program=program, accounts=accounts)
+
+    with pytest.raises(TransactionFailed, match="proposal of another group"):
+        execute(group, SYSTEM_PROGRAM, accounts)
+    with pytest.raises(TransactionFailed, match="wrong program"):
+        execute(own, multisig.address, accounts)
+    with pytest.raises(TransactionFailed, match="wrong number of accounts"):
+        execute(own, SYSTEM_PROGRAM, accounts[:1])
+    assert chain.balance(wallet) == sol(5)

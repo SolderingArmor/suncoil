@@ -109,3 +109,13 @@ def test_thieves(shop: Shop) -> None:
     with pytest.raises(TransactionFailed, match="wrong puller"):
         shop.program.allow(customer=shop.alice, tokens=shop.tokens, puller=mallory.address, amount=1)
     assert shop.left() == 100
+
+
+def test_nobody_allows_for_others(shop: Shop) -> None:
+    """Also not with a right to use the tokens, which does not include this."""
+    puller = Address.derive(shop.program.address, "puller", shop.merchant.address)
+    with pytest.raises(TransactionFailed, match="not your tokens"):
+        shop.program.allow(customer=shop.merchant, tokens=shop.tokens, puller=puller, amount=1)
+    shop.program.close_plan(merchant=shop.merchant, plan=shop.plan)
+    with pytest.raises(TransactionFailed, match="this plan is closed"):
+        shop.program.subscribe(customer=shop.merchant, plan=shop.plan, tokens=shop.paid_to)

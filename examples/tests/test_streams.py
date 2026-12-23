@@ -165,3 +165,11 @@ def test_random_order(job: Job, seed: int) -> None:
     job.take()
     job.close()
     assert job.has(job.worker) == 10 * (end - NOW - 50)
+
+
+def test_only_the_sender_makes_it_longer(job: Job) -> None:
+    """Else the sender would have to wait longer for the rest."""
+    job.chain.mint_tokens(job.mint, job.worker, job.boss, 10)
+    with pytest.raises(TransactionFailed, match="not your stream"):
+        job.program.extend(sender=job.worker, stream=job.stream, safe=job.safe,
+                           source=token_address(job.worker, job.mint), seconds=1)

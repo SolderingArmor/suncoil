@@ -138,3 +138,25 @@ def test_members_of_another_dao(club: Club) -> None:
         club.vote(mallory, proposal, True, member=outsider)
     with pytest.raises(TransactionFailed, match="wrong safe"):
         club.program.join(owner=alice, dao=club.dao, safe=safe, source=token_address(alice, club.mint), amount=0)
+
+
+def test_a_decision_of_another_dao(club: Club) -> None:
+    """Mallory decides alone in a DAO of their own, about money of the club."""
+    chain, program, mallory = club.chain, club.program, club.chain.wallet()
+    own = program.Dao.address(creator=mallory, id=1)
+    safe = token_address(own, club.mint)
+    program.create_dao(creator=mallory, mint=club.mint, safe=safe, id=1, voting_time=DAY, delay=0, quorum=1, needed_to_propose=1)
+    chain.mint_tokens(club.mint, mallory, club.creator, 1)
+    program.join(owner=mallory, dao=own, safe=safe, source=token_address(mallory, club.mint), amount=1)
+    payment = transfer(club.treasury, mallory, sol(5))
+    theirs = Club(chain, program, mallory, club.mint, own, safe, club.treasury)
+    proposal = theirs.propose(mallory, payment)
+    theirs.vote(mallory, proposal, True)
+    chain.advance(seconds=2 * DAY, slots=1)
+    with pytest.raises(TransactionFailed, match="proposal of another DAO"):
+        club.execute(proposal, payment.accounts)
+    with pytest.raises(TransactionFailed, match="wrong number of accounts"):
+        theirs.execute(proposal, payment.accounts[:1])
+    with pytest.raises(TransactionFailed):  # the treasury of the club does not sign for them
+        theirs.execute(proposal, payment.accounts)
+    assert chain.balance(club.treasury) == sol(5)

@@ -246,3 +246,17 @@ def test_random_days(chain: LocalChain, seed: int) -> None:
         assert bank.chain.token_account(bank.safe).amount == sum(s.locked for s in states)
         assert bank.program.Bank.at(bank.bank).parts == sum(s.parts for s in states)
         assert bank.chain.mint(bank.coin).supply == sum(map(bank.coins, people))
+
+
+def test_a_vault_belongs_to_its_bank(bank: Bank) -> None:
+    alice, mallory = bank.person(100), bank.person(100)
+    bank.mint(alice, 100 * COIN)
+    coin = Keypair()
+    own = bank.program.Bank.address(admin=mallory, locked_mint=bank.gold)
+    safe = token_address(own, bank.gold)
+    bank.program.create_bank(admin=mallory, locked_mint=bank.gold, coin=coin, safe=safe, feed=bank.feed, fee=0)
+    source = bank.chain.create_token_account(mallory, mallory, coin.address)
+    with pytest.raises(TransactionFailed, match="vault of another bank"):
+        bank.program.liquidate(
+            liquidator=mallory, bank=own, vault=bank.vault(alice), coin=coin.address, safe=safe, source=source,
+            target=token_address(mallory, bank.gold), feed=bank.feed, at_most=1, at_least=0)

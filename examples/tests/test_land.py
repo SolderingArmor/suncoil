@@ -154,3 +154,19 @@ def test_random_owners(town: Town) -> None:
         assert 0 <= before + change - town.chain.balance(person) < 20_000
         assert town.chain.balance(town.plot) == empty + deposit
         assert town.treasury == treasury and town.state.owner == (owner.address if owner else None)
+
+
+def test_a_plot_belongs_to_its_land(town: Town) -> None:
+    """The tax must not go to a land of somebody else, or cost less there."""
+    alice, mallory = town.chain.wallet(), town.chain.wallet()
+    town.buy(alice, sol(10), sol(1))
+    town.program.found(mayor=mallory, name="cheap", width=10, height=5, tax=1)
+    other = Town(town.chain, town.program, mallory, town.program.Land.address(name="cheap"), town.plot)
+    with pytest.raises(TransactionFailed, match="another land"):
+        other.buy(mallory, sol(1), sol(1))
+    with pytest.raises(TransactionFailed, match="another land"):
+        other.call("change", owner=alice, price=1, more_deposit=0, text="")
+    with pytest.raises(TransactionFailed, match="another land"):
+        other.call("leave", owner=alice)
+    with pytest.raises(TransactionFailed, match="a price is missing"):
+        town.call("change", owner=alice, price=0, more_deposit=0, text="")

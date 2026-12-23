@@ -208,3 +208,14 @@ def test_random_games(chain: LocalChain, program: Program, seed: int) -> None:
         guesses.append(guess)
     assert game.show() == (not is_honest or game.word in guesses)
     assert chain.account(game.address) is None
+
+
+def test_the_player_knows_the_rules(chain: LocalChain, program: Program) -> None:
+    """The host cannot replace the game by one with other words or stakes."""
+    host, player = chain.wallet(), chain.wallet()
+    root = tree(WORDS)[-1][0]
+    program.create(host=host, id=1, stake=sol(1), hash=digest(b"paper", SALT), words=root)
+    game = program.Game.address(host=host, id=1)
+    for stake, words in ((sol(2), root), (sol(1), digest(b"other"))):
+        with pytest.raises(TransactionFailed, match="another game"):
+            program.join(player=player, game=game, stake=stake, words=words)

@@ -157,3 +157,14 @@ def test_a_copied_bid_is_worth_nothing(sale: Sale) -> None:
     sale.secrets[mallory.address] = sale.secrets[alice.address]
     with pytest.raises(TransactionFailed, match="this is not what was bid"):
         sale.show(mallory)
+
+
+def test_nothing_ends_too_early(sale: Sale) -> None:
+    low, high = sale.bid(sol(3)), sale.bid(sol(5))
+    sale.chain.set_time(NOW + 100)
+    sale.show(low)
+    with pytest.raises(TransactionFailed, match="bids can still be shown"):
+        sale.settle(low)  # the best until now
+    sale.show(high)
+    sale.chain.set_time(NOW + 200)
+    sale.settle(high)

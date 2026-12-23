@@ -130,3 +130,13 @@ def test_random_use_like_exact_fractions(farm: Farm) -> None:
             funded += amount
             farm.fund(amount)
     assert 0 < sum(claimed) <= funded
+
+
+def test_only_the_admin_changes_the_rate(farm: Farm) -> None:
+    """Else somebody could spread the rewards over another week, again and again."""
+    farm.fund(WEEK * 10)
+    mallory = farm.person()
+    source = farm.chain.mint_tokens(farm.reward, mallory, farm.admin, 1)
+    with pytest.raises(TransactionFailed, match="only the admin"):
+        farm.program.fund(admin=mallory, pool=farm.pool, rewards_in=token_address(farm.pool, farm.reward),
+                          source=source, amount=1)

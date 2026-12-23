@@ -111,3 +111,22 @@ def test_refused(wall: Wall) -> None:
     wall.program.freeze(owner=wall.owner, canvas=wall.canvas)
     with pytest.raises(TransactionFailed, match="finished"):
         wall.paint(person, 0, 0, 1)
+
+
+def test_two_pictures(wall: Wall) -> None:
+    """Nobody can paint on a picture with the rules of another one."""
+    program, mallory = wall.program, wall.chain.wallet()
+    canvas = program.Canvas.address(title="free")
+    pixels = Address.derive(program.address, "pixels", bytes(canvas))
+    program.create(owner=mallory, canvas=canvas, pixels=pixels, title="free", wait=1, price=0)
+    own = Wall(wall.chain, program, mallory, canvas, pixels)
+    mixed = Wall(wall.chain, program, mallory, canvas, wall.pixels)
+    with pytest.raises(TransactionFailed, match="another picture"):
+        mixed.paint(mallory, 0, 0, 1)
+    with pytest.raises(TransactionFailed, match="another picture"):
+        program.grow(payer=mallory, canvas=canvas, pixels=wall.pixels)
+    with pytest.raises(TransactionFailed, match="here everybody has to wait"):
+        own.paint(mallory, 0, 0, 1, pays=True)
+    program.freeze(owner=mallory, canvas=canvas)
+    with pytest.raises(TransactionFailed, match="this picture is finished"):
+        own.paint(mallory, 0, 0, 1)
