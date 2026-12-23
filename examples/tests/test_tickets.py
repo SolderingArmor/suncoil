@@ -122,3 +122,25 @@ def test_the_money(concert: Concert) -> None:
     before = concert.chain.balance(concert.host)
     concert.program.finish(host=concert.host, concert=concert.address)
     assert concert.chain.balance(concert.host) - before > sol(2)
+
+
+@pytest.mark.parametrize("seat", ["", "A"])
+def test_short_seat_names_are_explained(concert: Concert, seat: str) -> None:
+    with pytest.raises(TransactionFailed, match="write seats like B12"):
+        concert.buy(buyer=concert.chain.wallet(), seats=seat)
+
+
+def test_rules_for_a_concert(concert: Concert) -> None:
+    host, program = concert.host, concert.program
+
+    def create(rows: int = 26, row_length: int = 99, starts_at: int = NOW + 1) -> None:
+        program.create_concert(host=host, title="Bach", starts_at=starts_at, price=1, rows=rows, row_length=row_length)
+
+    for wrong in ({"rows": 0}, {"rows": 27}, {"row_length": 0}, {"row_length": 100}):
+        with pytest.raises(TransactionFailed, match="at most 26 rows of 99 seats"):
+            create(**wrong)
+    with pytest.raises(TransactionFailed, match="a concert in the past"):
+        create(starts_at=NOW)
+    create()
+    largest: Address = program.Concert.address(host=host, title="Bach")
+    program.buy(buyer=concert.chain.wallet(), concert=largest, seats="Z99", at_most=1)

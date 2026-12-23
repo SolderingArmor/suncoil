@@ -122,6 +122,38 @@ def test_the_basket_is_fixed(chain: LocalChain, fund: Fund) -> None:
         new.add(new.mints[0], 5)
 
 
+def test_a_basket_needs_two_tokens(chain: LocalChain, fund: Fund) -> None:
+    manager = chain.wallet()
+    fund.program.create_fund(manager=manager, share=Keypair(), id=1)
+    address: Address = fund.program.Fund.address(manager=manager, id=1)
+
+    def add(mint: Address, amount: int) -> None:
+        safe = token_address(owner=address, mint=mint)
+        fund.program.add_token(manager=manager, fund=address, mint=mint, safe=safe, amount=amount)
+
+    gold, silver = fund.mints[:2]
+    with pytest.raises(TransactionFailed, match=r"how much of it\?"):
+        add(mint=gold, amount=0)
+    add(mint=gold, amount=1)
+    with pytest.raises(TransactionFailed, match="a basket needs two tokens"):
+        fund.program.open_fund(manager=manager, fund=address)
+    add(mint=silver, amount=1)
+    chain.advance(slots=1)
+    fund.program.open_fund(manager=manager, fund=address)
+    assert fund.program.Fund.at(address).is_open
+
+
+def test_no_shares_and_half_a_pair(fund: Fund) -> None:
+    ann = fund.person()
+    with pytest.raises(TransactionFailed, match="buy something"):
+        fund.buy(person=ann, shares=0)
+    fund.buy(person=ann, shares=SHARE)
+    with pytest.raises(TransactionFailed, match="pass two accounts for each token"):
+        fund.sell(person=ann, shares=0)
+    with pytest.raises(TransactionFailed, match="pass two accounts for each token"):
+        fund.sell(person=ann, shares=SHARE, accounts=fund.pairs(person=ann, is_buy=False)[:-1])
+
+
 @pytest.mark.parametrize("seed", range(3))
 def test_random_trades(fund: Fund, seed: int) -> None:
     """Small amounts are rounded, and never at the cost of the fund."""

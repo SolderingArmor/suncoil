@@ -147,3 +147,10 @@ def test_the_rent_stays(guild: Guild) -> None:
 def test_names(guild: Guild, name: str) -> None:
     with pytest.raises(TransactionFailed, match="three letters"):
         guild.program.found(founder=guild.leader, name=name)
+
+
+def test_voting_for_a_payment_that_does_not_exist(guild: Guild) -> None:
+    target = guild.chain.wallet().address
+    number = guild.propose(signer=guild.officer, receiver=target, amount=5)
+    with pytest.raises(TransactionFailed, match="no such payment"):
+        guild.vote(signer=guild.leader, number=number + 1, receiver=target, amount=5)

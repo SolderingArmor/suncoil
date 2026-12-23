@@ -210,3 +210,19 @@ def test_wrong_actions(chain: LocalChain, program: Program) -> None:
     chain.transfer_tokens(batch.token, mallory, batch.address, 5)
     batch.close()
     assert chain.token_balance(batch.token, batch.creator) == 5
+
+
+def test_wrong_batches(chain: LocalChain, program: Program) -> None:
+    creator = chain.wallet()
+    token, money = chain.create_mint(creator), chain.create_mint(creator)
+    batch: Address = program.Batch.address(creator=creator, id=1)
+
+    def create(money: Address, ends_at: int) -> None:
+        program.create(creator=creator, token=token, money=money, token_safe=token_address(owner=batch, mint=token),
+                       money_safe=token_address(owner=batch, mint=money), id=1, ends_at=ends_at, smallest=1)
+
+    with pytest.raises(TransactionFailed, match="already over"):
+        create(money=money, ends_at=NOW)
+    with pytest.raises(TransactionFailed, match="two different tokens"):
+        create(money=token, ends_at=NOW + 1)
+    create(money=money, ends_at=NOW + 1)

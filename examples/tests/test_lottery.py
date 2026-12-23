@@ -116,3 +116,39 @@ def test_an_operator_who_does_not_draw_pays(shop: Shop) -> None:
         shop.program.refund(lottery=shop.lottery, player=last)
     shop.program.close(operator=shop.operator, lottery=shop.lottery)
     assert shop.chain.balance(shop.lottery) == 0
+
+
+def test_wrong_settings(shop: Shop) -> None:
+    def open_lottery(price: int, last_slot: int) -> None:
+        shop.program.open_lottery(operator=shop.operator, id=2, secret_hash=sha256(SECRET).digest(), price=price,
+                                  bond=sol(10), last_slot=last_slot)
+
+    now = shop.chain.slot
+    with pytest.raises(TransactionFailed, match="tickets need a price"):
+        open_lottery(price=0, last_slot=now + 100)
+    with pytest.raises(TransactionFailed, match="the sale must end in the future"):
+        open_lottery(price=1, last_slot=now)
+    open_lottery(price=1, last_slot=now + 1)
+
+
+def test_a_draw_after_the_time_for_it(shop: Shop) -> None:
+    """Otherwise the operator could wait and see who asks for a refund."""
+    first = shop.last_slot + 1
+    shop.set_hashes([shop.last_slot, first])
+    shop.program.find_luck(lottery=shop.lottery)
+    winner = shop.winner(hash_of(first))
+    shop.chain.advance(slots=shop.last_slot + 10_000 - shop.chain.slot)
+    shop.program.draw.simulate(lottery=shop.lottery, operator=shop.operator.address, winner=winner, secret=SECRET)
+    shop.chain.advance(slots=1)
+    with pytest.raises(TransactionFailed, match="too late, the players get their money back"):
+        shop.draw(winner)
+
+
+def test_a_draw_without_tickets(shop: Shop) -> None:
+    shop.program.open_lottery(operator=shop.operator, id=2, secret_hash=sha256(SECRET).digest(), price=1, bond=0,
+                              last_slot=shop.last_slot)
+    empty = shop.program.Lottery.address(operator=shop.operator, id=2)
+    shop.set_hashes([shop.last_slot, shop.last_slot + 1])
+    shop.program.find_luck(lottery=empty)
+    with pytest.raises(TransactionFailed, match="no tickets were sold"):
+        shop.program.draw(lottery=empty, operator=shop.operator.address, winner=shop.operator.address, secret=SECRET)

@@ -148,6 +148,39 @@ def test_wrong_policies(pool: Pool) -> None:
         pool.flight(ann, 1, 0)
 
 
+def test_wrong_rain_policies(pool: Pool) -> None:
+    ann = pool.chain.wallet()
+    pool.put_in(person=ann, amount=sol(10))
+    first, last = pool.chain.time + DAY, pool.chain.time + 365 * DAY
+
+    def insure(id: int = 1, payout: int = sol(1), needed: int = 100, starts_at: int = first,
+               ends_at: int = last) -> None:
+        pool.program.insure_rain(owner=ann, pool=pool.address, id=id, payout=payout, place="Farm", needed=needed,
+                                 starts_at=starts_at, ends_at=ends_at)
+
+    with pytest.raises(TransactionFailed, match="insure something"):
+        insure(payout=0)
+    with pytest.raises(TransactionFailed, match="nowhere rains that much"):
+        insure(needed=101)
+    for starts_at, ends_at in ((first - 1, last), (first, last + 1), (first, first), (last, first)):
+        with pytest.raises(TransactionFailed, match="too soon, or too late"):
+            insure(starts_at=starts_at, ends_at=ends_at)
+    insure(id=1)
+    insure(id=2, ends_at=first + 1)
+
+
+def test_a_deposit_without_a_share(pool: Pool) -> None:
+    """The money would belong to the others."""
+    ann, bob = pool.chain.wallet(), pool.chain.wallet()
+    with pytest.raises(TransactionFailed, match="too little"):
+        pool.put_in(person=ann, amount=0)
+    pool.put_in(person=ann, amount=sol(10))
+    pool.flight(person=bob, id=1, payout=sol(5))  # the premium makes a share worth more than one lamport
+    with pytest.raises(TransactionFailed, match="too little"):
+        pool.put_in(person=bob, amount=1)
+    assert pool.put_in(person=bob, amount=2) == 1
+
+
 def test_the_first_deposit_cannot_cheat(pool: Pool) -> None:
     """Money that is sent directly does not change the value of a share."""
     mallory, ann = pool.chain.wallet(), pool.chain.wallet()

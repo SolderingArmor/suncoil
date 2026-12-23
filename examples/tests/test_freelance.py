@@ -106,11 +106,35 @@ def test_the_worker_checks_the_offer(chain: LocalChain) -> None:
     job = new_job(chain, [1000], is_accepted=False)
     with pytest.raises(TransactionFailed, match="has not accepted"):
         job.pay_in()
+    with pytest.raises(TransactionFailed, match="has not accepted"):
+        job.deliver()
+    with pytest.raises(TransactionFailed, match="has not accepted"):
+        job.approve(job.client)
     for steps, total in ((1, 1001), (2, 1000)):
         with pytest.raises(TransactionFailed, match="another offer"):
             job.program.accept(worker=job.worker, job=job.address, steps=steps, total=total)
     with pytest.raises(TransactionFailed, match="not for you"):
         job.program.accept(worker=job.judge, job=job.address, steps=1, total=1000)
+
+
+def test_wrong_offers(chain: LocalChain) -> None:
+    job = new_job(chain=chain, prices=[1000])
+    safe = token_address(owner=job.program.Job.address(client=job.client, id=2), mint=job.coin)
+    good: dict[str, object] = {"worker": job.worker, "judge": job.judge, "judge_fee": 20,
+                               "plans": [{"title": "logo", "price": 1, "days": 1}]}
+    wrong: list[tuple[str, dict[str, object]]] = [
+        ("three different people", {"worker": job.client}),
+        ("three different people", {"judge": job.client}),
+        ("three different people", {"judge": job.worker}),
+        ("a fee up to 20 %", {"judge_fee": 21}),
+        ("steps with a price and a time", {"plans": []}),
+        ("steps with a price and a time", {"plans": [{"title": "logo", "price": 0, "days": 1}]}),
+        ("steps with a price and a time", {"plans": [{"title": "logo", "price": 1, "days": 0}]}),
+    ]
+    for message, changes in wrong:
+        with pytest.raises(TransactionFailed, match=message):
+            job.program.offer(client=job.client, mint=job.coin, safe=safe, id=2, **{**good, **changes})
+    job.program.offer(client=job.client, mint=job.coin, safe=safe, id=2, **good)
 
 
 def test_a_silent_client(chain: LocalChain) -> None:

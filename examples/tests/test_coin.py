@@ -31,3 +31,11 @@ def test_a_coin_of_another_shop(chain: LocalChain) -> None:
     with pytest.raises(TransactionFailed, match="wrong coin"):
         program.buy(buyer=buyer, shop=program.Shop.address(coin=cheap), coin=dear.address,
                     tokens=token_address(buyer, dear), amount=1)
+
+
+def test_a_coin_is_not_free(chain: LocalChain) -> None:
+    program = chain.load(Path(__file__).parents[1] / "coin.py")
+    creator, coin = chain.wallet(), Keypair()
+    with pytest.raises(TransactionFailed, match="the price must be positive"):
+        program.open_shop(creator=creator, shop=program.Shop.address(coin=coin), coin=coin, price=0)
+    program.open_shop(creator=creator, shop=program.Shop.address(coin=coin), coin=coin, price=1)

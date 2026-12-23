@@ -170,3 +170,14 @@ def test_a_plot_belongs_to_its_land(town: Town) -> None:
         other.call("leave", owner=alice)
     with pytest.raises(TransactionFailed, match="a price is missing"):
         town.call("change", owner=alice, price=0, more_deposit=0, text="")
+
+
+def test_wrong_lands(town: Town) -> None:
+    good = {"width": 1, "height": 1, "tax": 1}
+    for name in ("width", "height"):
+        with pytest.raises(TransactionFailed, match="no land"):
+            town.program.found(mayor=town.mayor, name="new", **{**good, name: 0})
+    for tax in (0, 1001):
+        with pytest.raises(TransactionFailed, match="a tax from 1 % to 1000 %"):
+            town.program.found(mayor=town.mayor, name="new", **{**good, "tax": tax})
+    town.program.found(mayor=town.mayor, name="new", **good)

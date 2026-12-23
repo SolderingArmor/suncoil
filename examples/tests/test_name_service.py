@@ -144,3 +144,10 @@ def test_a_limit_for_the_price(names: Names) -> None:
     anna = names.register(alice, "anna-maria")
     with pytest.raises(TransactionFailed, match="the price has changed"):
         names.program.renew(payer=alice, registry=names.registry, name=anna, years=1, at_most=sol(1) - 1)
+
+
+def test_a_record_needs_a_key(names: Names) -> None:
+    alice = names.chain.wallet()
+    anna = names.register(buyer=alice, text="anna-maria")
+    with pytest.raises(TransactionFailed, match="a record needs a key"):
+        names.program.set_record(owner=alice, name=anna, key="", value="a.example")

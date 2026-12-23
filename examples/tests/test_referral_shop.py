@@ -102,3 +102,12 @@ def test_money_of_the_owner(shop: Shop) -> None:
         Shop(shop.chain, shop.program, reward=5001)
     with pytest.raises(TransactionFailed):  # overflow, not a cheap purchase
         shop.buy(ann, count=2**62)
+
+
+def test_nothing_is_free(shop: Shop) -> None:
+    owner, ann = shop.chain.wallet(), shop.chain.wallet()
+    with pytest.raises(TransactionFailed, match="give a price"):
+        shop.program.open_shop(owner=owner, price=0, reward=1000)
+    shop.program.open_shop(owner=owner, price=1, reward=1000)
+    with pytest.raises(TransactionFailed, match="buy something"):
+        shop.buy(person=ann, count=0)

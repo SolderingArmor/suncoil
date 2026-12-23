@@ -140,3 +140,11 @@ def test_only_the_admin_changes_the_rate(farm: Farm) -> None:
     with pytest.raises(TransactionFailed, match="only the admin"):
         farm.program.fund(admin=mallory, pool=farm.pool, rewards_in=token_address(farm.pool, farm.reward),
                           source=source, amount=1)
+
+
+def test_stakes_and_rewards_are_different_tokens(farm: Farm) -> None:
+    pool: Address = farm.program.Pool.address(admin=farm.admin, stake_mint=farm.coin, reward_mint=farm.coin)
+    tokens = token_address(owner=pool, mint=farm.coin)
+    with pytest.raises(TransactionFailed, match="two different tokens are needed"):
+        farm.program.create(admin=farm.admin, stake_mint=farm.coin, reward_mint=farm.coin, staked_in=tokens,
+                            rewards_in=tokens)

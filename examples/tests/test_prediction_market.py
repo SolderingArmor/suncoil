@@ -127,3 +127,23 @@ def test_tokens_of_another_market(chain: LocalChain, game: Game) -> None:
     game.program.decide(judge=game.judge, market=game.market, answer=Answer.YES)
     with pytest.raises(TransactionFailed, match="tokens of another market"):
         game.redeem(mallory, other.yes, 100)
+
+
+def test_the_end_is_in_the_future(chain: LocalChain, game: Game) -> None:
+    market = game.program.Market.address(judge=game.judge, id=2)
+    yes, no = (Address.derive(game.program.address, name, market) for name in ("yes", "no"))
+    accounts = {"judge": game.judge, "coin": game.coin, "safe": token_address(owner=market, mint=game.coin),
+                "yes": yes, "no": no}
+    with pytest.raises(TransactionFailed, match="the end must be in the future"):
+        game.program.open_market(id=2, question="Is it now?", ends_at=chain.time, **accounts)
+    game.program.open_market(id=2, question="Is it now?", ends_at=chain.time + 1, **accounts)
+
+
+def test_one_real_answer(chain: LocalChain, game: Game) -> None:
+    chain.advance(seconds=8 * DAY)
+    with pytest.raises(TransactionFailed, match="this is not an answer"):
+        game.program.decide(judge=game.judge, market=game.market, answer=Answer.OPEN)
+    game.program.decide(judge=game.judge, market=game.market, answer=Answer.YES)
+    with pytest.raises(TransactionFailed, match="decided already"):  # the losers want a half
+        game.program.give_up(market=game.market)
+    assert game.program.Market.at(game.market).answer.name == "YES"

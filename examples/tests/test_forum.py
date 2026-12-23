@@ -1,6 +1,7 @@
 """Tests for forum.py: an account that grows, bans, tips and wrong accounts."""
 
 import random
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,7 @@ from suncoil.client import Address, Keypair, LocalChain, Program, Record, Transa
 
 NOW = 1_800_000_000
 POST_SIZE = 333
+MAX_POSTS = 30_000
 
 
 class Forum:
@@ -186,3 +188,26 @@ def test_a_long_topic(forum: Forum) -> None:
     found = [forum.read(topic, number) for number in range(len(posts))]
     assert [(post.author, post.text, post.tips, post.is_hidden) for post in found] == posts
     assert len(posts) > 100
+
+
+@pytest.mark.parametrize("name", ["", "  "])
+def test_a_forum_needs_a_name(forum: Forum, name: str) -> None:
+    with pytest.raises(TransactionFailed, match="a forum needs a name"):
+        forum.program.create_forum(owner=forum.owner, name=name)
+
+
+def test_a_full_topic(forum: Forum) -> None:
+    ann = forum.chain.wallet()
+    topic = forum.open(ann)
+    topic_account, posts_account = forum.chain.account(topic), forum.chain.account(forum.posts(topic))
+    assert topic_account is not None and posts_account is not None
+    # As after 29,999 posts, which would take long to write.
+    count = MAX_POSTS - 1
+    data = forum.program.Topic.encode(**{**forum.program.Topic.at(topic), "count": count})
+    forum.chain.set_account(topic, replace(topic_account, data=data.ljust(len(topic_account.data), b"\0")))
+    size = count * POST_SIZE
+    forum.chain.set_account(forum.posts(topic), replace(posts_account, data=bytes(size),
+                                                        lamports=forum.chain.minimum_balance(size)))
+    assert forum.write(author=ann, topic=topic, text="the last one") == count
+    with pytest.raises(TransactionFailed, match="this topic is full"):
+        forum.write(author=ann, topic=topic, text="one more")

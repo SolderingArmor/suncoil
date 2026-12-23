@@ -168,3 +168,15 @@ def test_random_guests(flat: Flat, seed: int) -> None:
             nights_of = {first: (guest, nights, 0 if first < day else paid) for first, (guest, nights, paid) in nights_of.items()
                          if first + timedelta(nights) > day}
         assert flat.held() == sum(paid for _, _, paid in nights_of.values())
+
+
+def test_the_owner_cannot_refuse_guests_who_have_arrived(flat: Flat) -> None:
+    ann, arrival = flat.chain.wallet(), date(2027, 7, 1)
+    flat.book(guest=ann, first=arrival, nights=2)
+    refusal = {"owner": flat.owner, "flat": flat.address, "guest": ann.address, "arrival": str(arrival)}
+    check_in = (arrival - EPOCH).days * DAY + 15 * 3600
+    flat.chain.set_time(check_in - 1)
+    flat.program.refuse.simulate(**refusal)
+    flat.chain.set_time(check_in)
+    with pytest.raises(TransactionFailed, match="too late"):
+        flat.program.refuse(**refusal)

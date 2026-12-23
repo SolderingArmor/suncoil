@@ -18,7 +18,7 @@ const ADDRESS_1: Address = Address::new_from_array([103, 60, 94, 199, 9, 107, 21
 
 // 6000: 'wrong price feed'
 // 6001: 'two different tokens are needed'
-// 6002: 'that would be more than 0.1 % in a second'
+// 6002: 'that would be more than 0.0001 % in a second'
 // 6003: 'wrong pot'
 // 6004: 'too little'
 // 6005: 'not your deposit'
@@ -185,8 +185,8 @@ fn ix_create_pool(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     'body: {
         // require(loan_mint.key != collateral_mint.key, "two different tokens are needed")
         rt::require(*a_loan_mint.address() != *a_collateral_mint.address(), 6001, "lending.py:104: two different tokens are needed")?;
-        // require(rate < ONE // 1_000_000, "that would be more than 0.1 % in a second")
-        rt::require(arg_rate < 1000u64, 6002, "lending.py:105: that would be more than 0.1 % in a second")?;
+        // require(rate < ONE // 1_000_000, "that would be more than 0.0001 % in a second")
+        rt::require(arg_rate < 1000u64, 6002, "lending.py:105: that would be more than 0.0001 % in a second")?;
         // pool.admin = admin.key
         d_pool.admin = *a_admin.address();
         // pool.loan_mint = loan_mint.key

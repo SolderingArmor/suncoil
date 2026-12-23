@@ -198,3 +198,19 @@ def test_random_circles(chain: LocalChain, program: Program, seed: int) -> None:
     circle.finish()
     assert [chain.balance(member) - old for member, old in zip(circle.members, before)] == \
         [left + kept // size for left in deposits]
+
+
+def test_rules_for_a_circle(chain: LocalChain, program: Program) -> None:
+    founder = chain.wallet()
+
+    def found(id: int = 1, payment: int = 1, size: int = 2, days: int = 1) -> None:
+        program.found(founder=founder, id=id, payment=payment, deposit=0, size=size, days=days)
+
+    for size in (1, 13):
+        with pytest.raises(TransactionFailed, match="two to twelve members"):
+            found(size=size)
+    for wrong in ({"payment": 0}, {"days": 0}):
+        with pytest.raises(TransactionFailed, match="how much, and how often"):
+            found(**wrong)
+    found(id=2, size=2)
+    found(id=12, size=12)

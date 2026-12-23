@@ -136,3 +136,20 @@ def test_random_grids(game: Game, seed: int) -> None:
     game.hide(ann, game.solution)
     game.chain.advance(slots=1)
     game.show(ann, game.solution)
+
+
+def test_a_puzzle_ends_in_the_future(game: Game) -> None:
+    grid = puzzle_of(solution=game.solution, seed=2)
+    with pytest.raises(TransactionFailed, match="already over"):
+        game.program.create(author=game.author, id=2, prize=1, ends_at=NOW, grid=grid)
+    game.program.create(author=game.author, id=2, prize=1, ends_at=NOW + 1, grid=grid)
+
+
+def test_nobody_hides_a_solution_too_late(game: Game) -> None:
+    """They would pay the rent of a claim for nothing."""
+    ann, bob = game.chain.wallet(), game.chain.wallet()
+    game.hide(solver=ann, grid=game.solution)
+    game.chain.advance(slots=1)
+    game.show(solver=ann, grid=game.solution)
+    with pytest.raises(TransactionFailed, match="somebody was faster"):
+        game.hide(solver=bob, grid=game.solution)

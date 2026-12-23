@@ -119,3 +119,11 @@ def test_nobody_allows_for_others(shop: Shop) -> None:
     shop.program.close_plan(merchant=shop.merchant, plan=shop.plan)
     with pytest.raises(TransactionFailed, match="this plan is closed"):
         shop.program.subscribe(customer=shop.merchant, plan=shop.plan, tokens=shop.paid_to)
+
+
+def test_wrong_plans(shop: Shop) -> None:
+    for price, period in ((0, MONTH), (1, 3599)):
+        with pytest.raises(TransactionFailed, match="a price, and at least an hour"):
+            shop.program.create_plan(merchant=shop.merchant, paid_to=shop.paid_to, name="News", price=price,
+                                     period=period)
+    shop.program.create_plan(merchant=shop.merchant, paid_to=shop.paid_to, name="News", price=1, period=3600)

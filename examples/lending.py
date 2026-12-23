@@ -102,7 +102,7 @@ def create_pool(
     locked: Mut[AnyAccount], feed: Address, rate: u64,
 ) -> None:
     require(loan_mint.key != collateral_mint.key, "two different tokens are needed")
-    require(rate < ONE // 1_000_000, "that would be more than 0.1 % in a second")
+    require(rate < ONE // 1_000_000, "that would be more than 0.0001 % in a second")
     pool.admin = admin.key
     pool.loan_mint = loan_mint.key
     pool.collateral_mint = collateral_mint.key

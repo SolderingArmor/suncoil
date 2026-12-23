@@ -49,3 +49,24 @@ def test_poll_ends(chain: LocalChain, voting: Program, poll: Address) -> None:
 def test_no_changes_after_opening(voting: Program, author: Keypair, poll: Address) -> None:
     with pytest.raises(TransactionFailed, match="already open"):
         voting.add_option(author=author, id=1, name="water")
+
+
+def test_the_end_is_in_the_future(voting: Program, author: Keypair) -> None:
+    with pytest.raises(TransactionFailed, match="the end is in the past"):
+        voting.create_poll(author=author, id=2, question="Now?", ends_at=START)
+    voting.create_poll(author=author, id=2, question="Now?", ends_at=START + 1)
+
+
+def test_a_draft_is_not_a_poll(chain: LocalChain, voting: Program, author: Keypair) -> None:
+    voting.create_poll(author=author, id=2, question="Tea?", ends_at=START + 60)
+    draft: Address = voting.Poll.address(author=author, id=2)
+    voter = chain.wallet()
+    ballot: Address = voting.Vote.address(poll=draft, voter=voter)
+    for option in ("yes", "no"):
+        with pytest.raises(TransactionFailed, match="at least two options"):
+            voting.open_poll(author=author, id=2)
+        voting.add_option(author=author, id=2, name=option)
+    with pytest.raises(TransactionFailed, match="the poll is not open"):
+        voting.vote(voter=voter, poll=draft, ballot=ballot, option=0)
+    voting.open_poll(author=author, id=2)
+    voting.vote(voter=voter, poll=draft, ballot=ballot, option=0)

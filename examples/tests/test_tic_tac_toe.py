@@ -119,3 +119,15 @@ def test_nobody_joins(chain: LocalChain, table: Table) -> None:
         table.program.cancel(host=table.guest, game=game)
     table.program.cancel(host=host, game=game)
     assert chain.balance(game) == 0
+
+
+def test_time_counts_only_during_a_game(chain: LocalChain, table: Table) -> None:
+    host = chain.wallet()
+    table.program.open_game(host=host, id=1, stake=STAKE)
+    with pytest.raises(TransactionFailed, match="this game is not running"):  # nobody has joined
+        table.program.call_time(game=table.program.Game.address(host=host, id=1))
+    table.play(0, 3, 1, 4, 2)
+    chain.advance(seconds=3601)
+    with pytest.raises(TransactionFailed, match="this game is not running"):  # the winner would lose
+        table.program.call_time(game=table.game)
+    assert table.pay_out() == (2 * STAKE, 0)

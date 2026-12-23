@@ -260,3 +260,16 @@ def test_a_vault_belongs_to_its_bank(bank: Bank) -> None:
         bank.program.liquidate(
             liquidator=mallory, bank=own, vault=bank.vault(alice), coin=coin.address, safe=safe, source=source,
             target=token_address(mallory, bank.gold), feed=bank.feed, at_most=1, at_least=0)
+
+
+def test_the_highest_fee(bank: Bank) -> None:
+    admin = bank.chain.wallet()
+    address = bank.program.Bank.address(admin=admin, locked_mint=bank.gold)
+
+    def create(fee: int) -> None:
+        bank.program.create_bank(admin=admin, locked_mint=bank.gold, coin=Keypair(), feed=bank.feed, fee=fee,
+                                 safe=token_address(owner=address, mint=bank.gold))
+
+    with pytest.raises(TransactionFailed, match="that would be more than 0.0001 % in a second"):
+        create(fee=1000)
+    create(fee=999)

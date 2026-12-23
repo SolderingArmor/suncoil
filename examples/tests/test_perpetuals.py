@@ -212,3 +212,12 @@ def test_only_the_admin_fills_the_pool(exchange: Exchange) -> None:
     with pytest.raises(TransactionFailed, match="only the admin"):
         exchange.program.add_to_pool(admin=mallory, market=exchange.market, safe=exchange.state.safe,
                                      source=token_address(mallory, exchange.coin), amount=1)
+
+
+def test_the_highest_rate(exchange: Exchange) -> None:
+    admin, highest_rate = exchange.chain.wallet(), ONE // 86_400
+    market: Address = exchange.program.Market.address(admin=admin, coin=exchange.coin, feed=exchange.feed)
+    accounts = {"coin": exchange.coin, "feed": exchange.feed, "safe": token_address(owner=market, mint=exchange.coin)}
+    with pytest.raises(TransactionFailed, match="at most the whole value in a day"):
+        exchange.program.create_market(admin=admin, rate=highest_rate + 1, **accounts)
+    exchange.program.create_market(admin=admin, rate=highest_rate, **accounts)

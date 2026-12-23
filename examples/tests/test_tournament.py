@@ -139,6 +139,20 @@ def test_a_late_draw(chain: LocalChain, program: Program) -> None:
     assert cup.state.draw_slot == chain.slot + 2 and not cup.state.matches
 
 
+@pytest.mark.parametrize("size", [0, 2, 5, 63, 128])
+def test_wrong_sizes(chain: LocalChain, program: Program, size: int) -> None:
+    with pytest.raises(TransactionFailed, match="4, 8, 16, 32 or 64 players"):
+        Cup(chain=chain, program=program, size=size)
+
+
+def test_no_prizes_before_the_start(chain: LocalChain, program: Program) -> None:
+    cup = Cup(chain=chain, program=program, size=4)
+    for player in cup.people.values():
+        cup.enter(player)
+    with pytest.raises(TransactionFailed, match="it has not started"):
+        cup.pay(list(cup.people))
+
+
 def test_enter_and_leave(chain: LocalChain, program: Program) -> None:
     cup = Cup(chain, program, 4)
     first, second, *others = cup.people.values()

@@ -166,6 +166,8 @@ def test_refused(arena: Arena) -> None:
     arena.program.challenge(first=arena.first, id=0, bet=5, code=GUARD)
     with pytest.raises(TransactionFailed, match="another bet"):
         arena.program.join(second=arena.second, fight=arena.fight, bet=4, code=GUARD)
+    with pytest.raises(TransactionFailed, match="a program is missing"):
+        arena.program.join(second=arena.second, fight=arena.fight, bet=5, code=b"")
     with pytest.raises(TransactionFailed, match="wrong players"):
         arena.run()
     with pytest.raises(TransactionFailed, match="not your fight"):

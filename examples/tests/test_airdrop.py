@@ -50,3 +50,19 @@ def test_airdrop(chain: LocalChain) -> None:
         with pytest.raises(TransactionFailed, match="account `claimed`"):  # it exists already
             airdrop.claim(receiver=person, airdrop=address, safe=safe, target=target, amount=100 + i, position=i,
                           proof=proof)
+
+
+def test_claims_only_from_the_safe(chain: LocalChain) -> None:
+    airdrop = chain.load(Path(__file__).parents[1] / "airdrop.py")
+    creator, person = chain.wallet(), chain.wallet()
+    mint, other_mint = chain.create_mint(creator), chain.create_mint(creator)
+    address: Address = airdrop.Airdrop.address(creator=creator, mint=mint)
+    airdrop.create(creator=creator, mint=mint, safe=token_address(owner=address, mint=mint),
+                   root=leaf(receiver=person.address, amount=100))  # a tree of one leaf
+    # Other tokens that somebody sent to the airdrop, and the right tokens of somebody else.
+    other_tokens = chain.mint_tokens(mint=other_mint, owner=address, authority=creator, amount=1000)
+    tokens_of_creator = chain.mint_tokens(mint=mint, owner=creator, authority=creator, amount=1000)
+    for safe, safe_mint in ((other_tokens, other_mint), (tokens_of_creator, mint)):
+        target = chain.create_token_account(payer=person, owner=person, mint=safe_mint)
+        with pytest.raises(TransactionFailed, match="wrong safe"):
+            airdrop.claim(receiver=person, airdrop=address, safe=safe, target=target, amount=100, position=0, proof=[])

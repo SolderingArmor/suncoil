@@ -54,14 +54,15 @@ class Book:
     def remove(self, person: Keypair, bin_id: int, shares: int) -> None:
         self.program.remove(**self.accounts(person, bin_id), bin_id=bin_id, shares=shares)
 
-    def swap(self, person: Keypair, is_x_in: bool, amount: int, arrays: list[int] | None = None) -> int:
+    def swap(self, person: Keypair, is_x_in: bool, amount: int, arrays: list[int] | None = None,
+             at_least: int = 0) -> int:
         mint_in, mint_out = (self.x, self.y) if is_x_in else (self.y, self.x)
         first = self.program.Pool.at(self.address).active // BINS
         arrays = arrays if arrays is not None else (list(range(first, -3, -1)) if is_x_in else list(range(first, 2)))
         swap = self.program.swap.instruction(
             user=person, pool=self.address, vault_in=self.vaults[mint_in], vault_out=self.vaults[mint_out],
             source=token_address(person, mint_in), target=token_address(person, mint_out),
-            arrays=[self.array(index) for index in arrays], amount=amount, at_least=0)
+            arrays=[self.array(index) for index in arrays], amount=amount, at_least=at_least)
         before = self.chain.token_balance(mint_out, person)
         self.chain.send(compute_unit_limit(1_400_000), swap)
         return self.chain.token_balance(mint_out, person) - before
@@ -190,3 +191,54 @@ def test_only_own_shares(book: Book) -> None:
         book.program.remove(**{**book.accounts(mallory, 0), "position": book.position(alice, 0)}, bin_id=0, shares=shares)
     with pytest.raises(TransactionFailed):
         book.remove(alice, 0, shares + 1)
+
+
+def test_settings_of_a_pool(book: Book) -> None:
+    def create(mint_x: Address, mint_y: Address, step: int = STEP, fee: int = 0, active: int = 0) -> None:
+        pool: Address = book.program.Pool.address(mint_x=mint_x, mint_y=mint_y, step=step, fee=fee)
+        book.program.create_pool(payer=book.bank, pool=pool, mint_x=mint_x, mint_y=mint_y,
+                                 vault_x=token_address(owner=pool, mint=mint_x),
+                                 vault_y=token_address(owner=pool, mint=mint_y), step=step, fee=fee, active=active)
+
+    with pytest.raises(TransactionFailed, match="pass the mint with the smaller address first"):
+        create(mint_x=book.y, mint_y=book.x)
+    wrong_settings: list[dict[str, int]] = [
+        {"step": 0}, {"step": 101}, {"fee": 1000}, {"active": 4001}, {"active": -4001},
+    ]
+    for wrong in wrong_settings:
+        with pytest.raises(TransactionFailed, match="wrong settings"):
+            create(mint_x=book.x, mint_y=book.y, **wrong)
+    create(mint_x=book.x, mint_y=book.y, step=100, fee=999, active=4000)
+    create(mint_x=book.x, mint_y=book.y, step=1, fee=999, active=-4000)
+
+
+def test_prices_that_are_too_far_away(book: Book) -> None:
+    person = book.person()
+    for farthest, too_far, x, y in ((4000, 4001, 1000, 0), (-4000, -4001, 0, 1000)):
+        book.program.create_bins(payer=book.bank, pool=book.address, index=farthest // BINS)
+        with pytest.raises(TransactionFailed, match="this price is too far away"):
+            book.add(person=person, bin_id=too_far, x=x, y=y)
+        book.add(person=person, bin_id=farthest, x=x, y=y)
+
+
+def test_wrong_amounts(book: Book) -> None:
+    person = book.person()
+    with pytest.raises(TransactionFailed, match="below the price are only y"):
+        book.add(person=person, bin_id=-1, x=1000, y=1000)
+    with pytest.raises(TransactionFailed, match="too little"):
+        book.add(person=person, bin_id=0, x=0, y=0)
+    book.add(person=person, bin_id=0, x=1000, y=1000)
+    with pytest.raises(TransactionFailed, match="too little"):
+        book.add(person=person, bin_id=0, x=1000, y=0)  # the bin has both tokens
+    with pytest.raises(TransactionFailed, match="nothing to remove"):
+        book.remove(person=person, bin_id=0, shares=0)
+
+
+def test_a_swap_gives_enough_or_nothing(book: Book) -> None:
+    person = book.person()
+    book.add(person=person, bin_id=0, x=10**6, y=10**6)
+    with pytest.raises(TransactionFailed, match="the price has changed"):
+        book.swap(person=person, is_x_in=True, amount=1000, at_least=998)
+    assert book.swap(person=person, is_x_in=True, amount=1000, at_least=997) == 997
+    with pytest.raises(TransactionFailed, match="the price has changed"):
+        book.swap(person=person, is_x_in=True, amount=1)  # the fee takes all of it

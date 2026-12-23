@@ -130,3 +130,22 @@ def test_two_pictures(wall: Wall) -> None:
     program.freeze(owner=mallory, canvas=canvas)
     with pytest.raises(TransactionFailed, match="this picture is finished"):
         own.paint(mallory, 0, 0, 1)
+
+
+def test_wrong_canvases(wall: Wall) -> None:
+    for title, wait in (("", 0), ("new", -1)):
+        canvas = wall.program.Canvas.address(title=title)
+        pixels = Address.derive(wall.program.address, "pixels", bytes(canvas))
+        with pytest.raises(TransactionFailed, match="a title, and a time to wait"):
+            wall.program.create(owner=wall.owner, canvas=canvas, pixels=pixels, title=title, wait=wait, price=0)
+
+
+def test_refused_stamps(wall: Wall) -> None:
+    for color in (16, 254):
+        with pytest.raises(TransactionFailed, match="there are 16 colors"):
+            wall.stamp(x=0, y=0, width=2, colors=[15, color])
+    wall.stamp(x=0, y=0, width=2, colors=[15, 255])
+    wall.program.freeze(owner=wall.owner, canvas=wall.canvas)
+    with pytest.raises(TransactionFailed, match="this picture is finished"):
+        wall.stamp(x=0, y=0, width=1, colors=[1])
+    assert wall.picture()[0][:2] == [15, 0]

@@ -127,6 +127,28 @@ def test_wrong_claims(rewards: Distribution) -> None:
     assert chain.token_balance(rewards.mint, alice) == 100
 
 
+def test_wrong_safes(rewards: Distribution) -> None:
+    chain, alice, mallory = rewards.chain, rewards.chain.wallet(), rewards.chain.wallet()
+    tree = Tree(rewards=rewards.address, earned={alice.address: 100})
+    rewards.propose(tree)
+
+    def claim(mint: Address, safe: Address) -> None:
+        rewards.program.claim(payer=mallory, rewards=rewards.address, safe=safe, person=alice.address, earned=100,
+                              target=chain.create_token_account(payer=mallory, owner=alice, mint=mint),
+                              proof=tree.proof(alice.address))
+
+    # Alice would get a worthless coin, and her claim would be used up.
+    coin = chain.create_mint(mallory)
+    worthless = chain.mint_tokens(mint=coin, owner=rewards.address, authority=mallory, amount=100)
+    with pytest.raises(TransactionFailed, match="wrong safe"):
+        claim(mint=coin, safe=worthless)
+    others = chain.mint_tokens(mint=rewards.mint, owner=mallory, authority=rewards.distributor, amount=100)
+    with pytest.raises(TransactionFailed, match="wrong safe"):
+        claim(mint=rewards.mint, safe=others)
+    claim(mint=rewards.mint, safe=rewards.safe)
+    assert chain.token_balance(mint=rewards.mint, owner=alice) == 100
+
+
 def test_new_roots_wait(rewards: Distribution) -> None:
     alice, mallory = rewards.chain.wallet(), rewards.chain.wallet()
     good, bad = (Tree(rewards.address, {alice.address: n}) for n in (50, 10**11))

@@ -73,7 +73,30 @@ def test_attacks(chain: LocalChain, loans: Program, pool: Address, alice: Keypai
 def test_withdraw(chain: LocalChain, loans: Program) -> None:
     owner = chain.wallet(sol(100))
     loans.create(owner=owner)
-    chain.transfer(owner, loans.Pool.address(owner=owner), sol(50))
-    loans.withdraw(owner=owner, amount=sol(50))
+    pool: Address = loans.Pool.address(owner=owner)
+    chain.transfer(source=owner, target=pool, lamports=sol(50))
+    pool_before, owner_before = chain.balance(pool), chain.balance(owner)
+
     with pytest.raises(TransactionFailed, match="not your pool"):
-        loans.withdraw(owner=chain.wallet(), pool=loans.Pool.address(owner=owner), amount=1)
+        loans.withdraw(owner=chain.wallet(), pool=pool, amount=1)
+    assert chain.balance(pool) == pool_before
+
+    loans.withdraw(owner=owner, amount=sol(50))
+    assert chain.balance(pool) == pool_before - sol(50)
+    assert chain.balance(owner) == owner_before + sol(50)
+
+
+def test_no_withdrawal_during_a_loan(chain: LocalChain, loans: Program) -> None:
+    """The owner could take the money that is left, and the fee would be for nobody."""
+    owner = chain.wallet(sol(100))
+    loans.create(owner=owner)
+    pool: Address = loans.Pool.address(owner=owner)
+    chain.transfer(source=owner, target=pool, lamports=sol(50))
+    pool_before = chain.balance(pool)
+
+    borrow = loans.borrow.instruction(borrower=owner, pool=pool, amount=LOAN)
+    withdraw = loans.withdraw.instruction(owner=owner, pool=pool, amount=1)
+    repay = loans.repay.instruction(borrower=owner, pool=pool)
+    with pytest.raises(TransactionFailed, match="not during a loan"):
+        chain.send(borrow, withdraw, repay)
+    assert chain.balance(pool) == pool_before

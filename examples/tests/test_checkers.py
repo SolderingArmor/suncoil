@@ -226,3 +226,38 @@ def test_before_the_game(chain: LocalChain, game: Game) -> None:
     program.cancel(host=ann, game=waiting)
     with pytest.raises(TransactionFailed, match="the game has begun"):
         program.cancel(host=game.players["w"], game=game.address)
+
+
+def test_who_can_join(chain: LocalChain, game: Game) -> None:
+    host, guest, program = chain.wallet(), chain.wallet(), game.program
+    program.create(host=host, id=7, stake=5)
+    waiting: Address = program.Game.address(host=host, id=7)
+    with pytest.raises(TransactionFailed, match="play with somebody else"):
+        program.join(guest=host, game=waiting, stake=5)
+    program.join(guest=guest, game=waiting, stake=5)
+    with pytest.raises(TransactionFailed, match="there is a guest already"):
+        program.join(guest=chain.wallet(), game=waiting, stake=5)
+
+
+def test_nobody_wins_against_a_missing_guest(chain: LocalChain, game: Game) -> None:
+    host, program = chain.wallet(), game.program
+    program.create(host=host, id=7, stake=5)
+    waiting: Address = program.Game.address(host=host, id=7)
+    with pytest.raises(TransactionFailed, match="there is no guest yet"):
+        program.claim(game=waiting, host=host.address, guest=host.address)
+
+
+def test_wrong_captures(game: Game) -> None:
+    """A man on 36 can capture 45. Behind it is another black piece, and next to it a white one."""
+    board = ["."] * 64
+    for cell, piece in ((36, "w"), (45, "b"), (27, "b"), (43, "w")):
+        board[cell] = piece
+    game.set_board("".join(board))
+    for path, message in (
+        ([36, 18], "not a move of this piece"),  # men do not go back, also not to capture
+        ([36, 50], "there is nothing to capture"),  # over their own piece
+        ([43, 57], "there is nothing to capture"),  # over an empty cell
+    ):
+        with pytest.raises(TransactionFailed, match=message):
+            game.move(side="w", path=path)
+    game.move(side="w", path=[36, 54])

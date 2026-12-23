@@ -150,3 +150,17 @@ def test_wrong_accounts(pool: Pool) -> None:
         pool.swap(person, True, 1000, vault_in=decoy.vault_a)
     with pytest.raises(TransactionFailed, match="wrong shares"):
         pool.program.remove(**{**pool.accounts(person), "share_mint": decoy.shares}, shares=1, least_a=0, least_b=0)
+
+
+def test_settings_of_a_pool(pool: Pool) -> None:
+    def create(mint_a: Address, mint_b: Address, fee: int) -> None:
+        address: Address = pool.program.Pool.address(mint_a=mint_a, mint_b=mint_b, fee=fee)
+        pool.program.create_pool(payer=pool.bank, pool=address, mint_a=mint_a, mint_b=mint_b, share_mint=Keypair(),
+                                 vault_a=token_address(owner=address, mint=mint_a),
+                                 vault_b=token_address(owner=address, mint=mint_b), fee=fee)
+
+    with pytest.raises(TransactionFailed, match="pass the mint with the smaller address first"):
+        create(mint_a=pool.b, mint_b=pool.a, fee=30)
+    with pytest.raises(TransactionFailed, match="the fee is too high"):
+        create(mint_a=pool.a, mint_b=pool.b, fee=1000)
+    create(mint_a=pool.a, mint_b=pool.b, fee=999)

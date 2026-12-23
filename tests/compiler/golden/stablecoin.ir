@@ -218,7 +218,7 @@ instruction collect_fees  # a498cf631eba13b6
 
 errors
   6000: 'wrong price feed'
-  6001: 'that would be more than 0.1 % in a second'
+  6001: 'that would be more than 0.0001 % in a second'
   6002: 'wrong safe'
   6003: 'not your vault'
   6004: 'the debt needs these tokens'

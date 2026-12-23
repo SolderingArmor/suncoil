@@ -72,7 +72,7 @@ def is_covered(debt: u64, locked: u64, price: u128, percent: u128) -> bool:
 def create_bank(
     admin: Payer, bank: Init[Bank], locked_mint: Mint, coin: Mut[Signer], safe: Mut[AnyAccount], feed: Address, fee: u64,
 ) -> None:
-    require(u128(fee) < ONE // 1_000_000, "that would be more than 0.1 % in a second")
+    require(u128(fee) < ONE // 1_000_000, "that would be more than 0.0001 % in a second")
     create_mint(admin, coin, address_of(bank), 6)
     create_token_account(admin, safe, bank, locked_mint)
     bank.admin = admin.key

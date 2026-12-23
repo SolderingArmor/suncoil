@@ -116,6 +116,23 @@ def test_limits(setup: Setup) -> None:
         setup.claim(3, 1, [0, 1, 2])
 
 
+def test_refused_burns(setup: Setup) -> None:
+    setup.claim(number=1, amount=5, signers=[0, 1, 2])
+
+    def burn(amount: int) -> None:
+        setup.program.burn(owner=setup.alice, bridge=setup.bridge, token=setup.token, source=setup.tokens,
+                           amount=amount, receiver=bytes(32))
+
+    with pytest.raises(TransactionFailed, match="nothing to burn"):
+        burn(0)
+    setup.change(is_paused=True)
+    with pytest.raises(TransactionFailed, match="the bridge is paused"):
+        burn(1)
+    setup.change(is_paused=False)
+    burn(1)
+    assert setup.has() == 4
+
+
 def test_guardians_change(setup: Setup) -> None:
     keys = [g.address for g in setup.guardians]
     with pytest.raises(TransactionFailed, match="only the admin"):

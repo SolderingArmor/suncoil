@@ -125,3 +125,18 @@ def test_stop_with_a_bid(auction: Auction) -> None:
     with pytest.raises(TransactionFailed, match="there is a bid already"):
         auction.program.stop(seller=auction.seller, auction=auction.address, mint=auction.mint, safe=auction.safe,
                              target=token_address(auction.seller, auction.mint))
+
+
+def test_an_auction_needs_a_price_and_time(auction: Auction) -> None:
+    chain, seller = auction.chain, auction.seller
+    source = chain.mint_tokens(mint=auction.mint, owner=seller, authority=seller, amount=1)
+    address = auction.program.Auction.address(seller=seller, mint=auction.mint, number=2)
+
+    def start(lowest: int, duration: int) -> None:
+        auction.program.start(seller=seller, mint=auction.mint, source=source, number=2, amount=1, lowest=lowest,
+                              safe=token_address(owner=address, mint=auction.mint), duration=duration)
+
+    for lowest, duration in ((0, HOUR), (1, 0), (1, -1)):
+        with pytest.raises(TransactionFailed, match="an auction needs a lowest price and time"):
+            start(lowest=lowest, duration=duration)
+    start(lowest=1, duration=1)

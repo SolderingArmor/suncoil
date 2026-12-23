@@ -178,6 +178,8 @@ def test_joining(chain: LocalChain, program: Program) -> None:
         program.join(guest=bob, game=game, stake=sol(1), sea=host.sea)
     with pytest.raises(TransactionFailed, match="not now"):
         program.shoot(player=ann, game=game, cell=1)
+    with pytest.raises(TransactionFailed, match="the game has not begun"):
+        program.claim(game=game, host=ann.address, winner=ann.address)
     with pytest.raises(TransactionFailed, match="not your game"):
         program.cancel(host=bob, game=game)
     program.cancel(host=ann, game=game)
@@ -213,3 +215,9 @@ def test_random_games(chain: LocalChain, program: Program, seed: int) -> None:
     assert [player.hits for player in state.players] == hits
     game.show(winner)
     assert chain.account(game.address) is None
+
+
+def test_a_third_player(chain: LocalChain, program: Program) -> None:
+    game = Game(chain, program)
+    with pytest.raises(TransactionFailed, match="there are two players already"):
+        program.join(guest=chain.wallet(), game=game.address, stake=sol(1), sea=b"c" * 32)

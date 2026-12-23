@@ -92,3 +92,18 @@ def test_stake_of_another_collection(cats: Cats) -> None:
     tokens = cats.chain.mint_tokens(fake, mallory, mallory, 1)
     with pytest.raises(TransactionFailed, match="not from this collection"):
         cats.program.stake(owner=mallory, collection=cats.address, nft=fake, tokens=tokens)
+
+
+def test_rewards_of_another_mint(cats: Cats) -> None:
+    chain, alice = cats.chain, cats.chain.wallet()
+    nft = cats.mint(alice)
+    cats.stake(owner=alice, nft=nft)
+    # Anybody can create a mint and make the collection its authority.
+    other_mint, reward_account = Keypair().address, chain.account(cats.reward)
+    assert reward_account is not None
+    chain.set_account(address=other_mint, account=reward_account)
+    with pytest.raises(TransactionFailed, match="wrong reward"):
+        cats.program.unstake(
+            owner=alice, collection=cats.address, stake=cats.program.Stake.address(nft=nft), nft=nft,
+            tokens=cats.tokens(owner=alice, nft=nft), reward_mint=other_mint,
+            rewards=token_address(owner=alice, mint=other_mint))

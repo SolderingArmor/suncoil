@@ -168,3 +168,31 @@ def test_nothing_ends_too_early(sale: Sale) -> None:
     sale.show(high)
     sale.chain.set_time(NOW + 200)
     sale.settle(high)
+
+
+def test_wrong_auctions(sale: Sale) -> None:
+    source = sale.chain.mint_tokens(mint=sale.mint, owner=sale.seller, authority=sale.seller, amount=1)
+    auction: Address = sale.program.Auction.address(seller=sale.seller, number=2)
+
+    def create(amount: int = 1, lowest_price: int = 1, bids_until: int = NOW + 1, shown_until: int = NOW + 2) -> None:
+        sale.program.create(seller=sale.seller, mint=sale.mint, safe=token_address(owner=auction, mint=sale.mint),
+                            source=source, number=2, amount=amount, lowest_price=lowest_price, bids_until=bids_until,
+                            shown_until=shown_until)
+
+    with pytest.raises(TransactionFailed, match="an amount and a price are needed"):
+        create(amount=0)
+    with pytest.raises(TransactionFailed, match="an amount and a price are needed"):
+        create(lowest_price=0)
+    for bids_until, shown_until in ((NOW, NOW + 2), (NOW + 1, NOW + 1)):
+        with pytest.raises(TransactionFailed, match="first bids, then the time to show them"):
+            create(bids_until=bids_until, shown_until=shown_until)
+    create()
+
+
+def test_the_seller_cannot_stop_the_auction(sale: Sale) -> None:
+    """Without bids, only the time keeps the tokens in the safe."""
+    sale.chain.set_time(NOW + 199)
+    with pytest.raises(TransactionFailed, match="bids can still be shown"):
+        sale.close()
+    sale.chain.set_time(NOW + 200)
+    sale.close()

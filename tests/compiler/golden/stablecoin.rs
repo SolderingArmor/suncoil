@@ -17,7 +17,7 @@ const ADDRESS_1: Address = Address::new_from_array([103, 60, 94, 199, 9, 107, 21
 // ---- User errors (`require`), Anchor custom error codes ----
 
 // 6000: 'wrong price feed'
-// 6001: 'that would be more than 0.1 % in a second'
+// 6001: 'that would be more than 0.0001 % in a second'
 // 6002: 'wrong safe'
 // 6003: 'not your vault'
 // 6004: 'the debt needs these tokens'
@@ -163,8 +163,8 @@ fn ix_create_bank(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     rt::check_distinct(&a_bank, &a_safe).at("accounts `bank` and `safe`")?;
     let prefunded_bank = a_bank.lamports();
     'body: {
-        // require(u128(fee) < ONE // 1_000_000, "that would be more than 0.1 % in a second")
-        rt::require(rt::convert::<_, u128>(arg_fee).at("stablecoin.py:75")? < 1000u128, 6001, "stablecoin.py:75: that would be more than 0.1 % in a second")?;
+        // require(u128(fee) < ONE // 1_000_000, "that would be more than 0.0001 % in a second")
+        rt::require(rt::convert::<_, u128>(arg_fee).at("stablecoin.py:75")? < 1000u128, 6001, "stablecoin.py:75: that would be more than 0.0001 % in a second")?;
         // create_mint(admin, coin, address_of(bank), 6)
         let authority = *a_bank.address();
         rt::token::create_mint(&a_admin, &a_coin, authority, 6u8, None, &p_token_program, &[]).at("stablecoin.py:76")?;

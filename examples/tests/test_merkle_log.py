@@ -1,5 +1,6 @@
 """Tests for merkle_log.py, with the code that makes proofs from the events."""
 
+from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 
@@ -96,3 +97,17 @@ def test_costs(chain: LocalChain, program: Program, log: Address) -> None:
     alice = chain.wallet()
     receipt = program.add(author=alice, log=log, document=bytes(32))
     assert receipt.units < 60_000  # of 200,000
+
+
+def test_a_full_log(chain: LocalChain, program: Program, log: Address) -> None:
+    alice = chain.wallet()
+    account = chain.account(log)
+    assert account is not None
+    # Nobody waits for 16 million entries, so all but the last are only counted.
+    fields = {**program.Log.at(log), "count": 2**DEPTH - 1}
+    data: bytes = program.Log.encode(**fields).ljust(len(account.data), b"\0")
+    chain.set_account(address=log, account=replace(account, data=data))
+    add(chain=chain, program=program, log=log, author=alice, text="the last one")
+    with pytest.raises(TransactionFailed, match="this log is full"):
+        add(chain=chain, program=program, log=log, author=alice, text="one too many")
+    assert program.Log.at(log).count == 2**DEPTH

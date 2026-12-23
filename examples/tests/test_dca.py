@@ -127,3 +127,26 @@ def test_attacks(saver: Saver) -> None:
         saver.buy(mallory, exchange=saver.program.address)
     with pytest.raises(TransactionFailed, match="not your plan"):
         saver.program.change_price(owner=mallory, plan=saver.plan, highest_price=10**12)
+
+
+def test_rules_for_a_plan(saver: Saver) -> None:
+    plan: Address = saver.program.Plan.address(owner=saver.alice, number=2)
+    source = saver.chain.mint_tokens(mint=saver.dollar, owner=saver.alice, authority=saver.maker, amount=5000)
+
+    def create(amount: int = 1000, purchases: int = 5, highest_price: int = ONE, period: int = 60) -> None:
+        saver.program.create(
+            owner=saver.alice, pool=saver.pool, money=saver.dollar, safe=token_address(owner=plan, mint=saver.dollar),
+            source=source, bought_to=token_address(owner=saver.alice, mint=saver.gold), number=2, amount=amount,
+            purchases=purchases, highest_price=highest_price, period=period, fee=0)
+
+    for wrong in ({"amount": 0}, {"purchases": 0}, {"highest_price": 0}):
+        with pytest.raises(TransactionFailed, match="amount, purchases and price must be more than 0"):
+            create(**wrong)
+    with pytest.raises(TransactionFailed, match="at least a minute between two purchases"):
+        create(period=59)
+    create(period=60)
+
+
+def test_the_price_cannot_become_0(saver: Saver) -> None:
+    with pytest.raises(TransactionFailed, match="the price must be more than 0"):
+        saver.program.change_price(owner=saver.alice, plan=saver.plan, highest_price=0)

@@ -234,3 +234,24 @@ def test_a_gift_changes_nothing(chain: LocalChain, program: Program) -> None:
     pool.add(ann, [2, 2, 2])
     chain.transfer_tokens(pool.mints[0], ann, pool.address, 10**12)
     assert pool.add(bob, [10**6] * 3) >= 3 * 10**6 - 10
+
+
+def test_too_few_shares(chain: LocalChain, program: Program) -> None:
+    pool = Pool(chain, program)
+    ann = pool.person()
+    pool.add(person=ann, amounts=[10**9] * 3)
+    with pytest.raises(TransactionFailed, match="add something"):
+        pool.add(person=ann, amounts=[0, 0, 0])
+    with pytest.raises(TransactionFailed, match="too few shares"):
+        pool.add(person=ann, amounts=[10**6] * 3, at_least=3 * 10**6 + 1)
+    assert pool.add(person=ann, amounts=[10**6] * 3, at_least=3 * 10**6) == 3 * 10**6
+
+
+def test_nothing_is_left_after_the_fee(chain: LocalChain, program: Program) -> None:
+    """The first coin is worth little here, because there is so much of it."""
+    pool = Pool(chain, program)
+    ann = pool.person()
+    pool.add(person=ann, amounts=[10**12, 10**6, 10**6])
+    for amounts in ([1, 1, 0], [2, 0, 0]):  # a loss, and a gain of less than one share
+        with pytest.raises(TransactionFailed, match="too few shares"):
+            pool.add(person=ann, amounts=amounts)

@@ -244,3 +244,33 @@ def test_limits_when_the_price_moves(chain: LocalChain) -> None:
     pool.add(alice, -100, 100, 10**9)
     with pytest.raises(TransactionFailed, match="the price has changed"):
         pool.program.remove(**accounts, liquidity=10**9, least_a=0, least_b=10**9)
+
+
+def test_settings_of_a_pool(chain: LocalChain) -> None:
+    pool = Pool(chain)
+
+    def create(mint_a: Address, mint_b: Address, fee: int = 0, first_tick: int = 0) -> None:
+        address: Address = pool.program.Pool.address(mint_a=mint_a, mint_b=mint_b, fee=fee)
+        pool.program.create_pool(payer=pool.bank, pool=address, mint_a=mint_a, mint_b=mint_b,
+                                 vault_a=token_address(owner=address, mint=mint_a),
+                                 vault_b=token_address(owner=address, mint=mint_b), fee=fee, first_tick=first_tick)
+
+    with pytest.raises(TransactionFailed, match="pass the mint with the smaller address first"):
+        create(mint_a=pool.b, mint_b=pool.a)
+    wrong_settings: list[dict[str, int]] = [{"fee": 100_000}, {"first_tick": 200_000}, {"first_tick": -200_000}]
+    for wrong in wrong_settings:
+        with pytest.raises(TransactionFailed, match="wrong settings"):
+            create(mint_a=pool.a, mint_b=pool.b, **wrong)
+    create(mint_a=pool.a, mint_b=pool.b, fee=99_999, first_tick=199_999)
+    create(mint_a=pool.a, mint_b=pool.b, fee=99_998, first_tick=-199_999)
+
+
+def test_wrong_positions(chain: LocalChain) -> None:
+    pool = Pool(chain)
+    alice = pool.person()
+    for lower, upper in ((100, 100), (100, -100), (-200_001, 100), (-100, 200_001)):
+        with pytest.raises(TransactionFailed, match="wrong range"):
+            pool.add(person=alice, lower=lower, upper=upper, liquidity=1000)
+    with pytest.raises(TransactionFailed, match="nothing to add"):
+        pool.add(person=alice, lower=-100, upper=100, liquidity=0)
+    pool.add(person=alice, lower=-200_000, upper=200_000, liquidity=1)

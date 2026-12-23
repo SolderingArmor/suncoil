@@ -153,3 +153,20 @@ def test_random_rounds(fund: Fund, seed: int) -> None:
     assert paid == [p.donated + 10_000 * w // sum(weights) for p, w in zip(projects, weights)]
     assert given + 10_000 - 3 <= sum(paid) <= given + 10_000
     fund.take_rest()
+
+
+def test_a_round_ends_in_the_future(fund: Fund) -> None:
+    safe = token_address(owner=fund.program.Round.address(sponsor=fund.sponsor, number=2), mint=fund.mint)
+    arguments = {"sponsor": fund.sponsor, "mint": fund.mint, "safe": safe, "number": 2, "pool": 0,
+                 "source": token_address(owner=fund.sponsor, mint=fund.mint), "verifier": fund.verifier.address}
+    with pytest.raises(TransactionFailed, match="that is in the past"):
+        fund.program.create_round(ends_at=NOW, **arguments)
+    fund.program.create_round(ends_at=NOW + 1, **arguments)
+
+
+def test_no_new_project_after_the_end(fund: Fund) -> None:
+    fund.chain.set_time(NOW + DAY - 1)
+    fund.add("school")
+    fund.chain.set_time(NOW + DAY)
+    with pytest.raises(TransactionFailed, match="this round has ended"):
+        fund.add("late")

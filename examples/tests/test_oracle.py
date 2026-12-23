@@ -70,3 +70,13 @@ def test_who_may_do_what(chain: LocalChain, oracle: Program) -> None:
     oracle.remove_reporter(admin=admin, feed=feed, reporter=alice)
     with pytest.raises(TransactionFailed, match="not enough fresh prices"):
         oracle.price(feed=feed)
+
+
+def test_limits_and_prices_are_more_than_0(chain: LocalChain, oracle: Program) -> None:
+    admin, reporter = chain.wallet(), chain.wallet()
+    for max_age, needed in ((0, 1), (-1, 1), (60, 0)):
+        with pytest.raises(TransactionFailed, match="both limits must be more than 0"):
+            oracle.create_feed(admin=admin, name="SOL/USD", max_age=max_age, needed=needed)
+    feed = new_feed(chain=chain, oracle=oracle, admin=admin, reporters=[reporter], needed=1)
+    with pytest.raises(TransactionFailed, match="a price cannot be 0"):
+        oracle.report(reporter=reporter, feed=feed, price=0)

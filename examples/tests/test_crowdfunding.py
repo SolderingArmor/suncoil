@@ -67,3 +67,21 @@ def test_nobody_takes_the_pledge_of_others(chain: LocalChain, crowdfunding: Prog
     pledge = crowdfunding.Pledge.address(campaign=campaign, backer=alice)
     with pytest.raises(TransactionFailed, match="not your pledge"):
         crowdfunding.leave(backer=mallory, campaign=campaign, pledge=pledge)
+
+
+def test_wrong_campaigns(crowdfunding: Program, creator: Keypair) -> None:
+    with pytest.raises(TransactionFailed, match="the goal must be positive"):
+        crowdfunding.start(creator=creator, id=1, goal=0, ends_at=END)
+    with pytest.raises(TransactionFailed, match="the end is in the past"):
+        crowdfunding.start(creator=creator, id=1, goal=1, ends_at=START)
+    crowdfunding.start(creator=creator, id=1, goal=1, ends_at=START + 1)
+
+
+def test_nobody_leaves_before_the_end(chain: LocalChain, crowdfunding: Program, campaign: Address) -> None:
+    alice = chain.wallet(sol(10))
+    crowdfunding.back(backer=alice, campaign=campaign, amount=sol(1))
+    chain.set_time(END - 1)
+    with pytest.raises(TransactionFailed, match="the campaign is still running"):
+        crowdfunding.leave(backer=alice, campaign=campaign)
+    chain.set_time(END)
+    crowdfunding.leave(backer=alice, campaign=campaign)

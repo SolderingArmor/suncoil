@@ -267,7 +267,7 @@ instruction liquidate  # dfb3e27d302e274a
 errors
   6000: 'wrong price feed'
   6001: 'two different tokens are needed'
-  6002: 'that would be more than 0.1 % in a second'
+  6002: 'that would be more than 0.0001 % in a second'
   6003: 'wrong pot'
   6004: 'too little'
   6005: 'not your deposit'

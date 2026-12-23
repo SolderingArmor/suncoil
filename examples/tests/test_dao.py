@@ -160,3 +160,19 @@ def test_a_decision_of_another_dao(club: Club) -> None:
     with pytest.raises(TransactionFailed):  # the treasury of the club does not sign for them
         theirs.execute(proposal, payment.accounts)
     assert chain.balance(club.treasury) == sol(5)
+
+
+def test_wrong_rules(club: Club) -> None:
+    dao: Address = club.program.Dao.address(creator=club.creator, id=2)
+
+    def create(voting_time: int = 1, delay: int = 0, quorum: int = 1) -> None:
+        club.program.create_dao(creator=club.creator, mint=club.mint, safe=token_address(owner=dao, mint=club.mint),
+                                id=2, voting_time=voting_time, delay=delay, quorum=quorum, needed_to_propose=0)
+
+    with pytest.raises(TransactionFailed, match="wrong rules"):
+        create(voting_time=0)
+    with pytest.raises(TransactionFailed, match="wrong rules"):
+        create(delay=-1)
+    with pytest.raises(TransactionFailed, match="wrong rules"):
+        create(quorum=0)
+    create()

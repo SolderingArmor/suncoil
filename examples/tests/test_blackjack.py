@@ -203,3 +203,12 @@ def test_wrong_moves(chain: LocalChain, program: Program) -> None:
     if program.Table.exists(bank=game.bank, id=0):
         with pytest.raises(TransactionFailed, match="only with two cards|not your turn"):
             game.act("double")
+
+
+def test_a_bet_can_be_halved(chain: LocalChain, program: Program) -> None:
+    """A blackjack pays one and a half bets, so one lamport is too little."""
+    bank = chain.wallet()
+    for bet in (0, 1):
+        with pytest.raises(TransactionFailed, match="a bet is missing"):
+            program.open_table(bank=bank, id=1, bet=bet, link=bytes(32))
+    program.open_table(bank=bank, id=1, bet=2, link=bytes(32))

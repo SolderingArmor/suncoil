@@ -36,3 +36,12 @@ def test_swap(chain: LocalChain) -> None:
     owner_silver = chain.create_token_account(owner, owner, silver)
     program.withdraw(owner=owner, pool=pool, vault=silver_vault, target=owner_silver, amount=500)
     assert chain.token_balance(silver, owner) == 500
+
+
+def test_a_pool_needs_two_tokens(chain: LocalChain) -> None:
+    program = chain.load(Path(__file__).parents[1] / "swap.py")
+    owner = chain.wallet()
+    gold = chain.create_mint(owner)
+    vault = token_address(owner=program.Pool.address(owner=owner, mint_a=gold, mint_b=gold), mint=gold)
+    with pytest.raises(TransactionFailed, match="a pool needs two different tokens"):
+        program.create_pool(owner=owner, mint_a=gold, mint_b=gold, vault_a=vault, vault_b=vault)

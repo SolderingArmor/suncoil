@@ -121,3 +121,10 @@ def test_only_nfts(market: Market) -> None:
     market.chain.mint_tokens(market.nft, market.seller, market.seller, 2)
     with pytest.raises(TransactionFailed, match="not an NFT"):
         market.sell(1, 1)
+
+
+def test_the_price_cannot_rise(market: Market) -> None:
+    market.finish_nft([])
+    for last, duration in ((sol(1) + 1, HOUR), (sol(1), -1)):
+        with pytest.raises(TransactionFailed, match="the price cannot rise"):
+            market.sell(first=sol(1), last=last, duration=duration)

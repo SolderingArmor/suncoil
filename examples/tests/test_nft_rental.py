@@ -111,6 +111,22 @@ def test_refused(sword: Sword) -> None:
                             safe=token_address(sword.program.Rental.address(nft=coin), coin))
 
 
+def test_the_longest_time(sword: Sword) -> None:
+    alice = sword.chain.wallet()
+    nft = sword.chain.create_mint(authority=alice, decimals=0)
+    source = sword.chain.mint_tokens(mint=nft, owner=alice, authority=alice, amount=1)
+    rental: Address = sword.program.Rental.address(nft=nft)
+
+    def offer(max_hours: int) -> None:
+        sword.program.offer(owner=alice, nft=nft, source=source, safe=token_address(owner=rental, mint=nft),
+                            price=PRICE, max_hours=max_hours)
+
+    for max_hours in (0, 365 * 24 + 1):
+        with pytest.raises(TransactionFailed, match="from an hour to a year"):
+            offer(max_hours)
+    offer(365 * 24)
+
+
 def test_random_rentals(sword: Sword) -> None:
     """The owner gets exactly the hours that were used."""
     rng = random.Random(2)

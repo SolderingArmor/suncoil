@@ -85,6 +85,15 @@ def test_limits_on_the_price(launch: Launch) -> None:
         launch.sell(alice, 10**13, at_least=price)
 
 
+def test_trades_of_nothing(launch: Launch) -> None:
+    alice = launch.chain.wallet()
+    with pytest.raises(TransactionFailed, match="nothing to buy"):
+        launch.buy(trader=alice, amount=0)
+    launch.buy(trader=alice, amount=1)
+    with pytest.raises(TransactionFailed, match="nothing to sell"):
+        launch.sell(trader=alice, amount=0)
+
+
 def test_random_trades_never_lose_money(launch: Launch) -> None:
     """Whatever people do, the curve can pay everybody who sells."""
     rng = random.Random(1)

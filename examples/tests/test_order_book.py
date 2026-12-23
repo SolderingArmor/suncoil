@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from suncoil.client import Keypair, LocalChain, Program, TransactionFailed, token_address
+from suncoil.client import Address, Keypair, LocalChain, Program, TransactionFailed, token_address
 
 LOT = 100
 
@@ -187,3 +187,58 @@ def test_wrong_people(exchange: Exchange) -> None:
     with pytest.raises(TransactionFailed, match="wrong vault"):
         exchange.program.deposit(trader=alice, market=exchange.market, vault=token_address(bob, exchange.base),
                                  source=token_address(alice, exchange.base), amount=0)
+
+
+def test_a_full_book_drops_the_most_expensive_sell_order(exchange: Exchange) -> None:
+    alice, bob, _ = exchange.traders
+    for i in range(64):
+        exchange.chain.advance(slots=1)
+        exchange.place(trader=alice, side="SELL", price=100 + i % 8, lots=1)
+    before = exchange.money()[0][0]
+    with pytest.raises(TransactionFailed, match="full of better orders"):
+        exchange.place(trader=bob, side="SELL", price=107, lots=1)
+    exchange.place(trader=bob, side="SELL", price=106, lots=1)
+    book = exchange.book("SELL")
+    assert len(book) == 64 and sum(price == 107 for _, price, _ in book) == 7
+    assert exchange.money()[0][0] == before + LOT  # Alice has the tokens of the dropped order
+
+
+def test_wrong_markets(exchange: Exchange) -> None:
+    def create(quote: Address, lot: int) -> None:
+        market = exchange.program.Market.address(admin=admin, base=exchange.base, quote=quote)
+        exchange.program.create_market(admin=admin, base=exchange.base, quote=quote, lot=lot,
+                                       base_vault=token_address(owner=market, mint=exchange.base),
+                                       quote_vault=token_address(owner=market, mint=quote))
+
+    admin = exchange.chain.wallet()
+    with pytest.raises(TransactionFailed, match="two different tokens"):
+        create(quote=exchange.base, lot=LOT)
+    with pytest.raises(TransactionFailed, match="a lot cannot be empty"):
+        create(quote=exchange.quote, lot=0)
+    create(quote=exchange.quote, lot=1)
+
+
+def test_one_seat_for_each_trader(exchange: Exchange) -> None:
+    for trader in exchange.traders:
+        with pytest.raises(TransactionFailed, match="has a seat already"):
+            exchange.program.add_seat(admin=exchange.admin, market=exchange.market, trader=trader.address)
+
+
+def test_nobody_spends_more_than_they_have(exchange: Exchange) -> None:
+    alice, bob, carol = exchange.traders
+    for price, lots in ((0, 1), (1, 0)):
+        for side in ("BUY", "SELL"):
+            with pytest.raises(TransactionFailed, match="empty order"):
+                exchange.place(trader=alice, side=side, price=price, lots=lots)
+
+    # Everybody has 1,000,000 of each token: 10,000 lots, or their price.
+    for trader, side, price in ((alice, "BUY", 100), (bob, "SELL", 101)):
+        with pytest.raises(TransactionFailed, match="not enough"):
+            exchange.place(trader=trader, side=side, price=price, lots=10_001)
+        exchange.place(trader=trader, side=side, price=price, lots=10_000)
+
+    accounts = {"market": exchange.market, "vault": token_address(owner=exchange.market, mint=exchange.quote),
+                "target": token_address(owner=carol, mint=exchange.quote)}
+    with pytest.raises(TransactionFailed, match="not enough"):  # Alice's money is in the vault too
+        exchange.program.withdraw(trader=carol, amount=10**6 + 1, **accounts)
+    exchange.program.withdraw(trader=carol, amount=10**6, **accounts)

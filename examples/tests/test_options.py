@@ -141,3 +141,13 @@ def test_attacks(desk: Desk) -> None:
 def test_wrong_numbers(desk: Desk, change: dict[str, int]) -> None:
     with pytest.raises(TransactionFailed):
         desk.write("CALL", number=1, writer=None, **change)
+
+
+def test_gold_for_gold(desk: Desk) -> None:
+    option: Address = desk.program.Option.address(writer=desk.writer, number=1)
+    with pytest.raises(TransactionFailed, match="two different tokens are needed"):
+        desk.program.write_option(
+            writer=desk.writer, token_mint=desk.gold, money_mint=desk.gold, number=1, kind="CALL", size=10, strike=500,
+            premium=20, expires_at=NOW + DAY, source=token_address(owner=desk.writer, mint=desk.gold),
+            token_safe=token_address(owner=option, mint=desk.gold),
+            money_safe=token_address(owner=option, mint=desk.dollar))  # the same safe twice is refused before

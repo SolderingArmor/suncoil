@@ -267,3 +267,36 @@ def test_a_loan_belongs_to_its_pool(bank: Bank) -> None:
             liquidator=mallory, pool=pool, loan=bank.loan(alice), pot=token_address(pool, bank.dollar),
             locked=token_address(pool, bank.gold), source=token_address(mallory, bank.dollar),
             target=token_address(alice, bank.gold), feed=bank.feed, at_most=5, at_least=0)
+
+
+def test_rules_for_a_new_pool(bank: Bank) -> None:
+    admin = bank.chain.wallet()
+
+    def create(collateral_mint: Address, rate: int) -> None:
+        pool: Address = bank.program.Pool.address(admin=admin, loan_mint=bank.dollar, collateral_mint=collateral_mint)
+        bank.program.create_pool(
+            admin=admin, loan_mint=bank.dollar, collateral_mint=collateral_mint, feed=bank.feed, rate=rate,
+            pot=token_address(owner=pool, mint=bank.dollar), locked=token_address(owner=pool, mint=collateral_mint))
+
+    with pytest.raises(TransactionFailed, match="two different tokens are needed"):
+        create(collateral_mint=bank.dollar, rate=0)
+    with pytest.raises(TransactionFailed, match="more than 0.0001 % in a second"):
+        create(collateral_mint=bank.gold, rate=1000)
+    create(collateral_mint=bank.gold, rate=999)
+
+
+def test_a_deposit_of_nothing(bank: Bank) -> None:
+    lender = bank.person(dollars=1)
+    with pytest.raises(TransactionFailed, match="too little"):
+        bank.lend(person=lender, amount=0)
+    bank.lend(person=lender, amount=1)
+
+
+def test_borrowing_what_is_in_the_pot(bank: Bank) -> None:
+    lender, alice = bank.person(dollars=1000), bank.person(gold=1000)
+    bank.lend(person=lender, amount=1000)
+    bank.lock(person=alice, amount=1000)  # enough for 1500
+    for amount in (0, 1001):
+        with pytest.raises(TransactionFailed, match="the pot does not have that much"):
+            bank.borrow(person=alice, amount=amount)
+    bank.borrow(person=alice, amount=1000)

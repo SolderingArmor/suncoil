@@ -91,6 +91,13 @@ def test_wrong_candidates(chain: LocalChain, program: Program, candidates: list[
         program.create(host=chain.wallet(), question="?", ends_at=NOW + DAY, candidates=candidates)
 
 
+def test_the_end_is_in_the_future(chain: LocalChain, program: Program) -> None:
+    host = chain.wallet()
+    with pytest.raises(TransactionFailed, match="this is in the past"):
+        program.create(host=host, question="?", ends_at=NOW, candidates=NAMES)
+    program.create(host=host, question="?", ends_at=NOW + 1, candidates=NAMES)
+
+
 def winner_of(ballots: list[list[int]], candidates: int) -> tuple[str, int, int]:
     left, rounds = list(range(candidates)), 1
     while True:
