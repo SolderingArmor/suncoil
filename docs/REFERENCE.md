@@ -708,6 +708,7 @@ A wallet of its own pays the fees, so balances in tests are exact.
 - `.set_time(unix_seconds: int) -> None`: Set the clock that programs read with `now()`.
 - `.advance(seconds: int=0, slots: int=0) -> None`: Let time pass.
 - `.deploy(path: str | Path, address: AddressLike | None=None) -> Address`: Put a compiled program (`.so`) on the chain.
+- `.become_program(address: AddressLike) -> None`: Deploy a program at the address of a wallet, which keeps its lamports. Its owner can do this at any time, to block payments to it: test that nobody else loses something then. Load a program first.
 
 #### `LookupTable`
 

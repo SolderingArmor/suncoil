@@ -183,7 +183,28 @@ pub fn transfer(source: &AccountView, target: &AccountView, amount: u64, signers
     let accounts =
         [InstructionAccount::writable_signer(source.address()), InstructionAccount::writable(target.address())];
     let instruction = InstructionView { program_id: &SYSTEM_PROGRAM_ID, accounts: &accounts, data: data.as_bytes() };
-    invoke_signed(&instruction, &[source, target], signers)
+    let before = target.lamports();
+    invoke_signed(&instruction, &[source, target], signers)?;
+    note_received(target, before, amount)
+}
+
+/// Corrects the balance of `target` after a called program paid it `amount`.
+///
+/// Solana does not tell the caller about changes of an executable account. It still has the
+/// old balance then, and Solana takes that for a withdrawal and rejects the
+/// transaction. Anybody can deploy a program at the address of their wallet, and could block
+/// others in this way, e.g. the winner of an auction in which they are the seller.
+///
+/// This cannot create lamports: Solana compares every balance with its own in the end.
+#[inline(always)]
+pub(crate) fn note_received(target: &AccountView, before: u64, amount: u64) -> ProgramResult {
+    if target.executable() && target.lamports() == before {
+        let balance = before.checked_add(amount).ok_or(ProgramError::ArithmeticOverflow)?;
+        // A copy of the pointer: the balance changes in the account itself.
+        let mut receiver = *target;
+        receiver.set_lamports(balance);
+    }
+    Ok(())
 }
 
 /// Creates `account` (which must sign) with `space` bytes, rent-exempt,

@@ -44,7 +44,7 @@ instruction fund  # dabc6fdd9871ae07
 
 instruction accept  # 419646d885066b04
   account taker: signer [signer, writable, payer]
-  account maker: wallet [writable]
+  account maker: any [writable]
   account offer: Offer [writable]
   account wanted_mint: mint []
   account safe: token_account [writable]

@@ -5,7 +5,7 @@ wallet, but cannot be moved, and earns reward tokens."""
 from typing import Annotated
 
 from suncoil import (
-    Address, AnyAccount, Init, Max, Mint, Mut, Payer, Seed, Signer, TokenAccount, Wallet, account, address_of,
+    Address, AnyAccount, Init, Max, Mint, Mut, Payer, Seed, Signer, TokenAccount, account, address_of,
     close_account, create_mint, create_token_account, freeze_tokens, i64, instruction, mint_tokens, now, require,
     set_mint_authority, thaw_tokens, transfer_lamports, u32, u64,
 )
@@ -57,7 +57,7 @@ def create(
 
 @instruction
 def mint(
-    buyer: Payer, collection: Mut[Collection], creator: Mut[Wallet], nft: Mut[Signer], tokens: Mut[AnyAccount],
+    buyer: Payer, collection: Mut[Collection], creator: Mut[AnyAccount], nft: Mut[Signer], tokens: Mut[AnyAccount],
 ) -> u32:
     """``nft`` is a new keypair. Returns the number of the NFT."""
     require(collection.creator == creator.key, "wrong creator")

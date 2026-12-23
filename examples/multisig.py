@@ -74,7 +74,7 @@ def approve(owner: Signer, group: Group, proposal: Mut[Proposal]) -> None:
 
 @instruction
 def execute(
-    group: Group, wallet: Wallet, proposal: Mut[Proposal], proposer: Mut[Wallet], program: Program,
+    group: Group, wallet: Wallet, proposal: Mut[Proposal], proposer: Mut[AnyAccount], program: Program,
     accounts: list[AnyAccount],
 ) -> None:
     """Runs an approved proposal; anyone may send this. ``wallet`` is the

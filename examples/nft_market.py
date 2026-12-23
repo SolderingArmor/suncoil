@@ -4,7 +4,7 @@ auction). A part of each sale goes to the creators."""
 from typing import Annotated
 
 from suncoil import (
-    Address, AnyAccount, Init, Max, Mint, Mut, Payer, Seed, Signer, TokenAccount, Wallet, account, close_account,
+    Address, AnyAccount, Init, Max, Mint, Mut, Payer, Seed, Signer, TokenAccount, account, close_account,
     close_token_account, create_token_account, i64, instruction, mul_div, now, require, struct, transfer_lamports,
     transfer_tokens, u16, u64,
 )
@@ -97,7 +97,7 @@ def cancel(
 
 @instruction
 def buy(
-    buyer: Payer, seller: Mut[Wallet], listing: Mut[Listing], royalty: Royalty, mint: Mint, safe: Mut[TokenAccount],
+    buyer: Payer, seller: Mut[AnyAccount], listing: Mut[Listing], royalty: Royalty, mint: Mint, safe: Mut[TokenAccount],
     target: Mut[AnyAccount], creators: list[Mut[AnyAccount]], at_most: u64,
 ) -> u64:
     """``creators`` are those of the royalty, in the same order."""

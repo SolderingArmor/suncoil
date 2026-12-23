@@ -71,7 +71,7 @@ instruction next_payment  # ad661f9cb7124679
 instruction settle  # af2ab957908366d4
   account debtor: signer [signer, writable]
   account trip: Trip [writable]
-  account creditor: wallet [writable]
+  account creditor: any [writable]
   account system_program: system_program [implicit]
   arg amount: u64
   let owed: i64 = (-trip.balances.get_or(debtor.key, 0i64))

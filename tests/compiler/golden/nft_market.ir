@@ -91,7 +91,7 @@ instruction cancel  # e8dbdf29dbecdcbe
 
 instruction buy  # 66063d1201daebea
   account buyer: signer [signer, writable, payer]
-  account seller: wallet [writable]
+  account seller: any [writable]
   account listing: Listing [writable]
   account royalty: Royalty []
   account mint: mint []

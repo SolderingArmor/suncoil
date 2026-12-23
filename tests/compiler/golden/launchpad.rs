@@ -217,9 +217,8 @@ fn ix_buy(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     // config: Config
     let d_config = rt::load::<types::Config>(&a_config, program_id, &types::Config::DISCRIMINATOR).at("account `config`")?;
     d_config.with_seeds(|seeds| rt::check_pda(&a_config, program_id, seeds, d_config.bump)).at("account `config`")?;
-    // fees: Mut[Wallet]
+    // fees: Mut[AnyAccount]
     rt::check_writable(&a_fees).at("account `fees`")?;
-    rt::check_system_owned(&a_fees).at("account `fees`")?;
     // curve: Mut[Curve]
     rt::check_writable(&a_curve).at("account `curve`")?;
     let d_curve = rt::load::<types::Curve>(&a_curve, program_id, &types::Curve::DISCRIMINATOR).at("account `curve`")?;
@@ -241,8 +240,10 @@ fn ix_buy(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     rt::token::check_associated_program(&p_associated_token_program).at("account `associated_token_program`")?;
     rt::check_distinct(&a_trader, &a_config).at("accounts `trader` and `config`")?;
     rt::check_distinct(&a_trader, &a_curve).at("accounts `trader` and `curve`")?;
+    rt::check_distinct(&a_config, &a_fees).at("accounts `config` and `fees`")?;
     rt::check_distinct(&a_config, &a_curve).at("accounts `config` and `curve`")?;
     rt::check_distinct(&a_config, &a_coins).at("accounts `config` and `coins`")?;
+    rt::check_distinct(&a_fees, &a_curve).at("accounts `fees` and `curve`")?;
     rt::check_distinct(&a_curve, &a_coins).at("accounts `curve` and `coins`")?;
     let returned: u64 = 'body: {
         // require(fees.key == config.fees_to, "wrong account for fees")
@@ -303,9 +304,8 @@ fn ix_sell(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     // config: Config
     let d_config = rt::load::<types::Config>(&a_config, program_id, &types::Config::DISCRIMINATOR).at("account `config`")?;
     d_config.with_seeds(|seeds| rt::check_pda(&a_config, program_id, seeds, d_config.bump)).at("account `config`")?;
-    // fees: Mut[Wallet]
+    // fees: Mut[AnyAccount]
     rt::check_writable(&a_fees).at("account `fees`")?;
-    rt::check_system_owned(&a_fees).at("account `fees`")?;
     // curve: Mut[Curve]
     rt::check_writable(&a_curve).at("account `curve`")?;
     let d_curve = rt::load::<types::Curve>(&a_curve, program_id, &types::Curve::DISCRIMINATOR).at("account `curve`")?;
@@ -324,7 +324,9 @@ fn ix_sell(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_trader, &a_config).at("accounts `trader` and `config`")?;
     rt::check_distinct(&a_trader, &a_curve).at("accounts `trader` and `curve`")?;
+    rt::check_distinct(&a_config, &a_fees).at("accounts `config` and `fees`")?;
     rt::check_distinct(&a_config, &a_curve).at("accounts `config` and `curve`")?;
+    rt::check_distinct(&a_fees, &a_curve).at("accounts `fees` and `curve`")?;
     let returned: u64 = 'body: {
         // require(fees.key == config.fees_to, "wrong account for fees")
         rt::require(*a_fees.address() == d_config.fees_to, 6000, "launchpad.py:118: wrong account for fees")?;

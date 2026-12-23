@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from typing import Annotated
 
 from suncoil import (
-    Address, Init, Max, Mut, Payer, Seed, Signer, Wallet, account, close_account, emit, event, i64, instruction,
+    Address, AnyAccount, Init, Max, Mut, Payer, Seed, Signer, account, close_account, emit, event, i64, instruction,
     require, struct, transfer_lamports, u8, u64,
 )
 
@@ -90,7 +90,7 @@ def next_payment(trip: Trip) -> Transfer:
 
 
 @instruction
-def settle(debtor: Mut[Signer], trip: Mut[Trip], creditor: Mut[Wallet], amount: u64) -> None:
+def settle(debtor: Mut[Signer], trip: Mut[Trip], creditor: Mut[AnyAccount], amount: u64) -> None:
     owed = -trip.balances.get(debtor.key, 0)
     due = trip.balances.get(creditor.key, 0)
     require(0 < i64(amount) <= min(owed, due), "more than is owed")

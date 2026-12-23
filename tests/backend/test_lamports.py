@@ -154,3 +154,15 @@ def test_take_out_and_create(chain: LocalChain, bank: Program, alice: Keypair) -
     assert bank.Vault.get(owner=bob).deposited == sol(1)
     assert [chain.balance(other) for other in others] == [sol(2)] * 3
     assert chain.balance(alice) == before + rent + sol(1)
+
+
+@pytest.mark.parametrize(argnames="is_program", argvalues=[False, True], ids=["wallet", "program"])
+def test_paying_somebody_who_became_a_program(chain: LocalChain, bank: Program, alice: Keypair,
+                                              is_program: bool) -> None:
+    bank.open(owner=alice, amount=sol(2))
+    bob = chain.wallet(sol(3))
+    if is_program:
+        chain.become_program(bob)
+    receipt = bank.pay_from_both(payer=alice, vault=bank.Vault.address(owner=alice), target=bob.address, amount=sol(1))
+    assert receipt.returned == sol(3)
+    assert chain.balance(bob) == sol(6)

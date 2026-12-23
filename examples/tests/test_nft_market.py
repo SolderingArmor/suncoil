@@ -129,3 +129,13 @@ def test_the_price_cannot_rise(market: Market) -> None:
     for last, duration in ((sol(1) + 1, HOUR), (sol(1), -1)):
         with pytest.raises(TransactionFailed, match="the price cannot rise"):
             market.sell(first=sol(1), last=last, duration=duration)
+
+
+def test_a_creator_cannot_block_sales(market: Market) -> None:
+    """Even if the wallet of the creator is a program now."""
+    market.finish_nft([(market.artist, 500), (market.studio, 250)])
+    market.sell(first=sol(10), last=sol(10))
+    market.chain.become_program(market.artist)
+    before = market.chain.balance(market.artist)
+    assert market.buy([market.artist, market.studio]) == sol(10)
+    assert market.chain.balance(market.artist) == before + sol(10) * 5 // 100

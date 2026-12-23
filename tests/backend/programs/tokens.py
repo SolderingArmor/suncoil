@@ -4,7 +4,8 @@ from typing import Annotated
 
 from suncoil import (
     Address, AnyAccount, Init, Max, Mint, Mut, Payer, Seed, Signer, TokenAccount, Wallet, account, address_of, burn_tokens,
-    approve_tokens, close_token_account, create_mint, create_token_account, freeze_tokens, instruction, mint_tokens, require,
+    approve_tokens, close_account, close_token_account, create_mint, create_token_account, freeze_tokens, instruction,
+    lamports_of, mint_tokens, require,
     revoke_tokens, set_freeze_authority, set_mint_authority, thaw_tokens, transfer_tokens, u8, u64,
 )
 
@@ -138,3 +139,14 @@ def mint_any(pool: Pool, coin: Mut[AnyAccount], tokens: Mut[AnyAccount]) -> None
 @instruction
 def freeze_any(pool: Pool, coin: AnyAccount, tokens: Mut[AnyAccount]) -> None:
     freeze_tokens(account=tokens, mint=coin, authority=pool)
+
+
+@instruction
+def finish_for(owner: Mut[AnyAccount], pool: Mut[Pool], source: Mut[TokenAccount]) -> u64:
+    """Anybody closes both accounts; the owner gets the lamports."""
+    require(pool.owner == owner.key, "wrong owner")
+    before = lamports_of(owner)
+    close_token_account(account=source, target=owner, authority=pool)
+    received = lamports_of(owner) - before
+    close_account(account=pool, target=owner)
+    return received

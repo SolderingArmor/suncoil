@@ -180,9 +180,8 @@ fn ix_accept(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     // taker: Payer
     rt::check_signer(&a_taker).at("account `taker`")?;
     rt::check_writable(&a_taker).at("account `taker`")?;
-    // maker: Mut[Wallet]
+    // maker: Mut[AnyAccount]
     rt::check_writable(&a_maker).at("account `maker`")?;
-    rt::check_system_owned(&a_maker).at("account `maker`")?;
     // offer: Mut[Offer]
     rt::check_writable(&a_offer).at("account `offer`")?;
     let d_offer = rt::load::<types::Offer>(&a_offer, program_id, &types::Offer::DISCRIMINATOR).at("account `offer`")?;
@@ -206,6 +205,7 @@ fn ix_accept(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     // token_2022_program: added by the compiler
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     rt::check_distinct(&a_taker, &a_offer).at("accounts `taker` and `offer`")?;
+    rt::check_distinct(&a_maker, &a_offer).at("accounts `maker` and `offer`")?;
     'body: {
         // require(offer.maker == maker.key and offer.id == id, "wrong maker")
         rt::require((d_offer.maker == *a_maker.address()) && (d_offer.id == arg_id), 6003, "escrow.py:48: wrong maker")?;

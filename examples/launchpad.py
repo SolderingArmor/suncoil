@@ -5,7 +5,7 @@ When all are sold, trading stops here and the SOL starts a pool elsewhere."""
 from typing import Annotated
 
 from suncoil import (
-    Address, AnyAccount, Init, Max, Mint, Mut, Payer, Seed, Signer, TokenAccount, Wallet, account, address_of, create_mint,
+    Address, AnyAccount, Init, Max, Mint, Mut, Payer, Seed, Signer, TokenAccount, account, address_of, create_mint,
     create_token_account, emit, event, instruction, mint_tokens, mul_div, mul_div_up, require, set_mint_authority,
     transfer_lamports, transfer_tokens, u64,
 )
@@ -82,7 +82,7 @@ def launch(
 
 @instruction
 def buy(
-    trader: Payer, config: Config, fees: Mut[Wallet], curve: Mut[Curve], mint: Mint, safe: Mut[TokenAccount],
+    trader: Payer, config: Config, fees: Mut[AnyAccount], curve: Mut[Curve], mint: Mint, safe: Mut[TokenAccount],
     coins: Mut[AnyAccount], amount: u64, at_most: u64,
 ) -> u64:
     """Buys ``amount`` coins, or those that are left. Returns the price."""
@@ -111,7 +111,7 @@ def buy(
 
 @instruction
 def sell(
-    trader: Mut[Signer], config: Config, fees: Mut[Wallet], curve: Mut[Curve], mint: Mint, safe: Mut[TokenAccount],
+    trader: Mut[Signer], config: Config, fees: Mut[AnyAccount], curve: Mut[Curve], mint: Mint, safe: Mut[TokenAccount],
     coins: Mut[TokenAccount], amount: u64, at_least: u64,
 ) -> u64:
     """Sells coins back to the curve. Returns what the trader gets."""

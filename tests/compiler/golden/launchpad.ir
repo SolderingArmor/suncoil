@@ -68,7 +68,7 @@ instruction launch  # 99f15de116454a3d
 instruction buy  # 66063d1201daebea
   account trader: signer [signer, writable, payer]
   account config: Config []
-  account fees: wallet [writable]
+  account fees: any [writable]
   account curve: Curve [writable]
   account mint: mint []
   account safe: token_account [writable]
@@ -101,7 +101,7 @@ instruction buy  # 66063d1201daebea
 instruction sell  # 33e685a4017f83ad
   account trader: signer [signer, writable]
   account config: Config []
-  account fees: wallet [writable]
+  account fees: any [writable]
   account curve: Curve [writable]
   account mint: mint []
   account safe: token_account [writable]

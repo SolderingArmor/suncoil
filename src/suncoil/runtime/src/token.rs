@@ -2,7 +2,7 @@
 //! time, so they are up to date after a transfer.
 
 use crate::errors::{code, ensure};
-use crate::accounts::create;
+use crate::accounts::{create, note_received};
 use crate::values::{Buffer, Value};
 use pinocchio::{
     address::Address,
@@ -287,7 +287,9 @@ pub fn close(
     authority: &AccountView,
     signers: &[Signer],
 ) -> ProgramResult {
-    call(&[CLOSE_ACCOUNT], account, target, authority, signers)
+    let (before, amount) = (target.lamports(), account.lamports());
+    call(&[CLOSE_ACCOUNT], account, target, authority, signers)?;
+    note_received(target, before, amount)
 }
 
 /// `freeze_tokens(account, mint, authority)`

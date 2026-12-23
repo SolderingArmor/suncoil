@@ -36,6 +36,7 @@ class LocalChain(Chain):
         self.vm = LiteSVM()
         self.attacker: Attacker | None = None
         """The underlying LiteSVM, for what this class does not cover."""
+        self._code: bytes | None = None  # of the last program that was deployed
         assert self.payer is not None
         self.airdrop(address=self.payer, lamports=sol(1_000_000))
 
@@ -120,8 +121,21 @@ class LocalChain(Chain):
     def deploy(self, path: str | Path, address: AddressLike | None = None) -> Address:
         """Put a compiled program (``.so``) on the chain."""
         target = to_address(address) if address is not None else Keypair().address
-        self.vm.add_program(program_id=Pubkey(bytes(target)), program_bytes=Path(path).read_bytes())
+        self._code = Path(path).read_bytes()
+        self.vm.add_program(program_id=Pubkey(bytes(target)), program_bytes=self._code)
         return target
+
+    def become_program(self, address: AddressLike) -> None:
+        """Deploy a program at the address of a wallet, which keeps its
+        lamports. Its owner can do this at any time, to block payments to it:
+        test that nobody else loses something then. Load a program first."""
+        if self._code is None:
+            raise ValueError("load a program first: its code is used for the new one")
+        lamports = self.balance(address)
+        self.vm.add_program(program_id=_pubkey(address), program_bytes=self._code)
+        account = self.account(address)
+        assert account is not None
+        self.set_account(address=address, account=replace(account, lamports=max(lamports, account.lamports)))
 
     def _deploy_source(self, path: Path, address: Address | None) -> tuple[dict[str, Any], Address]:
         from ..compiler.build import build, output_folder

@@ -67,7 +67,7 @@ instruction execute  # 82ddf29a0dc1bd1d
   account group: Group []
   account wallet: wallet []
   account proposal: Proposal [writable]
-  account proposer: wallet [writable]
+  account proposer: any [writable]
   account program: program []
   rest accounts
   require (proposal.group == group.key) else error 6003

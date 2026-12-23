@@ -320,7 +320,7 @@ fn ix_next_payment(program_id: &Address, accounts: &mut [AccountView], data: &[u
     Ok(())
 }
 
-// ---- def settle(debtor: Mut[Signer], trip: Mut[Trip], creditor: Mut[Wallet], amount: u64) -> None: ----
+// ---- def settle(debtor: Mut[Signer], trip: Mut[Trip], creditor: Mut[AnyAccount], amount: u64) -> None: ----
 
 #[inline(never)]
 fn ix_settle(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
@@ -338,12 +338,12 @@ fn ix_settle(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_writable(&a_trip).at("account `trip`")?;
     let d_trip = rt::load::<types::Trip>(&a_trip, program_id, &types::Trip::DISCRIMINATOR).at("account `trip`")?;
     d_trip.with_seeds(|seeds| rt::check_pda(&a_trip, program_id, seeds, d_trip.bump)).at("account `trip`")?;
-    // creditor: Mut[Wallet]
+    // creditor: Mut[AnyAccount]
     rt::check_writable(&a_creditor).at("account `creditor`")?;
-    rt::check_system_owned(&a_creditor).at("account `creditor`")?;
     // system_program: added by the compiler
     rt::check_system_program(&p_system_program).at("account `system_program`")?;
     rt::check_distinct(&a_debtor, &a_trip).at("accounts `debtor` and `trip`")?;
+    rt::check_distinct(&a_trip, &a_creditor).at("accounts `trip` and `creditor`")?;
     'body: {
         // owed = -trip.balances.get(debtor.key, 0)
         let mut l_owed: i64 = ({ let value_0 = *a_debtor.address(); d_trip.balances.get_or(value_0, 0i64) }).py_neg().at("shared_expenses.py:94")?;

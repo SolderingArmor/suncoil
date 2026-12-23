@@ -316,9 +316,8 @@ fn ix_buy(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     // buyer: Payer
     rt::check_signer(&a_buyer).at("account `buyer`")?;
     rt::check_writable(&a_buyer).at("account `buyer`")?;
-    // seller: Mut[Wallet]
+    // seller: Mut[AnyAccount]
     rt::check_writable(&a_seller).at("account `seller`")?;
-    rt::check_system_owned(&a_seller).at("account `seller`")?;
     // listing: Mut[Listing]
     rt::check_writable(&a_listing).at("account `listing`")?;
     let d_listing = rt::load::<types::Listing>(&a_listing, program_id, &types::Listing::DISCRIMINATOR).at("account `listing`")?;
@@ -343,6 +342,8 @@ fn ix_buy(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     rt::token::check_associated_program(&p_associated_token_program).at("account `associated_token_program`")?;
     rt::check_distinct(&a_buyer, &a_listing).at("accounts `buyer` and `listing`")?;
     rt::check_distinct(&a_buyer, &a_royalty).at("accounts `buyer` and `royalty`")?;
+    rt::check_distinct(&a_seller, &a_listing).at("accounts `seller` and `listing`")?;
+    rt::check_distinct(&a_seller, &a_royalty).at("accounts `seller` and `royalty`")?;
     rt::check_distinct(&a_listing, &a_royalty).at("accounts `listing` and `royalty`")?;
     rt::check_distinct(&a_listing, &a_target).at("accounts `listing` and `target`")?;
     rt::check_distinct(&a_royalty, &a_target).at("accounts `royalty` and `target`")?;

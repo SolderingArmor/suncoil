@@ -175,9 +175,8 @@ fn ix_mint(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::check_writable(&a_collection).at("account `collection`")?;
     let d_collection = rt::load::<types::Collection>(&a_collection, program_id, &types::Collection::DISCRIMINATOR).at("account `collection`")?;
     d_collection.with_seeds(|seeds| rt::check_pda(&a_collection, program_id, seeds, d_collection.bump)).at("account `collection`")?;
-    // creator: Mut[Wallet]
+    // creator: Mut[AnyAccount]
     rt::check_writable(&a_creator).at("account `creator`")?;
-    rt::check_system_owned(&a_creator).at("account `creator`")?;
     // nft: Mut[Signer]
     rt::check_signer(&a_nft).at("account `nft`")?;
     rt::check_writable(&a_nft).at("account `nft`")?;
@@ -192,6 +191,7 @@ fn ix_mint(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     // associated_token_program: added by the compiler
     rt::token::check_associated_program(&p_associated_token_program).at("account `associated_token_program`")?;
     rt::check_distinct(&a_buyer, &a_collection).at("accounts `buyer` and `collection`")?;
+    rt::check_distinct(&a_collection, &a_creator).at("accounts `collection` and `creator`")?;
     rt::check_distinct(&a_collection, &a_nft).at("accounts `collection` and `nft`")?;
     rt::check_distinct(&a_collection, &a_tokens).at("accounts `collection` and `tokens`")?;
     let returned: u32 = 'body: {

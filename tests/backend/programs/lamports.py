@@ -133,3 +133,13 @@ def send(owner: Mut[Signer], vault: Mut[Vault], amount: u64) -> None:
 def tokens_of(owner: Address, mint: Address) -> Address:
     """Where a wallet keeps its tokens: an address of another program."""
     return find_address(owner, TOKEN_PROGRAM, mint, program=ASSOCIATED_TOKEN_PROGRAM)
+
+
+@instruction
+def pay_from_both(payer: Payer, vault: Mut[Vault], target: Mut[AnyAccount], amount: u64) -> u64:
+    """Pays twice through the System Program, then directly."""
+    before = lamports_of(target)
+    transfer_lamports(source=payer, target=target, amount=amount)
+    transfer_lamports(source=payer, target=target, amount=amount)
+    transfer_lamports(source=vault, target=target, amount=amount)
+    return lamports_of(target) - before

@@ -200,6 +200,20 @@ instruction freeze_any  # 532b37357256c134
   account token_2022_program: token_2022_program [implicit]
   freeze_tokens(accounts=[tokens, coin], authority=pool)
 
+instruction finish_for  # 917087f564153010
+  account owner: any [writable]
+  account pool: Pool [writable]
+  account source: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  returns u64
+  require (pool.owner == owner.key) else error 6011
+  let before: u64 = lamports_of(owner)
+  close_tokens(accounts=[source, owner], authority=pool)
+  let received: u64 = (lamports_of(owner) - before):u64
+  CloseAccount(account=pool, target=owner)
+  return received
+
 errors
   6000: 'wrong pool'
   6001: 'balance not updated'
@@ -212,3 +226,4 @@ errors
   6008: 'nobody can freeze'
   6009: 'one at a time'
   6010: 'delegate'
+  6011: 'wrong owner'

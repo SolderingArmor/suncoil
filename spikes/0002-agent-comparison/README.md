@@ -81,6 +81,12 @@ Suncoil commands, about half were `mypy`, which did not work in the sandbox.
 - Matters of reading (`id` of 0, whose token accounts are allowed, one person on both sides of a
   loan) are in the reviewers' tests and are not counted.
 
+Afterwards Suncoil's runtime was changed: `close_token_account` and
+`transfer_lamports` now also work if the receiver has become a program. With
+it, the unchanged source of `p2p_loan` passes this attack, also on
+`solana-test-validator`, and the one of `dutch_sale` too. The results above are those
+of the comparison and stay as they were.
+
 ### Changes after the start, and limits
 
 - The hidden tests were not changed. They have gaps: with one `require` of a

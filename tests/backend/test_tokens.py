@@ -141,3 +141,21 @@ def test_the_pool_signs_only_for_token_programs(chain: LocalChain, program: Prog
     chain.set_account(address=forged, account=AccountInfo(lamports=10**9, data=bytes(200), owner=program.address))
     with fails(3007):
         getattr(program, name)(pool=pool, coin=forged, tokens=forged)
+
+
+@pytest.mark.parametrize(argnames="token_program", argvalues=[TOKEN_PROGRAM, TOKEN_2022_PROGRAM],
+                         ids=["token", "token-2022"])
+@pytest.mark.parametrize(argnames="is_program", argvalues=[False, True], ids=["wallet", "program"])
+def test_closing_for_somebody_who_became_a_program(chain: LocalChain, program: Program, alice: Keypair,
+                                                   is_program: bool, token_program: Address) -> None:
+    mint = chain.create_mint(authority=alice, decimals=6, token_program=token_program)
+    program.open(owner=alice, mint=mint)
+    pool = program.Pool.address(owner=alice)
+    safe = token_address(owner=pool, mint=mint, token_program=token_program)
+    program.open_account(owner=alice, pool=pool, tokens=safe, mint=mint)
+    if is_program:
+        chain.become_program(alice)
+    before, rent, pool_rent = chain.balance(alice), chain.balance(safe), chain.balance(pool)
+    assert program.finish_for(owner=alice.address, pool=pool, source=safe).returned == rent
+    assert chain.balance(alice) == before + rent + pool_rent
+    assert chain.account(safe) is None and chain.account(pool) is None

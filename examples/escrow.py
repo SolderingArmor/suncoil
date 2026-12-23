@@ -1,7 +1,7 @@
 """Swap tokens without trust: one side offers, anyone can accept."""
 
 from suncoil import (
-    Address, AnyAccount, Init, Mint, Mut, Payer, Seed, Signer, TokenAccount, Wallet, account, address_of, close_account,
+    Address, AnyAccount, Init, Mint, Mut, Payer, Seed, Signer, TokenAccount, account, address_of, close_account,
     close_token_account, create_token_account, instruction, require, transfer_tokens, u64,
 )
 
@@ -41,7 +41,7 @@ def fund(maker: Payer, offer: Offer, id: u64, offered_mint: Mint, source: Mut[To
 
 @instruction
 def accept(
-    taker: Payer, maker: Mut[Wallet], offer: Mut[Offer], id: u64, wanted_mint: Mint, safe: Mut[TokenAccount],
+    taker: Payer, maker: Mut[AnyAccount], offer: Mut[Offer], id: u64, wanted_mint: Mint, safe: Mut[TokenAccount],
     payment: Mut[TokenAccount], maker_receives: Mut[TokenAccount], taker_receives: Mut[TokenAccount],
     expected_amount: u64,
 ) -> None:

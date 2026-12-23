@@ -140,3 +140,15 @@ def test_an_auction_needs_a_price_and_time(auction: Auction) -> None:
         with pytest.raises(TransactionFailed, match="an auction needs a lowest price and time"):
             start(lowest=lowest, duration=duration)
     start(lowest=1, duration=1)
+
+
+def test_the_seller_cannot_block_the_winner(auction: Auction) -> None:
+    """Even if the wallet of the seller is a program now."""
+    chain, alice = auction.chain, auction.chain.wallet()
+    auction.place(bidder=alice, amount=sol(3))
+    chain.advance(seconds=HOUR + 1)
+    chain.become_program(auction.seller)
+    before = chain.balance(auction.seller)
+    auction.finish(alice)
+    assert chain.token_balance(mint=auction.mint, owner=alice) == 1
+    assert chain.balance(auction.seller) > before + sol(3)

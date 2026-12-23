@@ -163,11 +163,11 @@ With `dict[Address, u64]` the team can also store a number for each member:
 ## Split a payment
 
 ```python
-from suncoil import Mut, Signer, Wallet, instruction, transfer_lamports, u64
+from suncoil import AnyAccount, Mut, Signer, instruction, transfer_lamports, u64
 
 
 @instruction
-def pay(buyer: Mut[Signer], seller: Mut[Wallet], artist: Mut[Wallet], price: u64) -> None:
+def pay(buyer: Mut[Signer], seller: Mut[AnyAccount], artist: Mut[AnyAccount], price: u64) -> None:
     for_artist = price // 20  # 5 %
     transfer_lamports(source=buyer, target=artist, amount=for_artist)
     transfer_lamports(source=buyer, target=seller, amount=price - for_artist)

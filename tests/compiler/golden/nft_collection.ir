@@ -49,7 +49,7 @@ instruction create  # 181ec828051c0777
 instruction mint  # 3339e12fb69289a6
   account buyer: signer [signer, writable, payer]
   account collection: Collection [writable]
-  account creator: wallet [writable]
+  account creator: any [writable]
   account nft: signer [signer, writable]
   account tokens: any [writable]
   account system_program: system_program [implicit]

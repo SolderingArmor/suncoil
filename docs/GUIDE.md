@@ -139,6 +139,13 @@ change what the other one sees; the transaction then fails with error 2040.
 sounds safer, but people can give their wallet to another program, so the
 loser of a game could block the payment of the winner in this way.
 
+People can also deploy a program at the address of their wallet, so test
+your payments with `chain.become_program(...)`. Solana rejects
+many payments to such an address, but `transfer_lamports`, `close_account` and
+`close_token_account` still work. A program that you call with `invoke` and
+that pays somebody does not have this protection: let it pay an account of your
+program, and pay from there.
+
 **Seeds.** An account class with `seeds()` lives at an address computed from
 its own fields (a program-derived address, PDA). Clients can find it without
 being told, and nobody can pass a wrong one. Seed fields are set when the
@@ -736,6 +743,8 @@ def test_only_the_owner(chain: LocalChain) -> None:
 - `chain.create_mint(...)`, `chain.mint_tokens(...)` and
   `chain.token_balance(...)` set up tokens.
 - `chain.set_account(...)` writes any account, to play the attacker.
+- `chain.become_program(alice)` deploys a program at the address of a wallet, as
+  its owner can do. Test that Alice cannot block others with it when they pay her.
 
 ### Automatic attacks
 

@@ -258,12 +258,13 @@ fn ix_execute(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     rt::check_writable(&a_proposal).at("account `proposal`")?;
     let d_proposal = rt::load::<types::Proposal>(&a_proposal, program_id, &types::Proposal::DISCRIMINATOR).at("account `proposal`")?;
     d_proposal.with_seeds(|seeds| rt::check_pda(&a_proposal, program_id, seeds, d_proposal.bump)).at("account `proposal`")?;
-    // proposer: Mut[Wallet]
+    // proposer: Mut[AnyAccount]
     rt::check_writable(&a_proposer).at("account `proposer`")?;
-    rt::check_system_owned(&a_proposer).at("account `proposer`")?;
     // program: Program
     rt::check_executable(&a_program).at("account `program`")?;
     rt::check_distinct(&a_group, &a_proposal).at("accounts `group` and `proposal`")?;
+    rt::check_distinct(&a_group, &a_proposer).at("accounts `group` and `proposer`")?;
+    rt::check_distinct(&a_proposal, &a_proposer).at("accounts `proposal` and `proposer`")?;
     'body: {
         // require(proposal.group == address_of(group), "proposal of another group")
         rt::require(d_proposal.group == *a_group.address(), 6003, "multisig.py:82: proposal of another group")?;

@@ -168,3 +168,14 @@ def test_only_one_admin(launch: Launch) -> None:
     mallory = launch.chain.wallet()
     with pytest.raises(TransactionFailed):
         launch.program.configure(admin=mallory, fees_to=mallory.address)
+
+
+def test_the_receiver_of_fees_cannot_block_trades(launch: Launch) -> None:
+    """Even if that wallet is a program now: people must be able to sell."""
+    alice = launch.chain.wallet(sol(1000))
+    launch.buy(trader=alice, amount=10**13)
+    launch.chain.become_program(launch.fees)
+    before = launch.chain.balance(launch.fees)
+    launch.buy(trader=alice, amount=10**13)
+    launch.sell(trader=alice, amount=2 * 10**13)
+    assert launch.chain.balance(launch.fees) > before

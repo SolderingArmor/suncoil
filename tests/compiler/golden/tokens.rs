@@ -24,6 +24,7 @@ rt::pinocchio::nostd_panic_handler!();
 // 6008: 'nobody can freeze'
 // 6009: 'one at a time'
 // 6010: 'delegate'
+// 6011: 'wrong owner'
 
 // ---- Types (Borsh; accounts have Anchor's discriminator in front) ----
 
@@ -109,6 +110,9 @@ pub fn process_instruction(program_id: &Address, accounts: &mut [AccountView], d
     if let Some(args) = data.strip_prefix(&[83, 43, 55, 53, 114, 86, 193, 52]) {
         return ix_freeze_any(program_id, accounts, args);
     }
+    if let Some(args) = data.strip_prefix(&[145, 112, 135, 245, 100, 21, 48, 16]) {
+        return ix_finish_for(program_id, accounts, args);
+    }
     Err(rt::fail(rt::err(rt::code::INSTRUCTION_FALLBACK_NOT_FOUND), "unknown instruction"))
 }
 
@@ -179,9 +183,9 @@ fn ix_open_account(program_id: &Address, accounts: &mut [AccountView], data: &[u
     rt::check_distinct(&a_pool, &a_tokens).at("accounts `pool` and `tokens`")?;
     'body: {
         // require(pool.owner == owner.key and pool.mint == mint.key, "wrong pool")
-        rt::require((d_pool.owner == *a_owner.address()) && (d_pool.mint == *a_mint.address()), 6000, "tokens.py:29: wrong pool")?;
+        rt::require((d_pool.owner == *a_owner.address()) && (d_pool.mint == *a_mint.address()), 6000, "tokens.py:30: wrong pool")?;
         // create_token_account(payer=owner, account=tokens, owner=pool, mint=mint)
-        rt::token::create_account(&a_owner, &a_tokens, &a_pool, &a_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("tokens.py:30")?;
+        rt::token::create_account(&a_owner, &a_tokens, &a_pool, &a_mint, &p_system_program, &p_token_program, &p_token_2022_program).at("tokens.py:31")?;
     }
     Ok(())
 }
@@ -211,11 +215,11 @@ fn ix_put(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> Pr
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     'body: {
         // before = target.amount
-        let mut l_before: u64 = rt::token::account_amount(&a_target).at("tokens.py:35")?;
+        let mut l_before: u64 = rt::token::account_amount(&a_target).at("tokens.py:36")?;
         // transfer_tokens(source=source, target=target, authority=owner, amount=amount)
-        rt::token::transfer(&a_source, &a_target, &a_owner, arg_amount, &[]).at("tokens.py:36")?;
+        rt::token::transfer(&a_source, &a_target, &a_owner, arg_amount, &[]).at("tokens.py:37")?;
         // require(target.amount == before + amount, "balance not updated")
-        rt::require(rt::token::account_amount(&a_target).at("tokens.py:37")? == l_before.py_add(arg_amount).at("tokens.py:37")?, 6001, "tokens.py:37: balance not updated")?;
+        rt::require(rt::token::account_amount(&a_target).at("tokens.py:38")? == l_before.py_add(arg_amount).at("tokens.py:38")?, 6001, "tokens.py:38: balance not updated")?;
     }
     Ok(())
 }
@@ -250,11 +254,11 @@ fn ix_take(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     'body: {
         // require(pool.owner == owner.key, "not your pool")
-        rt::require(d_pool.owner == *a_owner.address(), 6002, "tokens.py:43: not your pool")?;
+        rt::require(d_pool.owner == *a_owner.address(), 6002, "tokens.py:44: not your pool")?;
         // require(source.mint == pool.mint and target.owner == owner.key, "wrong account")
-        rt::require((rt::token::account_mint(&a_source).at("tokens.py:44")? == d_pool.mint) && (rt::token::account_owner(&a_target).at("tokens.py:44")? == *a_owner.address()), 6003, "tokens.py:44: wrong account")?;
+        rt::require((rt::token::account_mint(&a_source).at("tokens.py:45")? == d_pool.mint) && (rt::token::account_owner(&a_target).at("tokens.py:45")? == *a_owner.address()), 6003, "tokens.py:45: wrong account")?;
         // transfer_tokens(source=source, target=target, authority=pool, amount=amount, mint=mint)
-        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer_checked(&a_source, &a_mint, &a_target, &a_pool, arg_amount, signers))).at("tokens.py:45")?;
+        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer_checked(&a_source, &a_mint, &a_target, &a_pool, arg_amount, signers))).at("tokens.py:46")?;
     }
     Ok(())
 }
@@ -285,9 +289,9 @@ fn ix_finish(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::check_distinct(&a_owner, &a_pool).at("accounts `owner` and `pool`")?;
     'body: {
         // require(pool.owner == owner.key, "not your pool")
-        rt::require(d_pool.owner == *a_owner.address(), 6002, "tokens.py:50: not your pool")?;
+        rt::require(d_pool.owner == *a_owner.address(), 6002, "tokens.py:51: not your pool")?;
         // close_token_account(account=source, target=owner, authority=pool)
-        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::close(&a_source, &a_owner, &a_pool, signers))).at("tokens.py:51")?;
+        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::close(&a_source, &a_owner, &a_pool, signers))).at("tokens.py:52")?;
     }
     Ok(())
 }
@@ -321,8 +325,8 @@ fn ix_new_coin(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
         let authority = *a_minter.address();
         let seed_1 = *a_payer.address();
         let seeds = [b"coin".as_slice(), seed_1.as_ref()];
-        let bump = rt::find_bump(&a_coin, program_id, &seeds).at("tokens.py:56, account `coin`")?;
-        rt::with_pda_signer(&seeds, bump, |signers| rt::token::create_mint(&a_payer, &a_coin, authority, arg_decimals, None, &p_token_program, signers)).at("tokens.py:56")?;
+        let bump = rt::find_bump(&a_coin, program_id, &seeds).at("tokens.py:57, account `coin`")?;
+        rt::with_pda_signer(&seeds, bump, |signers| rt::token::create_mint(&a_payer, &a_coin, authority, arg_decimals, None, &p_token_program, signers)).at("tokens.py:57")?;
     }
     Ok(())
 }
@@ -353,7 +357,7 @@ fn ix_new_coin_at_keypair(program_id: &Address, accounts: &mut [AccountView], da
     'body: {
         // create_mint(payer=payer, mint=coin, authority=payer.key, decimals=decimals)
         let authority = *a_payer.address();
-        rt::token::create_mint(&a_payer, &a_coin, authority, arg_decimals, None, &p_token_program, &[]).at("tokens.py:61")?;
+        rt::token::create_mint(&a_payer, &a_coin, authority, arg_decimals, None, &p_token_program, &[]).at("tokens.py:62")?;
     }
     Ok(())
 }
@@ -389,13 +393,13 @@ fn ix_issue(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::token::check_associated_program(&p_associated_token_program).at("account `associated_token_program`")?;
     'body: {
         // create_token_account(payer=payer, account=tokens, owner=payer, mint=coin)
-        rt::token::create_account(&a_payer, &a_tokens, &a_payer, &a_coin, &p_system_program, &p_token_program, &p_token_2022_program).at("tokens.py:67")?;
+        rt::token::create_account(&a_payer, &a_tokens, &a_payer, &a_coin, &p_system_program, &p_token_program, &p_token_2022_program).at("tokens.py:68")?;
         // mint_tokens(mint=coin, target=tokens, authority=minter, amount=amount, seeds=("minter",))
         let seeds = [b"minter".as_slice()];
-        let bump = rt::find_bump(&a_minter, program_id, &seeds).at("tokens.py:68, account `minter`")?;
-        rt::with_pda_signer(&seeds, bump, |signers| rt::token::mint(&a_coin, &a_tokens, &a_minter, arg_amount, signers)).at("tokens.py:68")?;
+        let bump = rt::find_bump(&a_minter, program_id, &seeds).at("tokens.py:69, account `minter`")?;
+        rt::with_pda_signer(&seeds, bump, |signers| rt::token::mint(&a_coin, &a_tokens, &a_minter, arg_amount, signers)).at("tokens.py:69")?;
         // require(coin.supply >= amount, "supply not updated")
-        rt::require(rt::token::mint_supply(&a_coin).at("tokens.py:69")? >= arg_amount, 6004, "tokens.py:69: supply not updated")?;
+        rt::require(rt::token::mint_supply(&a_coin).at("tokens.py:70")? >= arg_amount, 6004, "tokens.py:70: supply not updated")?;
     }
     Ok(())
 }
@@ -425,9 +429,9 @@ fn ix_destroy(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     let returned: u64 = 'body: {
         // burn_tokens(source=tokens, mint=coin, authority=owner, amount=amount)
-        rt::token::burn(&a_tokens, &a_coin, &a_owner, arg_amount, &[]).at("tokens.py:74")?;
+        rt::token::burn(&a_tokens, &a_coin, &a_owner, arg_amount, &[]).at("tokens.py:75")?;
         // return coin.supply
-        break 'body rt::token::mint_supply(&a_coin).at("tokens.py:75")?;
+        break 'body rt::token::mint_supply(&a_coin).at("tokens.py:76")?;
     };
     rt::return_value(rt::Buffer::<8>::new().value(returned).as_slice());
     Ok(())
@@ -471,10 +475,10 @@ fn ix_new_nft(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -
         // create_mint(payer=payer, mint=nft, authority=address_of(pool), decimals=0, freeze_authority=address_of(pool),
         let authority = *a_pool.address();
         let freeze_authority = Some(*a_pool.address());
-        let metadata = rt::Buffer::<108>::new().value(rt::token::INITIALIZE_METADATA).value(rt::Line::new().text("Cat #").show(arg_number).to_text::<25>().at("tokens.py:83")?).value(rt::Text::<3>::of("CAT")).value(arg_uri);
-        rt::token::create_mint_with_metadata(&a_payer, &a_nft, authority, 0u8, freeze_authority, metadata.as_slice(), &p_token_2022_program, &[]).at("tokens.py:82")?;
+        let metadata = rt::Buffer::<108>::new().value(rt::token::INITIALIZE_METADATA).value(rt::Line::new().text("Cat #").show(arg_number).to_text::<25>().at("tokens.py:84")?).value(rt::Text::<3>::of("CAT")).value(arg_uri);
+        rt::token::create_mint_with_metadata(&a_payer, &a_nft, authority, 0u8, freeze_authority, metadata.as_slice(), &p_token_2022_program, &[]).at("tokens.py:83")?;
         // create_token_account(payer=payer, account=tokens, owner=payer, mint=nft)
-        rt::token::create_account(&a_payer, &a_tokens, &a_payer, &a_nft, &p_system_program, &p_token_program, &p_token_2022_program).at("tokens.py:85")?;
+        rt::token::create_account(&a_payer, &a_tokens, &a_payer, &a_nft, &p_system_program, &p_token_program, &p_token_2022_program).at("tokens.py:86")?;
     }
     Ok(())
 }
@@ -506,14 +510,14 @@ fn ix_finish_nft(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     'body: {
         // require(nft.mint_authority == address_of(pool) and nft.freeze_authority == address_of(pool), "authorities")
-        rt::require((rt::token::mint_mint_authority(&a_nft).at("tokens.py:90")? == Some(*a_pool.address())) && (rt::token::mint_freeze_authority(&a_nft).at("tokens.py:90")? == Some(*a_pool.address())), 6005, "tokens.py:90: authorities")?;
+        rt::require((rt::token::mint_mint_authority(&a_nft).at("tokens.py:91")? == Some(*a_pool.address())) && (rt::token::mint_freeze_authority(&a_nft).at("tokens.py:91")? == Some(*a_pool.address())), 6005, "tokens.py:91: authorities")?;
         // mint_tokens(mint=nft, target=tokens, authority=pool, amount=1)
-        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::mint(&a_nft, &a_tokens, &a_pool, 1u64, signers))).at("tokens.py:91")?;
+        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::mint(&a_nft, &a_tokens, &a_pool, 1u64, signers))).at("tokens.py:92")?;
         // set_mint_authority(mint=nft, authority=pool, new_authority=None)
         let new_authority = None;
-        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::set_authority(&a_nft, &a_pool, rt::token::MINT_TOKENS, new_authority, signers))).at("tokens.py:92")?;
+        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::set_authority(&a_nft, &a_pool, rt::token::MINT_TOKENS, new_authority, signers))).at("tokens.py:93")?;
         // require(nft.mint_authority is None, "nobody can mint")
-        rt::require(rt::token::mint_mint_authority(&a_nft).at("tokens.py:93")?.is_none(), 6006, "tokens.py:93: nobody can mint")?;
+        rt::require(rt::token::mint_mint_authority(&a_nft).at("tokens.py:94")?.is_none(), 6006, "tokens.py:94: nobody can mint")?;
     }
     Ok(())
 }
@@ -545,13 +549,13 @@ fn ix_lock(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> P
         // if locked:
         if arg_locked {
             // freeze_tokens(account=tokens, mint=nft, authority=pool)
-            d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::freeze(&a_tokens, &a_nft, &a_pool, signers))).at("tokens.py:99")?;
+            d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::freeze(&a_tokens, &a_nft, &a_pool, signers))).at("tokens.py:100")?;
         } else {
             // thaw_tokens(account=tokens, mint=nft, authority=pool)
-            d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::thaw(&a_tokens, &a_nft, &a_pool, signers))).at("tokens.py:101")?;
+            d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::thaw(&a_tokens, &a_nft, &a_pool, signers))).at("tokens.py:102")?;
         }
         // require(tokens.is_frozen == locked, "state")
-        rt::require(rt::token::account_is_frozen(&a_tokens).at("tokens.py:102")? == arg_locked, 6007, "tokens.py:102: state")?;
+        rt::require(rt::token::account_is_frozen(&a_tokens).at("tokens.py:103")? == arg_locked, 6007, "tokens.py:103: state")?;
     }
     Ok(())
 }
@@ -579,9 +583,9 @@ fn ix_give_up_freezing(program_id: &Address, accounts: &mut [AccountView], data:
     'body: {
         // set_freeze_authority(mint=nft, authority=pool, new_authority=None)
         let new_authority = None;
-        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::set_authority(&a_nft, &a_pool, rt::token::FREEZE_ACCOUNT, new_authority, signers))).at("tokens.py:107")?;
+        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::set_authority(&a_nft, &a_pool, rt::token::FREEZE_ACCOUNT, new_authority, signers))).at("tokens.py:108")?;
         // require(nft.freeze_authority is None, "nobody can freeze")
-        rt::require(rt::token::mint_freeze_authority(&a_nft).at("tokens.py:108")?.is_none(), 6008, "tokens.py:108: nobody can freeze")?;
+        rt::require(rt::token::mint_freeze_authority(&a_nft).at("tokens.py:109")?.is_none(), 6008, "tokens.py:109: nobody can freeze")?;
     }
     Ok(())
 }
@@ -610,11 +614,11 @@ fn ix_allow(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     'body: {
         // require(tokens.delegate is None, "one at a time")
-        rt::require(rt::token::account_delegate(&a_tokens).at("tokens.py:113")?.is_none(), 6009, "tokens.py:113: one at a time")?;
+        rt::require(rt::token::account_delegate(&a_tokens).at("tokens.py:114")?.is_none(), 6009, "tokens.py:114: one at a time")?;
         // approve_tokens(source=tokens, delegate=friend, authority=owner, amount=amount)
-        rt::token::approve(&a_tokens, &a_friend, &a_owner, arg_amount, &[]).at("tokens.py:114")?;
+        rt::token::approve(&a_tokens, &a_friend, &a_owner, arg_amount, &[]).at("tokens.py:115")?;
         // require(tokens.delegate == friend.key and tokens.delegated_amount == amount, "delegate")
-        rt::require((rt::token::account_delegate(&a_tokens).at("tokens.py:115")? == Some(*a_friend.address())) && (rt::token::account_delegated_amount(&a_tokens).at("tokens.py:115")? == arg_amount), 6010, "tokens.py:115: delegate")?;
+        rt::require((rt::token::account_delegate(&a_tokens).at("tokens.py:116")? == Some(*a_friend.address())) && (rt::token::account_delegated_amount(&a_tokens).at("tokens.py:116")? == arg_amount), 6010, "tokens.py:116: delegate")?;
     }
     Ok(())
 }
@@ -640,9 +644,9 @@ fn ix_forbid(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
     'body: {
         // revoke_tokens(source=tokens, authority=owner)
-        rt::token::revoke(&a_tokens, &a_owner, &[]).at("tokens.py:120")?;
+        rt::token::revoke(&a_tokens, &a_owner, &[]).at("tokens.py:121")?;
         // require(tokens.delegate is None and tokens.delegated_amount == 0, "delegate")
-        rt::require(rt::token::account_delegate(&a_tokens).at("tokens.py:121")?.is_none() && (rt::token::account_delegated_amount(&a_tokens).at("tokens.py:121")? == 0u64), 6010, "tokens.py:121: delegate")?;
+        rt::require(rt::token::account_delegate(&a_tokens).at("tokens.py:122")?.is_none() && (rt::token::account_delegated_amount(&a_tokens).at("tokens.py:122")? == 0u64), 6010, "tokens.py:122: delegate")?;
     }
     Ok(())
 }
@@ -683,13 +687,13 @@ fn ix_award_badge(program_id: &Address, accounts: &mut [AccountView], data: &[u8
         // create_mint(payer=payer, mint=badge, authority=address_of(pool), decimals=0, freeze_authority=address_of(pool))
         let authority = *a_pool.address();
         let freeze_authority = Some(*a_pool.address());
-        rt::token::create_mint(&a_payer, &a_badge, authority, 0u8, freeze_authority, &p_token_program, &[]).at("tokens.py:127")?;
+        rt::token::create_mint(&a_payer, &a_badge, authority, 0u8, freeze_authority, &p_token_program, &[]).at("tokens.py:128")?;
         // create_token_account(payer=payer, account=tokens, owner=payer, mint=badge)
-        rt::token::create_account(&a_payer, &a_tokens, &a_payer, &a_badge, &p_system_program, &p_token_program, &p_token_2022_program).at("tokens.py:128")?;
+        rt::token::create_account(&a_payer, &a_tokens, &a_payer, &a_badge, &p_system_program, &p_token_program, &p_token_2022_program).at("tokens.py:129")?;
         // mint_tokens(mint=badge, target=tokens, authority=pool, amount=1)
-        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::mint(&a_badge, &a_tokens, &a_pool, 1u64, signers))).at("tokens.py:129")?;
+        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::mint(&a_badge, &a_tokens, &a_pool, 1u64, signers))).at("tokens.py:130")?;
         // freeze_tokens(account=tokens, mint=badge, authority=pool)
-        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::freeze(&a_tokens, &a_badge, &a_pool, signers))).at("tokens.py:130")?;
+        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::freeze(&a_tokens, &a_badge, &a_pool, signers))).at("tokens.py:131")?;
     }
     Ok(())
 }
@@ -719,7 +723,7 @@ fn ix_mint_any(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
     rt::check_distinct(&a_pool, &a_tokens).at("accounts `pool` and `tokens`")?;
     'body: {
         // mint_tokens(mint=coin, target=tokens, authority=pool, amount=1)
-        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::mint(&a_coin, &a_tokens, &a_pool, 1u64, signers))).at("tokens.py:135")?;
+        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::mint(&a_coin, &a_tokens, &a_pool, 1u64, signers))).at("tokens.py:136")?;
     }
     Ok(())
 }
@@ -747,7 +751,52 @@ fn ix_freeze_any(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     rt::check_distinct(&a_pool, &a_tokens).at("accounts `pool` and `tokens`")?;
     'body: {
         // freeze_tokens(account=tokens, mint=coin, authority=pool)
-        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::freeze(&a_tokens, &a_coin, &a_pool, signers))).at("tokens.py:140")?;
+        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::freeze(&a_tokens, &a_coin, &a_pool, signers))).at("tokens.py:141")?;
     }
+    Ok(())
+}
+
+// ---- def finish_for(owner: Mut[AnyAccount], pool: Mut[Pool], source: Mut[TokenAccount]) -> u64: ----
+
+#[inline(never)]
+fn ix_finish_for(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
+    let mut args = rt::Args::new(data);
+    args.finish().at("arguments of `finish_for`")?;
+    let [a_owner, a_pool, a_source, p_token_program, p_token_2022_program, ..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`finish_for` needs 5 accounts: owner, pool, source, token_program, token_2022_program"));
+    };
+    let (mut a_owner, mut a_pool, mut a_source, mut p_token_program, mut p_token_2022_program,) = (*a_owner, *a_pool, *a_source, *p_token_program, *p_token_2022_program,);
+    // owner: Mut[AnyAccount]
+    rt::check_writable(&a_owner).at("account `owner`")?;
+    // pool: Mut[Pool]
+    rt::check_writable(&a_pool).at("account `pool`")?;
+    let d_pool = rt::load::<types::Pool>(&a_pool, program_id, &types::Pool::DISCRIMINATOR).at("account `pool`")?;
+    d_pool.with_seeds(|seeds| rt::check_pda(&a_pool, program_id, seeds, d_pool.bump)).at("account `pool`")?;
+    // source: Mut[TokenAccount]
+    rt::check_writable(&a_source).at("account `source`")?;
+    rt::token::check_account(&a_source).at("account `source`")?;
+    // token_program: added by the compiler
+    rt::token::check_program(&p_token_program).at("account `token_program`")?;
+    // token_2022_program: added by the compiler
+    rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
+    rt::check_distinct(&a_owner, &a_pool).at("accounts `owner` and `pool`")?;
+    let returned: u64 = 'body: {
+        // require(pool.owner == owner.key, "wrong owner")
+        rt::require(d_pool.owner == *a_owner.address(), 6011, "tokens.py:147: wrong owner")?;
+        // before = lamports_of(owner)
+        let mut l_before: u64 = a_owner.lamports();
+        // close_token_account(account=source, target=owner, authority=pool)
+        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::close(&a_source, &a_owner, &a_pool, signers))).at("tokens.py:149")?;
+        // received = lamports_of(owner) - before
+        let mut l_received: u64 = a_owner.lamports().py_sub(l_before).at("tokens.py:150")?;
+        // close_account(account=pool, target=owner)
+        rt::close(&mut a_pool, &mut a_owner).at("tokens.py:151")?;
+        // return received
+        break 'body l_received;
+    };
+    if a_pool.data_len() != 0 { // not closed
+        rt::store(&mut a_pool, &types::Pool::DISCRIMINATOR, d_pool)?;
+    }
+    rt::return_value(rt::Buffer::<8>::new().value(returned).as_slice());
     Ok(())
 }
