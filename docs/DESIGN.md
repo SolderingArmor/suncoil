@@ -153,7 +153,7 @@ is the wider plan: data enums are not implemented.
 - For type checkers the integer types are aliases of `int`, so ordinary
   arithmetic type-checks; the Suncoil compiler enforces the stricter rules
   (no mixing, ranges). At runtime they are distinct range-checked classes.
-- Every example is tested with `mypy --strict` in CI.
+- Every example is tested with `mypy --strict`.
 - Consequence: type parameters must be types. `Pda[Vault, "vault", owner]`
   does not type-check (`owner` is a variable), so PDA seeds are a
   `seeds(self)` method on the account class and the payer is a `Payer`
@@ -379,8 +379,9 @@ do.
 6. **CPI** — any program, SPL Token, Token-2022; examples. *Done.*
 7. **IDL and clients** (Python, TypeScript), `suncoil deploy`, `doctor` with
    the canary check. *Done;* tested with a local validator, not yet on devnet.
-8. **CI matrix** on all three OSes across the supported toolchain range. A
-   first workflow for Linux and macOS exists.
+8. ~~CI matrix~~ — **Decided (2026-12-24)**: no CI for a study project. The
+   tests run locally, on Linux. Where this document mentions CI, it describes
+   the earlier plan.
 9. **Publish** as a study project, in the Python package index. An independent
    security review is not planned (see [Goals](#1-goals-and-non-goals)).
 10. **Python execution mode** + conformance suite.

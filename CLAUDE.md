@@ -73,4 +73,5 @@ Read before working:
 
 ## Next step
 Roadmap steps 1-7 are implemented (ADR 0004). Next: publish it as a study
-project. Optional: a deployment on devnet, CI on Windows.
+project. Optional: a deployment on
+devnet. There is no CI: run the tests locally before every push.
