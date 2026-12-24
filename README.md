@@ -67,7 +67,7 @@ If something fails, you see why and where:
 ## Status
 
 Version 0.0.1, a study project. It can write, test, build and deploy programs, and
-has [70 examples](examples/README.md) and many tests, but no audit, and none is
+has [70 examples](https://github.com/SolderingArmor/suncoil/blob/main/examples/README.md) and many tests, but no audit, and none is
 planned. It was tested on Linux, with local chains only. Any version may change
 anything.
 
@@ -81,8 +81,8 @@ uv tool install "suncoil[test]"
 suncoil doctor                      # is everything there?
 ```
 
-To change Suncoil itself, use `uv tool install --editable ".[test]"` in the
-folder with its repository instead.
+To change Suncoil itself, clone [its repository](https://github.com/SolderingArmor/suncoil) and use
+`uv tool install --editable ".[test]"` in that folder instead.
 
 Then, anywhere:
 
@@ -94,18 +94,18 @@ uv run suncoil test
 
 ## Documentation
 
-- **[Tutorial](docs/TUTORIAL.md): your first program, step by step.** No
+- **[Tutorial](https://github.com/SolderingArmor/suncoil/blob/main/docs/TUTORIAL.md): your first program, step by step.** No
   knowledge of Solana needed.
-- [Examples](examples/README.md): programs with tests, from a counter to
+- [Examples](https://github.com/SolderingArmor/suncoil/blob/main/examples/README.md): programs with tests, from a counter to
   a token swap
-- [Cookbook](docs/COOKBOOK.md): short solutions for common tasks
-- [Guide](docs/GUIDE.md): the whole language, tests, clients, deployment
-- [Reference](docs/REFERENCE.md): every function, and every error with its
+- [Cookbook](https://github.com/SolderingArmor/suncoil/blob/main/docs/COOKBOOK.md): short solutions for common tasks
+- [Guide](https://github.com/SolderingArmor/suncoil/blob/main/docs/GUIDE.md): the whole language, tests, clients, deployment
+- [Reference](https://github.com/SolderingArmor/suncoil/blob/main/docs/REFERENCE.md): every function, and every error with its
   cause
 
-For contributors: [design](docs/DESIGN.md), [decisions](docs/decisions/),
-[prior art and lessons learned](docs/research/landscape-2026-12.md).
+For contributors: [design](https://github.com/SolderingArmor/suncoil/blob/main/docs/DESIGN.md), [decisions](https://github.com/SolderingArmor/suncoil/tree/main/docs/decisions),
+[prior art and lessons learned](https://github.com/SolderingArmor/suncoil/blob/main/docs/research/landscape-2026-12.md).
 
 ## License
 
-[Apache-2.0](LICENSE)
+[Apache-2.0](https://github.com/SolderingArmor/suncoil/blob/main/LICENSE)

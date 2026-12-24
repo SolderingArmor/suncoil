@@ -17,6 +17,10 @@ classifiers = [
     "Typing :: Typed",
 ]
 
+[project.urls]
+Repository = "https://github.com/SolderingArmor/suncoil"
+Documentation = "https://github.com/SolderingArmor/suncoil/blob/main/docs/GUIDE.md"
+
 [project.optional-dependencies]
 # For suncoil.client: signatures and the local chain (LiteSVM). The compiler needs nothing.
 client = ["solders>=0.29,<0.30"]

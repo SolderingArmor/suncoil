@@ -136,10 +136,15 @@ def _sections(text: str) -> set[str]:
     return {re.sub(pattern=r"[^\w -]", repl="", string=heading.lower()).replace(" ", "-") for heading in headings}
 
 
+REPOSITORY_FILES = r"\]\(https://github\.com/SolderingArmor/suncoil/(?:blob|tree)/main/"
+
+
 def test_links() -> None:
     """Links between files, and to sections, lead somewhere."""
     for path in [ROOT / "README.md", ROOT / "examples/README.md", *(ROOT / "docs").rglob("*.md")]:
         text = path.read_text(encoding="utf-8")
+        # The README is also shown on PyPI, so its links are complete addresses.
+        text = re.sub(pattern=REPOSITORY_FILES, repl=f"]({ROOT}/", string=text)
         for link in re.findall(pattern=r"\]\(([^)#\s]+)(?:#[^)]*)?\)", string=text):
             assert "://" in link or (path.parent / link).exists(), f"{path.name}: {link}"
         assert set(re.findall(pattern=r"\]\(#([^)]+)\)", string=text)) <= _sections(text), path.name
