@@ -150,3 +150,34 @@ def finish_for(owner: Mut[AnyAccount], pool: Mut[Pool], source: Mut[TokenAccount
     received = lamports_of(owner) - before
     close_account(account=pool, target=owner)
     return received
+
+
+@instruction
+def empty_and_finish(owner: Mut[Signer], pool: Pool, source: Mut[TokenAccount], target: Mut[TokenAccount]) -> None:
+    """The usual way to close a token account that may still have tokens."""
+    require(pool.owner == owner.key and target.owner == owner.key, "wrong owner")
+    transfer_tokens(source=source, target=target, authority=pool, amount=source.amount)
+    close_token_account(account=source, target=owner, authority=pool)
+
+
+@instruction
+def burn_and_finish(owner: Mut[Signer], pool: Pool, mint: Mut[Mint], source: Mut[TokenAccount]) -> None:
+    require(pool.owner == owner.key, "wrong owner")
+    burn_tokens(source=source, mint=mint, authority=pool, amount=source.amount)
+    close_token_account(account=source, target=owner, authority=pool)
+
+
+@instruction
+def move_any(owner: Signer, source: Mut[TokenAccount], target: Mut[AnyAccount], amount: u64) -> None:
+    """No checks of its own, so what the token program checks is all there is."""
+    transfer_tokens(source=source, target=target, authority=owner, amount=amount)
+
+
+@instruction
+def move_checked(owner: Signer, mint: Mint, source: Mut[TokenAccount], target: Mut[AnyAccount], amount: u64) -> None:
+    transfer_tokens(source=source, target=target, authority=owner, amount=amount, mint=mint)
+
+
+@instruction
+def burn_any(owner: Signer, mint: Mut[AnyAccount], source: Mut[TokenAccount], amount: u64) -> None:
+    burn_tokens(source=source, mint=mint, authority=owner, amount=amount)

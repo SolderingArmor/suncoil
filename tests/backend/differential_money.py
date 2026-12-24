@@ -321,8 +321,21 @@ def use_rights(tokens: Tokens, authority: str, amount: int, is_same: bool = Fals
             tokens.delegate = None
 
 
+def needs_no_call(tokens: Tokens, authority: str, amount: int) -> bool:
+    """Suncoil does not call the token program for 0 tokens, so it does not
+    matter if an account is frozen. A delegate who has nothing left is
+    different: the token program removes it."""
+    if amount != 0 or tokens.is_closed:
+        return False
+    if tokens.delegate == authority:
+        return tokens.delegated_amount > 0
+    return tokens.owner == authority
+
+
 def transfer_tokens(source: Any, target: Any, authority: Any, amount: int, mint: Any = None) -> None:
     giver, taker, n = holder_of(source), holder_of(target), int(INTEGERS["u64"](amount))
+    if not taker.is_closed and needs_no_call(tokens=giver, authority=holder_of(authority).key, amount=n):
+        return
     stop_if(taker.is_closed or taker.is_frozen)
     use_rights(tokens=giver, authority=holder_of(authority).key, amount=n, is_same=giver is taker)
     giver.amount -= n
@@ -338,6 +351,8 @@ def mint_tokens(mint: Any, target: Any, authority: Any, amount: int) -> None:
 
 def burn_tokens(source: Any, mint: Any, authority: Any, amount: int) -> None:
     giver, n = holder_of(source), int(INTEGERS["u64"](amount))
+    if needs_no_call(tokens=giver, authority=holder_of(authority).key, amount=n):
+        return
     use_rights(tokens=giver, authority=holder_of(authority).key, amount=n)
     giver.amount -= n
     holder_of(mint).supply -= n

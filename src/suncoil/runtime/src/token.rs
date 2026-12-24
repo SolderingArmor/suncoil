@@ -220,6 +220,48 @@ fn amount_data(tag: u8, amount: u64) -> Buffer<9> {
     Buffer::new().value(tag).value(amount)
 }
 
+/// Whether `authority` agrees to move tokens of `source`. A PDA of this
+/// program has signers, and its address was compared with its seeds.
+fn may_move(source: &AccountView, authority: &AccountView, signers: &[Signer]) -> Result<bool, ProgramError> {
+    if !authority.is_signer() && signers.is_empty() {
+        return Ok(false);
+    }
+    // The token program asks the delegate first, even if it is the owner. It
+    // removes a delegate who has nothing left, so then the call does something.
+    if account_delegate(source)?.as_ref() == Some(authority.address()) {
+        return Ok(account_delegated_amount(source)? > 0);
+    }
+    Ok(account_owner(source)? == *authority.address())
+}
+
+/// Whether a transfer of 0 tokens is allowed, so that it needs no call. The
+/// token program refuses the call if an account is frozen, and whoever may
+/// freeze accounts could then stop a program from closing an empty one.
+/// `false` means: make the call, which fails with the right error.
+#[inline(never)]
+fn is_empty_transfer(
+    source: &AccountView,
+    target: &AccountView,
+    authority: &AccountView,
+    signers: &[Signer],
+) -> Result<bool, ProgramError> {
+    let are_accounts = check_account(source).is_ok() && check_account(target).is_ok();
+    let fit = are_accounts && source.owner() == target.owner() && account_mint(source)? == account_mint(target)?;
+    Ok(fit && may_move(source, authority, signers)?)
+}
+
+/// Like `is_empty_transfer`, for burning 0 tokens.
+#[inline(never)]
+fn is_empty_burn(
+    source: &AccountView,
+    mint: &AccountView,
+    authority: &AccountView,
+    signers: &[Signer],
+) -> Result<bool, ProgramError> {
+    let fit = check_account(source).is_ok() && check_mint(mint).is_ok() && account_mint(source)? == *mint.address();
+    Ok(fit && may_move(source, authority, signers)?)
+}
+
 /// `transfer_tokens(source, target, authority, amount)`
 #[inline(always)]
 pub fn transfer(
@@ -229,6 +271,9 @@ pub fn transfer(
     amount: u64,
     signers: &[Signer],
 ) -> ProgramResult {
+    if amount == 0 && is_empty_transfer(source, target, authority, signers)? {
+        return Ok(());
+    }
     call(amount_data(TRANSFER, amount).as_slice(), source, target, authority, signers)
 }
 
@@ -243,6 +288,9 @@ pub fn transfer_checked(
     amount: u64,
     signers: &[Signer],
 ) -> ProgramResult {
+    if amount == 0 && account_mint(source)? == *mint.address() && is_empty_transfer(source, target, authority, signers)? {
+        return Ok(());
+    }
     let data = Buffer::<10>::new().value(TRANSFER_CHECKED).value(amount).value(mint_decimals(mint)?);
     let accounts = [
         InstructionAccount::writable(source.address()),
@@ -276,6 +324,9 @@ pub fn burn(
     amount: u64,
     signers: &[Signer],
 ) -> ProgramResult {
+    if amount == 0 && is_empty_burn(source, mint, authority, signers)? {
+        return Ok(());
+    }
     call(amount_data(BURN, amount).as_slice(), source, mint, authority, signers)
 }
 

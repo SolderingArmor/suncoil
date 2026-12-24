@@ -151,7 +151,11 @@ class Bank:
         return found
 
     def reopen(self) -> None:
-        """Creates closed token accounts again, for the next transaction."""
+        """Creates closed token accounts again, for the next transaction, and
+        gives the user SOL if a program spent the last of it."""
+        if self.model.holders["user"].lamports < 10_000:
+            self.chain.airdrop(address=self.user, lamports=10**9)
+            self.model.holders["user"].lamports = self.lamports("user")
         for name, owner in self.owner_of.items():
             holder = self.model.holders[name]
             assert isinstance(holder, Tokens)

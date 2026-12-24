@@ -214,6 +214,56 @@ instruction finish_for  # 917087f564153010
   CloseAccount(account=pool, target=owner)
   return received
 
+instruction empty_and_finish  # 5e6671f471a81bc9
+  account owner: signer [signer, writable]
+  account pool: Pool []
+  account source: token_account [writable]
+  account target: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  require ((pool.owner == owner.key) and (target.owner == owner.key)) else error 6011
+  transfer_tokens(accounts=[source, target], authority=pool, amount=source.amount)
+  close_tokens(accounts=[source, owner], authority=pool)
+
+instruction burn_and_finish  # 2b80c638a2acf4da
+  account owner: signer [signer, writable]
+  account pool: Pool []
+  account mint: mint [writable]
+  account source: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  require (pool.owner == owner.key) else error 6011
+  burn_tokens(accounts=[source, mint], authority=pool, amount=source.amount)
+  close_tokens(accounts=[source, owner], authority=pool)
+
+instruction move_any  # 816cb41535d3aa0d
+  account owner: signer [signer]
+  account source: token_account [writable]
+  account target: any [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg amount: u64
+  transfer_tokens(accounts=[source, target], authority=owner, amount=arg.amount)
+
+instruction move_checked  # 0610f4e36143f73e
+  account owner: signer [signer]
+  account mint: mint []
+  account source: token_account [writable]
+  account target: any [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg amount: u64
+  transfer_tokens(accounts=[source, target], authority=owner, amount=arg.amount, mint=mint)
+
+instruction burn_any  # dd17d374aa547525
+  account owner: signer [signer]
+  account mint: any [writable]
+  account source: token_account [writable]
+  account token_program: token_program [implicit]
+  account token_2022_program: token_2022_program [implicit]
+  arg amount: u64
+  burn_tokens(accounts=[source, mint], authority=owner, amount=arg.amount)
+
 errors
   6000: 'wrong pool'
   6001: 'balance not updated'

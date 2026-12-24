@@ -113,6 +113,21 @@ pub fn process_instruction(program_id: &Address, accounts: &mut [AccountView], d
     if let Some(args) = data.strip_prefix(&[145, 112, 135, 245, 100, 21, 48, 16]) {
         return ix_finish_for(program_id, accounts, args);
     }
+    if let Some(args) = data.strip_prefix(&[94, 102, 113, 244, 113, 168, 27, 201]) {
+        return ix_empty_and_finish(program_id, accounts, args);
+    }
+    if let Some(args) = data.strip_prefix(&[43, 128, 198, 56, 162, 172, 244, 218]) {
+        return ix_burn_and_finish(program_id, accounts, args);
+    }
+    if let Some(args) = data.strip_prefix(&[129, 108, 180, 21, 53, 211, 170, 13]) {
+        return ix_move_any(program_id, accounts, args);
+    }
+    if let Some(args) = data.strip_prefix(&[6, 16, 244, 227, 97, 67, 247, 62]) {
+        return ix_move_checked(program_id, accounts, args);
+    }
+    if let Some(args) = data.strip_prefix(&[221, 23, 211, 116, 170, 84, 117, 37]) {
+        return ix_burn_any(program_id, accounts, args);
+    }
     Err(rt::fail(rt::err(rt::code::INSTRUCTION_FALLBACK_NOT_FOUND), "unknown instruction"))
 }
 
@@ -798,5 +813,172 @@ fn ix_finish_for(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
         rt::store(&mut a_pool, &types::Pool::DISCRIMINATOR, d_pool)?;
     }
     rt::return_value(rt::Buffer::<8>::new().value(returned).as_slice());
+    Ok(())
+}
+
+// ---- def empty_and_finish(owner: Mut[Signer], pool: Pool, source: Mut[TokenAccount], target: Mut[TokenAccount]) -> None: ----
+
+#[inline(never)]
+fn ix_empty_and_finish(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
+    let mut args = rt::Args::new(data);
+    args.finish().at("arguments of `empty_and_finish`")?;
+    let [a_owner, a_pool, a_source, a_target, p_token_program, p_token_2022_program, ..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`empty_and_finish` needs 6 accounts: owner, pool, source, target, token_program, token_2022_program"));
+    };
+    let (mut a_owner, mut a_pool, mut a_source, mut a_target, mut p_token_program, mut p_token_2022_program,) = (*a_owner, *a_pool, *a_source, *a_target, *p_token_program, *p_token_2022_program,);
+    // owner: Mut[Signer]
+    rt::check_signer(&a_owner).at("account `owner`")?;
+    rt::check_writable(&a_owner).at("account `owner`")?;
+    // pool: Pool
+    let d_pool = rt::load::<types::Pool>(&a_pool, program_id, &types::Pool::DISCRIMINATOR).at("account `pool`")?;
+    d_pool.with_seeds(|seeds| rt::check_pda(&a_pool, program_id, seeds, d_pool.bump)).at("account `pool`")?;
+    // source: Mut[TokenAccount]
+    rt::check_writable(&a_source).at("account `source`")?;
+    rt::token::check_account(&a_source).at("account `source`")?;
+    // target: Mut[TokenAccount]
+    rt::check_writable(&a_target).at("account `target`")?;
+    rt::token::check_account(&a_target).at("account `target`")?;
+    // token_program: added by the compiler
+    rt::token::check_program(&p_token_program).at("account `token_program`")?;
+    // token_2022_program: added by the compiler
+    rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
+    rt::check_distinct(&a_owner, &a_pool).at("accounts `owner` and `pool`")?;
+    'body: {
+        // require(pool.owner == owner.key and target.owner == owner.key, "wrong owner")
+        rt::require((d_pool.owner == *a_owner.address()) && (rt::token::account_owner(&a_target).at("tokens.py:158")? == *a_owner.address()), 6011, "tokens.py:158: wrong owner")?;
+        // transfer_tokens(source=source, target=target, authority=pool, amount=source.amount)
+        let amount = rt::token::account_amount(&a_source).at("tokens.py:159")?;
+        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::transfer(&a_source, &a_target, &a_pool, amount, signers))).at("tokens.py:159")?;
+        // close_token_account(account=source, target=owner, authority=pool)
+        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::close(&a_source, &a_owner, &a_pool, signers))).at("tokens.py:160")?;
+    }
+    Ok(())
+}
+
+// ---- def burn_and_finish(owner: Mut[Signer], pool: Pool, mint: Mut[Mint], source: Mut[TokenAccount]) -> None: ----
+
+#[inline(never)]
+fn ix_burn_and_finish(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
+    let mut args = rt::Args::new(data);
+    args.finish().at("arguments of `burn_and_finish`")?;
+    let [a_owner, a_pool, a_mint, a_source, p_token_program, p_token_2022_program, ..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`burn_and_finish` needs 6 accounts: owner, pool, mint, source, token_program, token_2022_program"));
+    };
+    let (mut a_owner, mut a_pool, mut a_mint, mut a_source, mut p_token_program, mut p_token_2022_program,) = (*a_owner, *a_pool, *a_mint, *a_source, *p_token_program, *p_token_2022_program,);
+    // owner: Mut[Signer]
+    rt::check_signer(&a_owner).at("account `owner`")?;
+    rt::check_writable(&a_owner).at("account `owner`")?;
+    // pool: Pool
+    let d_pool = rt::load::<types::Pool>(&a_pool, program_id, &types::Pool::DISCRIMINATOR).at("account `pool`")?;
+    d_pool.with_seeds(|seeds| rt::check_pda(&a_pool, program_id, seeds, d_pool.bump)).at("account `pool`")?;
+    // mint: Mut[Mint]
+    rt::check_writable(&a_mint).at("account `mint`")?;
+    rt::token::check_mint(&a_mint).at("account `mint`")?;
+    // source: Mut[TokenAccount]
+    rt::check_writable(&a_source).at("account `source`")?;
+    rt::token::check_account(&a_source).at("account `source`")?;
+    // token_program: added by the compiler
+    rt::token::check_program(&p_token_program).at("account `token_program`")?;
+    // token_2022_program: added by the compiler
+    rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
+    rt::check_distinct(&a_owner, &a_pool).at("accounts `owner` and `pool`")?;
+    'body: {
+        // require(pool.owner == owner.key, "wrong owner")
+        rt::require(d_pool.owner == *a_owner.address(), 6011, "tokens.py:165: wrong owner")?;
+        // burn_tokens(source=source, mint=mint, authority=pool, amount=source.amount)
+        let amount = rt::token::account_amount(&a_source).at("tokens.py:166")?;
+        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::burn(&a_source, &a_mint, &a_pool, amount, signers))).at("tokens.py:166")?;
+        // close_token_account(account=source, target=owner, authority=pool)
+        d_pool.with_seeds(|seeds| rt::with_pda_signer(seeds, d_pool.bump, |signers| rt::token::close(&a_source, &a_owner, &a_pool, signers))).at("tokens.py:167")?;
+    }
+    Ok(())
+}
+
+// ---- def move_any(owner: Signer, source: Mut[TokenAccount], target: Mut[AnyAccount], amount: u64) -> None: ----
+
+#[inline(never)]
+fn ix_move_any(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
+    let mut args = rt::Args::new(data);
+    let arg_amount: u64 = args.read().at("argument `amount`")?;
+    args.finish().at("arguments of `move_any`")?;
+    let [a_owner, a_source, a_target, p_token_program, p_token_2022_program, ..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`move_any` needs 5 accounts: owner, source, target, token_program, token_2022_program"));
+    };
+    let (mut a_owner, mut a_source, mut a_target, mut p_token_program, mut p_token_2022_program,) = (*a_owner, *a_source, *a_target, *p_token_program, *p_token_2022_program,);
+    // owner: Signer
+    rt::check_signer(&a_owner).at("account `owner`")?;
+    // source: Mut[TokenAccount]
+    rt::check_writable(&a_source).at("account `source`")?;
+    rt::token::check_account(&a_source).at("account `source`")?;
+    // target: Mut[AnyAccount]
+    rt::check_writable(&a_target).at("account `target`")?;
+    // token_program: added by the compiler
+    rt::token::check_program(&p_token_program).at("account `token_program`")?;
+    // token_2022_program: added by the compiler
+    rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
+    'body: {
+        // transfer_tokens(source=source, target=target, authority=owner, amount=amount)
+        rt::token::transfer(&a_source, &a_target, &a_owner, arg_amount, &[]).at("tokens.py:173")?;
+    }
+    Ok(())
+}
+
+// ---- def move_checked(owner: Signer, mint: Mint, source: Mut[TokenAccount], target: Mut[AnyAccount], amount: u64) -> None: ----
+
+#[inline(never)]
+fn ix_move_checked(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
+    let mut args = rt::Args::new(data);
+    let arg_amount: u64 = args.read().at("argument `amount`")?;
+    args.finish().at("arguments of `move_checked`")?;
+    let [a_owner, a_mint, a_source, a_target, p_token_program, p_token_2022_program, ..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`move_checked` needs 6 accounts: owner, mint, source, target, token_program, token_2022_program"));
+    };
+    let (mut a_owner, mut a_mint, mut a_source, mut a_target, mut p_token_program, mut p_token_2022_program,) = (*a_owner, *a_mint, *a_source, *a_target, *p_token_program, *p_token_2022_program,);
+    // owner: Signer
+    rt::check_signer(&a_owner).at("account `owner`")?;
+    // mint: Mint
+    rt::token::check_mint(&a_mint).at("account `mint`")?;
+    // source: Mut[TokenAccount]
+    rt::check_writable(&a_source).at("account `source`")?;
+    rt::token::check_account(&a_source).at("account `source`")?;
+    // target: Mut[AnyAccount]
+    rt::check_writable(&a_target).at("account `target`")?;
+    // token_program: added by the compiler
+    rt::token::check_program(&p_token_program).at("account `token_program`")?;
+    // token_2022_program: added by the compiler
+    rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
+    'body: {
+        // transfer_tokens(source=source, target=target, authority=owner, amount=amount, mint=mint)
+        rt::token::transfer_checked(&a_source, &a_mint, &a_target, &a_owner, arg_amount, &[]).at("tokens.py:178")?;
+    }
+    Ok(())
+}
+
+// ---- def burn_any(owner: Signer, mint: Mut[AnyAccount], source: Mut[TokenAccount], amount: u64) -> None: ----
+
+#[inline(never)]
+fn ix_burn_any(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
+    let mut args = rt::Args::new(data);
+    let arg_amount: u64 = args.read().at("argument `amount`")?;
+    args.finish().at("arguments of `burn_any`")?;
+    let [a_owner, a_mint, a_source, p_token_program, p_token_2022_program, ..] = accounts else {
+        return Err(rt::fail(rt::err(rt::code::ACCOUNT_NOT_ENOUGH_KEYS), "`burn_any` needs 5 accounts: owner, mint, source, token_program, token_2022_program"));
+    };
+    let (mut a_owner, mut a_mint, mut a_source, mut p_token_program, mut p_token_2022_program,) = (*a_owner, *a_mint, *a_source, *p_token_program, *p_token_2022_program,);
+    // owner: Signer
+    rt::check_signer(&a_owner).at("account `owner`")?;
+    // mint: Mut[AnyAccount]
+    rt::check_writable(&a_mint).at("account `mint`")?;
+    // source: Mut[TokenAccount]
+    rt::check_writable(&a_source).at("account `source`")?;
+    rt::token::check_account(&a_source).at("account `source`")?;
+    // token_program: added by the compiler
+    rt::token::check_program(&p_token_program).at("account `token_program`")?;
+    // token_2022_program: added by the compiler
+    rt::token::check_2022_program(&p_token_2022_program).at("account `token_2022_program`")?;
+    'body: {
+        // burn_tokens(source=source, mint=mint, authority=owner, amount=amount)
+        rt::token::burn(&a_source, &a_mint, &a_owner, arg_amount, &[]).at("tokens.py:183")?;
+    }
     Ok(())
 }

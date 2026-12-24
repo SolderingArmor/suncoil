@@ -84,7 +84,8 @@ Suncoil commands, about half were `mypy`, which did not work in the sandbox.
 Afterwards Suncoil's runtime was changed: `close_token_account` and
 `transfer_lamports` now also work if the receiver has become a program. With
 it, the unchanged source of `p2p_loan` passes this attack, also on
-`solana-test-validator`, and the one of `dutch_sale` too. The results above are those
+`solana-test-validator`, and the one of `dutch_sale` too. Moving 0 tokens
+does not call the token program any more, so an empty frozen vault can be closed. The results above are those
 of the comparison and stay as they were.
 
 ### Changes after the start, and limits
