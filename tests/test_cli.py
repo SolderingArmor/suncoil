@@ -61,7 +61,7 @@ def test_no_program(folder: Path, capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_new_project_finds_suncoil(folder: Path) -> None:
-    """From a repository: Suncoil is not in the package index."""
+    """From a repository: new projects use this copy, not the package index."""
     main(["new", "bank"])
     settings = tomllib.loads((folder / "bank/pyproject.toml").read_text())
     assert settings["tool"]["uv"]["sources"]["suncoil"] == {"path": str(ROOT), "editable": True}

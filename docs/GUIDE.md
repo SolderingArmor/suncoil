@@ -3,6 +3,8 @@
 Everything you need to write, test and deploy a Solana program in Python.
 More complete programs are in [examples/](../examples/), each with tests.
 
+Suncoil is a study project. Nobody has audited it: do not use it with real money.
+
 - [Start](#start)
 - [Programs](#programs)
 - [Accounts](#accounts)
@@ -21,12 +23,10 @@ More complete programs are in [examples/](../examples/), each with tests.
 New to Solana? The [tutorial](TUTORIAL.md) explains everything step by step.
 
 You need [uv](https://docs.astral.sh/uv/getting-started/installation/) and the
-[Solana CLI](https://solana.com/docs/intro/installation). Suncoil is not in
-the Python package index yet: install it from its repository. In the folder
-with this repository:
+[Solana CLI](https://solana.com/docs/intro/installation).
 
 ```bash
-uv tool install --editable ".[test]"
+uv tool install "suncoil[test]"
 suncoil doctor                      # is everything there?
 ```
 
@@ -559,6 +559,11 @@ def send(sender: Payer, receiver: AnyAccount, mint: Mint, source: Mut[TokenAccou
 | `freeze_tokens`, `thaw_tokens` | stop an account from sending and receiving |
 | `approve_tokens`, `revoke_tokens` | let somebody else take tokens |
 | `close_token_account` | get the rent back |
+
+Moving or burning 0 tokens checks the accounts, but does not call the token
+program. So "move what is left, then close" works for an empty account that
+somebody has frozen. Tokens in a frozen account stay there until it is thawed:
+if your program takes tokens with a `.freeze_authority`, that person can stop it.
 
 An NFT is a token with 0 decimals of which exactly one exists. The authority can be a signer, an account of your
 program (it signs by itself), or a PDA given by `seeds=(...)`.

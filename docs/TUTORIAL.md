@@ -27,11 +27,11 @@ inside Windows. You need two tools first:
 - the [Solana CLI](https://solana.com/docs/intro/installation), which builds
   and deploys programs.
 
-Suncoil is not in the Python package index yet, so install it from its
-repository. In the folder with this repository:
+Then install Suncoil. It is a study project that nobody has audited: good for
+learning, but do not use it with real money.
 
 ```bash
-uv tool install --editable ".[test]"
+uv tool install "suncoil[test]"
 suncoil doctor
 ```
 

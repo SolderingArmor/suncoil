@@ -1,12 +1,21 @@
 [project]
 name = "suncoil"
 version = "0.0.1"
-description = "Write Solana programs in typed Python, compiled to native Solana programs."
+description = "Study project: write Solana programs in typed Python, compiled to native Solana programs. Not for production."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = []
+keywords = ["solana", "compiler", "smart-contracts", "education"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Education",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Compilers",
+    "Typing :: Typed",
+]
 
 [project.optional-dependencies]
 # For suncoil.client: signatures and the local chain (LiteSVM). The compiler needs nothing.
@@ -29,6 +38,9 @@ dev = [
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.sdist]  # what the wheel is built from; the repository has the rest
+only-include = ["src/suncoil", "examples"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/suncoil"]

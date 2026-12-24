@@ -13,8 +13,15 @@ Prior art and lessons from earlier projects are in
 
 ## 1. Goals and non-goals
 
+**Decided (2026-12-24): Suncoil is a study project.** It is published to be
+read, tried and learned from, not to hold real money: writing Rust has become
+easy with AI tools, and a comparison ([spike 0002](../spikes/0002-agent-comparison/README.md))
+found no clear advantage of Suncoil over Anchor there. So no audit and no
+promise of stable versions are planned. Correctness still matters: a wrong
+compiler teaches wrong things.
+
 ### Goals
-- **Production-quality** Python framework for Solana programs, not a demo.
+- **Complete enough for real programs**, so that it teaches how they work.
 - **Valid Python syntax.** A Suncoil program is a `.py` file that editors,
   linters, `mypy`/`pyright` and CPython accept unchanged. No new keywords;
   everything is expressed with type annotations, decorators and a small
@@ -374,7 +381,8 @@ do.
    the canary check. *Done;* tested with a local validator, not yet on devnet.
 8. **CI matrix** on all three OSes across the supported toolchain range. A
    first workflow for Linux and macOS exists.
-9. **Independent security review**, then a public 0.1 release.
+9. **Publish** as a study project, in the Python package index. An independent
+   security review is not planned (see [Goals](#1-goals-and-non-goals)).
 10. **Python execution mode** + conformance suite.
 11. Enums with values, verifiable builds. Maps and optional accounts are *done.*
 12. **Docs site + playground**.

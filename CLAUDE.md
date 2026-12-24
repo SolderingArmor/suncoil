@@ -1,7 +1,8 @@
 # Suncoil — project context
 
 Suncoil compiles typed Python to native Solana programs. It is an
-open-source, community project; reliability and safety matter more than
+open-source study project, not for production: no audit is planned, and texts
+must not suggest otherwise. Reliability and safety still matter more than
 feature count.
 
 Read before working:
@@ -71,6 +72,5 @@ Read before working:
 - Every diagnostic has a test in `tests/compiler/test_diagnostics.py`.
 
 ## Next step
-Roadmap steps 1-7 are implemented (ADR 0004). Next: try a deployment on
-devnet, extend CI to Windows, and get the generated code
-and `suncoil-rt` reviewed before a 0.1 release.
+Roadmap steps 1-7 are implemented (ADR 0004). Next: publish it as a study
+project. Optional: a deployment on devnet, CI on Windows.

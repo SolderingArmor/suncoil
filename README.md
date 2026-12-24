@@ -3,6 +3,12 @@
 Write Solana programs in typed Python, compiled to native Solana programs.
 A snake (Python) coiled around the sun (Sol).
 
+> **Suncoil is a study project, not ready for production.** It exists to learn
+> how compilers and Solana work, and because it is fun. Nobody has audited it,
+> and it comes without support or promises. Please play with it, read it and
+> learn from it, on a local chain or devnet, but **do not use it with real
+> money**. For that, use [Anchor](https://www.anchor-lang.com/).
+
 ```python
 from suncoil import Address, Init, Mut, Payer, Signer, account, instruction, require, u64
 
@@ -60,21 +66,23 @@ If something fails, you see why and where:
 
 ## Status
 
-Version 0.0.1: complete enough to write, test and deploy programs, but young
-and **not audited**. Do not trust it with real money yet. It is tested on
-Linux.
+Version 0.0.1, a study project. It can write, test, build and deploy programs, and
+has [70 examples](examples/README.md) and many tests, but no audit, and none is
+planned. It was tested on Linux, with local chains only. Any version may change
+anything.
 
 ## Try it
 
 You need [uv](https://docs.astral.sh/uv/getting-started/installation/) and the
-[Solana CLI](https://solana.com/docs/intro/installation). Suncoil is not in
-the Python package index yet: install it from its repository. In the folder
-with this repository:
+[Solana CLI](https://solana.com/docs/intro/installation).
 
 ```bash
-uv tool install --editable ".[test]"
+uv tool install "suncoil[test]"
 suncoil doctor                      # is everything there?
 ```
+
+To change Suncoil itself, use `uv tool install --editable ".[test]"` in the
+folder with its repository instead.
 
 Then, anywhere:
 
